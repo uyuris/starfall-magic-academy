@@ -26,15 +26,15 @@ import { faceExpressions } from './faceExpressions.mjs';
 import { consumeInventoryItems } from './economy.mjs';
 import { loadDungeonMaterialDefinitions } from './dungeonMaterialCatalog.mjs';
 import { magicParameterDefinitions, abilityParameterDefinitions, normalizeParameters } from './parameters.mjs';
-import { requireRoutingContentWeek, buildHomunculusContentResult } from './routingContentResult.mjs';
+import { buildHomunculusContentResult } from './routingContentResult.mjs';
+import { resolveAcademyWeekNumber } from './graduationEnding.mjs';
 import {
-  HOMUNCULI_SURFACE_PATH,
   HOMUNCULUS_ID_PATTERN,
   MAX_ACTIVE_HOMUNCULI,
   appendActiveHomunculus,
-  emptyHomunculiSurface,
   farewellActiveHomunculus,
-  loadHomunculiSurface
+  loadHomunculiSurface,
+  withdrawActiveHomunculus
 } from './homunculusSurface.mjs';
 import { availableFaceLanes } from './homunculusPool.mjs';
 import { homunculusAffinityPath, normalizeHomunculusAffinityFile } from './homunculusAffinity.mjs';
@@ -59,7 +59,7 @@ export const HOMUNCULUS_SYNTHESIS_REQUIRED_MATERIAL_TOTAL = 10;
 // ----- parameter generation (tunable constants) -----
 
 // final_key = clamp(base_key + round(r × bonus_key), 0, 100)
-//   base_key = floor(HOMUNCULUS_PARAMETER_BASE_RATIO × 主人公の同 key 値)   （raw 読み・欠落 fail-fast）
+//   base_key = floor(HOMUNCULUS_PARAMETER_BASE_RATIO × 主人公の同 key 値)   （raw 読取・欠落 fail-fast）
 //   素材1個ごとに その系統の魔法習熟へ +magic(tier)、相異なる3能力へ +ability(tier)
 //   r        = 一様乱数 [ROLL_MIN, ROLL_MAX]（錬成1回に1回引き、全 key の素材ボーナス合計へ共通で掛ける）
 const HOMUNCULUS_PARAMETER_BASE_RATIO = 0.4;
@@ -132,9 +132,11 @@ function storageFor({ root, storage }) {
   return storage ?? createStorageApi({ root });
 }
 
+// The atelier is a destination: it runs inside the week's action, so the week it shows and records is the
+// 1-based active academy week.
 async function currentWeek(api) {
   const state = await api.readJson(RUNTIME_STATE_PATH);
-  return requireRoutingContentWeek(state);
+  return resolveAcademyWeekNumber(state, { context: 'active_action' });
 }
 
 // The next monotonic id: max used NNN across active ∪ nameplates, plus one — so a farewelled id is never
@@ -221,7 +223,7 @@ function assertMaterialsOwned(inventory, resolvedMaterials) {
   }
 }
 
-// The hero's raw player-parameter value (equipmentCraft と同じ規律: raw 読み・欠落 fail-fast・default 補完なし).
+// The hero's raw player-parameter value (equipmentCraft と同じ規律: raw 読取・欠落 fail-fast・default 補完なし).
 function requiredPlayerParameterValue(parameters, group, key) {
   const entry = parameters?.[group]?.[key];
   const raw = entry !== null && typeof entry === 'object' && 'value' in entry ? entry.value : entry;
@@ -427,20 +429,19 @@ export async function synthesizeHomunculus({ root, storage, config, fetchImpl, m
   };
 
   // Atomic: seed the actor directory and append the surface in beforeWrite; if the inventory write then
-  // fails, rollback restores the prior surface and removes the seeded directory, so nothing is half-applied.
-  let priorSurface = null;
+  // fails, rollback takes the appended entry back off (re-reading the surface inside the homunculi surface lock,
+  // so other entries written meanwhile stay) and removes the seeded directory, so nothing is half-applied.
   const transaction = await consumeInventoryItems({
     root: projectRoot,
     itemCosts: resolvedMaterials.map((material) => ({ item_id: material.item_id, quantity: material.quantity })),
     moneyCost: 0,
     rewards: [],
     beforeWrite: async () => {
-      priorSurface = await loadHomunculiSurface({ storage: api });
       await seedActorDirectory({ api, homunculusId, profile });
       return await appendActiveHomunculus({ storage: api, entry: activeEntry });
     },
     rollbackBeforeWrite: async () => {
-      await api.writeJson(HOMUNCULI_SURFACE_PATH, priorSurface ?? emptyHomunculiSurface());
+      await withdrawActiveHomunculus({ storage: api, entry: activeEntry });
       await removeActorDirectory({ api, homunculusId });
     }
   });

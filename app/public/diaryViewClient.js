@@ -8,6 +8,40 @@
 // single source of truth. The raw type / tags metadata is not surfaced; only entry.text is read, so that is the
 // one field this contract requires.
 
+export function diaryIndexRequestPath() {
+  return '/api/diary/index';
+}
+
+export function parseDiaryIndexEntries(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error(`diary index response must be an object, got ${JSON.stringify(payload)}`);
+  }
+  const entries = payload.entries;
+  if (!Array.isArray(entries)) {
+    throw new Error(`diary index response requires an entries array, got ${JSON.stringify(entries)}`);
+  }
+  const seen = new Set();
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`diary index entry must be an object, got ${JSON.stringify(entry)}`);
+    }
+    if (typeof entry.character_id !== 'string' || entry.character_id.trim() === '') {
+      throw new Error(`diary index entry requires a non-empty character_id string, got ${JSON.stringify(entry.character_id)}`);
+    }
+    if (!Number.isInteger(entry.memory_count) || entry.memory_count < 1) {
+      throw new Error(`diary index entry requires a positive integer memory_count, got ${JSON.stringify(entry.memory_count)}`);
+    }
+    if (typeof entry.latest_memory_key !== 'string') {
+      throw new Error(`diary index entry requires a latest_memory_key string, got ${JSON.stringify(entry.latest_memory_key)}`);
+    }
+    if (seen.has(entry.character_id)) {
+      throw new Error(`diary index response contains duplicate character_id: ${JSON.stringify(entry.character_id)}`);
+    }
+    seen.add(entry.character_id);
+  }
+  return entries;
+}
+
 export function diaryRequestPath(characterId) {
   if (typeof characterId !== 'string' || characterId === '') {
     throw new Error(`diary request requires a non-empty character_id string, got ${JSON.stringify(characterId)}`);

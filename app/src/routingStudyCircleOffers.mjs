@@ -102,6 +102,7 @@ export async function buildOrLoadWeeklyStudyCircleOffers({
       appeal: text.appeal,
       condition_text: skeleton.condition_text,
       reward_params: skeleton.reward_params,
+      reward_money: skeleton.reward_money,
       venue: skeleton.venue,
       host_character_id: skeleton.host_character_id,
       host_display_name: skeleton.host_display_name

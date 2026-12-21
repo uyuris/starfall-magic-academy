@@ -2,11 +2,11 @@
 //
 // Plays a validated score JSON (the C-15 contract: absolute-beat note events per track, tempo, meter) through
 // Web Audio using the bundled per-note OGG samples under /canonical/concert_hall/<instrument>/<midi>.ogg
-// (rendered once from the MIT FluidR3Mono SoundFont). The player
-// owns ONE AudioContext of its own — it never touches the screen-music (BGM) controller, its context, its
-// master gain or the BGM on/off + volume settings; the concert hall screen is a silent BGM screen and the
-// performance is this player's sound alone. Nothing here is imported from app.js: fetch and the AudioContext
-// constructor are injected, so the unit tests drive it with stubs and the Blink harness with the real ones.
+// (rendered once from the MIT FluidR3Mono SoundFont). The player shares the host's single AudioContext and
+// routes its output through the injected destination (e.g. bgmController's BGM masterGain or customBgmBridge's
+// bridgeGain), so BGM on/off and volume settings apply automatically without creating a second AudioContext or
+// suspending the shared one on stop. Nothing here is imported from app.js: fetch, the AudioContext getter and
+// destination getter are injected, so verification scripts drive it with stubs and the browser with the real ones.
 //
 // Timing: seconds = start_beat × 60 / tempo (the beat is the meter's denominator note value, so 4/4 and 6/8
 // convert with the same formula). Every note is scheduled up front with exactly one source.start(when) —
@@ -33,6 +33,8 @@ const START_LEAD_SECONDS = 0.1;
 const RELEASE_SECONDS = 0.08;
 // Progress clock tick (the clock reads ctx.currentTime; the interval only paces the callbacks).
 const TICK_INTERVAL_MS = 100;
+// Lookahead window for scheduling the next cycle in loop mode so transitions have no gap.
+const LOOP_LOOKAHEAD_SECONDS = 0.5;
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -121,14 +123,21 @@ async function mapWithConcurrency(items, limit, worker) {
   return results;
 }
 
-// createConcertHallPlayer({ fetchImpl, audioContextFactory, sampleBaseUrl }) → { load, play, stop, tick, state,
-// liveSourceCount }. fetchImpl is the fetch used for the sample files; audioContextFactory() returns the ONE
-// AudioContext the player owns (created lazily on the first play — inside the user's click, so autoplay policy
-// is satisfied by this player alone); sampleBaseUrl is the served prefix ('/canonical/concert_hall/').
-export function createConcertHallPlayer({ fetchImpl, audioContextFactory, sampleBaseUrl }) {
+// createConcertHallPlayer({ fetchImpl, audioContextFactory, sampleBaseUrl, getDestination }) →
+// { load, play, stop, tick, state, liveSourceCount }. fetchImpl is the fetch used for the sample files;
+// audioContextFactory() returns the shared AudioContext; sampleBaseUrl is the served prefix
+// ('/canonical/concert_hall/'); getDestination(ctx) returns the external AudioNode (required — e.g.
+// bgmController's masterGain) so playback follows the shared BGM master volume path.
+export function createConcertHallPlayer({
+  fetchImpl,
+  audioContextFactory,
+  sampleBaseUrl,
+  getDestination
+}) {
   if (typeof fetchImpl !== 'function') throw new Error('concert hall player: fetchImpl must be a function');
   if (typeof audioContextFactory !== 'function') throw new Error('concert hall player: audioContextFactory must be a function');
   if (typeof sampleBaseUrl !== 'string' || !sampleBaseUrl.endsWith('/')) throw new Error('concert hall player: sampleBaseUrl must be a string ending with /');
+  if (typeof getDestination !== 'function') throw new Error('concert hall player: getDestination must be a function');
 
   let state = 'idle';
   let ctx = null;
@@ -206,21 +215,40 @@ export function createConcertHallPlayer({ fetchImpl, audioContextFactory, sample
     return noteEnd + RELEASE_SECONDS;
   }
 
+  function scheduleCycle(cycleStart) {
+    let endsAt = cycleStart;
+    for (const track of loadedScore.tracks) {
+      for (const note of track.notes) endsAt = Math.max(endsAt, scheduleNote(track, note, cycleStart, loadedScore.tempo));
+    }
+    return endsAt;
+  }
+
   // The progress clock: reads the context clock, reports the beat / current section, and ends the performance
-  // once the last note (plus its release) has passed. Public so a test can step it deterministically.
+  // once the last note (plus its release) has passed (or schedules the next cycle when loop is true).
+  // Public so a test can step it deterministically.
   function tick() {
     if (state !== 'playing' || !performance) return null;
     const context = ensureContext();
-    const elapsed = context.currentTime - performance.t0;
+    if (performance.loop && context.currentTime + LOOP_LOOKAHEAD_SECONDS >= performance.scheduledUpTo) {
+      const nextT0 = context.currentTime >= performance.scheduledUpTo
+        ? context.currentTime + START_LEAD_SECONDS
+        : performance.scheduledUpTo;
+      const cycleEndsAt = scheduleCycle(nextT0);
+      performance.t0 = nextT0;
+      performance.scheduledUpTo = nextT0 + performance.cycleDuration;
+      performance.endsAt = Math.max(performance.endsAt, cycleEndsAt);
+      performance.cycleCount += 1;
+    }
+    const elapsed = Math.max(0, context.currentTime - performance.t0);
     const beat = Math.max(0, elapsed * performance.tempo / 60);
     const span = performance.spans.find((candidate) => beat < candidate.endBeat) ?? performance.spans[performance.spans.length - 1];
     if (span.index !== performance.sectionIndex) {
       performance.sectionIndex = span.index;
       performance.onSection?.({ index: span.index, name: span.name });
     }
-    const progress = { beat: Math.min(beat, performance.totalBeats), totalBeats: performance.totalBeats, seconds: Math.max(0, elapsed), sectionIndex: span.index };
+    const progress = { beat: Math.min(beat, performance.totalBeats), totalBeats: performance.totalBeats, seconds: elapsed, sectionIndex: span.index };
     performance.onProgress?.(progress);
-    if (context.currentTime >= performance.endsAt) {
+    if (!performance.loop && context.currentTime >= performance.endsAt) {
       finish({ ended: true });
     }
     return progress;
@@ -238,36 +266,55 @@ export function createConcertHallPlayer({ fetchImpl, audioContextFactory, sample
     performance.master.disconnect();
     performance = null;
     state = 'stopped';
-    ensureContext().suspend();
     if (ended) onEnded?.();
   }
 
-  // Start the loaded score: resume the context (inside the click), then schedule every note once and run the
+  // Start the loaded score: ensure the shared context is running, then schedule every note once and run the
   // progress clock. onSection({index, name}) fires on each section entry, onProgress({beat, totalBeats, seconds,
-  // sectionIndex}) on every tick, onEnded() once when the piece has run out (not on stop()).
-  async function play({ onSection = null, onEnded = null, onProgress = null } = {}) {
+  // sectionIndex}) on every tick, onEnded() once when the piece has run out (not on stop() or loop).
+  async function play({ onSection = null, onEnded = null, onProgress = null, loop = false } = {}) {
+    if (typeof loop !== 'boolean') throw new Error(`concert hall player: loop must be a boolean: ${loop}`);
     if (state !== 'ready' && state !== 'stopped') throw new Error(`concert hall player: play requires a loaded score (state ${state})`);
     if (!loadedScore) throw new Error('concert hall player: no score loaded');
     const context = ensureContext();
     if (context.state !== 'running') await context.resume();
+    if (context.state !== 'running') {
+      throw new Error(`concert hall player: AudioContext must be running (state ${context.state})`);
+    }
+    const destination = getDestination(context);
+    if (!destination) throw new Error('concert hall player: destination is required');
     const master = context.createGain();
     master.gain.value = 1;
-    master.connect(context.destination);
+    master.connect(destination);
     const spans = concertHallSectionSpans(loadedScore);
+    const totalBeats = concertHallTotalBeats(loadedScore);
+    const cycleDuration = concertHallBeatSeconds(totalBeats, loadedScore.tempo);
     const t0 = context.currentTime + START_LEAD_SECONDS;
-    performance = { t0, tempo: loadedScore.tempo, spans, totalBeats: concertHallTotalBeats(loadedScore), sectionIndex: -1, master, onSection, onEnded, onProgress, endsAt: t0, timer: null };
+    performance = {
+      t0,
+      tempo: loadedScore.tempo,
+      spans,
+      totalBeats,
+      cycleDuration,
+      scheduledUpTo: t0 + cycleDuration,
+      cycleCount: 1,
+      loop,
+      sectionIndex: -1,
+      master,
+      onSection,
+      onEnded,
+      onProgress,
+      endsAt: t0,
+      timer: null
+    };
     state = 'playing';
-    let endsAt = t0;
-    for (const track of loadedScore.tracks) {
-      for (const note of track.notes) endsAt = Math.max(endsAt, scheduleNote(track, note, t0, loadedScore.tempo));
-    }
-    performance.endsAt = endsAt;
+    performance.endsAt = scheduleCycle(t0);
     performance.timer = setInterval(tick, TICK_INTERVAL_MS);
     tick();
-    return { notes: liveSources.size, endsAt };
+    return { notes: liveSources.size, endsAt: performance.endsAt };
   }
 
-  // Stop the performance now: every live source is stopped and disconnected, the context is suspended.
+  // Stop the performance now: every live source is stopped and disconnected; the shared context stays running.
   function stop() {
     if (state !== 'playing') return;
     finish({ ended: false });

@@ -8,7 +8,8 @@
 import { createStorageApi } from '../storage.mjs';
 import { loadWorldSettings } from '../worldSettings.mjs';
 import { normalizeParameters } from '../parameters.mjs';
-import { PLAYER_EQUIP_TARGET, resolveRunEquipment } from '../equipment.mjs';
+import { PLAYER_EQUIP_TARGET, recordEquipmentMilestones, resolveRunEquipment } from '../equipment.mjs';
+import { resolveCompanionRunEquipment } from '../companionGiftShowcase.mjs';
 import { loadMpReserveSurface, mpReservePercentFor, MP_RESERVE_INITIAL_PERCENT } from '../mpReserve.mjs';
 import { listSelectableCharacters, isSelectableCharacterId } from '../characterCatalog.mjs';
 import { isHomunculusIdFormat } from '../companionRoster.mjs';
@@ -107,7 +108,8 @@ async function resolveArenaBuddyInput({ root, state, characters, surface, buddyI
     display_name: summary.display_name,
     kind: 'character',
     parameters: normalizeParameters(summary.parameters),
-    equipment: await resolveRunEquipment({ root, state, target: buddyId }),
+    // A student buddy fields per slot with its lent instance, else its gifted one.
+    equipment: await resolveCompanionRunEquipment({ root, state, companionId: buddyId }),
     mp_reserve_percent: mpReservePercentFor(surface, buddyId)
   };
 }
@@ -273,6 +275,28 @@ async function enterArenaTournamentImpl({ root, authoringRoot, mode, postContent
 
 // ----- conclude + reward (idempotent) -----
 
+// The milestone records a championship earns: every piece in the player unit's entry snapshot. A pair's
+// pieces — the protagonist's and the ones lent to the partner alike — name the partner.
+function championMilestoneRecords(slot) {
+  const actors = slot.units.find((unit) => unit.unit_id === slot.player_unit_id).actors;
+  let kind;
+  let name;
+  if (slot.mode === 'solo') {
+    kind = 'arena_solo_champion';
+    name = null;
+  } else if (slot.mode === 'pair') {
+    const partners = actors.filter((actor) => actor.kind !== 'protagonist');
+    if (partners.length !== 1) throw new Error(`arena champion milestone: a pair unit must hold exactly one partner, got ${partners.length}`);
+    kind = 'arena_pair_champion';
+    name = partners[0].name;
+  } else {
+    throw new Error(`arena champion has no milestone for mode: ${slot.mode}`);
+  }
+  return actors.flatMap((actor) => Object.values(actor.equipment?.slots ?? {})
+    .filter((piece) => piece !== null)
+    .map((piece) => ({ instance_id: piece.instance_id, kind, week: slot.week, name })));
+}
+
 // Grants the win-count reward once and marks the tournament concluded. money uses the economy's synthetic-key
 // idempotency (a retry never re-pays); materials are additive and gated on rewards_paid. The concluded status,
 // rewards_paid marker, outcome, stored content-result detail, the routing content-result record, and (when
@@ -288,6 +312,11 @@ export async function concludeArenaTournament({ root, slot, postContentScreen, n
   const wins = arenaTournamentWins(slot);
   const outcome = arenaTournamentOutcome(slot);
   const reward = computeArenaReward({ seed: slot.seed, wins });
+  // A solo / pair championship is recorded on the worn pieces first (the equipment surface), ahead of the
+  // reward and the runtime_state commit: a conclude that fails later and runs again records nothing twice.
+  if (outcome === 'champion') {
+    await recordEquipmentMilestones({ root, records: championMilestoneRecords(slot) });
+  }
   const displayNames = dungeonMaterialDisplayNames(await loadDungeonMaterialDefinitions({ root }));
   const detailMaterials = reward.materials.map((material) => {
     const displayName = displayNames.get(material.item_id);

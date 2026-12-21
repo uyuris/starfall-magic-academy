@@ -1,16 +1,16 @@
 /* 昼の会話画面の見せ方の層。製品の昼の会話（#conversation-day-screen）の上に置き、app.js が data-conversation-kind に会話の種類
    （学院マップから相手を選んで入る会話 field・依頼 errand・研究会 study-circle・ホムンクルス atelier・出来事 event）を立てた会話の間だけ
-   効く。どの種類も同じ一つの形で、違うのは地の絵と場所の名だけ（どちらも conversationLayer.js が置く）。印の無い会話（卒業）は製品の
+   適用される。どの種類も同じ一つの形で、違うのは地の絵と場所の名だけ（どちらも conversationLayer.js が置く）。印の無い会話（卒業）は製品の
    見た目のまま。
    - 地はいまの会話の舞台の絵（学院の会話・出来事は舞台の background_url、依頼・研究会・ホムンクルスは種類ごとの stage.jpg）を全画面
      cover で敷く（絵の URL は conversationLayer.js が --cl-stage-art に置く）。絵はぼかさない。絵を囲む額・中身の箱・「あなた」の札・角の飾り・宙に浮く飾りはやめる。
    - 場所と言葉が主役。相手は左下の隅、左の印の列のすぐ右に一人だけ立つ。胸の上の切れ目は画面の下の縁に沈め、肩の端は下の暗がりへ
      溶かす（宙に浮いた頭にしない）。顔の絵の地は描くときに抜き、舞台の光を薄く乗せる（conversationLayer.js の matteFace・
      litFace）。返事が届くたびにその言葉の表情へ透明度で溶け替える。名は人の足もとに小さく置く（言葉と一緒に流れない）。
-     顔の絵は寄せずに絵全体を顔の窓に描き（絵の下の縁が画面の下の縁）、大きさ --cl-face は画面の高さに合わせる（1440x900 で
+     顔の絵は寄せずに絵全体を顔の枠に描き（絵の下の縁が画面の下の縁）、大きさ --cl-face は画面の高さに合わせる（1440x900 で
      320px）。400px で止める。
-   - 地を切り抜いた人の顔は、頭と髪の輪郭を露台の案内人の立ち絵（hubTerrace.css の .routing-hub-standee）と同じ柔らかさで舞台へ
-     溶かす。印のある顔と切り抜いていない顔は窓の縁だけを溶かす（どちらにするかは conversationLayer.js が data-face-fade に出す）。
+   - 地を切り抜いた人の顔は、頭と髪の輪郭をハブの案内人の立ち絵（hubTerrace.css の .routing-hub-standee）と同じ柔らかさで舞台へ
+     溶かす。印のある顔と切り抜いていない顔は枠の縁だけを溶かす（どちらにするかは conversationLayer.js が data-face-fade に出す）。
    - 言葉の列は人の右に置き、下から積む（相手の言葉は人の隣から始まり、主人公の言葉は人から遠い右へ寄る。どちらも同じ幅の枠の中で
      左揃え）。書く口の行は言葉の列の下。言葉は箱も帯も敷かず、言葉の列の後ろの景色だけを空気のような暗がりのグラデーションで沈め、
      字には深い柔らかい影を添える。主人公の言葉（暗い金）と控えめな字（仕草の一文・人の名）も透けない色にして、明るい舞台
@@ -19,7 +19,7 @@
      出る。そこで言葉の一つひとつの後ろにも、左の印の列と同じ夜の楕円を字の幅に沿って敷く（帯や箱の形にはしない）。
    - 舞台の名から開く舞台の詳細は、舞台の覗きと同じく場の上へ溶かす形: 製品の小窓の絵が画面そのものになり、左と下を夜へ溶かして、
      名と様子の一文はその夜の上に直に置く（枠のカードはやめる）。
-   - 左の印と開く画面は露台（hubTerrace.css）の形: 床の楕円の光の上の印・字の無い印・夜を一段沈めた帯。印は六つ（製品のまま）。
+   - 左の印と開く画面はハブ（hubTerrace.css）の形: 床の楕円の光の上の印・字の無い印・夜を一段沈めた帯。印は六つ（製品のまま）。
    - 動き: 着いた瞬間に場所が見え、少し遅れて人が光の中から現れ、会話を終えると人が光へ溶けて場所が残る（終えるのボタンを押してから
      製品が会話を閉じるまでの間は conversationLayer.js が持つ）。会話の途中で場所が移ると、人が光へ溶けて消え、地が新しい場所の絵へ
      溶け替わり、少し遅れて人が光の中から現れる（順は conversationLayer.js の stageMoves が持つ）。人の動きは透明度と光だけ。動きを
@@ -28,23 +28,117 @@
 #conversation-day-screen[data-conversation-kind],
 #academy-loading-screen[data-conversation-passage],
 .room-cards-screen {
-  --cl-face: min(35.6vh, 400px);
-  --cl-rail-left: 1.8vw;
-  --cl-rail-width: clamp(56px, 6vw, 76px);
-  --cl-face-left: calc(var(--cl-rail-left) + var(--cl-rail-width) + 1.2vw);
-  --cl-face-gap: 2.8vw;
+  --cl-face: 320px;
+  --cl-rail-left: 26px;
+  --cl-rail-width: 76px;
+  --cl-face-left: calc(var(--cl-rail-left) + var(--cl-rail-width) + 17px);
+  --cl-face-gap: 40px;
   --cl-words-left: calc(var(--cl-face-left) + var(--cl-face) + var(--cl-face-gap));
-  --cl-words-width: min(36vw, 540px);
-  --cl-line-bottom: 4.6vh;
-  --cl-night-0: #05060f;
-  --cl-word: #eef3ff;
-  --cl-word-quiet: #c4cde3;
-  --cl-moon: #e7edff;
-  --cl-starlight: #9fb4ff;
-  --cl-halo: 0 0 2px rgb(5 6 15), 0 0 5px rgb(5 6 15 / 0.95), 0 0 12px rgb(5 6 15 / 0.85), 0 0 24px rgb(5 6 15 / 0.6);
-  --cl-sigil: rgb(159 180 255 / 0.3);
-  --cl-sigil-strong: rgb(159 180 255 / 0.62);
-  --cl-star-point: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M5 0.6 L6.2 3.8 L9.4 5 L6.2 6.2 L5 9.4 L3.8 6.2 L0.6 5 L3.8 3.8 Z' fill='%23e8c877'/%3E%3C/svg%3E");
+  --cl-words-width: 634px;
+  --cl-stream-pad-right: 8px;
+  --cl-player-right-margin: 52px;
+  --cl-player-right-inset: calc(var(--cl-stream-pad-right) + var(--cl-player-right-margin));
+  --cl-write-mark-size: 22px;
+  --cl-ways-offset: 12px;
+  --cl-ways-gap: 22px;
+  --cl-line-bottom: 41px;
+  --cl-day-ink-0: var(--day-bg-0);
+  --cl-day-ink-1: var(--day-bg-1);
+  --cl-day-ink-2: var(--day-bg-2);
+  --cl-day-ivory-strong: var(--day-ink-strong);
+  --cl-day-ivory: var(--day-ink);
+  --cl-day-ivory-dim: var(--day-ink-dim);
+  --cl-day-gold: var(--day-accent);
+  --cl-day-gold-bright: var(--day-accent-bright);
+  --cl-day-sun: var(--day-sun);
+  --cl-day-amber: #c98e46;
+  --cl-day-line: var(--day-line);
+  --cl-day-line-strong: var(--day-line-strong);
+  --cl-day-band-bg: linear-gradient(
+    90deg,
+    transparent 0,
+    rgb(32 25 19 / 0.88) var(--terrace-band-inset),
+    rgb(35 27 20 / 0.84) calc(100% - var(--terrace-band-fade)),
+    rgb(35 27 20 / 0.44) calc(100% - var(--terrace-band-fade) / 2),
+    transparent 100%
+  );
+  --cl-day-band-bg-deep: linear-gradient(
+    90deg,
+    transparent 0,
+    rgb(28 22 16 / 0.98) var(--terrace-band-inset),
+    rgb(32 25 19 / 0.96) calc(100% - var(--terrace-band-fade)),
+    rgb(32 25 19 / 0.54) calc(100% - var(--terrace-band-fade) / 2),
+    transparent 100%
+  );
+  --cl-night-0: var(--cl-day-ink-0);
+  --cl-word: var(--cl-day-ivory-strong);
+  --cl-word-quiet: var(--cl-day-ivory);
+  --cl-moon: var(--cl-day-sun);
+  --cl-starlight: var(--cl-day-gold-bright);
+  --cl-halo: 0 1px 2px rgb(24 18 12 / 0.96), 0 0 6px rgb(24 18 12 / 0.88), 0 0 14px rgb(24 18 12 / 0.72), 0 0 26px rgb(24 18 12 / 0.48);
+  /* 週の脇の場所の名（placeHeading.css）へ渡す字と暈の色。 */
+  --place-heading-ink: var(--cl-day-ivory);
+  --place-heading-halo: rgb(24 18 12);
+  --cl-sigil: rgb(215 180 106 / 0.36);
+  --cl-sigil-strong: rgb(242 217 152 / 0.78);
+  --cl-star-point: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M5 0.6 L6.1 3.9 L9.4 5 L6.1 6.1 L5 9.4 L3.9 6.1 L0.6 5 L3.9 3.9 Z' fill='%23d7b46a'/%3E%3C/svg%3E");
+  --cl-backdrop-scrim:
+    radial-gradient(ellipse calc(var(--cl-words-width) * 0.82) 58% at calc(var(--cl-words-left) + var(--cl-words-width) * 0.5) 66%, rgb(28 22 16 / 0.78), rgb(28 22 16 / 0.6) 48%, rgb(28 22 16 / 0.22) 78%, transparent 100%),
+    radial-gradient(ellipse calc(var(--cl-face) * 0.9) 234px at calc(var(--cl-face-left) + var(--cl-face) * 0.5) 100%, rgb(28 22 16 / 0.82), rgb(28 22 16 / 0.42) 55%, transparent 100%);
+  --cl-sun-disc: radial-gradient(
+    circle at 46% 42%,
+    #fff6d9 0%,
+    #f2d282 50%,
+    rgb(215 180 106 / 0.32) 74%,
+    transparent 82%
+  );
+  --cl-sun-shadow: 0 0 14px rgb(242 217 152 / 0.65), 0 0 4px rgb(255 244 210 / 0.8), 0 1px 4px rgb(24 18 12 / 0.65);
+  --cl-sun-rays: conic-gradient(
+    from 0deg,
+    #f4d88c 0 3deg, transparent 3deg 42deg,
+    #f4d88c 42deg 45deg, transparent 45deg 87deg,
+    #f4d88c 87deg 90deg, transparent 90deg 132deg,
+    #f4d88c 132deg 135deg, transparent 135deg 177deg,
+    #f4d88c 177deg 180deg, transparent 180deg 222deg,
+    #f4d88c 222deg 225deg, transparent 225deg 267deg,
+    #f4d88c 267deg 270deg, transparent 270deg 312deg,
+    #f4d88c 312deg 315deg, transparent 315deg 360deg
+  );
+  --cl-sun-ray-mask: radial-gradient(circle, transparent 58%, #000 60% 74%, transparent 76%);
+  --cl-stage-name-glow: 0 0 14px rgb(242 217 152 / 0.85);
+  --cl-word-ground: radial-gradient(ellipse 50% 50% at 50% 50%, rgb(28 22 16 / 0.64), rgb(28 22 16 / 0.40) 58%, transparent 100%) 0 fill / 0 / 13px 29px;
+  --cl-input-line: var(--stage-input-line);
+  --cl-input-line-focus: rgb(242 217 152 / 0.78);
+  --cl-input-line-spoke: rgb(255 233 179 / 0.92);
+  --cl-face-foot-scrim: linear-gradient(180deg, transparent 58%, rgb(28 22 16 / 0.42) 80%, rgb(28 22 16 / 0.82) 100%);
+  --cl-rail-scrim: radial-gradient(ellipse 50% 50% at 50% 50%, rgb(28 22 16 / 0.58), rgb(28 22 16 / 0.34) 60%, transparent 100%);
+  --cl-rail-pad: radial-gradient(
+    ellipse at center,
+    rgb(242 217 152 / 0.24),
+    rgb(215 180 106 / 0.08) 58%,
+    transparent 76%
+  );
+  --cl-rail-pad-lit: radial-gradient(
+    ellipse at center,
+    rgb(255 233 179 / 0.42),
+    rgb(215 180 106 / 0.16) 60%,
+    transparent 78%
+  );
+  --cl-rail-pad-shadow: 0 0 16px rgb(242 217 152 / 0.48), 0 0 6px rgb(255 233 179 / 0.35);
+  --cl-focus-outline: rgb(242 217 152 / 0.62);
+  --cl-icon-shadow: drop-shadow(0 1px 3px rgb(24 18 12 / 0.85)) drop-shadow(0 0 6px rgb(24 18 12 / 0.6));
+  --cl-icon-shadow-lit: drop-shadow(0 1px 3px rgb(24 18 12 / 0.85)) drop-shadow(0 0 10px rgb(242 217 152 / 0.46));
+  --cl-section-rule: rgb(215 180 106 / 0.22);
+  --cl-param-sigil-shadow: drop-shadow(0 1px 2px rgb(24 18 12 / 0.85)) drop-shadow(0 0 6px rgb(242 217 152 / 0.22));
+  --cl-meter-track: rgb(215 180 106 / 0.16);
+  --cl-meter-optimum: linear-gradient(90deg, rgb(201 142 70 / 0.72), var(--cl-day-gold-bright));
+  --cl-meter-optimum-shadow: 0 0 6px rgb(242 217 152 / 0.36);
+  --cl-meter-suboptimum: linear-gradient(90deg, rgb(201 142 70 / 0.48), var(--cl-day-gold));
+  --cl-meter-low: linear-gradient(90deg, rgb(184 152 96 / 0.34), rgb(215 180 106 / 0.62));
+  --cl-stage-popup-backdrop-bg:
+    radial-gradient(ellipse 80% 80% at 60% 50%, rgb(28 22 16 / 0.2), rgb(28 22 16 / 0.64) 100%),
+    linear-gradient(90deg, rgb(28 22 16 / 0.92) 0, rgb(28 22 16 / 0.68) 30%, rgb(28 22 16 / 0.14) 58%, transparent 74%),
+    linear-gradient(0deg, rgb(28 22 16 / 0.82) 0, rgb(28 22 16 / 0.26) 32%, transparent 52%);
   --cl-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   --cl-stage-fade: 900ms;
   --cl-face-rise: 360ms;
@@ -54,7 +148,7 @@
 }
 
 /* ── 地: 舞台の絵が画面そのもの ─────────────────────────────────────────────────────────────────────── */
-/* 地の絵の置き方（窓の座標・待ちの層 #place-veil も読む）: 窓を覆う大きさで、真ん中。 */
+/* 地の絵の置き方（ビューポート座標・待機層 #place-veil も読む）: 画面を覆う大きさで、真ん中。 */
 #conversation-day-screen[data-conversation-kind] {
   --place-art-size: cover;
   --place-art-position: center;
@@ -64,7 +158,6 @@
   background-image: var(--cl-stage-art);
   background-size: var(--place-art-size);
   background-position: var(--place-art-position);
-  background-attachment: fixed;
   background-color: var(--cl-night-0);
   /* 会話の途中で場所が移ると、前の場所の絵から新しい場所の絵へ溶け替わる（人の表情の移りと同じ長さ）。 */
   transition: background-image var(--cl-stage-fade) var(--cl-ease);
@@ -77,12 +170,10 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background:
-    radial-gradient(ellipse calc(var(--cl-words-width) * 0.82) 58% at calc(var(--cl-words-left) + var(--cl-words-width) * 0.5) 66%, rgb(5 6 15 / 0.78), rgb(5 6 15 / 0.6) 48%, rgb(5 6 15 / 0.22) 78%, transparent 100%),
-    radial-gradient(ellipse calc(var(--cl-face) * 0.9) 26vh at calc(var(--cl-face-left) + var(--cl-face) * 0.5) 100%, rgb(5 6 15 / 0.82), rgb(5 6 15 / 0.42) 55%, transparent 100%);
+  background: var(--cl-backdrop-scrim);
 }
 
-/* 光の粒（製品の灯りの粒）は空気として残し、宙に浮く飾りはやめる。 */
+/* 光の粒（製品の光の粒）は空気として残し、宙に浮く飾りはやめる。 */
 #conversation-day-screen[data-conversation-kind] .conversation-day-motes { opacity: 0.55; }
 #conversation-day-screen[data-conversation-kind] .conversation-day-decor-layer { display: none; }
 
@@ -99,19 +190,31 @@
 /* 舞台の絵の額（正方の絵・角の飾り）はやめる。舞台の絵は地になった。 */
 #conversation-day-screen[data-conversation-kind] .conversation-day-standee-frame { display: none; }
 
-/* 人の列（左下の隅）と、その右の言葉の列。人は画面の下の縁まで降り、書く口の行は言葉の列の下に一緒に来る。 */
+/* 人の列（左下の隅）・その右の言葉と書く口の列・さらに右外側の操作アイコン列。
+   入力欄（下線）の左右端を会話本文の実表示幅（相手の発言の左端〜主人公発言の右端）に一致させ、
+   左の羽根ペン印と右の細線アイコン 3 つを文字表示幅の外側へ対称配置する。 */
 #conversation-day-screen[data-conversation-kind] .conversation-day-chat-panel {
   position: absolute;
   z-index: 3;
-  top: 9vh;
+  top: 81px;
   bottom: 0;
   left: var(--cl-face-left);
-  width: calc(var(--cl-face) + var(--cl-face-gap) + var(--cl-words-width));
+  width: calc(100% - var(--cl-face-left) - var(--cl-rail-left));
   display: grid;
-  grid-template-columns: var(--cl-face) minmax(0, 1fr) auto;
+  grid-template-columns:
+    var(--cl-face)
+    var(--cl-face-gap)
+    minmax(0, calc(var(--cl-words-width) - var(--cl-player-right-inset)))
+    var(--cl-player-right-inset)
+    max-content;
   grid-template-rows: minmax(0, 1fr) auto auto calc(var(--cl-line-bottom) - 10px);
-  grid-template-areas: "face stream stream" "face status status" "face composer ways" "face . .";
-  gap: 10px var(--cl-face-gap);
+  grid-template-areas:
+    "face . stream stream ."
+    "face . status . ."
+    "face . composer ways ways"
+    "face . . . .";
+  row-gap: 10px;
+  column-gap: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -122,49 +225,67 @@
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-corner { display: none; }
 
-/* ── 週: 露台・学院マップの層と同じく、左上の控えめな字だけ。札の部屋（依頼・研究会。style.css の .room-cards-screen）も同じ場所・
+/* ── 週: 昼の学院マップと同じ金色 8 光条陽光グリフと象牙色の週・舞台名表示。札の部屋（依頼・研究会。styles/room-cards.css の .room-cards-screen）も同じ場所・
    同じ字で週と場所の名を置く（札から会話へ移っても字は動かない） ─────────────────────────────────────────────── */
 :is(#conversation-day-screen[data-conversation-kind], #academy-loading-screen[data-conversation-passage], .room-cards-screen) .conversation-day-topbar {
   position: absolute;
   z-index: 4;
-  top: 2.6vh;
-  left: 1.8vw;
+  top: 23px;
+  left: var(--cl-rail-left);
   color: var(--cl-word-quiet);
   text-shadow: var(--cl-halo);
 }
 
 :is(#conversation-day-screen[data-conversation-kind], .room-cards-screen) .conversation-day-moon-glyph {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  overflow: visible;
   border: 0;
-  background: none;
-  box-shadow: none;
+  border-radius: 50%;
+  background: var(--cl-sun-disc);
+  box-shadow: var(--cl-sun-shadow);
 }
 
-:is(#conversation-day-screen[data-conversation-kind], #academy-loading-screen[data-conversation-passage], .room-cards-screen) .conversation-day-week { color: var(--cl-word); }
+:is(#conversation-day-screen[data-conversation-kind], .room-cards-screen) .conversation-day-moon-glyph::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  background: var(--cl-sun-rays);
+  -webkit-mask: var(--cl-sun-ray-mask);
+          mask: var(--cl-sun-ray-mask);
+  opacity: 0.92;
+  pointer-events: none;
+}
 
-/* いま居る舞台の名: 週の脇の字だけ（枠なし）。指を乗せた先が灯り、押すと製品の舞台の詳細の小窓が開く。 */
-:is(#conversation-day-screen[data-conversation-kind], #academy-loading-screen[data-conversation-passage], .room-cards-screen) .cl-stage-name {
-  padding: 2px 4px;
-  border: 0;
-  background: none;
-  color: var(--cl-word-quiet);
-  font: inherit;
-  letter-spacing: inherit;
+:is(#conversation-day-screen[data-conversation-kind], .room-cards-screen) .conversation-day-moon-glyph .moon-phase-image {
+  display: none;
+}
+
+:is(#conversation-day-screen[data-conversation-kind], #academy-loading-screen[data-conversation-passage], .room-cards-screen) .conversation-day-week {
+  color: var(--cl-day-ivory-strong);
   text-shadow: var(--cl-halo);
+}
+
+/* いま居る舞台の名: 週の脇の字だけ（枠なし・字の形は placeHeading.css の .place-heading）。指を乗せた先が陽光色に光り、押すと製品の
+   舞台の詳細の小窓が開く。 */
+:is(#conversation-day-screen[data-conversation-kind], #academy-loading-screen[data-conversation-passage]) .cl-stage-name {
   cursor: pointer;
   transition: color 0.6s ease, text-shadow 0.6s ease;
 }
 
 #conversation-day-screen[data-conversation-kind] .cl-stage-name:is(:hover, :focus-visible) {
   outline: none;
-  color: var(--cl-moon);
-  text-shadow: var(--cl-halo), 0 0 14px rgb(159 180 255 / 0.9);
+  color: var(--cl-day-sun);
+  text-shadow: var(--place-heading-shadow), var(--cl-stage-name-glow);
 }
 
-/* ── 言葉: 夜の上に字の周りの淡い影だけで灯す ─────────────────────────────────────────────────────── */
+/* ── 言葉: 夜の上に字の周りの淡い影だけで表示する ─────────────────────────────────────────────────────── */
 #conversation-day-screen[data-conversation-kind] .conversation-day-message-stream {
   grid-area: stream;
   gap: 16px;
-  padding: 3vh 8px 0 0;
+  padding: 27px var(--cl-stream-pad-right) 0 0;
   scrollbar-width: none;
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16%);
   mask-image: linear-gradient(180deg, transparent 0, #000 16%);
@@ -190,16 +311,16 @@
   box-shadow: none;
 }
 
-/* 言葉ごとの夜の楕円: 字の真後ろに、上下 1.4vh・左右 2vw はみ出す。言葉の枠の外へのはみ出しは border-image の outset で描く
+/* 言葉ごとの温墨の楕円: 字の真後ろに、上下 13px・左右 29px はみ出す。言葉の枠の外へのはみ出しは border-image の outset で描く
    （描くだけのはみ出しで、言葉の列のスクロールの幅に入らない — 下から積む列の言葉の位置を動かさない）。 */
 #conversation-day-screen[data-conversation-kind] .conversation-day-message-stream .chat-message .message-bubble {
-  border-image: radial-gradient(ellipse 50% 50% at 50% 50%, rgb(5 6 15 / 0.62), rgb(5 6 15 / 0.38) 58%, transparent 100%) 0 fill / 0 / 1.4vh 2vw;
+  border-image: var(--cl-word-ground);
 }
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-message-stream .message-bubble p {
   margin: 0;
   color: var(--cl-word);
-  font-size: 1.05rem;
+  font-size: var(--fs-md);
   line-height: 1.85;
   letter-spacing: 0.03em;
   text-shadow: var(--cl-halo);
@@ -208,14 +329,14 @@
 /* 地の文（振る舞い）: 相手も主人公も、一段控えめな同じ色・同じ大きさ。 */
 #conversation-day-screen[data-conversation-kind] .conversation-day-message-stream :is(.narration-message, .player-narration-message) .message-bubble p {
   color: var(--cl-word-quiet);
-  font-size: 0.92rem;
+  font-size: var(--fs-sm);
 }
 
-/* 主人公の行: 同じ夜の上に、枠ごと右に寄せる。右の縁には露台の相手の行の顔の印（40px＋間 12px）と同じ幅を鏡に映して空け、
-   相手の文の右から主人公の言葉の右までを露台と同じ間合いにする（窓の幅によらない固定）。 */
+/* 主人公の行: 同じ夜の上に、枠ごと右に寄せる。右の縁にはハブの相手の行の顔の印（40px＋間 12px）と同じ幅を鏡に映して空け、
+   相手の文の右から主人公の言葉の右までをハブと同じ間合いにする（ウィンドウ幅によらない固定）。 */
 #conversation-day-screen[data-conversation-kind] .conversation-day-message-stream :is(.player-message, .player-narration-message) .message-bubble {
   margin-left: auto;
-  margin-right: 52px;
+  margin-right: var(--cl-player-right-margin);
 }
 
 /* 主人公の言葉: 相手の言葉と同じ大きさで、主人公の言葉の色。 */
@@ -223,7 +344,7 @@
   color: var(--player-word);
 }
 
-/* 言葉が灯る: 跳ねず、ゆっくり明るむだけ。 */
+/* 言葉が表示される: 跳ねず、ゆっくり明るむだけ。 */
 @keyframes cl-kindle {
   0% { opacity: 0; filter: blur(2px); }
   100% { opacity: 1; filter: blur(0); }
@@ -234,7 +355,7 @@
   will-change: opacity, filter;
 }
 
-/* 失敗の報せ: 書く行の上の夜に置く。 */
+/* 失敗の通知: 書く行の上の夜に置く。 */
 #conversation-day-screen[data-conversation-kind] .conversation-day-status {
   grid-area: status;
   margin: 0;
@@ -242,31 +363,35 @@
   text-shadow: var(--cl-halo);
 }
 
-/* ── 書く口: 札も枠も置かず、羽根ペンのアイコン（露台のアイコン）と下の一本の線で示す ──────────────────────────────── */
+/* ── 書く口: 札も枠も置かず、羽根ペンのアイコン（ハブのアイコン）と下の一本の線で示す ──────────────────────────────── */
 #conversation-day-screen[data-conversation-kind] .conversation-day-composer {
   grid-area: composer;
+  align-self: end;
   position: relative;
   display: block;
-  margin-left: 32px;
+  margin-left: 0;
 }
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-composer-label { display: none; }
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-composer textarea {
+  display: block;
   box-sizing: border-box;
   width: 100%;
-  height: 2.4em;
-  min-height: 0;
-  margin: 0;
-  padding: 6px 2px;
-  overflow-y: hidden;
+  height: calc(1.5em + 7px);
+  min-height: calc(1.5em + 7px);
+  max-height: calc(3em + 7px);
+  margin: 6px 0 0;
+  padding: 0 0 6px;
+  resize: none;
+  overflow-y: auto;
   border: 0;
-  border-bottom: 1px solid rgb(205 214 234 / 0.36);
+  border-bottom: 1px solid var(--cl-input-line);
   border-radius: 0;
   background: none;
   box-shadow: none;
   color: var(--cl-word);
-  font-size: 1rem;
+  font-size: var(--fs-body);
   line-height: 1.5;
   text-shadow: var(--cl-halo);
   animation: none;
@@ -275,22 +400,22 @@
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-composer textarea:focus {
   outline: none;
-  border-bottom-color: rgb(159 180 255 / 0.7);
+  border-bottom-color: var(--cl-input-line-focus);
   box-shadow: none;
 }
 
 /* 話した瞬間は、波紋を広げずに線が一度明るむだけ。 */
 #conversation-day-screen[data-conversation-kind].is-day-player-spoke .conversation-day-composer textarea {
-  border-bottom-color: rgb(231 237 255 / 0.9);
+  border-bottom-color: var(--cl-input-line-spoke);
   transition: none;
 }
 
 #conversation-day-screen[data-conversation-kind] .cl-write-mark {
   position: absolute;
-  left: -32px;
+  left: calc((var(--cl-write-mark-size) + var(--cl-ways-offset)) * -1);
   bottom: 7px;
-  width: 22px;
-  height: 22px;
+  width: var(--cl-write-mark-size);
+  height: var(--cl-write-mark-size);
   opacity: 0.5;
   pointer-events: none;
   transition: opacity 1.2s ease;
@@ -298,45 +423,52 @@
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-composer:focus-within .cl-write-mark { opacity: 0.9; }
 
-/* 送る・終えるの二つは、露台のアイコンのボタン（字は aria-label へ）。 */
+/* 差し出す／見せる・送る・会話を終えるは昼の標準アイコン（.day-sigil-button）。 */
 #conversation-day-screen[data-conversation-kind] .conversation-day-button-row {
   grid-area: ways;
   align-self: end;
-  gap: 22px;
+  justify-self: start;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  margin-left: var(--cl-ways-offset);
+  gap: var(--cl-ways-gap);
 }
 
-#conversation-day-screen[data-conversation-kind] .conversation-day-action-button {
-  padding: 4px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  opacity: 0.86;
-  transition: opacity 1.2s ease;
+#conversation-day-screen[data-conversation-kind] .conversation-day-showcase-trigger {
+  margin-right: 0;
 }
 
-#conversation-day-screen[data-conversation-kind] .conversation-day-action-button:hover:not(:disabled) {
-  opacity: 1;
-  box-shadow: none;
+/* 製品の字のボタンが触れたときに出す光の輪（conversation-stage.css の .conversation-day-action-button:hover）を、印のボタンでは出さない。 */
+#conversation-day-screen[data-conversation-kind] .conversation-day-action-button.day-sigil-button:hover { box-shadow: none; }
+
+/* 4 タブ小パネル: 右外側余白のリボン付き小箱から、画面右端で見切れずに開く右下寄り配置。枠のない小さなポップアップ（quietPopup.css）で、
+   幕の楕円はパネルの開く右下寄りに中心を置き、行が増えて上へ伸びても字が濃い芯の上に載る大きさにする。 */
+@keyframes cl-showcase-open {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-#conversation-day-screen[data-conversation-kind] .conversation-day-action-button:disabled { opacity: 0.34; }
-
-#conversation-day-screen[data-conversation-kind] .cl-way-mark {
-  display: block;
-  width: 26px;
-  height: 26px;
-  filter: drop-shadow(0 0 2px rgb(5 6 15 / 0.9)) drop-shadow(0 0 6px rgb(5 6 15 / 0.7));
-  transition: filter 1.2s ease;
+#conversation-day-screen[data-conversation-kind] .conversation-day-showcase-popup {
+  --quiet-veil-x: 38%;
+  --quiet-veil-y: 52%;
+  --quiet-veil-at: 79% 66%;
+  --quiet-veil-core: 34%;
+  box-sizing: border-box;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 40px 40px calc(var(--cl-line-bottom) + 52px) 40px;
 }
 
-#conversation-day-screen[data-conversation-kind] .conversation-day-action-button:is(:hover, :focus-visible):not(:disabled) .cl-way-mark {
-  filter: drop-shadow(0 0 2px rgb(5 6 15 / 0.9)) drop-shadow(0 0 8px rgb(159 180 255 / 0.7));
+#conversation-day-screen[data-conversation-kind] .conversation-day-showcase-popup-card {
+  width: min(500px, 100%);
+  max-height: min(648px, calc(100% - 24px));
+  animation: cl-showcase-open 220ms var(--cl-ease) both;
 }
 
-#conversation-day-screen[data-conversation-kind] .conversation-day-action-button:focus-visible {
-  outline: 1px solid rgb(159 180 255 / 0.55);
-  outline-offset: 2px;
+/* 星の罫は左揃えのパネルの幅の中央に立て、見出しの行の上に置く。閉じるのアイコンはパネルの右上の角のまま。 */
+#conversation-day-showcase-popup .quiet-popup-ornament {
+  align-self: center;
 }
 
 /* ── 相手: 左下の隅に一人。地を抜いて舞台の光を乗せた胸像を、胸の上の切れ目を画面の下の縁に沈めて立たせる ───────── */
@@ -384,7 +516,7 @@
   border: 0;
   background: none;
   cursor: pointer;
-  /* 窓の溶かし（印のある顔・切り抜いていない顔）: 頭と髪は透かさない（楕円の中心を絵の上寄りに置き、頭と髪をすべて不透明の
+  /* 枠の溶かし（印のある顔・切り抜いていない顔）: 頭と髪は透かさない（楕円の中心を絵の上寄りに置き、頭と髪をすべて不透明の
      内側に入れる）。透かすのは下の両隅（肩の端）と、絵の上と両脇の縁の細い帯（絵の縁まで描かれた髪を、絵の四角い縁で切って見せ
      ない）だけで、重ねた mask は掛け合わせる。下の縁の真ん中は透かさずに切る（胸の上の切れ目は画面の下の縁に沈む）。 */
   -webkit-mask-image: var(--cl-face-dissolve);
@@ -396,8 +528,8 @@
   overflow: hidden;
 }
 
-/* 地を切り抜いた人の顔: 露台の案内人の立ち絵の溶かし（絵に内接する楕円の半径の 56% まで不透明、そこから縁まで直線に透明）を、
-   頭と髪を囲む楕円に置く。楕円は絵の上の縁と両脇の縁に接するので、そこで透明になりきり、窓の四角い縁は見えない。胸から下（高さ
+/* 地を切り抜いた人の顔: ハブの案内人の立ち絵の溶かし（絵に内接する楕円の半径の 56% まで不透明、そこから縁まで直線に透明）を、
+   頭と髪を囲む楕円に置く。楕円は絵の上の縁と両脇の縁に接するので、そこで透明になりきり、枠の四角い縁は見えない。胸から下（高さ
    58%〜70% から下）は溶かさず、両脇の縁の 5% の帯だけを透かす（肩の端は下の暗がりへ沈む）。重ね方: 楕円 ∪（下の帯 ∩ 両脇の帯）。 */
 :is(#conversation-day-screen[data-conversation-kind], #academy-loading-screen[data-conversation-passage]) .cl-face[data-face-fade="head"] .cl-face-well {
   --cl-face-dissolve: radial-gradient(ellipse 50% 48% at 50% 48%, #000 56%, transparent 100%), linear-gradient(180deg, transparent 58%, #000 70%), linear-gradient(90deg, transparent 0, #000 5%, #000 95%, transparent 100%);
@@ -405,7 +537,7 @@
   mask-composite: add, intersect;
 }
 
-/* 苔火は祠の石灯籠そのもので、絵の下の縁まで四角い石の竿が描かれている。絵を窓の中で下げて竿を画面の下の縁の外へ沈め、灯籠を隅の
+/* 苔火は祠の石灯籠そのもので、絵の下の縁まで四角い石の竿が描かれている。絵を枠の中で下げて竿を画面の下の縁の外へ沈め、灯籠を隅の
    地面に据える。透かしは灯籠を中心にし、石は透かさずに外の縁だけを景色と下の暗がりへ溶かす。 */
 :is(#conversation-day-screen[data-conversation-kind], #academy-loading-screen[data-conversation-passage]) .cl-face[data-partner="creature_001"] .cl-face-well {
   --cl-face-dissolve: radial-gradient(ellipse 56% 60% at 50% 66%, #000 62%, rgb(0 0 0 / 0.8) 74%, rgb(0 0 0 / 0.4) 86%, rgb(0 0 0 / 0.1) 95%, transparent 100%);
@@ -421,7 +553,7 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(180deg, transparent 58%, rgb(5 6 15 / 0.42) 80%, rgb(5 6 15 / 0.82) 100%);
+  background: var(--cl-face-foot-scrim);
 }
 
 #conversation-day-screen[data-conversation-kind] .cl-face-well:focus-visible { outline: none; }
@@ -458,10 +590,10 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 2.4vh;
+  bottom: 22px;
   margin: 0;
   color: var(--cl-word-quiet);
-  font-size: 0.82rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0.24em;
   text-align: center;
   text-indent: 0.24em;
@@ -480,25 +612,25 @@
   animation: cl-breath 3.2s ease-in-out infinite;
 }
 
-/* ── 左の印: 露台の床の印の形（字は出さず、床に寝た楕円の光の上に印）。印は六つ ─────────────────────── */
+/* ── 左の印: ハブの床の印の形（字は出さず、床に寝た楕円の光の上に印）。印は六つ ─────────────────────── */
 #conversation-day-screen[data-conversation-kind] .conversation-day-category-rail {
   position: absolute;
   z-index: 6;
   left: var(--cl-rail-left);
-  top: 18vh;
-  bottom: 14vh;
+  top: 162px;
+  bottom: 126px;
   width: var(--cl-rail-width);
   justify-content: space-evenly;
   gap: 0;
 }
 
-/* 明るい絵の上でも印が薄れないよう、列の後ろに夜の楕円を敷く（帯や箱にはしない）。 */
+/* 明るい絵の上でも印が薄れないよう、列の後ろに温墨の楕円を敷く（帯や箱にはしない）。 */
 #conversation-day-screen[data-conversation-kind] .conversation-day-category-rail::before {
   content: '';
   position: absolute;
-  inset: -6vh -2.4vw;
+  inset: -54px -35px;
   z-index: -1;
-  background: radial-gradient(ellipse 50% 50% at 50% 50%, rgb(5 6 15 / 0.56), rgb(5 6 15 / 0.32) 60%, transparent 100%);
+  background: var(--cl-rail-scrim);
   pointer-events: none;
 }
 
@@ -521,7 +653,7 @@
   translate: -50% 0;
   border: 1px solid var(--cl-sigil);
   border-radius: 50%;
-  background: radial-gradient(ellipse at center, rgb(159 180 255 / 0.24), rgb(159 180 255 / 0.06) 60%, transparent 75%);
+  background: var(--cl-rail-pad);
   transition: border-color 1.2s ease, box-shadow 1.2s ease;
 }
 
@@ -533,11 +665,12 @@
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-category-button:is(:hover, .is-active)::before {
   border-color: var(--cl-sigil-strong);
-  box-shadow: 0 0 14px rgb(159 180 255 / 0.4);
+  background: var(--cl-rail-pad-lit);
+  box-shadow: var(--cl-rail-pad-shadow);
 }
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-category-button:focus-visible {
-  outline: 1px solid rgb(159 180 255 / 0.55);
+  outline: 1px solid var(--cl-focus-outline);
   outline-offset: 2px;
 }
 
@@ -546,26 +679,252 @@
   height: 45px;
   margin-top: -15px;
   opacity: 0.9;
-  filter: drop-shadow(0 0 2px rgb(5 6 15 / 0.9)) drop-shadow(0 0 6px rgb(5 6 15 / 0.7));
+  filter: var(--cl-icon-shadow);
+}
+
+#conversation-day-screen[data-conversation-kind] .conversation-day-category-button.is-active .conversation-day-category-icon {
+  opacity: 1;
+  filter: var(--cl-icon-shadow-lit);
 }
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-category-label { display: none; }
 
-/* 帯が開いている間も、左の印は帯の上に出て押せる（露台と同じ手触り。欄の切り替えは共通の部品の openInfo）。外枠の重なりの箱をほどいて、
+/* 帯が開いている間も、左の印は帯の上に出て押せる（ハブと同じ手触り。欄の切り替えは共通の部品の openInfo）。外枠の重なりの箱をほどいて、
    印の列（6）を帯（5）より上に並べる。外枠のほかの中身（言葉 3・上の帯 4）は自分の高さを持ち、帯の下のまま。 */
 #conversation-day-screen[data-conversation-kind]:has(> #conversation-day-info-popup:not([hidden])) .conversation-day-frame {
   z-index: auto;
 }
 
-/* ── 印から開く画面: 器は共有の夜の帯（.night-band・hubTerrace.css）。ここはほかの欄の中身の見せ方。 ──────────── */
+/* ── 印から開く帯・相手詳細・うちの子: 温墨地・象牙色文字・アンティークゴールド線＋重複アイコン整理＋11能力線画＆3px金琥珀メーター ── */
 @keyframes cl-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-info-popup,
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) {
+  --terrace-band-night: var(--cl-day-band-bg);
+  --terrace-band-night-deep: var(--cl-day-band-bg-deep);
+  --terrace-word: var(--cl-day-ivory-strong);
+  --terrace-word-quiet: var(--cl-day-ivory-dim);
+  --terrace-word-halo: var(--cl-halo);
+  --terrace-hairline: rgb(215 180 106 / 0.18);
+  --routing-line: var(--cl-day-line);
+  --routing-night-1: var(--cl-day-ink-1);
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-info-popup,
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-card {
+  background: var(--cl-day-band-bg);
+  color: var(--cl-day-ivory-strong);
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-card:has(> .night-band-figure) {
+  background: var(--cl-day-band-bg-deep);
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-figure {
+  --character-figure-haze: color-mix(in srgb, var(--cl-day-gold-bright) 35%, transparent);
+  --character-figure-ground: var(--cl-day-ink-0);
+}
+
+#conversation-day-screen[data-conversation-kind] #conversation-day-info-popup .night-band-header {
+  padding: 65px calc(var(--terrace-band-fade) + 4px) 14px calc(var(--terrace-band-inset) + 22px);
+}
+
+#conversation-day-screen[data-conversation-kind] #conversation-day-info-popup .night-band-heading {
+  width: 100%;
+  align-items: baseline;
+  gap: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--cl-day-line);
+}
+
+/* 左レールの選択中アイコンと重複する大きなアイコンを隠し、既存のカテゴリ名見出しを象牙金で静かに置く */
+#conversation-day-screen[data-conversation-kind] #conversation-day-info-popup .night-band-icon {
+  display: none;
+}
+
+#conversation-day-screen[data-conversation-kind] #conversation-day-info-popup .night-band-title {
+  display: block;
+  margin: 0;
+  color: var(--cl-day-gold-bright);
+  font-size: var(--fs-popup);
+  font-weight: 500;
+  letter-spacing: 0.24em;
+  text-shadow: var(--cl-halo);
+}
+
+#conversation-day-screen[data-conversation-kind] #conversation-day-info-popup .night-band-count {
+  display: block;
+  color: var(--cl-day-ivory);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.1em;
+  text-shadow: var(--cl-halo);
+}
+
+#conversation-day-screen[data-conversation-kind] #conversation-day-info-popup .night-band-count[hidden] {
+  display: none;
+}
+
+/* 戻るボタンを見出し行の縦中央に揃える */
+#conversation-day-screen[data-conversation-kind] #conversation-day-info-popup .night-band-card .terrace-close {
+  top: 60px;
+  right: calc(var(--terrace-band-fade) / 2 + 24px);
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-name {
+  color: var(--cl-day-ivory-strong);
+  text-shadow: var(--cl-halo);
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-info-popup,
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-body {
+  color: var(--cl-day-ivory-strong);
+  text-shadow: var(--cl-halo);
+  word-break: auto-phrase;
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-info-popup,
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-body .character-parameter-section h4 {
+  color: var(--cl-day-gold);
+  letter-spacing: 0.24em;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--cl-section-rule);
+}
+
+/* 11 能力アイコンの線画スタイル＋金〜琥珀の 3px 細身メーター棒 */
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-info-popup,
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-body :is(.character-parameter-item span, .academy-atelier-parameter-label) {
+  color: var(--cl-day-gold-bright);
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-info-popup,
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-body :is(.character-parameter-item span, .academy-atelier-parameter-label) .terrace-sigil {
+  width: 24px;
+  height: 24px;
+  color: var(--cl-day-gold-bright);
+  opacity: 0.96;
+  filter: var(--cl-param-sigil-shadow);
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-info-popup,
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-body :is(.character-parameter-item strong, .academy-atelier-parameter-value) {
+  color: var(--cl-day-ivory-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-info-popup,
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-body :is(.character-parameter-item meter, .academy-atelier-parameter-meter) {
+  height: 3px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--cl-meter-track);
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-info-popup,
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-body :is(.character-parameter-item meter, .academy-atelier-parameter-meter)::-webkit-meter-bar {
+  height: 3px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--cl-meter-track);
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-info-popup,
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-body :is(.character-parameter-item meter, .academy-atelier-parameter-meter)::-webkit-meter-optimum-value {
+  border-radius: 999px;
+  background: var(--cl-meter-optimum);
+  box-shadow: var(--cl-meter-optimum-shadow);
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-info-popup,
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-body :is(.character-parameter-item meter, .academy-atelier-parameter-meter)::-webkit-meter-suboptimum-value {
+  border-radius: 999px;
+  background: var(--cl-meter-suboptimum);
+  box-shadow: none;
+}
+
+#conversation-day-screen[data-conversation-kind] :is(
+  #conversation-day-info-popup,
+  #conversation-day-character-popup,
+  #conversation-day-homunculus-popup
+) .night-band-body :is(.character-parameter-item meter, .academy-atelier-parameter-meter)::-webkit-meter-even-less-good-value {
+  border-radius: 999px;
+  background: var(--cl-meter-low);
+  box-shadow: none;
+}
+
+/* ── 昼の標準部品: 印の立った会話は --cl-day-* をそのまま引き、印の無い会話（卒業）では製品の --cd-* から写す。 ──── */
+#conversation-day-screen:not([data-conversation-kind]) .day-sigil-button {
+  --day-sigil-ink: var(--cd-ink);
+  --day-sigil-lit: var(--cd-amber);
+  --day-sigil-ground: var(--cd-bg-0);
+}
+
+#conversation-day-screen:not([data-conversation-kind]) .day-close-button {
+  --day-close-ink: var(--cd-ink);
+  --day-close-lit: var(--cd-amber);
+  --day-close-ground: var(--cd-bg-0);
+}
+
+/* 持ち物の引き出しの能力アップ品の「1 個使う」: 昼の標準アイコン use を 22px で、夜の丸い枠の箱（28px）の大きさをほどく。色の役は上の
+   二つの写し方のまま。触れたときの光の輪は出さない（印が光る）。 */
+#conversation-day-screen .conversation-day-info-ledger-use-icon.day-sigil-button {
+  --day-sigil-size: 22px;
+  width: auto;
+  height: auto;
+  padding: 3px;
+}
+
+#conversation-day-screen .conversation-day-info-ledger-use-icon.day-sigil-button:is(:hover, :focus-visible) { box-shadow: none; }
+
 /* 帯の中の欄と行は枠で囲まず、間合いと行の頭の小さな星の点で区切る。 */
 #conversation-day-screen[data-conversation-kind] .conversation-day-info-popup-body :is(
-  .conversation-day-info-summary, .conversation-day-info-empty-card, .conversation-day-info-loading, .conversation-day-info-diary-loading,
+  .conversation-day-info-empty-card, .conversation-day-info-loading, .conversation-day-info-diary-loading,
   .conversation-day-info-buddy-card, .conversation-day-info-roster-card, .conversation-day-info-ledger-row, .conversation-day-info-money-card,
   .conversation-day-info-chip, .conversation-day-info-ledger-materia span, .conversation-day-info-diary-header, .conversation-day-info-diary-entry,
   .conversation-day-info-ledger-give
@@ -592,17 +951,38 @@
 }
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-info-popup-body :is(
-  .conversation-day-info-ledger-desc, .conversation-day-info-roster-meta, .conversation-day-info-empty-note, .conversation-day-info-summary-label,
+  .conversation-day-info-ledger-desc, .conversation-day-info-roster-meta, .conversation-day-info-empty-note,
   .conversation-day-info-money-label, .conversation-day-info-diary-count, .conversation-day-info-chip, .conversation-day-info-ledger-materia span
 ) {
-  color: var(--cl-word-quiet);
+  color: var(--cl-day-ivory-dim);
 }
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-info-popup-body .conversation-day-info-ledger-give {
-  padding: 2px 0;
-  color: var(--cl-word);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  align-self: flex-end;
+  margin-top: 2px;
+  padding: 4px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  color: var(--day-sigil-ink);
+}
+
+#conversation-day-screen[data-conversation-kind] .conversation-day-info-popup-body .conversation-day-info-ledger-give:is(:hover, :focus-visible, :active):not(:disabled):not([aria-disabled='true']) {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  color: var(--day-sigil-lit);
+}
+
+#conversation-day-screen[data-conversation-kind] .conversation-day-info-popup-body .conversation-day-info-ledger-give:disabled {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  opacity: 0.34;
 }
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-info-popup-body :is(.conversation-day-info-portrait, .conversation-day-info-roster-face, .conversation-day-info-diary-face) {
@@ -610,11 +990,16 @@
   border-radius: 50%;
 }
 
-/* 持ち物の「渡す」の確かめ: 帯（.night-band）の上に夜の幕をもう一段かけ、枠を描かずに確かめの一文と字のボタン（やめる・渡す）を置く。
-   露台の帯の確かめと同じ形で、ボタンは帯の持ち物の行の「渡す」と同じ下線の字。幕は帯の中の操作も塞ぐ。帯は会話の種類を問わず同じ
-   部品なので、この確かめも印の無い会話（卒業）の帯で同じ形になる。昼の会話の左の印の列は帯の下にあるので、幕は帯の左の透明な inset
-   を帯の夜のままに残し、その右から深い夜にする（印の列は帯を開いた時と同じ見え方で残る）。 */
+/* 持ち物の「渡す」の確認: 帯（.night-band）の上に、枠のない小さなポップアップ（quietPopup.css の .quiet-popup・昼の色調）を置く。
+   温墨の幕の上に、星の罫 → 品の名 → 相手に渡すかの問い → 静かな字の二択（やめる・渡す）を、帯の濃い所（左の透明な inset と右の溶ける端を
+   除いた所）の中心を軸にした中央揃えで並べる。ここは帯の中での置き方と釣り合いだけを持ち、色は部品が --cl-day-* から引く。幕は帯の中の
+   操作も塞ぐ。帯は会話の種類を問わず同じ部品なので、この確認も印の無い会話（卒業）の帯で同じ形になる。昼の会話の左の印の列は帯の下に
+   あるので、幕は帯の左の透明な inset を帯の地そのままに残し、その右から掛け、右端は帯と一緒に溶かす（印の列は帯を開いた時と同じ見え方で残る）。 */
 #conversation-day-screen .conversation-day-info-gift-confirm {
+  --quiet-veil-x: 64%;
+  --quiet-veil-y: 72%;
+  --quiet-veil-at: calc(50% + (var(--terrace-band-inset) - var(--terrace-band-fade)) / 2) 50%;
+  --quiet-veil-core: 30%;
   position: absolute;
   inset: 0;
   z-index: 4;
@@ -622,54 +1007,47 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: linear-gradient(90deg, transparent 0 var(--terrace-band-inset), rgb(5 6 15 / 0.99) calc(var(--terrace-band-inset) + 18px), rgb(5 6 15 / 0.985) calc(100% - var(--terrace-band-fade)), rgb(5 6 15 / 0.62) calc(100% - var(--terrace-band-fade) / 2), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0 var(--terrace-band-inset), var(--cl-day-ink-0) calc(var(--terrace-band-inset) + 18px), var(--cl-day-ink-0) calc(100% - var(--terrace-band-fade)), transparent 100%);
 }
 
+/* 字間ぶんの後ろの空きは、同じ量の padding-left で打ち消して字そのものを軸に乗せる。二択のかたまりの中央を星の真下に置くのは確認の二択の規則
+   （quietPopup.css の .quiet-popup-pair）。 */
 #conversation-day-screen .conversation-day-info-gift-confirm-card {
-  display: grid;
-  gap: 14px;
+  gap: 0;
+  justify-items: center;
   width: 100%;
-  padding: 0 var(--terrace-band-fade) 0 calc(var(--terrace-band-inset) + 22px);
-  text-align: left;
-  text-shadow: var(--terrace-word-halo);
+  padding: 0 var(--terrace-band-fade) 0 var(--terrace-band-inset);
+  text-align: center;
+}
+
+#conversation-day-screen .conversation-day-info-gift-confirm-title {
+  margin-top: 16px;
+  padding-left: 0.08em;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  letter-spacing: 0.08em;
 }
 
 #conversation-day-screen .conversation-day-info-gift-confirm-question {
-  margin: 0;
-  color: var(--terrace-word);
-  font-size: 0.84rem;
-  line-height: 1.7;
+  margin-top: 8px;
+  padding-left: 0.04em;
+  letter-spacing: 0.04em;
   overflow-wrap: anywhere;
 }
 
 #conversation-day-screen .conversation-day-info-gift-confirm-row {
-  display: flex;
-  justify-content: flex-start;
-  gap: 28px;
+  column-gap: 34px;
+  margin-top: 24px;
 }
 
-#conversation-day-screen :is(.conversation-day-info-gift-confirm-cancel, .conversation-day-info-gift-confirm-accept) {
-  padding: 2px 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  color: var(--terrace-word-quiet);
-  font-family: inherit;
-  font-size: 0.84rem;
-  letter-spacing: 0.08em;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: rgb(205 214 234 / 0.4);
-  text-shadow: var(--terrace-word-halo);
-  cursor: pointer;
+#conversation-day-screen .conversation-day-info-gift-confirm-row button {
+  padding-left: 0.06em;
 }
 
-/* 選んでいるボタン（はじめはやめる）は、マウスで開いても見えるように :focus で灯す。 */
-#conversation-day-screen :is(.conversation-day-info-gift-confirm-cancel, .conversation-day-info-gift-confirm-accept):is(:hover, :focus) {
-  outline: none;
-  color: var(--terrace-word);
-  text-decoration-color: rgb(159 180 255 / 0.8);
+/* 選んでいるボタン（はじめはやめる）は、マウスで開いても見えるように :focus でも光らせる（部品の光り方は quietPopup.css）。 */
+#conversation-day-screen .conversation-day-info-gift-confirm-row button:focus {
+  color: var(--quiet-word-strong);
+  text-shadow: 0 0 2px var(--quiet-deep), 0 0 12px var(--quiet-glow);
 }
 
 /* ── 舞台の名から開く舞台の詳細: 舞台の覗きと同じく場の上へ溶かす（枠のカードはやめる） ─────────────────────
@@ -678,7 +1056,7 @@
 #conversation-day-screen[data-conversation-kind] .conversation-day-stage-popup {
   align-items: flex-end;
   justify-content: flex-start;
-  padding: 0 0 9vh calc(1.8vw + 96px);
+  padding: 0 0 81px 122px;
   animation: cl-fade-in 0.9s var(--cl-ease) both;
 }
 
@@ -695,10 +1073,7 @@
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-stage-popup-backdrop {
   z-index: 1;
-  background:
-    radial-gradient(ellipse 80% 80% at 60% 50%, rgb(5 6 15 / 0.2), rgb(5 6 15 / 0.62) 100%),
-    linear-gradient(90deg, rgb(5 6 15 / 0.9) 0, rgb(5 6 15 / 0.66) 30%, rgb(5 6 15 / 0.12) 58%, transparent 74%),
-    linear-gradient(0deg, rgb(5 6 15 / 0.8) 0, rgb(5 6 15 / 0.24) 32%, transparent 52%);
+  background: var(--cl-stage-popup-backdrop-bg);
   backdrop-filter: none;
 }
 
@@ -706,10 +1081,10 @@
 #conversation-day-screen[data-conversation-kind] .conversation-day-stage-popup-card {
   position: static;
   z-index: auto;
-  width: min(42vw, 600px);
+  width: 600px;
   max-height: none;
   overflow: visible;
-  gap: 2.2vh;
+  gap: 20px;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -734,14 +1109,14 @@
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-stage-popup-title {
   color: var(--cl-moon);
-  font-size: 1.7rem;
+  font-size: var(--fs-lg);
   font-weight: 500;
   letter-spacing: 0.14em;
 }
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-stage-popup-text {
   color: var(--cl-word);
-  font-size: 1rem;
+  font-size: var(--fs-body);
   line-height: 1.75;
 }
 
@@ -751,8 +1126,8 @@
 
 #academy-loading-screen[data-conversation-passage] :is(.academy-loading-backdrop, .academy-loading-copy) { display: none; }
 
-/* 露台の送り出しの幕（絵を持たない夜・hubTerrace の #terrace-opened）は読み込みの間も上に残る。学院マップへの送り出しの読み込みの下で
-   出来事の会話が始まると行き先は会話になるので、移り変わりが出ている間は幕を出さない（幕は会話の画面に着いたとき露台が上げる）。 */
+/* ハブの送り出しの幕（絵を持たない夜・hubTerrace の #terrace-opened）は読み込みの間も上に残る。学院マップへの送り出しの読み込みの下で
+   出来事の会話が始まると行き先は会話になるので、移り変わりが出ている間は幕を出さない（幕は会話の画面に着いたときハブが上げる）。 */
 body:has(#academy-loading-screen[data-conversation-passage]) #terrace-opened { display: none; }
 
 #academy-loading-screen[data-conversation-passage] .cl-passage {
@@ -781,16 +1156,14 @@ body:has(#academy-loading-screen[data-conversation-passage]) #terrace-opened { d
 /* 会話の画面と同じ暗がり（言葉の列の後ろ・足もと）を場所と一緒に満たし、会話の画面へ移っても明るさが跳ねないようにする。 */
 #academy-loading-screen[data-conversation-passage] .cl-passage-scrim {
   z-index: 1;
-  background:
-    radial-gradient(ellipse calc(var(--cl-words-width) * 0.82) 58% at calc(var(--cl-words-left) + var(--cl-words-width) * 0.5) 66%, rgb(5 6 15 / 0.78), rgb(5 6 15 / 0.6) 48%, rgb(5 6 15 / 0.22) 78%, transparent 100%),
-    radial-gradient(ellipse calc(var(--cl-face) * 0.9) 26vh at calc(var(--cl-face-left) + var(--cl-face) * 0.5) 100%, rgb(5 6 15 / 0.82), rgb(5 6 15 / 0.42) 55%, transparent 100%);
+  background: var(--cl-backdrop-scrim);
   opacity: 0;
 }
 
 /* 相手が立つ左下の隅の明るみ（舞台の光の色）。 */
 #academy-loading-screen[data-conversation-passage] .cl-passage-glow {
   z-index: 2;
-  background: radial-gradient(ellipse calc(var(--cl-face) * 0.62) 34vh at calc(var(--cl-face-left) + var(--cl-face) * 0.5) 82%, rgb(var(--cl-light-rgb) / 0.34), rgb(var(--cl-light-rgb) / 0.12) 55%, transparent 100%);
+  background: radial-gradient(ellipse calc(var(--cl-face) * 0.62) 306px at calc(var(--cl-face-left) + var(--cl-face) * 0.5) 82%, rgb(var(--cl-light-rgb) / 0.34), rgb(var(--cl-light-rgb) / 0.12) 55%, transparent 100%);
   opacity: 0;
 }
 
@@ -828,13 +1201,13 @@ body:has(#academy-loading-screen[data-conversation-passage]) #terrace-opened { d
   50% { opacity: 0.85; }
 }
 
-/* 満ちる: 場所と暗がりが 1.6s で満ち、舞台の名が少し遅れて灯り、満ちきったところから明るみが息をする。 */
+/* 満ちる: 場所と暗がりが 1.6s で満ち、舞台の名が少し遅れて表示され、満ちきったところから明るみが息をする。 */
 #academy-loading-screen[data-conversation-passage="waiting"] .cl-passage-stage { animation: cl-passage-fill 1.6s var(--cl-ease) both; }
 #academy-loading-screen[data-conversation-passage]:not([data-conversation-passage="dark"]) .cl-passage-scrim { animation: cl-passage-appear 1.6s var(--cl-ease) both; }
 #academy-loading-screen[data-conversation-passage]:not([data-conversation-passage="dark"]) .cl-passage-stage-name { animation: cl-passage-appear 1.2s var(--cl-ease) 0.4s both; }
 #academy-loading-screen[data-conversation-passage="waiting"] .cl-passage-glow { animation: cl-passage-breath 3.2s ease-in-out 1.6s infinite; }
 
-/* 待ちが長引いた: 場所が少し沈み、明るみの息がゆっくり浅くなる（止まらない — まだ待っている）。 */
+/* 待機が長引いた: 場所が少し沈み、明るみの息がゆっくり浅くなる（止まらない — まだ待っている）。 */
 @keyframes cl-passage-sink {
   from { filter: brightness(1); }
   to { filter: brightness(0.62); }
@@ -858,7 +1231,7 @@ body:has(#academy-loading-screen[data-conversation-passage]) #terrace-opened { d
   to { opacity: 0; }
 }
 
-/* 応答が始まった: 明るみが顔へ譲り、顔が光の中から現れる（顔の動きは .cl-face.is-present の cl-emerge）。待ちが長引いた後なら、沈んだ
+/* 応答が始まった: 明るみが顔へ譲り、顔が光の中から現れる（顔の動きは .cl-face.is-present の cl-emerge）。待機が長引いた後なら、沈んだ
    場所も元の明るさへ戻る。 */
 @keyframes cl-passage-rise {
   from { opacity: 1; filter: var(--cl-passage-held-filter); }

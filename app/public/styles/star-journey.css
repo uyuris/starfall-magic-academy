@@ -1,0 +1,846 @@
+/* ── 星の歩み（#star-journey-screen）: 卒業済みのセーブの記念の記録。月と星空の透ける広間の絵の上に、左の六つの分野の目次と
+   右の頁。色は var(--meta-*) だけ。作らなかった分野は目次の中で小さく薄く畳み、頁を持たない。
+   作り: 地は弱く沈めるだけで、項目を箱に入れない。項目は夜の絵の上に余白で置き、背には縁の見えない霞、下には右へ薄れて
+   消える一本の細い線だけを持つ。目次は六つの星紋を一本の金の星線が縦に結び、選んだ分野の星紋と行が金に光る。卒業の相手・
+   バディ・鳴っている一曲・誰かが身に着けている一点物・お気に入りの一冊は、顔の後ろの後光・字の金の halo・小さな星の印・
+   光る下の線で引き立てる。栞は一言ごとに星明かりの星の印、うちの子は顔の後ろの星明かり、収蔵本は背表紙の細い線を持つ。
+   戻ると奏でる／止めるは、ルーティングハブのアイコンのボタン（戻る・奏でる・止めるの印）。目次のフォーカスは 1px の線の輪を 2px
+   離して描く。 ──────────── */
+#star-journey-screen [hidden] {
+  display: none !important;
+}
+
+/* この画面の中だけで使う値。色は var(--meta-*) から作る。 */
+#star-journey-screen {
+  --star-journey-gold-ink: color-mix(in srgb, var(--meta-gold) 62%, var(--meta-silver-strong));
+  --star-journey-gold-soft: color-mix(in srgb, var(--meta-gold) 58%, transparent);
+  --star-journey-gold-faint: color-mix(in srgb, var(--meta-gold) 24%, transparent);
+  --star-journey-gold-mist: color-mix(in srgb, var(--meta-gold) 11%, transparent);
+  --star-journey-ground:
+    radial-gradient(ellipse 52% 40% at 56% 60%, var(--star-journey-gold-mist), transparent 76%),
+    radial-gradient(ellipse 60% 40% at 50% 0%, color-mix(in srgb, var(--meta-starlight) 12%, transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--meta-night-0) 36%, transparent), color-mix(in srgb, var(--meta-night-0) 28%, transparent) 46%, color-mix(in srgb, var(--meta-night-0) 60%, transparent));
+  --star-journey-haze: radial-gradient(ellipse farthest-side at 50% 50%, color-mix(in srgb, var(--meta-night-0) 66%, transparent), color-mix(in srgb, var(--meta-night-0) 40%, transparent) 62%, transparent);
+  --star-journey-mist: radial-gradient(ellipse farthest-side at 50% 50%, color-mix(in srgb, var(--meta-night-0) 54%, transparent), color-mix(in srgb, var(--meta-night-0) 40%, transparent) 66%, transparent);
+  --star-journey-ink-halo: 0 1px 8px var(--meta-night-0), 0 0 2px var(--meta-night-0);
+  --star-journey-rule: linear-gradient(90deg, var(--meta-line), transparent 88%);
+  --star-journey-rule-lit: linear-gradient(90deg, var(--meta-starlight), var(--meta-line) 46%, transparent 94%);
+  --star-journey-rule-gold: linear-gradient(90deg, var(--meta-gold), var(--star-journey-gold-faint) 46%, transparent 94%);
+  --star-journey-thread: linear-gradient(180deg, transparent, var(--meta-gold) 9%, var(--star-journey-gold-soft) 91%, transparent);
+  --star-journey-spine: linear-gradient(180deg, transparent, var(--meta-line-strong) 24%, var(--meta-line-strong) 76%, transparent);
+  --star-journey-spine-gold: linear-gradient(180deg, transparent, var(--meta-gold) 24%, var(--star-journey-gold-soft) 76%, transparent);
+  --star-journey-star: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+}
+
+#star-journey-screen.active {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  background: var(--star-journey-ground), url('/canonical/load/slot_select_night.jpg') center / cover no-repeat;
+  color: var(--meta-silver);
+  font-family: var(--runtime-reading-font);
+}
+
+.star-journey-shell {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px 28px;
+  width: 100%;
+  max-width: 1360px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 48px 72px 40px;
+}
+
+/* 見出し: 題の頭に金の星、下に金の星線（右へ薄れて消える）。 */
+.star-journey-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 18px;
+  background: var(--star-journey-rule-gold) left bottom / 100% 1px no-repeat;
+}
+
+.star-journey-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 0;
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-xl);
+  font-weight: 500;
+  letter-spacing: 0.34em;
+  text-shadow: 0 0 22px var(--star-journey-gold-soft), 0 1px 8px var(--meta-night-0);
+}
+
+.star-journey-head h2::before {
+  content: '';
+  flex: none;
+  width: 18px;
+  height: 18px;
+  background: var(--meta-gold);
+  clip-path: var(--star-journey-star);
+}
+
+/* 戻る・奏でる／止めるは夜の標準アイコン（.terrace-sigil-button）。 */
+#star-journey-back {
+  flex: none;
+}
+
+.star-journey-piece-play {
+  flex: none;
+}
+
+/* フォーカスの輪（目次）: 1px の線の輪を 2px 離して描く。 */
+.star-journey-index-item:focus-visible {
+  outline: 1px solid var(--meta-line-strong);
+  outline-offset: 2px;
+}
+
+/* 目次: 六つの星紋を一本の金の星線が縦に結ぶ。背は縁へ溶ける霞。いまの分野は星紋と行が金に光る。 */
+.star-journey-index {
+  position: relative;
+  display: grid;
+  align-self: start;
+  gap: 8px;
+  margin: 0 0 0 -18px;
+  padding: 18px 12px 18px 18px;
+  background: var(--star-journey-haze);
+}
+
+.star-journey-index::before {
+  content: '';
+  position: absolute;
+  left: 35px;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: var(--star-journey-thread);
+  transform-origin: center top;
+  animation: star-journey-thread-in 900ms ease both;
+}
+
+@keyframes star-journey-thread-in {
+  from { transform: scaleY(0); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+.star-journey-index-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+  padding: 7px 14px 7px 0;
+  border: 0;
+  border-radius: 999px 6px 6px 999px;
+  background: linear-gradient(90deg, var(--star-journey-gold-faint), transparent 92%) left center / 0 100% no-repeat;
+  color: var(--meta-silver-dim);
+  font: inherit;
+  font-size: var(--fs-md);
+  letter-spacing: 0.24em;
+  text-align: left;
+  text-shadow: 0 1px 8px var(--meta-night-0);
+  cursor: pointer;
+  transition: color 160ms ease, background-size 320ms ease;
+}
+
+/* 星紋: 星線の上に載る小さな円盤と、分野の象徴。 */
+.star-journey-index-sigil {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--meta-line);
+  border-radius: 50%;
+  background: var(--meta-night-1);
+  transition: border-color 200ms ease, box-shadow 320ms ease, background-color 320ms ease;
+}
+
+.star-journey-index-sigil svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.star-journey-index-item:hover:not(:disabled),
+.star-journey-index-item:focus-visible {
+  color: var(--meta-silver-strong);
+}
+
+.star-journey-index-item:hover:not(:disabled) .star-journey-index-sigil,
+.star-journey-index-item:focus-visible .star-journey-index-sigil {
+  border-color: var(--meta-line-strong);
+}
+
+.star-journey-index-item[aria-current='true'] {
+  background-size: 100% 100%;
+  color: var(--meta-silver-strong);
+}
+
+.star-journey-index-item[aria-current='true'] .star-journey-index-sigil {
+  border-color: var(--meta-gold);
+  background-color: color-mix(in srgb, var(--meta-gold) 20%, var(--meta-night-1));
+  color: var(--star-journey-gold-ink);
+  box-shadow: 0 0 16px var(--star-journey-gold-soft), 0 0 36px var(--star-journey-gold-faint), inset 0 0 10px var(--star-journey-gold-faint);
+}
+
+.star-journey-index-count {
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+
+.star-journey-index-item[aria-current='true'] .star-journey-index-count {
+  color: var(--star-journey-gold-ink);
+}
+
+/* 作らなかった分野: 小さく薄く、押せない。星紋は星線の上の小さな点になる。 */
+.star-journey-index-item.is-empty {
+  padding: 2px 14px 2px 0;
+  font-size: var(--fs-quiet);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.star-journey-index-item.is-empty .star-journey-index-sigil {
+  width: 9px;
+  height: 9px;
+}
+
+.star-journey-index-item.is-empty .star-journey-index-sigil svg {
+  display: none;
+}
+
+.star-journey-pages {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 頁: 項目の背の霞と顔の後光が切れないよう、四方に余白を持つ。字は夜の絵に直に載るので暗い halo を持つ。 */
+.star-journey-page {
+  box-sizing: border-box;
+  height: 100%;
+  overflow-y: auto;
+  padding: 36px 44px 40px;
+  text-shadow: var(--star-journey-ink-halo);
+  scrollbar-width: thin;
+  scrollbar-color: var(--meta-line) transparent;
+  animation: star-journey-page-in 520ms ease both;
+}
+
+@keyframes star-journey-page-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.star-journey-page ul,
+.star-journey-page ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.star-journey-meta {
+  margin: 0;
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.08em;
+}
+
+.star-journey-affinity {
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 項目の土台: 枠も面も持たない。下に右へ薄れて消える一本の細い線、背（::before）に縁の見えない霞。 */
+.star-journey-bond,
+.star-journey-student,
+.star-journey-event,
+.star-journey-bookmark,
+.star-journey-piece,
+.star-journey-item,
+.star-journey-child,
+.star-journey-nameplate,
+.star-journey-book {
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  margin: 0;
+  background: var(--star-journey-rule) left bottom / 100% 1px no-repeat;
+}
+
+.star-journey-bond::before,
+.star-journey-student::before,
+.star-journey-event::before,
+.star-journey-bookmark::before,
+.star-journey-piece::before,
+.star-journey-item::before,
+.star-journey-child::before,
+.star-journey-nameplate::before,
+.star-journey-book::before {
+  content: '';
+  position: absolute;
+  inset: -14px -40px;
+  z-index: -1;
+  background: var(--star-journey-mist);
+  pointer-events: none;
+}
+
+/* 縁: 卒業の相手とバディを並べ、その下に縁を結んだ学院生。項目は一言の有る無しで背丈が違い、隣に合わせて伸ばさない。 */
+.star-journey-bonds-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px 56px;
+  align-items: start;
+  margin-bottom: 34px;
+}
+
+/* 卒業の相手とバディ: 顔の後ろの後光（::after）と、光る下の線。相手は金、バディは星明かり。 */
+.star-journey-bond {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  padding: 18px 8px 24px 12px;
+  background-image: var(--star-journey-rule-lit);
+}
+
+.star-journey-bond[data-role='partner'] {
+  background-image: var(--star-journey-rule-gold);
+}
+
+.star-journey-bond::after {
+  content: '';
+  position: absolute;
+  left: -30px;
+  top: calc(50% - 93px);
+  z-index: -1;
+  width: 180px;
+  height: 180px;
+  background: radial-gradient(circle closest-side, color-mix(in srgb, var(--meta-starlight) 30%, transparent), color-mix(in srgb, var(--meta-starlight) 9%, transparent) 56%, transparent);
+  pointer-events: none;
+}
+
+.star-journey-bond[data-role='partner']::after {
+  background: radial-gradient(circle closest-side, var(--star-journey-gold-soft), var(--star-journey-gold-mist) 56%, transparent);
+}
+
+.star-journey-bond-face {
+  flex: none;
+  width: 96px;
+  height: 96px;
+  border: 1px solid var(--meta-line-strong);
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.star-journey-bond[data-role='partner'] .star-journey-bond-face {
+  border-color: var(--meta-gold);
+}
+
+.star-journey-bond-words {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.star-journey-bond-role {
+  justify-self: start;
+  color: var(--meta-starlight);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.24em;
+}
+
+/* 役の印: 頭に小さな星を添える。卒業の相手は金。 */
+.star-journey-bond .star-journey-bond-role,
+.star-journey-child .star-journey-bond-role {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.star-journey-bond .star-journey-bond-role::before,
+.star-journey-child .star-journey-bond-role::before {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  background: currentColor;
+  clip-path: var(--star-journey-star);
+}
+
+.star-journey-bond[data-role='partner'] .star-journey-bond-role {
+  color: var(--star-journey-gold-ink);
+}
+
+.star-journey-bond-name {
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-place);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  word-break: keep-all;
+}
+
+.star-journey-bond[data-role='partner'] .star-journey-bond-name {
+  text-shadow: 0 0 18px var(--star-journey-gold-soft), var(--star-journey-ink-halo);
+}
+
+.star-journey-students {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  gap: 18px 20px;
+  align-items: start;
+}
+
+.star-journey-student {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 2px 14px;
+}
+
+.star-journey-student-face {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--meta-line-strong);
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.star-journey-student-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* 学院生の名: 長い名は項目の中で折り返す。 */
+.star-journey-student-name {
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-popup);
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: 0.08em;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* 出来事: 完了した順に一列。縁の学院生の項目と同じ顔・霞・線で、出来事の名の下に相手の思い出の一文（あれば）、共にした学院生の名と舞台。 */
+.star-journey-events {
+  display: grid;
+  gap: 14px;
+  max-width: 520px;
+}
+
+.star-journey-event {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 2px 14px;
+}
+
+.star-journey-event-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* 出来事の名: 長い名は項目の中で折り返す。 */
+.star-journey-event-name {
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-popup);
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: 0.08em;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* 縁の項目の栞の一言と、出来事の行の相手の思い出の一文: 名の下に一つ、星の道の一言と同じ小さな字で。項目の中で折り返す。 */
+.star-journey-bond-bookmark,
+.star-journey-event-memory {
+  margin: 0;
+  color: var(--meta-silver);
+  font-size: var(--fs-sm);
+  line-height: 1.75;
+  letter-spacing: 0.06em;
+  opacity: 0.88;
+  overflow-wrap: anywhere;
+}
+
+/* 栞: 一言ごとに、頭に星明かりの小さな星の印（::after）と、その後ろに滲む星明かり。下の線は星明かりに光る。 */
+.star-journey-bookmarks {
+  display: grid;
+  gap: 14px;
+}
+
+.star-journey-bookmark {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: 8px 18px;
+  padding: 16px 8px 22px 12px;
+  background-image: var(--star-journey-rule-lit);
+}
+
+.star-journey-bookmark > * {
+  grid-column: 2;
+}
+
+.star-journey-bookmark::after {
+  content: '';
+  grid-column: 1;
+  grid-row: 1;
+  width: 12px;
+  height: 12px;
+  margin-top: 10px;
+  background: var(--meta-starlight);
+  clip-path: var(--star-journey-star);
+}
+
+/* 星の印の後ろに滲む星明かり。霞と同じ ::before の中に収まる円で、縁へ消える。 */
+.star-journey-bookmark::before {
+  background:
+    radial-gradient(circle 54px at 58px 46px, color-mix(in srgb, var(--meta-starlight) 22%, transparent), color-mix(in srgb, var(--meta-starlight) 7%, transparent) 54%, transparent),
+    var(--star-journey-mist);
+}
+
+.star-journey-bookmark-text {
+  margin: 0;
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-md);
+  line-height: 1.8;
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+}
+
+/* 栞から生まれた曲: 一言の下に、曲の題と奏でる／止めるを一行ずつ。題は星明かりの字で、鳴っている行は金の字と金の halo。 */
+.star-journey-bookmark-piece {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.star-journey-bookmark-piece-title {
+  min-width: 0;
+  color: var(--meta-starlight);
+  font-size: var(--fs-popup);
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+  transition: color 320ms ease, text-shadow 320ms ease;
+}
+
+.star-journey-bookmark-piece[data-playback='playing'] .star-journey-bookmark-piece-title {
+  color: var(--star-journey-gold-ink);
+  text-shadow: 0 0 14px var(--star-journey-gold-soft), var(--star-journey-ink-halo);
+}
+
+/* 自作曲: 一行ごとに小さな星の印（::after）・題・由来・奏でる／止める。鳴っている一曲は星の印が金に瞬き、その後ろに金の
+   光が滲み、題が金の halo を持ち、下の線が金に光る。 */
+.star-journey-pieces {
+  display: grid;
+  gap: 10px;
+}
+
+.star-journey-piece {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 20px 8px 24px 16px;
+}
+
+.star-journey-piece::after {
+  content: '';
+  flex: none;
+  order: -1;
+  width: 16px;
+  height: 16px;
+  background: var(--meta-line-strong);
+  clip-path: var(--star-journey-star);
+  transition: background-color 320ms ease;
+}
+
+.star-journey-piece[data-playback='playing'] {
+  background-image: var(--star-journey-rule-gold);
+}
+
+/* 星の印の後ろに滲む金の光。霞と同じ ::before の中に収まる円で、縁へ消える。 */
+.star-journey-piece[data-playback='playing']::before {
+  background:
+    radial-gradient(circle 62px at 64px 50%, var(--star-journey-gold-soft), var(--star-journey-gold-mist) 52%, transparent),
+    var(--star-journey-mist);
+}
+
+.star-journey-piece[data-playback='playing']::after {
+  background: var(--star-journey-gold-ink);
+  animation: star-journey-twinkle 2600ms ease-in-out infinite alternate;
+}
+
+@keyframes star-journey-twinkle {
+  from { transform: scale(0.9); opacity: 0.78; }
+  to { transform: scale(1.3); opacity: 1; }
+}
+
+.star-journey-piece-words {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+
+.star-journey-piece-title {
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  transition: text-shadow 320ms ease;
+}
+
+.star-journey-piece[data-playback='playing'] .star-journey-piece-title {
+  text-shadow: 0 0 16px var(--star-journey-gold-soft), var(--star-journey-ink-halo);
+}
+
+.star-journey-piece-origin {
+  margin: 0;
+  color: var(--meta-starlight);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.1em;
+}
+
+/* 一点物と収蔵本: 二列。来歴（打ち直しの行を含む）は改行のまま。 */
+.star-journey-equipment,
+.star-journey-books {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 56px;
+  align-items: start;
+}
+
+.star-journey-item,
+.star-journey-book {
+  display: grid;
+  gap: 8px;
+  padding: 16px 8px 22px;
+}
+
+/* 誰かが身に着けている一点物: 名が金の halo を持ち、下の線が金に光る。 */
+.star-journey-item:has(.star-journey-item-holder) {
+  background-image: var(--star-journey-rule-gold);
+}
+
+.star-journey-item:has(.star-journey-item-holder) .star-journey-item-name,
+.star-journey-book:has(.star-journey-item-holder) .star-journey-book-title {
+  text-shadow: 0 0 16px var(--star-journey-gold-soft), var(--star-journey-ink-halo);
+}
+
+/* 収蔵本: 一冊ごとに、左に背表紙の細い線（下の線には届かず、上下で消える）。お気に入りの一冊は題が金の halo を持ち、
+   背表紙と下の線が金に光る。 */
+.star-journey-book {
+  padding-left: 20px;
+  background:
+    var(--star-journey-rule) left bottom / 100% 1px no-repeat,
+    var(--star-journey-spine) left 0 top 12px / 1px calc(100% - 30px) no-repeat;
+}
+
+.star-journey-book:has(.star-journey-item-holder) {
+  background-image: var(--star-journey-rule-gold), var(--star-journey-spine-gold);
+}
+
+.star-journey-item-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.star-journey-item-name,
+.star-journey-book-title {
+  min-width: 0;
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+
+/* 印（装備者・お気に入り）: 頭に小さな金の星を添えた金の字と、下の細い金の線。 */
+.star-journey-item-holder {
+  flex: none;
+  padding: 0 2px 3px;
+  border-bottom: 1px solid var(--star-journey-gold-soft);
+  color: var(--star-journey-gold-ink);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.14em;
+}
+
+.star-journey-item-holder::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
+  background: currentColor;
+  clip-path: var(--star-journey-star);
+}
+
+.star-journey-item .star-journey-item-holder {
+  flex: 0 1 auto;
+  max-width: 50%;
+  text-align: right;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* 一点物の性能は能力上昇の列（resultType.css）。 */
+.star-journey-item-effects {
+  --result-serif: var(--runtime-reading-font);
+  --result-ink-dim: var(--meta-silver-dim);
+  color: var(--meta-silver);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.04em;
+}
+
+/* 来歴: 左に金の細い線を一本。 */
+.star-journey-item-flavor {
+  margin: 6px 0 0;
+  padding: 2px 0 3px 14px;
+  border-left: 1px solid var(--star-journey-gold-soft);
+  color: var(--meta-silver);
+  font-size: var(--fs-sm);
+  line-height: 1.8;
+  letter-spacing: 0.04em;
+  white-space: pre-line;
+}
+
+/* うちの子と銘棚: いまも傍にいる子は顔の後ろに星明かりの後光（::after）を持ち、バディの子は後光が強く、下の線が星明かりに
+   光る。見送った子の銘棚は後光を持たず、銘の左に細い線を一本だけ持つ。 */
+.star-journey-homunculi,
+.star-journey-nameplates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 18px 56px;
+}
+
+.star-journey-child,
+.star-journey-nameplate {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 16px 8px 22px;
+}
+
+.star-journey-child::after {
+  content: '';
+  position: absolute;
+  left: -29px;
+  top: calc(50% - 82px);
+  z-index: -1;
+  width: 158px;
+  height: 158px;
+  background: radial-gradient(circle closest-side, color-mix(in srgb, var(--meta-starlight) 18%, transparent), color-mix(in srgb, var(--meta-starlight) 6%, transparent) 56%, transparent);
+  pointer-events: none;
+}
+
+.star-journey-child:has(.star-journey-bond-role) {
+  background-image: var(--star-journey-rule-lit);
+}
+
+.star-journey-child:has(.star-journey-bond-role)::after {
+  background: radial-gradient(circle closest-side, color-mix(in srgb, var(--meta-starlight) 30%, transparent), color-mix(in srgb, var(--meta-starlight) 9%, transparent) 56%, transparent);
+}
+
+.star-journey-child-face {
+  flex: none;
+  width: 84px;
+  height: 84px;
+  border: 1px solid var(--meta-line-strong);
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.star-journey-child-words {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.star-journey-child-name {
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+
+/* 銘棚の見出し: 頭に小さな星、後ろに右へ薄れて消える細い線。 */
+.star-journey-nameplates-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 32px 0 18px;
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-popup);
+  font-weight: 500;
+  letter-spacing: 0.34em;
+}
+
+.star-journey-nameplates-title::before {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  background: currentColor;
+  clip-path: var(--star-journey-star);
+}
+
+.star-journey-nameplates-title::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--star-journey-rule);
+}
+
+.star-journey-homunculi[hidden] + .star-journey-nameplates-title {
+  margin-top: 0;
+}
+
+.star-journey-nameplate .star-journey-child-face {
+  filter: grayscale(0.45) brightness(0.86);
+}
+
+.star-journey-nameplate-epitaph {
+  margin: 0;
+  padding: 1px 0 2px 12px;
+  border-left: 1px solid var(--meta-line);
+  color: var(--meta-silver);
+  font-size: var(--fs-sm);
+  line-height: 1.75;
+  letter-spacing: 0.06em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #star-journey-screen,
+  #star-journey-screen *,
+  #star-journey-screen *::before,
+  #star-journey-screen *::after {
+    animation: none;
+    transition: none;
+  }
+
+  /* ハブのアイコンの光り方の transition（hubTerrace.css・後から読まれる）より強い一致で止める。 */
+  #star-journey-screen .terrace-sigil-button .terrace-sigil {
+    transition: none;
+  }
+}

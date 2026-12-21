@@ -1,11 +1,12 @@
-// 夜の道行き: 開いてからハブに着くまで（門・広間・星の道・天文の部屋・露台）を、製品の画面の上に重ねた一枚の層（#journey）で
+// 夜の道行き: 開いてからハブに着くまで（門・広間・星の道・天文の部屋・ハブ）を、製品の画面の上に重ねた単一の層（#journey）で
 // 見せる。この層が持つのは見せ方と移り方だけで、製品の画面はこの層の下でそのまま動く: 選択肢を押すと、その handler の最初で
-// 製品のボタンを押し（製品の読み込み・セーブの決まり・行き先・ロードの待ちと知らせの言葉はそのまま走る）、演出はその待ちの上に
+// 製品のボタンを押し（製品の読み込み・セーブの決まり・行き先・ロードの待機と案内の言葉はそのまま走る）、演出はその待機の上に
 // 重なるだけ。層は製品の画面の切り替え（.screen.active）を見て次の場所へ歩いて移り、製品の画面がハブになった時点で、演出の
-// 残りを待たずに露台へ着く。遊びの中（ハブ・行き先の画面）では層は下りている。
+// 残りを待たずにハブへ着く。遊びの中（ハブ・行き先の画面）では層は下りている。
 //
-// 設定の部屋の中身は製品の #settings-screen そのもの（style.css が部屋の器具の姿に描く）。ゲームの中から部屋を灯すときは
+// 設定の部屋の中身は製品の #settings-screen そのもの（styles/settings-observatory.css が部屋の器具の姿に描く）。ゲームの中から部屋を開くときは
 // 製品の画面を切り替えず、refreshSettings（製品の設定の読み込み）だけを走らせて、いまの画面の上に部屋を重ねる。
+import { dressSigilButton } from './hubTerrace.js';
 import { createLoadingConstellation } from './loadingConstellation.js';
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -16,7 +17,7 @@ function required(selector, root = document) {
   return element;
 }
 
-// 場所ごとの「次の場所の方角」（絵の中の寄る先。style.css の --focus-x/--focus-y と同じ値）。
+// 場所ごとの「次の場所の方角」（絵の中の寄る先。styles/journey.css の --focus-x/--focus-y と同じ値）。
 const FOCUS = {
   gate: [50, 31],
   hall: [50, 64],
@@ -25,29 +26,31 @@ const FOCUS = {
   terrace: [50, 70]
 };
 
-// 選んだ足跡から伸びる道を描く時間。
+// 選んだ足跡から伸びる軌跡を描く時間。
 const TRAIL_DRAW_MS = 1400;
-// 選んだ足跡と伸びる道は、広間の絵と一緒に奥へ溶ける。星の道の知らせの言葉は、これが消えきってから灯る（style.css の
+// 選んだ足跡と伸びる軌跡は、広間の絵と一緒に奥へ溶ける。星の道の案内の言葉は、これが消えきってから表示される（styles/journey.css の
 // .journey.is-gliding .journey-road.is-shown と同じ値）。
 const HALL_HOLD_MS = 600;
 const HALL_HOLD_REDUCED_MS = 300;
 const HALL_DEPTH = [50, 66];
-// 露台に着いてから層が下りきるまで。
+// ハブに着いてから層が下りきるまで。
 const ARRIVAL_MS = 560;
 const ARRIVAL_REDUCED_MS = 240;
-// 層が溶け始めるまでの、露台だけが見える一目（ARRIVAL_MS に対する割合）。
+// 層が溶け始めるまでの、ハブだけが見える一目（ARRIVAL_MS に対する割合）。
 const ARRIVAL_GLIMPSE = 0.36;
 
 const dateFormat = new Intl.DateTimeFormat('ja-JP', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-export function startMetaJourney({ refreshSettings }) {
+export function startMetaJourney({ refreshSettings, onPlaySe }) {
   if (typeof refreshSettings !== 'function') throw new Error('meta journey: refreshSettings must be a function');
+  if (typeof onPlaySe !== 'function') throw new Error('meta journey: onPlaySe must be a function');
 
   const product = {
     layout: required('.layout'),
     screens: {
       title: required('#title-screen'),
       slotLoad: required('#slot-load-screen'),
+      starJourney: required('#star-journey-screen'),
       settings: required('#settings-screen'),
       loading: required('#academy-loading-screen'),
       hub: required('#routing-hub-screen')
@@ -121,7 +124,7 @@ export function startMetaJourney({ refreshSettings }) {
       }
       if (falling) drawFalling(time);
     };
-    // 開いたときに降る星（ひとつだけ・速い動き）。題字の上の空で消え、消えたところで題字が灯る。
+    // 開いたときに降る星（ひとつだけ・速い動き）。題字の上の空で消え、消えたところで題字が表示される。
     const drawFalling = (time) => {
       const progress = Math.min(1, (time - falling.start) / falling.duration);
       const eased = 1 - (1 - progress) ** 2;
@@ -213,7 +216,7 @@ export function startMetaJourney({ refreshSettings }) {
   let leavingForGate = false;
   let arrivalPending = false;
 
-  // 移る前の場面を層の data-from に残す（門と広間の間を移るとき、入る側の字は出る側の字が薄れきってから灯す。style.css）。
+  // 移る前の場面を層の data-from に残す（門と広間の間を移るとき、入る側の字は出る側の字が薄れきってから表示する。styles/journey.css）。
   // 層が下りている遊びの中（play）では空を描かない。
   function setScene(next) {
     if (scene !== null && next !== scene) layer.dataset.from = scene;
@@ -264,8 +267,8 @@ export function startMetaJourney({ refreshSettings }) {
   //   pass      門をくぐる一瞬（速い）: 門の文字盤の奥へ一気に寄り、光が抜けて次の絵が落ち着く。
   //   glide     歩いて奥へ（ゆっくり）: 今の絵が次の場所の方角へ寄りながら薄れ、次の絵が少し手前から落ち着く。
   //   side      門の脇の部屋へ向き直る（ゆっくり）: 今の絵が右へ流れ、部屋の絵が左から入る。side-back はその逆。
-  //   back      来た道を戻る（ゆっくり）: 戻る先の絵が寄った位置から引いて落ち着き、今の絵が薄れる。
-  //   arrive    露台に着く一瞬（速い）: 星の道の消える点へ一気に寄り、光の中で露台の絵に替わる。
+  //   back      来た経路を戻る（ゆっくり）: 戻る先の絵が寄った位置から引いて落ち着き、今の絵が薄れる。
+  //   arrive    ハブに着く一瞬（速い）: 星の道の消える点へ一気に寄り、光の中でハブの絵に替わる。
   // 動きを減らす設定では、どの型も短い溶け替わりだけになる。
   function walk(kind, to) {
     const from = currentPlace;
@@ -299,7 +302,7 @@ export function startMetaJourney({ refreshSettings }) {
       track(fromElement.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1800, easing: 'ease-in-out', fill: 'both' }));
       incoming = toElement.animate([{ opacity: 0, transform: 'scale(1.6)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 2600, easing: 'cubic-bezier(.25,.6,.35,1)', fill: 'both' });
     } else if (kind === 'arrive') {
-      // 星の道の消える点へ一気に寄り、光の中で露台の絵が少し寄った位置から落ち着く（ハブの背景と同じ大きさで止まる）。
+      // 星の道の消える点へ一気に寄り、光の中でハブの絵が少し寄った位置から落ち着く（ハブの背景と同じ大きさで止まる）。
       track(fromElement.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(1.9)' }], { duration: 240, easing: 'cubic-bezier(.55,0,.85,.4)', fill: 'both' }));
       flashAt(from, { duration: 420, peak: 0.9 });
       incoming = toElement.animate([{ opacity: 0, transform: 'scale(1.06)' }, { opacity: 1, transform: 'scale(1)', offset: 0.3 }, { opacity: 1, transform: 'scale(1)' }], { duration: 480, delay: 40, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'both' });
@@ -332,7 +335,7 @@ export function startMetaJourney({ refreshSettings }) {
     gateStatus.hidden = statusText === '';
   }
 
-  // 広間の足跡: 製品のセーブの札（#slot-load-list）をそのまま読み、奥へ一つずつ灯す。押すのは製品の札のボタン。
+  // 広間の足跡: 製品のセーブの札（#slot-load-list）をそのまま読み、奥へ一つずつ表示する。押すのは製品の札のボタン。
   function readProductSlots() {
     return [...product.slotList.querySelectorAll('.slot-load-item')].map((card) => {
       const degraded = card.classList.contains('slot-load-item-degraded');
@@ -345,14 +348,18 @@ export function startMetaJourney({ refreshSettings }) {
       if (degraded) {
         if (buttons.length !== 1) throw new Error('meta journey: a degraded slot card must hold exactly the delete button');
         const reason = required('.slot-load-item-degraded-reason', card).textContent;
-        return { slotId: value('slotId', 'data-slot-id'), updatedAt: value('updatedAt', 'data-updated-at'), summary: '', note: value('note', 'data-note'), reason, load: null, remove: buttons[0] };
+        return { slotId: value('slotId', 'data-slot-id'), updatedAt: value('updatedAt', 'data-updated-at'), summary: '', note: value('note', 'data-note'), reason, load: null, remove: buttons[0], journey: null };
       }
-      if (buttons.length !== 2) throw new Error('meta journey: a slot card must hold the load and delete buttons');
+      // 卒業済みのセーブの札は、読み込みと削除の後ろに『星の歩み』を開くボタンを持つ。
+      const journey = card.querySelector('.dialog-action-row button[data-slot-action="star-journey"]');
+      if (buttons.length !== (journey ? 3 : 2) || (journey && buttons[2] !== journey)) {
+        throw new Error('meta journey: a slot card must hold the load and delete buttons, then the star journey button when graduated');
+      }
       const noteField = required('textarea', card);
       const slotId = noteField.name.replace(/^player_note_/, '');
       // まとめは要約行（ / 区切り）に混ぜず、独立した行から読む。まとめを持たないセーブの札には行が無い。
       const summary = card.querySelector('.slot-load-item-footprint-summary')?.textContent ?? '';
-      return { slotId, updatedAt: value('updatedAt', 'data-updated-at'), summary, note: noteField.value.trim(), reason: null, load: buttons[0].disabled ? null : buttons[0], remove: buttons[1] };
+      return { slotId, updatedAt: value('updatedAt', 'data-updated-at'), summary, note: noteField.value.trim(), reason: null, load: buttons[0].disabled ? null : buttons[0], remove: buttons[1], journey };
     });
   }
 
@@ -365,6 +372,18 @@ export function startMetaJourney({ refreshSettings }) {
       y: 87 - 19.5 * t,
       s: 1 - 0.5 * t
     };
+  }
+
+  let hallPointerMoved = false;
+  layer.addEventListener('pointermove', () => {
+    if (scene === 'hall') hallPointerMoved = true;
+  });
+
+  function setNearFootprint(target) {
+    for (const other of footprintList.children) {
+      if (other !== target) other.classList.remove('is-near');
+    }
+    if (target) target.classList.add('is-near');
   }
 
   function renderFootprints() {
@@ -406,11 +425,6 @@ export function startMetaJourney({ refreshSettings }) {
       const noteLine = document.createElement('p');
       noteLine.className = 'journey-footprint-note';
       noteLine.textContent = slot.note;
-      const erase = document.createElement('button');
-      erase.type = 'button';
-      erase.className = 'journey-path journey-footprint-erase';
-      erase.textContent = '消す';
-      erase.addEventListener('click', () => slot.remove.click());
       words.append(dateLine, summaryLine, noteLine);
       // 読めないセーブの札は、読めない理由の一文を添える（製品の札の言葉をそのまま写す）。
       if (slot.reason) {
@@ -419,20 +433,46 @@ export function startMetaJourney({ refreshSettings }) {
         reasonLine.textContent = slot.reason;
         words.append(reasonLine);
       }
-      words.append(erase);
+      const actions = document.createElement('div');
+      actions.className = 'journey-footprint-actions';
+      // 卒業済みのセーブは、消すの左に『星の歩み』を開くアイコンを並べる（押すのは製品の札のボタン）。
+      if (slot.journey) {
+        const journey = document.createElement('button');
+        journey.type = 'button';
+        journey.className = 'journey-footprint-journey';
+        dressSigilButton(journey, 'star-journey', '星の歩みを開く');
+        journey.addEventListener('click', () => slot.journey.click());
+        actions.append(journey);
+      }
+      const erase = document.createElement('button');
+      erase.type = 'button';
+      erase.className = 'journey-footprint-erase';
+      dressSigilButton(erase, 'dispose', '消す');
+      erase.addEventListener('click', () => slot.remove.click());
+      actions.append(erase);
+      words.append(actions);
       item.append(words, light);
-      item.addEventListener('mouseenter', () => item.classList.add('is-near'));
-      item.addEventListener('mouseleave', () => { if (!item.contains(document.activeElement)) item.classList.remove('is-near'); });
-      item.addEventListener('focusin', () => item.classList.add('is-near'));
+      item.addEventListener('mouseenter', () => { if (hallPointerMoved) setNearFootprint(item); });
+      item.addEventListener('pointermove', () => {
+        hallPointerMoved = true;
+        if (!item.classList.contains('is-near')) setNearFootprint(item);
+      });
+      item.addEventListener('mouseleave', () => { if (hallPointerMoved && !item.contains(document.activeElement)) item.classList.remove('is-near'); });
+      item.addEventListener('focusin', () => setNearFootprint(item));
       item.addEventListener('focusout', (event) => { if (!item.contains(event.relatedTarget)) item.classList.remove('is-near'); });
       return item;
     });
     footprintList.replaceChildren(...items);
+    if (items.length > 0) {
+      const activeSlotId = product.slotList.dataset.activeSlotId;
+      const initialItem = (activeSlotId ? items.find((item) => item.dataset.slotId === activeSlotId) : null) ?? items[0];
+      setNearFootprint(initialItem);
+    }
     hallResume.hidden = product.resume.disabled;
   }
 
   // 選ぶと、その足跡から広間の奥へ星の道がゆっくり伸びる。読み込みは押した瞬間に製品の札のボタンで始まる。
-  // 道は画面の画素の座標で描く（viewBox を窓の大きさに合わせ、pathLength=1 の破線の1本で伸ばす）。
+  // 軌跡は画面の画素の座標で描く（viewBox を画面の大きさに合わせ、pathLength=1 の破線の1本で伸ばす）。
   function chooseFootprint(item, slot) {
     slot.load.click();
     for (const other of footprintList.children) other.classList.remove('is-near');
@@ -464,8 +504,8 @@ export function startMetaJourney({ refreshSettings }) {
     for (const item of footprintList.children) item.classList.remove('is-chosen', 'is-near');
   }
 
-  // 星の道の知らせの言葉は製品の読み込みの字を写す。ただしハブへ入る字（製品が data-hub-entry の印を付ける・新しいゲーム・ロード・
-  // プレイに戻る）は写さず、道行きだけにする。字が灯ったら 3 秒で落ち着かせる。
+  // 星の道の案内の言葉は製品の読み込みの字を写す。ただしハブへ入る字（製品が data-hub-entry の印を付ける・新しいゲーム・ロード・
+  // プレイに戻る）は写さず、道行きだけにする。字が表示されたら 3 秒で落ち着かせる。
   let roadCopyTimer = null;
   function syncRoadCopy() {
     const wasHidden = roadCopy.hidden;
@@ -478,14 +518,14 @@ export function startMetaJourney({ refreshSettings }) {
     roadCopyTimer = setTimeout(() => roadCopy.classList.add('is-settled'), 3000);
   }
 
-  // いま製品が出している字を灯し直す。
+  // いま製品が出している字を表示し直す。
   function showRoadCopy() {
     roadCopy.hidden = true;
     syncRoadCopy();
   }
 
-  // 押して星の道へ入った時点では、製品はまだこの道の字を出していない（前の読み込みの字が残っている）ので、字は製品が次に字を出した
-  // ところで灯す（syncRoadCopy）。
+  // 押して星の道へ入った時点では、製品はまだこの区間の字を出していない（前の読み込みの字が残っている）ので、字は製品が次に字を出した
+  // ところで表示する（syncRoadCopy）。
   function enterRoad(kind) {
     setScene('road');
     roadCopy.hidden = true;
@@ -494,9 +534,9 @@ export function startMetaJourney({ refreshSettings }) {
     });
   }
 
-  // 露台に着く: 製品がハブの画面を出した時点で呼ぶ。道の演出が途中でも残りを待たない。層はその場で押下を通し（ハブは製品が
-  // 出したそのままの姿で押せる）、着いた一瞬（速い動き）を層の中だけで見せる: 星の道が消える点へ一気に寄って光り、露台の絵
-  // （ハブの背景と同じ絵・同じ重ね）が満ちる。露台だけが見える一目のあと層が溶け、同じ絵の上にハブが立つ。
+  // ハブに着く: 製品がハブの画面を出した時点で呼ぶ。星路の演出が途中でも残りを待たない。層はその場で押下を透過させ（ハブは製品が
+  // 出したそのままの姿で押せる）、着いた一瞬（速い動き）を層の中だけで見せる: 星の道が消える点へ一気に寄って光り、ハブの絵
+  // （ハブの背景と同じ絵・同じ重ね）が満ちる。ハブだけが見える一目のあと層が溶け、同じ絵の上にハブが立つ。
   async function arrive() {
     if (arrivalPending) return;
     arrivalPending = true;
@@ -505,7 +545,7 @@ export function startMetaJourney({ refreshSettings }) {
     setScene('arriving');
     const reduced = reducedMotion.matches;
     walk('arrive', 'terrace');
-    // 溶けは着いた時刻から数える（ハブを出した直後の描画で最初の frame が遅れても、露台だけが見える一目は延びない）。一目の
+    // 溶けは着いた時刻から計測する（ハブを出した直後の描画で最初の frame が遅れても、ハブだけが見える一目は延びない）。一目の
     // 区切りは実時間の ARRIVAL_GLIMPSE で、easing は溶けていく区間にだけ掛ける。
     const dissolve = layer.animate(
       reduced
@@ -523,7 +563,7 @@ export function startMetaJourney({ refreshSettings }) {
     arrivalPending = false;
   }
 
-  // 「今日はここまで」: 露台から星の道を逆にたどって門へ戻る。星は降らず、題字は灯ったまま。
+  // 「今日はここまで」: ハブから星の道を逆にたどって門へ戻る。星は降らず、題字は表示されたまま。
   async function returnFromTerrace() {
     setPlace('terrace');
     setScene('road');
@@ -566,11 +606,11 @@ export function startMetaJourney({ refreshSettings }) {
   // ── 卒業の終わり（walkGraduationRoad）────────────────────────────────────────────────────────────────────
   // 卒業の会話の最後の一言が出たあとの一続き。製品の画面はその下でそのまま（会話の画面のまま）で、タイトルへは app.js が移す。
   //   一言が残る  会話の画面で、相手の顔・名・最後の一言だけを場所の絵の上に残す（CSS が data-graduation-road で退かせる）。
-  //   暮れ        学院の人は場所の絵に暮れの色と暗さを時間で重ね、案内人は露台の絵が沈む。暮れきったところで層（星の道の絵）が満ちる。
-  //   星の道      一年に出会った人が出会った順に道の上で灯り（顔と名がそばに浮かぶ）、星になって空へ流れて線で結ばれる。
-  //   道の終わり  流れた星が空の奥で一つの星座に揃い、卒業の相手が顔・名・最後の一言で道の終わりに迎える。
-  //   締め        道の終わりを見せきってから、卒業の会話の締め（app.js）を走らせ、済むまで道の終わりの場面のまま待つ。
-  // 押さなくても進み、押すと次へ早まる（一言 → 暮れ → 次の人 → 道の終わりを終える）。戻る・止まるは無い。字は人の名前と一言だけ。
+  //   暮れ        学院の人は場所の絵に暮れの色と暗さを時間で重ね、案内人はハブの絵が沈む。暮れきったところで層（星の道の絵）が満ちる。
+  //   星の道      一年に出会った人が出会った順に旅路の上で現れ（顔と名がそばに浮かぶ）、星になって空へ流れて線で結ばれる。
+  //   旅路の終わり 流れた星が空の奥で一つの星座に揃い、卒業の相手が顔・名・最後の一言で旅路の終わりに迎える。
+  //   結末        旅路の終わりを見せきってから、卒業の会話の終了処理（app.js）を走らせ、済むまで旅路の終わりの場面のまま待つ。
+  // 押さなくても進み、押すと次へ早まる（一言 → 暮れ → 次の人 → 旅路の終わりを終える）。戻る・止まるは無い。字は人の名前と一言だけ。
   const graduation = {
     panel: required('.journey-graduation', layer),
     stage: required('.journey-graduation-stage', layer),
@@ -582,13 +622,13 @@ export function startMetaJourney({ refreshSettings }) {
     partnerLine: required('.journey-graduation-partner-line', layer)
   };
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  // 舞台（1440×900）の座標。星が灯る道の上の一点と、流れた星が並ぶ空（出会った順・月を避けて道の終わりの塔の上へ続く）、
-  // 道の終わりで揃う星座（相手にかからない左上の奥）。
+  // 舞台（1440×900）の座標。星が輝く旅路の上の一点と、流れた星が並ぶ空（出会った順・月を避けて旅路の終わりの塔の上へ続く）、
+  // 旅路の終わりで揃う星座（相手にかからない左上の奥）。
   const ROAD_LIGHT = [884, 472];
   const ROAD_SKY = [[150, 360], [272, 268], [392, 318], [520, 236], [652, 286], [776, 206], [896, 262], [1006, 196], [1112, 250], [1214, 176]];
   const ROAD_END_SKY = [[96, 352], [176, 286], [262, 322], [330, 236], [470, 268], [552, 196], [640, 246], [730, 176], [808, 220], [880, 150]];
   const COMPANION_OFFSETS = [[22, -17], [-19, -21], [27, 13], [-25, 15]];
-  // 間（ミリ秒）。一言は字数に応じて六秒から（一字 125ms）。一人は灯り・留まり・流れで、次の人は前の人が流れ始めて少しで灯る。
+  // 間（ミリ秒）。一言は字数に応じて六秒から（一字 125ms）。一人は出現・留まり・流れで、次の人は前の人が流れ始めて少しで現れる。
   const LAST_LINE_MIN_MS = 6000;
   const LAST_LINE_PER_CHAR_MS = 125;
   const DUSK_MS = 8000;
@@ -621,7 +661,10 @@ export function startMetaJourney({ refreshSettings }) {
   let graduationRun = null;
 
   function graduationScale() {
-    graduation.stage.style.setProperty('--graduation-scale', String(Math.max(window.innerWidth / 1440, window.innerHeight / 900)));
+    const stage = document.getElementById('stage-frame');
+    if (!stage) throw new Error('meta journey: #stage-frame element is missing');
+    const scale = Math.max(stage.clientWidth / 1440, stage.clientHeight / 900);
+    graduation.stage.style.setProperty('--graduation-scale', String(scale));
   }
 
   function svg(tag, attributes = {}) {
@@ -661,7 +704,7 @@ export function startMetaJourney({ refreshSettings }) {
     return `translate(${x}px, ${y}px) scale(${scale})`;
   }
 
-  // 暮れの空に灯り始める小さな星（決まった並び）。
+  // 暮れの空に輝き始める小さな星（決まった並び）。
   function faintStars(count) {
     let seed = 7;
     const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -677,7 +720,7 @@ export function startMetaJourney({ refreshSettings }) {
     return field;
   }
 
-  // 一続きの間の待ち: 押すと待ちが早く終わる。押下は一回で一つの待ちだけを縮める。
+  // 一続きの間の待機: 押すと待機が早く終わる。押下は一回で一つの待機だけを縮める。
   function graduationHold(run, ms) {
     return new Promise((resolve) => {
       const timer = setTimeout(done, ms);
@@ -758,12 +801,18 @@ export function startMetaJourney({ refreshSettings }) {
     const name = document.createElement('figcaption');
     name.textContent = person.name;
     tag.append(face, name);
+    if (person.bookmarked_line?.text) {
+      const quote = document.createElement('blockquote');
+      quote.className = 'journey-graduation-person-bookmark';
+      quote.textContent = `「${person.bookmarked_line.text}」`;
+      tag.append(quote);
+    }
     tag.style.left = `${ROAD_LIGHT[0] + 150}px`;
     tag.style.top = `${ROAD_LIGHT[1] - 6}px`;
     return tag;
   }
 
-  // 星の道: 出会った順に一人ずつ灯り、星になって空へ流れる。押すと、いま留まっている人が流れ始めて次の人が灯る。
+  // 星の道: 出会った順に一人ずつ現れ、星になって空へ流れる。押すと、いま留まっている人が流れ始めて次の人が現れる。
   async function starsPhase(run, { onStarLit }) {
     const { sky, people } = graduation;
     const reduced = reducedMotion.matches;
@@ -788,7 +837,7 @@ export function startMetaJourney({ refreshSettings }) {
       ], { duration: reduced ? MOTION_REDUCED_MS : STAR_LIGHT_MS, easing: 'cubic-bezier(.2,.7,.3,1)' });
       graduationAnimate(run, tag, [{ opacity: 0 }, { opacity: 1 }], { duration: reduced ? MOTION_REDUCED_MS : STAR_LIGHT_MS, easing: 'ease-out' });
       await graduationHold(run, STAR_LIGHT_MS + STAR_STAY_MS);
-      // 流れ: 星は空の置き場へ、顔と名は薄れながら少し残って消える。前の星から線が伸びる。
+      // 流れ: 星は空の所定位置へ、顔と名は薄れながら少し残って消える。前の星から線が伸びる。
       const slot = ROAD_SKY[index];
       graduationAnimate(run, star, [
         { opacity: 1, transform: placeTransform(ROAD_LIGHT, 1.25) },
@@ -806,7 +855,7 @@ export function startMetaJourney({ refreshSettings }) {
     await graduationHold(run, reduced ? MOTION_REDUCED_MS : STAR_FLOW_MS * 2);
   }
 
-  // 道の終わり: 流れた星が空の奥で一つの星座に揃い、卒業の相手が顔・名・最後の一言で迎える。
+  // 旅路の終わり: 流れた星が空の奥で一つの星座に揃い、卒業の相手が顔・名・最後の一言で迎える。
   async function roadEndPhase(run) {
     const reduced = reducedMotion.matches;
     const gather = reduced ? MOTION_REDUCED_MS : GATHER_MS;
@@ -867,9 +916,9 @@ export function startMetaJourney({ refreshSettings }) {
     if (!road.people.some((person) => person.character_id === road.partner.character_id)) throw new Error('graduation road: the partner must be on the road');
   }
 
-  // app.js が卒業の会話の終わりで呼ぶ。from は会話の画面（'day' = 昼の会話・'hub' = 露台）。ending は卒業の会話の締めを始めて
-  // その約束を返す関数で、道の終わりを見せきってから呼び、締めが済むまで道の終わりの場面のまま待ってから返る（締めは道のあいだに
-  // 走らない）。onDusk は暮れ始め、onStarLit(index) は人が灯るたび。
+  // app.js が卒業の会話の終わりで呼ぶ。from は会話の画面（'day' = 昼の会話・'hub' = ハブ）。ending は卒業の会話の終了処理を始めて
+  // その約束を返す関数で、旅路の終わりを見せきってから呼び、終了処理が済むまで旅路の終わりの場面のまま待ってから返る（終了処理は旅路のあいだに
+  // 走らない）。onDusk は暮れ始め、onStarLit(index) は人が現れるたび。
   async function walkGraduationRoad({ road, from, ending, onDusk, onStarLit }) {
     if (graduationRun) throw new Error('graduation road: already walking');
     validateRoad(road);
@@ -947,12 +996,14 @@ export function startMetaJourney({ refreshSettings }) {
     },
     'room-back': () => {
       if (roomMode === 'play') {
+        onPlaySe('ui-cancel');
         closeRoomInPlay().catch(reportJourneyError);
         return;
       }
       product.settingsBack.click();
     },
     'room-in-play': () => {
+      onPlaySe('ui-confirm');
       openRoomInPlay().catch(reportJourneyError);
     }
   };
@@ -965,7 +1016,7 @@ export function startMetaJourney({ refreshSettings }) {
     action();
   });
 
-  // 「今日はここまで」は押されたことだけを覚える（製品の終わり方はそのまま走る）。案内人との卒業の会話のあいだ（露台の
+  // 「今日はここまで」は押されたことだけを覚える（製品の終わり方はそのまま走る）。案内人との卒業の会話のあいだ（ハブの
   // data-graduation）は門へ帰る押下ではない: 卒業の終わりは「卒業しました。」の箱でタイトルへ出る。
   product.hubEnd.addEventListener('click', () => {
     if (product.screens.hub.classList.contains('active') && !('graduation' in product.screens.hub.dataset)) leavingForGate = true;
@@ -983,6 +1034,7 @@ export function startMetaJourney({ refreshSettings }) {
   function onProductScreen() {
     const screen = activeProductScreen();
     if (screen === lastProductScreen) return;
+    const previousScreen = lastProductScreen;
     lastProductScreen = screen;
     if (screen === 'title') {
       layer.classList.remove('is-passing');
@@ -1008,11 +1060,24 @@ export function startMetaJourney({ refreshSettings }) {
       return;
     }
     if (screen === 'slotLoad') {
-      if (scene !== 'hall') {
+      if (previousScreen === 'starJourney') {
+        // 『星の歩み』から広間へ戻る: 広間の絵は奥へ溶けずにその場で満ちる。
+        hallPointerMoved = false;
+        setPlace('hall');
+        setScene('hall');
+        fadeLayer(1, 600);
+      } else if (scene !== 'hall') {
+        hallPointerMoved = false;
         setScene('hall');
         walk('glide', 'hall');
       }
       renderFootprints();
+      return;
+    }
+    if (screen === 'starJourney') {
+      // 『星の歩み』は広間の上の製品の画面そのもの。層は溶けて下りる。
+      finishRunning();
+      fadeLayer(0, 400).then(() => { if (lastProductScreen === 'starJourney') setScene('play'); });
       return;
     }
     if (screen === 'settings') {
@@ -1041,7 +1106,7 @@ export function startMetaJourney({ refreshSettings }) {
         leavingForGate = false;
         return;
       }
-      // 露台へ戻ってきた（案内の週の「今日はここまで」は会話が続く）なら、門へ帰る途中ではない。
+      // ハブへ戻ってきた（案内の週の「今日はここまで」は会話が続く）なら、門へ帰る途中ではない。
       leavingForGate = false;
       arrive().catch(reportJourneyError);
       return;
@@ -1089,8 +1154,8 @@ export function startMetaJourney({ refreshSettings }) {
   });
 
   // ── 開いたとき ───────────────────────────────────────────────────────────────────────────────────────────
-  // 配信された HTML が門（タイトル）を出しているふつうの起動では、星がひとつ降りて題字が灯る。デバッグの起動と開発用の画面の
-  // 入口（?initialScreen=…）は遊びの画面から始まるので、層は下りたまま題字は灯っておく。
+  // 配信された HTML が門（タイトル）を出しているふつうの起動では、星がひとつ降りて題字が表示される。デバッグの起動と開発用の画面の
+  // 入口（?initialScreen=…）は遊びの画面から始まるので、層は下りたまま題字は表示しておく。
   setPlace('gate');
   if (lastProductScreen === 'title') {
     setScene('gate');
@@ -1104,7 +1169,7 @@ export function startMetaJourney({ refreshSettings }) {
 
   return {
     walkGraduationRoad,
-    // 製品の起動が終わった（applyInitialScreenOverride まで走った）ことを知らせる。門の選択肢はここから受ける — それより前に
+    // 製品の起動が終わった（applyInitialScreenOverride まで走った）ことを通知する。門の選択肢はここから受ける — それより前に
     // 押すと、開いた画面が起動の最後の showScreen('title') で門へ戻される。
     bootFinished() {
       layer.dataset.journeyReady = 'true';

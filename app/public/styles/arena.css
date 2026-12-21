@@ -1,0 +1,473 @@
+/* ── 闘技会 (arena) screen ───────────────────────────────────────────────────
+   闘技会は昼の基調で描く: 象牙の字、金と真鍮の線、暖かい焦げ茶の暗がり、落ち着いた臙脂の差し色。色はこの画面の --arena-* の層
+   （下の宣言の区画）にだけ置き、ほかの規則はすべて var(--arena-*) と形のトークン（--radius-*）を読む。会場で分け合う --venue-*
+   （venue.css）とダンジョンと分け合う --combat-gauge-lag も、闘技会の読む値はこの区画で置き直す（venue.css・combat-exchange.css は
+   三つの会場・ダンジョンの値のまま）。場の反応の層（arenaReactionLayer.js）は客席の灯・決着の光・火の粉の色を層を起こす時にここから読む。 */
+.arena-screen {
+  --arena-bg-0: var(--day-bg-0);
+  --arena-ink: var(--day-ink);
+  --arena-ink-strong: var(--day-ink-strong);
+  --arena-ink-dim: rgb(233 222 198 / 0.78);
+  /* 臙脂: 線と面の差し色（--arena-crimson）と、暗がりの上で読める明るさに上げた字の差し色（--arena-crimson-word） */
+  --arena-crimson: #a8483d;
+  --arena-crimson-word: #d4826e;
+  --arena-gold: var(--day-accent);
+  --arena-gold-bright: var(--day-accent-bright);
+  --arena-gold-plate: rgb(215 180 106 / 0.5);
+  --arena-line: rgb(215 180 106 / 0.32);
+  --arena-line-soft: rgb(233 222 198 / 0.16);
+  /* 円の表: まだの線・輪（まだの線よりはっきり淡く細い）・自分のこの先の道（点線）・自分が負けた後の自分の道・節・頂の地・光の頭と、
+     金の光の濃さ（自分の経路・自分が勝った節・優勝者の経路・星と光の頭・光った頂） */
+  --arena-ring-line: rgb(215 180 106 / 0.6);
+  --arena-ring-guide: rgb(215 180 106 / 0.28);
+  --arena-ring-route: rgb(242 217 152 / 0.42);
+  --arena-ring-hero-out: rgb(215 180 106 / 0.5);
+  --arena-ring-node-lit: rgb(233 222 198 / 0.7);
+  --arena-ring-node-open: rgb(215 180 106 / 0.48);
+  --arena-ring-crown-ground: rgb(28 20 14 / 0.4);
+  --arena-ring-head: #fff3d6;
+  --arena-ring-glow-hero: rgb(242 217 152 / 0.55);
+  --arena-ring-glow-node: rgb(242 217 152 / 0.7);
+  --arena-ring-glow-champion: rgb(242 217 152 / 0.75);
+  --arena-ring-glow-star: rgb(242 217 152 / 0.8);
+  --arena-ring-glow-crown: rgb(242 217 152 / 0.9);
+  --arena-panel: rgb(38 31 24 / 0.8);
+  --arena-chip: rgb(51 42 32 / 0.76);
+  --arena-inset: rgb(20 16 12 / 0.7);
+  --arena-inner-ring: rgb(215 180 106 / 0.14);
+  --arena-glow: rgb(201 142 70 / 0.5);
+  --arena-shadow: rgb(12 9 6 / 0.5);
+  --arena-shadow-strong: rgb(12 9 6 / 0.66);
+  --arena-dusk: rgb(28 20 14 / 0.6);
+  --arena-dusk-deep: rgb(28 20 14 / 0.76);
+  --arena-glow-strong: rgb(201 142 70 / 0.75);
+  --arena-inner-glow: rgb(201 142 70 / 0.3);
+  /* board tiles */
+  --arena-floor: rgb(233 222 198 / 0.06);
+  --arena-wall: rgb(28 22 16 / 0.66);
+  --arena-wall-edge: rgb(215 180 106 / 0.14);
+  /* 目盛り（HUD の HP/MP・駒の下の HP）: 溝・細い真鍮の縁・上面の淡い照り。満ちた所は HP が臙脂・MP が藍鼠の落ち着いた三段。
+     削れの残り（--combat-gauge-lag）は象牙寄り。 */
+  --arena-gauge-groove: linear-gradient(rgb(12 9 6), rgb(30 24 18));
+  --arena-gauge-rim: rgb(201 160 90 / 0.72);
+  --arena-gauge-drop: rgb(12 9 6 / 0.6);
+  --arena-gauge-sheen: linear-gradient(rgb(255 248 230 / 0.3), rgb(255 248 230 / 0) 50%, rgb(20 12 6 / 0.24));
+  --arena-hp-fill: linear-gradient(90deg, #7a2c24, #a6463a 70%, #c8705a);
+  --arena-mp-fill: linear-gradient(90deg, #2e4766, #4b6f96 70%, #8aaac6);
+  --combat-gauge-lag: rgb(240 228 200 / 0.72);
+  /* board tokens — self (gold) / ally (muted blue) / enemy (臙脂) */
+  --arena-self: #e2bf72;
+  --arena-ally: #9fb9d4;
+  --arena-enemy: #d4806f;
+  --arena-hp-self: linear-gradient(90deg, #9c7a36, #e2bf72);
+  --arena-hp-ally: linear-gradient(90deg, #4b6f96, #9fb9d4);
+  --arena-hp-enemy: linear-gradient(90deg, #8a382e, #d4806f);
+  --arena-danger: #eca88a;
+  /* 記録の回復の数（緑の役はダンジョンと同じ、昼の基調で落ち着かせた値） */
+  --arena-mend-word: #a9d2a6;
+  /* 属性ごとの見分けの色（駒の属性の光・魔法の印の下の一点・記録の属性の一字）: 昼の基調に合わせて彩度を落とした 6 色 */
+  --arena-el-light: #e6d6a4;
+  --arena-el-dark: #b2a4c6;
+  --arena-el-fire: #d9946e;
+  --arena-el-water: #8fb4cf;
+  --arena-el-earth: #c0a57c;
+  --arena-el-wind: #a9cdb5;
+  /* 魔法と回復の印（daySigils.svg の線画）: 普段の地の影と、ホバー・フォーカスの淡い金の光 */
+  --arena-sigil-ground: rgb(20 14 9 / 0.9);
+  --arena-sigil-glow: rgb(242 217 152 / 0.76);
+  --arena-sigil-ring: rgb(242 217 152 / 0.62);
+  /* 試合の盤の流れ: 会場の灯（入りの沈み・負けの沈み・勝ちのふくらみ）・決着の印・番の受け渡しの光 */
+  --arena-venue-sink: rgb(28 20 14 / 0.42);
+  --arena-venue-sink-deep: rgb(28 20 14 / 0.62);
+  --arena-venue-glow: rgb(242 217 152 / 0.24);
+  --arena-mark-serif: var(--stage-font);
+  --arena-mark-glow: rgb(215 180 106 / 0.6);
+  --arena-flash: rgb(255 250 238);
+  --arena-streak: rgb(242 217 152 / 0.38);
+  /* 盤の上の一声と結果の段の顔の暗がり */
+  --arena-voice-core: rgb(28 20 14 / 0.84);
+  --arena-voice-rim: rgb(28 20 14 / 0.58);
+  --arena-face-ground: rgb(28 20 14 / 0.72);
+  --arena-face-shadow: rgb(12 9 6 / 0.8);
+  /* 場の反応の層: 客席の灯 5 色とその暈・篝火の焔・静まりの闇・高まりの光・どよめきの波・決着の輪と光条（勝ち・負け）・火の粉 2 色 */
+  --arena-crowd-light-1: #ffd9a0;
+  --arena-crowd-light-2: #f2c58e;
+  --arena-crowd-light-3: #fff1d2;
+  --arena-crowd-light-4: #e8b48a;
+  --arena-crowd-light-5: #ffe7b4;
+  --arena-crowd-haze: rgb(255 214 160 / 0.4);
+  --arena-flare-core: rgb(255 220 160 / 0.95);
+  --arena-flare-edge: rgb(214 120 70 / 0.5);
+  --arena-hush: rgb(16 11 7 / 0.74);
+  --arena-rise: rgb(242 217 152 / 0.2);
+  --arena-wave-line: rgb(255 228 184 / 0.5);
+  --arena-wave-glow: rgb(226 160 104 / 0.28);
+  --arena-wave-glow-inner: rgb(226 160 104 / 0.2);
+  --arena-burst-ring: rgb(255 244 218 / 0.9);
+  --arena-burst-won: rgb(255 226 160 / 0.75);
+  --arena-burst-lost: rgb(214 138 118 / 0.6);
+  --arena-ember: #ffe2a0;
+  --arena-ember-pale: #fff3d6;
+  /* 会場で分け合う --venue-*（venue.css）の、闘技会の読む値: 段の道筋で光った星の差し色・字の三段・暈・沈め・印の影・段の道筋 */
+  --venue-accent: #c0584c;
+  --venue-night: var(--day-bg-0);
+  --venue-word: #f6eedc;
+  --venue-word-quiet: #ddd0b4;
+  --venue-word-warm: var(--day-ink-strong);
+  --venue-halo: 0 0 2px rgb(20 14 9), 0 0 5px rgb(20 14 9 / 0.95), 0 0 12px rgb(20 14 9 / 0.85), 0 0 24px rgb(20 14 9 / 0.6);
+  --place-heading-halo: rgb(20 14 9);
+  --venue-ellipse: radial-gradient(ellipse 50% 50% at 50% 50%, rgb(28 20 14 / 0.64), rgb(28 20 14 / 0.4) 58%, transparent 100%) 0 fill / 0 / 13px 29px;
+  --venue-shade: rgb(28 20 14 / 0.55);
+  --venue-shade-deep: rgb(28 20 14 / 0.78);
+  --venue-shade-soft: rgb(28 20 14 / 0.32);
+  --venue-sigil-shadow: drop-shadow(0 0 2px rgb(20 14 9 / 0.9)) drop-shadow(0 0 6px rgb(20 14 9 / 0.7));
+  --venue-road: rgb(233 222 198 / 0.38);
+  --venue-star-ahead: rgb(233 222 198 / 0.6);
+  --venue-star-core: #fff3d6;
+  --venue-failure: #eca88a;
+  --arena-reaction-rays-mask: radial-gradient(circle, rgb(0 0 0) 0, rgb(0 0 0 / 0.55) 16%, rgb(0 0 0 / 0.16) 34%, transparent 50%);
+  --place-art-position: center 50%;
+  color: var(--arena-ink);
+}
+
+/* 闘技会の標準アイコン（出る・表へ戻る・詳しい表示の閉じる）は昼の印（daySigils.css の .day-sigil-button）で、色の役を会場の色から写す:
+   線は会場の字、光は金、地の影は会場のいちばん深い暗がり。 */
+#academy-arena-screen .day-sigil-button {
+  --day-sigil-ink: var(--arena-ink);
+  --day-sigil-lit: var(--arena-gold);
+  --day-sigil-ground: var(--arena-bg-0);
+}
+
+#academy-arena-screen.active {
+  display: block;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--venue-night);
+}
+
+/* Bind the arena screen to the stage frame so the match column's flex chain resolves and
+   the action log scrolls inside its panel instead of growing the page; padding:0 lets the venue art fill the layout
+   edge-to-edge. */
+body:has(#academy-arena-screen.active) .layout {
+  box-sizing: border-box;
+  height: 100%;
+  max-width: none;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* id-scoped [hidden] guard: the stage faces set display:flex/grid, which would override the hidden attribute's UA
+   display:none and leave the selection/bracket/match faces (and the aim prompt) all rendered at once. */
+#academy-arena-screen [hidden] {
+  display: none;
+}
+
+/* 段ごとの沈め: 選ぶ段は門の上の印、表と結果は表の全体、試合は盤と右の列の下を沈める。 */
+#academy-arena-screen[data-stage="selection"] { --venue-dusk-middle: radial-gradient(ellipse 260px 90px at 50% 196px, var(--arena-dusk), transparent 100%); }
+#academy-arena-screen[data-stage="bracket"] { --venue-dusk-middle: radial-gradient(ellipse 62% 52% at 50% 52%, var(--arena-dusk-deep), var(--arena-dusk) 60%, transparent 100%); }
+#academy-arena-screen[data-stage="result"] { --venue-dusk-middle: linear-gradient(var(--arena-dusk-deep), var(--arena-dusk-deep)); }
+#academy-arena-screen[data-stage="match"] { --venue-dusk-middle: linear-gradient(var(--arena-dusk), var(--arena-dusk)); }
+
+/* 会場の灯: 試合の段の絵に掛ける層。入りの間は沈みを一段深く（entering）、決着で主人公の側から見て勝てば灯がふくらみ（swell）、
+   負ければ沈む（sink）。試合の段のほかでは薄れて消える。 */
+.an-venue {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  transition: opacity 300ms ease-out;
+}
+#academy-arena-screen:not([data-stage="match"]) .an-venue { opacity: 0; }
+.an-venue::before,
+.an-venue::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.an-venue::before { background: var(--arena-venue-sink); transition: opacity 300ms ease-out; }
+.an-venue::after {
+  background: radial-gradient(ellipse 46% 44% at 38% 60%, var(--arena-venue-glow), transparent 100%);
+  transform: scale(0.82);
+  transition: opacity 600ms ease-out, transform 900ms ease-out;
+}
+.an-venue[data-venue="entering"]::before { opacity: 1; }
+.an-venue[data-venue="sink"]::before { opacity: 1; background: var(--arena-venue-sink-deep); transition-duration: 900ms; }
+.an-venue[data-venue="swell"]::after { opacity: 1; transform: scale(1); }
+
+/* 場の反応の層: 会場の絵の上・試合の面の下。客席の灯（観客の掲げる灯）・篝火の焔のふくらみ・静まりの闇・高まりの光・どよめきの波・
+   決着の光条と輪と火の粉。器は盤の列の端まで（大きさは arenaReactionLayer.js が置く）で、右の列（持ち込み・呪文・記録）には掛からず、
+   その側の縁は --arena-reaction-edge の幅でぼかして切る。試合の面を離れている間は hidden で描かれない。 */
+.arena-reaction {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  --arena-reaction-fade: linear-gradient(to right, rgb(0 0 0) calc(100% - var(--arena-reaction-edge)), transparent 100%);
+  -webkit-mask-image: var(--arena-reaction-fade);
+  mask-image: var(--arena-reaction-fade);
+}
+.arena-reaction[data-edge="bottom"] {
+  --arena-reaction-fade: linear-gradient(to bottom, rgb(0 0 0) calc(100% - var(--arena-reaction-edge)), transparent 100%);
+}
+
+/* 客席の光。濃さは器（.arena-reaction-lights）に一つ置く動きが熱と場の様子で変え、光そのものは息づくだけ。 */
+.arena-reaction-lights { position: absolute; inset: 0; opacity: 0; }
+.arena-reaction-light {
+  position: absolute;
+  width: var(--s);
+  height: var(--s);
+  margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 6px 1px var(--c), 0 0 14px 3px var(--arena-crowd-haze);
+  opacity: calc(0.32 + 0.38 * var(--k));
+  animation: arena-reaction-breathe var(--t) ease-in-out var(--d) infinite alternate;
+}
+@keyframes arena-reaction-breathe {
+  from { transform: scale(0.82); filter: brightness(0.8); }
+  to { transform: scale(1.08); filter: brightness(1.15); }
+}
+.arena-reaction[data-mood="hush"] .arena-reaction-light { animation-play-state: paused; }
+
+/* 篝火の焔のふくらみ（絵の焔の位置に重ねる光）。 */
+.arena-reaction-flare {
+  position: absolute;
+  width: var(--s);
+  height: var(--s);
+  margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--arena-flare-core), var(--arena-flare-edge) 34%, transparent 70%);
+  mix-blend-mode: screen;
+  opacity: 0;
+}
+
+/* 静まり: 客席が闇に沈み、盤のまわりだけが残る。 */
+.arena-reaction-hush {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 620px 440px at var(--arena-reaction-bx, 50%) var(--arena-reaction-by, 62%), transparent 0, transparent 46%, var(--arena-hush) 100%);
+  opacity: 0;
+  transition: opacity 1100ms ease-out;
+}
+.arena-reaction[data-mood="hush"] .arena-reaction-hush { opacity: 1; }
+
+/* 高まり: 客席に淡い金の光が寄る。 */
+.arena-reaction-rise {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 70% 34% at 50% 44%, var(--arena-rise), transparent 100%);
+  opacity: 0;
+  transition: opacity 900ms ease-out;
+}
+.arena-reaction[data-mood="rise"] .arena-reaction-rise { opacity: 1; animation: arena-reaction-rise-pulse 2.4s ease-in-out infinite alternate; }
+@keyframes arena-reaction-rise-pulse {
+  from { transform: scale(1); }
+  to { transform: scale(1.05); }
+}
+
+/* どよめきの波・決着の輪と光条・火の粉。輪は大きな円を小さく縮めた所から広げる（線の太さが広がりで太らない）。 */
+.arena-reaction-wave,
+.arena-reaction-ring {
+  position: absolute;
+  width: 2400px;
+  height: 2400px;
+  margin: -1200px 0 0 -1200px;
+  border-radius: 50%;
+  opacity: 0;
+}
+.arena-reaction-wave { border: 2px solid var(--arena-wave-line); box-shadow: 0 0 18px 2px var(--arena-wave-glow), inset 0 0 18px 2px var(--arena-wave-glow-inner); }
+.arena-reaction-ring { border: 4px solid var(--arena-burst-ring); box-shadow: 0 0 30px 8px var(--arena-reaction-burst), inset 0 0 30px 8px var(--arena-reaction-burst); }
+.arena-reaction-rays {
+  position: absolute;
+  width: 1800px;
+  height: 1800px;
+  margin: -900px 0 0 -900px;
+  border-radius: 50%;
+  background:
+    repeating-conic-gradient(from 7deg, var(--arena-reaction-burst) 0deg 1.4deg, transparent 1.4deg 23deg),
+    repeating-conic-gradient(from 0deg, var(--arena-reaction-burst) 0deg 4.5deg, transparent 4.5deg 37deg),
+    repeating-conic-gradient(from 13deg, var(--arena-reaction-burst) 0deg 0.8deg, transparent 0.8deg 11deg),
+    radial-gradient(circle, var(--arena-reaction-burst) 0, transparent 22%);
+  -webkit-mask-image: var(--arena-reaction-rays-mask);
+  mask-image: var(--arena-reaction-rays-mask);
+  mix-blend-mode: screen;
+  opacity: 0;
+}
+.arena-reaction-spark {
+  position: absolute;
+  width: var(--s);
+  height: var(--s);
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 6px 1px var(--c);
+  opacity: 0;
+}
+
+/* --- 選ぶ段: 門の上の空に見出しと賞金・素材の図解、床の魔法陣に三つの立ち位置 --- */
+.arena-selection {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+/* 見出し一行と、その真下に賞金・素材の図解（絵と一行の字の一組）。中央揃え・板と縁なし・会場の字と暈だけ。 */
+.arena-selection-head {
+  position: absolute;
+  top: 150px;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 64px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--runtime-reading-font);
+  color: var(--venue-word);
+  text-shadow: var(--venue-halo);
+  text-align: center;
+}
+
+.arena-selection-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0.12em;
+}
+
+.arena-selection-stake {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--fs-md);
+  line-height: 1.7;
+  letter-spacing: 0.04em;
+}
+
+.arena-selection-stake-icon {
+  display: block;
+  width: 64px;
+  height: 64px;
+  filter: drop-shadow(0 0 3px var(--venue-night)) drop-shadow(0 0 10px var(--arena-dusk));
+}
+
+/* 三つの立ち位置: 床の魔法陣の輪に沿って、左・手前の中ほど・右（絵の上の位置なので画面に対する割合で置く）。 */
+.arena-floor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.arena-floor-slot {
+  position: absolute;
+  width: 200px;
+  height: 170px;
+  pointer-events: auto;
+}
+
+.arena-floor-slot[data-mode="solo"] { left: calc(24.3% - 0px); top: 53.1%; }
+.arena-floor-slot[data-mode="pair"] { left: calc(50% - 100px); top: 58.7%; }
+.arena-floor-slot[data-mode="spectate"] { left: 61.8%; top: 53.1%; }
+.arena-floor-slot[data-disabled="true"] { cursor: not-allowed; }
+
+.arena-floor-spot {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.arena-floor-ring {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 6px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1.5px solid var(--arena-crimson);
+  box-shadow: 0 0 22px var(--arena-glow), inset 0 0 24px var(--arena-inner-glow);
+  background: radial-gradient(ellipse 50% 50% at 50% 50%, var(--arena-dusk), transparent 100%);
+}
+
+.arena-floor-spot:hover:not(:disabled) .arena-floor-ring,
+.arena-floor-spot:focus-visible .arena-floor-ring {
+  box-shadow: 0 0 34px var(--arena-glow-strong), inset 0 0 28px var(--arena-glow);
+}
+
+.arena-floor-spot:focus-visible { outline: none; }
+
+.arena-floor-sigil {
+  position: absolute;
+  left: 50%;
+  bottom: 26px;
+  width: 132px;
+  height: 132px;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 6px 14px var(--venue-night)) drop-shadow(0 0 10px var(--arena-glow));
+  transition: filter 180ms ease-out;
+}
+
+.arena-floor-spot:hover:not(:disabled) .arena-floor-sigil,
+.arena-floor-spot:focus-visible .arena-floor-sigil {
+  filter: drop-shadow(0 6px 14px var(--venue-night)) drop-shadow(0 0 18px var(--arena-glow-strong));
+}
+
+.arena-floor-spot:disabled { cursor: not-allowed; pointer-events: none; }
+.arena-floor-spot:disabled .arena-floor-ring { border-color: var(--arena-line-soft); box-shadow: 0 0 10px var(--arena-dusk); }
+.arena-floor-spot:disabled .arena-floor-sigil { filter: grayscale(0.75) drop-shadow(0 4px 10px var(--venue-night)); opacity: 0.45; }
+
+/* 立ち位置の足元の二段の名: 主の名と、小さな字の補いの名を常に出す（板と縁なし・会場の字と暈だけ）。長いバディーの名は語の切れ目で
+   折り、隣の立ち位置に掛からない幅に収める。指を寄せると字の暈が光る。選べない立ち位置も補いの名（いないこと）が読める濃さを保つ。 */
+.arena-floor-label {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 2px);
+  width: max-content;
+  max-width: 236px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-family: var(--runtime-reading-font);
+  text-align: center;
+  text-shadow: var(--venue-halo);
+  word-break: auto-phrase;
+  text-wrap: balance;
+  pointer-events: none;
+}
+
+.arena-floor-label-main {
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  color: var(--venue-word);
+}
+
+.arena-floor-label-sub {
+  font-size: var(--fs-quiet);
+  line-height: 1.45;
+  letter-spacing: 0.04em;
+  color: var(--venue-word-quiet);
+}
+
+.arena-floor-slot:hover .arena-floor-label,
+.arena-floor-slot:has(> .arena-floor-spot:focus-visible) .arena-floor-label {
+  text-shadow: var(--venue-halo), 0 0 14px var(--arena-glow-strong);
+}
+
+.arena-floor-slot[data-disabled="true"] .arena-floor-label-main {
+  color: var(--venue-word-quiet);
+}
+

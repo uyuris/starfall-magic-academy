@@ -53,7 +53,8 @@ function charactersById(characters) {
 
 // Reads the persisted weekly offers when fresh, otherwise generates, gates, and persists
 // a new set. `memoriesFor(clientCharacterId)` returns the client's raw memory records (or
-// []); the client persona (name / standing / speaking basis) is read from the passed-in
+// []); the client persona (name / standing / character description / speaking basis / first
+// person / second person) is read from the passed-in
 // `characters` summaries; `generateOfferText({ type, clientDisplayName, persona, memories })`
 // returns the offer text candidate (mock or real) — its output is re-gated here so the
 // persisted set is always validator-clean regardless of provider. Returns
@@ -93,9 +94,9 @@ export async function buildOrLoadWeeklyErrandOffers({
   // One bundle item = one offer (structured → chat, retried as a unit); results land in skeleton order.
   const offers = await runIndependentBundle(resolvedSkeletons, { run: async ({ skeleton, character, clientDisplayName }) => {
     const memories = await memoriesFor(skeleton.client_character_id);
-    // The persona (name / standing / character description / speaking basis) drives both the
-    // character-fit skeleton and the own-voice appeal. The character summary from
-    // listSelectableCharacters already carries all five conversation-persona fields (including
+    // The persona (name / standing / character description / speaking basis / first person /
+    // second person) drives both the character-fit skeleton and the own-voice appeal. The character
+    // summary from listSelectableCharacters already carries all seven conversation-persona fields (including
     // the sanitized prompt_description), so this builds the persona from it directly; the
     // offer/appeal prompt builders are the gate on their required fields. Bounded retry on
     // gate/validate violations only (LLM 出力の確率的ゲート違反を同一 skeleton で再生成して吸収
@@ -109,7 +110,9 @@ export async function buildOrLoadWeeklyErrandOffers({
           school_year: character.school_year,
           identity: character.identity,
           prompt_description: character.prompt_description,
-          speaking_basis: character.speaking_basis
+          speaking_basis: character.speaking_basis,
+          first_person: character.first_person,
+          second_person: character.second_person
         },
         memories
       }),

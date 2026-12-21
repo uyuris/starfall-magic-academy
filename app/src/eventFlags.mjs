@@ -2,6 +2,7 @@ import { createStorageApi } from './storage.mjs';
 import { normalizeStageFlagJudgment } from './stageFlags.mjs';
 import { loadInventory } from './economy.mjs';
 import { selectRandomLocationSituation } from './fieldRuntime.mjs';
+import { isSelectableCharacterId } from './characterCatalog.mjs';
 
 export const EVENT_FLAG_DEFINITIONS_PATH = 'game_data/event_flags.json';
 
@@ -36,14 +37,53 @@ function normalizeRequiredFlags(flagIds) {
   return (flagIds ?? []).map((flagId) => String(flagId ?? '').trim()).filter(Boolean);
 }
 
-function normalizeInteraction(interaction) {
+// interaction.partner names how a counterpart without a fixed character is chosen. The closed set has one value:
+// 'stage_occupant' — the counterpart is one academy student present at the event's interaction location when the
+// event starts; the start request carries that student (startEventFlagInteraction partnerCharacterId).
+export const EVENT_INTERACTION_PARTNERS = Object.freeze(['stage_occupant']);
+
+// Error codes of the start request's counterpart contract (the server answers 400 with them as error_code).
+export const EVENT_PARTNER_NOT_ACCEPTED_ERROR_CODE = 'EVENT_PARTNER_NOT_ACCEPTED';
+export const EVENT_PARTNER_REQUIRED_ERROR_CODE = 'EVENT_PARTNER_REQUIRED';
+export const EVENT_PARTNER_NOT_SELECTABLE_ERROR_CODE = 'EVENT_PARTNER_NOT_SELECTABLE';
+
+function eventPartnerError(message, errorCode) {
+  const error = new Error(message);
+  error.code = errorCode;
+  error.errorCode = errorCode;
+  return error;
+}
+
+// interaction.character_id fixes the event's counterpart to one selectable academy student. interaction.partner
+// chooses it at start instead (EVENT_INTERACTION_PARTNERS). Neither = the counterpart comes from the event's source
+// (event_flag_sources or the required flag it borrows). A character_id outside the selectable roster, a partner
+// outside the closed set, both together, or either without an interaction location is a broken definition and
+// throws at load.
+function normalizeInteraction(interaction, flagId) {
   if (!interaction || typeof interaction !== 'object') return null;
   const locationId = String(interaction.location_id ?? '').trim();
-  if (!locationId) return null;
+  const hasFixedCharacter = Object.hasOwn(interaction, 'character_id');
+  const hasPartner = Object.hasOwn(interaction, 'partner');
+  if (hasFixedCharacter && !isSelectableCharacterId(interaction.character_id)) {
+    throw new Error(`event flag interaction.character_id must be a selectable character id: ${flagId}: ${interaction.character_id}`);
+  }
+  if (hasPartner && !EVENT_INTERACTION_PARTNERS.includes(interaction.partner)) {
+    throw new Error(`event flag interaction.partner must be one of ${EVENT_INTERACTION_PARTNERS.join(', ')}: ${flagId}: ${JSON.stringify(interaction.partner)}`);
+  }
+  if (hasPartner && hasFixedCharacter) {
+    throw new Error(`event flag interaction.partner and interaction.character_id are exclusive: ${flagId}`);
+  }
+  if (!locationId) {
+    if (hasFixedCharacter) throw new Error(`event flag interaction.character_id requires interaction.location_id: ${flagId}`);
+    if (hasPartner) throw new Error(`event flag interaction.partner requires interaction.location_id: ${flagId}`);
+    return null;
+  }
   return {
     location_id: locationId,
     source_type: String(interaction.source_type ?? 'event').trim() || 'event',
-    opening_context: String(interaction.opening_context ?? '').trim()
+    opening_context: String(interaction.opening_context ?? '').trim(),
+    ...(hasFixedCharacter ? { character_id: interaction.character_id } : {}),
+    ...(hasPartner ? { partner: interaction.partner } : {})
   };
 }
 
@@ -89,7 +129,7 @@ export async function loadEventFlags({ root }) {
       conversation_end_judgment: flag.conversation_end_judgment === false ? false : true,
       complete_when_started: flag.complete_when_started === true,
       complete_on_conversation_end: flag.complete_on_conversation_end === true,
-      interaction: normalizeInteraction(flag.interaction),
+      interaction: normalizeInteraction(flag.interaction, flag.id),
       completion_judgment: normalizeCompletionJudgment(flag.completion_judgment, flag.completed_flag_id ?? flag.completion_flag_id ?? null),
       participant_override_judgment: normalizeParticipantOverrideJudgment(flag.participant_override_judgment ?? flag.companion_override_judgment)
     })).filter((flag) => flag.id && flag.condition)
@@ -117,6 +157,7 @@ function prerequisitesMet(flag, { state, inventory }) {
 }
 
 export function selectEventFlagJudgmentTargets({ flags, state, inventory, conversation }) {
+  if (conversation?.source_type === 'event') return [];
   const globalFlags = state?.global_flags ?? {};
   return (flags ?? []).filter((flag) => {
     if (!prerequisitesMet(flag, { state, inventory })) return false;
@@ -192,6 +233,7 @@ export function applyAcceptedEventFlags(state, judgment) {
 }
 
 export function selectEventParticipantOverrideJudgmentTargets({ flags, state, inventory, conversation }) {
+  if (conversation?.source_type === 'event') return [];
   const globalFlags = state?.global_flags ?? {};
   const eventSources = state?.event_flag_sources ?? {};
   const conversationCharacterId = conversation?.character_id ?? null;
@@ -447,7 +489,7 @@ export function decorateEventFlags(definitions, state, inventory = null) {
       ready: active && !completed,
       source,
       completion_source: completionSource,
-      character_id: source?.character_id ?? null,
+      character_id: flag.interaction?.character_id ?? source?.character_id ?? null,
       source_conversation_id: source?.conversation_id ?? null,
       achieved_at: source?.achieved_at ?? null
     };
@@ -471,7 +513,10 @@ export async function getEventFlagStatus({ root }) {
 // interaction location. The routing hub greeting renders on the routing meta-surface (built from
 // routingHubContext, not current_location_id), so its opening event must keep the hub's own location
 // and visible situation. Field/academy events default to false and move to the event location.
-export async function startEventFlagInteraction({ root, flagId, screen = 'interaction', random = Math.random, keepCurrentLocation = false }) {
+// partnerCharacterId: the counterpart of an event whose interaction.partner is 'stage_occupant' (the caller chose
+// one student present at the event's location). It is required for such an event and refused for every other
+// event — a fixed or source-derived counterpart is never replaced, and a missing one is never filled in.
+export async function startEventFlagInteraction({ root, flagId, screen = 'interaction', random = Math.random, keepCurrentLocation = false, partnerCharacterId = null }) {
   if (!root) throw new Error('root is required');
   const nextScreen = screen === 'academy-conversation-session' ? 'academy-conversation-session' : 'interaction';
   const definitions = await loadEventFlags({ root });
@@ -484,13 +529,25 @@ export async function startEventFlagInteraction({ root, flagId, screen = 'intera
   const readyFlag = status.pending_events.find((entry) => entry.id === flagId);
   if (!readyFlag) throw new Error(`event flag is not ready: ${flagId}`);
   if (!readyFlag.interaction?.location_id) throw new Error(`event flag does not define an interaction: ${flagId}`);
-  const characterId = readyFlag.character_id;
+  const choosesPartner = readyFlag.interaction.partner === 'stage_occupant';
+  if (!choosesPartner && partnerCharacterId != null) {
+    throw eventPartnerError(`event flag does not take a partner character: ${flagId}`, EVENT_PARTNER_NOT_ACCEPTED_ERROR_CODE);
+  }
+  if (choosesPartner && partnerCharacterId == null) {
+    throw eventPartnerError(`event flag requires a partner character from its stage: ${flagId}`, EVENT_PARTNER_REQUIRED_ERROR_CODE);
+  }
+  if (choosesPartner && !isSelectableCharacterId(partnerCharacterId)) {
+    throw eventPartnerError(`event flag partner must be a selectable character id: ${flagId}: ${partnerCharacterId}`, EVENT_PARTNER_NOT_SELECTABLE_ERROR_CODE);
+  }
+  const characterId = choosesPartner ? partnerCharacterId : readyFlag.character_id;
   if (!characterId) throw new Error(`event flag source character is missing: ${flagId}`);
   const location = (locations ?? []).find((entry) => entry.id === readyFlag.interaction.location_id) ?? null;
   const next = structuredClone(state);
   next.global_flags ??= {};
   next.event_flag_sources ??= {};
-  if (next.global_flags[readyFlag.id] !== true) {
+  // A stage-occupant event records this start's partner every time it starts (a restart after an unfinished
+  // conversation meets whoever is at the stage now); other events record their source only on the first start.
+  if (next.global_flags[readyFlag.id] !== true || choosesPartner) {
     next.global_flags[readyFlag.id] = true;
     next.event_flag_sources[readyFlag.id] = {
       character_id: characterId,

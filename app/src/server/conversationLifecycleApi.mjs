@@ -15,7 +15,8 @@ import {
   ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY,
   applyStudyCircleCompletion,
   buildRoutingStudyCircleSceneContext,
-  readActiveRoutingStudyCircle
+  readActiveRoutingStudyCircle,
+  studyCirclePaidRewardMoney
 } from '../routingStudyCircle.mjs';
 import {
   ROUTING_CONTENT_RESULT_STATE_KEY,
@@ -378,27 +379,46 @@ function errandPaidReward(activeErrand, errandAchieved) {
   return errandAchieved ? activeErrand.reward_money : 0;
 }
 
-function providersForRoutingErrandFinalization(providers, activeErrand, job, errandAchieved) {
-  if (!activeErrand || job.conversation_id !== activeErrand.conversation_id) return providers;
-  const paidReward = errandPaidReward(activeErrand, errandAchieved);
+// The routing content whose conversation pays a fixed reward through the finalization money delta (the
+// economy's conversation-id-idempotent applyPlayerMoneyDelta): an errand pays its band reward, a study circle
+// its activity grant (活動助成金) — each only when achieved, exactly 0 otherwise. Null when neither is active.
+function routingContentRewardPayment({ activeErrand, errandAchieved, activeStudyCircle, studyCircleAchieved }) {
+  if (activeErrand) {
+    return {
+      label: 'routing errand',
+      conversationId: activeErrand.conversation_id,
+      paidReward: errandPaidReward(activeErrand, errandAchieved)
+    };
+  }
+  if (activeStudyCircle) {
+    return {
+      label: 'routing study circle',
+      conversationId: activeStudyCircle.conversation_id,
+      paidReward: studyCirclePaidRewardMoney(activeStudyCircle, studyCircleAchieved)
+    };
+  }
+  return null;
+}
+
+function providersForRoutingRewardFinalization(providers, payment, job) {
+  if (!payment || job.conversation_id !== payment.conversationId) return providers;
   return {
     ...providers,
-    moneyDeltaProvider: async () => String(paidReward)
+    moneyDeltaProvider: async () => String(payment.paidReward)
   };
 }
 
-async function routingErrandMoneyUpdateForResponse({ root, readJsonIfExists, drainResult, activeErrand, errandAchieved }) {
-  const expectedReward = errandPaidReward(activeErrand, errandAchieved);
+async function routingRewardMoneyUpdateForResponse({ root, readJsonIfExists, drainResult, payment }) {
   const drainedEntry = (drainResult?.drained ?? [])
-    .find((entry) => entry?.job?.conversation_id === activeErrand.conversation_id);
+    .find((entry) => entry?.job?.conversation_id === payment.conversationId);
   const moneyUpdate = drainedEntry?.finalization?.money_update
-    ?? await readJsonIfExists(root, `game_data/logs/money_updates/${activeErrand.conversation_id}.json`);
-  if (!moneyUpdate) throw new Error('routing errand finalization money update is missing');
-  if (moneyUpdate.conversation_id !== activeErrand.conversation_id) {
-    throw new Error('routing errand finalization money update conversation mismatch');
+    ?? await readJsonIfExists(root, `game_data/logs/money_updates/${payment.conversationId}.json`);
+  if (!moneyUpdate) throw new Error(`${payment.label} finalization money update is missing`);
+  if (moneyUpdate.conversation_id !== payment.conversationId) {
+    throw new Error(`${payment.label} finalization money update conversation mismatch`);
   }
-  if (moneyUpdate.delta !== expectedReward) {
-    throw new Error('routing errand finalization money update reward mismatch');
+  if (moneyUpdate.delta !== payment.paidReward) {
+    throw new Error(`${payment.label} finalization money update reward mismatch`);
   }
   return moneyUpdate;
 }
@@ -469,7 +489,9 @@ async function buildConversationEndPayload({
   const providers = routingMode ? null : await resolveRuntimeProviders({ requestedProvider: body.provider, context });
   const state = await readJson(root, 'game_data/runtime_state.json');
   const characterId = body.character_id ?? state.current_interaction_character_id ?? 'lina';
-  const conversationId = assertValidConversationIdForApi(body.conversation_id ?? state.last_conversation_id, 'conversation_id');
+  const explicitConversationId = assertValidConversationIdForApi(body.conversation_id, 'conversation_id');
+  const activeConversationId = assertValidConversationIdForApi(state.last_conversation_id, 'last_conversation_id');
+  const conversationId = explicitConversationId ?? activeConversationId;
   const activeErrand = routingMode ? readActiveRoutingErrand(state) : null;
   const activeStudyCircle = routingMode ? readActiveRoutingStudyCircle(state) : null;
   // The atelier conversation (錬成室のうちの子) matched to THIS conversation. Unlike errand/study it never
@@ -495,6 +517,21 @@ async function buildConversationEndPayload({
     matchingActiveStudyCircleForConversation({ state, conversationId, characterId });
   }
   const conversation = conversationId ? await readJsonIfExists(root, `game_data/logs/conversations/${conversationId}.json`) : null;
+  // Multi-window protection (I4): an exit naming a non-live routing hub conversation (one that no longer
+  // matches state.last_conversation_id because another window opened a newer hub session) must be refused
+  // with 409 before writing runtime_state, so an old window's 「今日はここまで」 cannot clobber the live
+  // window's screen, interaction actor, or last_conversation_id.
+  const isRoutingHubConversation = Boolean(
+    conversation?.routing_hub
+    && typeof conversation.routing_hub === 'object'
+    && !Array.isArray(conversation.routing_hub)
+    && conversation.character_id === ROUTING_PERSONA_CHARACTER_ID
+  );
+  if (routingMode && explicitConversationId && explicitConversationId !== activeConversationId) {
+    if (isRoutingHubConversation || expectsActiveRoutingHubTurn({ playMode, state, activeConversationId })) {
+      throw routingTurnContextMismatch('routing hub conversation id must match the active conversation');
+    }
+  }
   const routingWeekProgressionForConversation = routingMode && conversation
     ? findRoutingWeekProgressionByConversation(state, conversation.id)
     : null;
@@ -733,11 +770,12 @@ async function buildConversationEndPayload({
       // retryable), so a half-drained exit never transitions. Routing never graduates here (the graduation
       // week runs as the guide), so there is no graduation drain to skip.
       let drainProviders = null;
+      const rewardPayment = routingContentRewardPayment({ activeErrand, errandAchieved, activeStudyCircle, studyCircleAchieved });
       const drainResult = await drainAllPendingFinalizations({
         root,
         finalizeJob: async (job) => {
           drainProviders ??= await resolveRuntimeProviders({ requestedProvider: body.provider, context });
-          const providersForJob = providersForRoutingErrandFinalization(drainProviders, activeErrand, job, errandAchieved);
+          const providersForJob = providersForRoutingRewardFinalization(drainProviders, rewardPayment, job);
           return await runConversationFinalization({
             root,
             conversationId: job.conversation_id,
@@ -761,13 +799,12 @@ async function buildConversationEndPayload({
       let studyCircleResult = null;
       let atelierConversationResult = null;
       if (activeErrand) {
-        const paidReward = errandPaidReward(activeErrand, errandAchieved);
-        const money = await routingErrandMoneyUpdateForResponse({
+        const paidReward = rewardPayment.paidReward;
+        const money = await routingRewardMoneyUpdateForResponse({
           root,
           readJsonIfExists,
           drainResult,
-          activeErrand,
-          errandAchieved
+          payment: rewardPayment
         });
         const errandRecord = buildErrandContentResult({
           week: activeErrand.week,
@@ -796,6 +833,12 @@ async function buildConversationEndPayload({
         };
       }
       if (activeStudyCircle) {
+        const money = await routingRewardMoneyUpdateForResponse({
+          root,
+          readJsonIfExists,
+          drainResult,
+          payment: rewardPayment
+        });
         const studyCircleContentResult = await applyStudyCircleCompletion({
           root,
           activeStudyCircle,
@@ -818,8 +861,10 @@ async function buildConversationEndPayload({
           host_character_id: activeStudyCircle.host_character_id,
           host_display_name: activeStudyCircle.host_display_name,
           achieved: studyCircleAchieved,
+          reward_money: rewardPayment.paidReward,
           record: studyCircleRecord,
-          content_result: studyCircleContentResult
+          content_result: studyCircleContentResult,
+          money
         };
       }
       if (activeAtelierConversation) {
@@ -1349,7 +1394,7 @@ export async function handleConversationLifecycleApi({
         isGraduationEndingContext,
         activePlayMode
       });
-      const finalResponse = await attachRoutingGraduationGuideSelection({
+      const guideResponse = await attachRoutingGraduationGuideSelection({
         root,
         context,
         body,
@@ -1360,7 +1405,7 @@ export async function handleConversationLifecycleApi({
         runConversationFinalization,
         activePlayMode
       });
-      return sendJson(res, finalResponse);
+      return sendJson(res, guideResponse);
     });
   }
 

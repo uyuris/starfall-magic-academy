@@ -16,13 +16,15 @@
 //   canStand(actor, x, y)       actor may reposition onto (x,y) (walkable, not avoided, no other actor)
 //   spellManaCost(actor, elem)  equipment-adjusted spell MP cost
 //   healingSpellState(actor)    equipment-adjusted self-heal state
+//   enforceMpReserve            boolean: true enforces C-25 mp_reserve_percent on attack MP spends (dungeon companion);
+//                               false disables attack MP conservation in single-match arena fights
 //   pushLog(message)            append an action-log line
 //   pushEvent(event)            append a combat animation event: a strike ({ kind, from, to, element, hit, damage, crit, whiff } —
 //                               damage is the HP the strike took (0 on a miss), crit whether it was a critical hit, whiff
 //                               always false here) or the self-heal's { kind: 'heal', ... } (combatResolution applyRestore)
 //   onDefeat(target)            handle a target dropped to 0 HP (rewards/removal + log)
 
-import { companionAiArchetype } from './dungeonStats.mjs';
+import { companionAiArchetype, meleeManaCost } from './dungeonStats.mjs';
 import { castSelfHealingSpell, combatDefender, magicElementLabel, meleeOutcome, mpAboveReserve, spellOutcome, spendMeleeMana } from './combatResolution.mjs';
 import { CARDINAL_DIRECTIONS, canSeeCellWithinRadius, hasLineOfSight, manhattan, orderedPathDirections, pathKey, pathStepFrom, stepToward } from './combatGeometry.mjs';
 
@@ -78,24 +80,39 @@ function castAt(field, actor, target, element, manaCost) {
   if (target.hp <= 0) field.onDefeat(target);
 }
 
+function canSpendAttackMp(field, actor) {
+  if (typeof field.enforceMpReserve !== 'boolean') {
+    throw new Error('combat AI field.enforceMpReserve must be a boolean');
+  }
+  return !field.enforceMpReserve || mpAboveReserve(actor);
+}
+
 function meleeAttack(field, actor, target) {
-  // Below the reserve line the actor holds its MP for self-heal and does not bump: the same
-  // "no melee this turn" outcome as being unable to pay the melee mana cost (見送り, not an error).
-  if (!mpAboveReserve(actor)) return false;
+  const canSpendMp = canSpendAttackMp(field, actor);
+  if (!canSpendMp && actor.mp >= meleeManaCost(actor.parameters)) {
+    // Below the reserve line with enough MP for a normal melee: hold MP for self-heal (見送り).
+    return false;
+  }
   const payment = spendMeleeMana(actor, actor.parameters, 'combat actor');
-  if (!payment.paid) return false;
-  const outcome = meleeOutcome(field.rng, { ...actor.stats, attack: actor.stats.melee_attack }, combatDefender(target));
+  const outcome = meleeOutcome(
+    field.rng,
+    { ...actor.stats, attack: actor.stats.melee_attack },
+    combatDefender(target),
+    { damageMultiplier: payment.damageMultiplier }
+  );
   field.pushEvent({ kind: 'melee', from: { x: actor.x, y: actor.y }, to: { x: target.x, y: target.y }, element: null, hit: outcome.hit, damage: outcome.damage, crit: outcome.crit, whiff: false });
   if (outcome.hit) {
     target.hp = Math.max(0, target.hp - outcome.damage);
-    field.pushLog(`${actor.name}が${target.name}に${outcome.damage}ダメージ。`);
+    field.pushLog(payment.lowMp
+      ? `${actor.name}が魔力不足のまま攻撃。${target.name}に${outcome.damage}ダメージ。`
+      : `${actor.name}が${target.name}に${outcome.damage}ダメージ。`);
     if (target.hp <= 0) field.onDefeat(target);
   }
   return true;
 }
 
 function canCastWithClearLine(field, actor, target, manaCost) {
-  return mpAboveReserve(actor) && actor.mp >= manaCost && hasLineOfSight(field.board, actor, target);
+  return canSpendAttackMp(field, actor) && actor.mp >= manaCost && hasLineOfSight(field.board, actor, target);
 }
 
 function canCastAt(field, actor, target, manaCost) {
@@ -237,6 +254,9 @@ function runCasterTurn(field, actor, target, element, manaCost) {
 // and on the board (the caller skips downed actors). Mutates actor/target/field state
 // and appends any log/event lines through the field writers.
 export function runActorAiTurn(field, actor) {
+  if (typeof field.enforceMpReserve !== 'boolean') {
+    throw new Error('combat AI field.enforceMpReserve must be a boolean');
+  }
   const healingSpell = field.healingSpellState(actor);
   if (healingSpell.can_use && actor.hp <= Math.floor(actor.max_hp / 3)) {
     castSelfHealingSpell(actor, healingSpell, actor.name, field);

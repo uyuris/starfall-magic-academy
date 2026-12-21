@@ -22,6 +22,9 @@ export const TURN_HEALTH_REGEN = 1;
 // the scaled HP pool automatically. Tunable.
 export const COMBAT_HP_MULTIPLIER = 3;
 export const COMBAT_HEAL_MULTIPLIER = 2;
+// Damage multiplier applied to a melee strike when the attacker's remaining MP is below the normal
+// melee mana cost: spends 0 MP and halves the post-defense melee damage (floored, minimum 1).
+export const LOW_MP_MELEE_DAMAGE_MULTIPLIER = 0.5;
 
 // The combat HP pool for an actor whose stat-derived (equipment-folded) max is `baseMaxHp`.
 // The single definition every combatant-construction site seeds its hp/max_hp from.
@@ -57,14 +60,18 @@ function variance(rng) {
   return rng.int(82, 118) / 100;
 }
 
-export function meleeOutcome(rng, attacker, defender) {
+export function meleeOutcome(rng, attacker, defender, { damageMultiplier = 1 } = {}) {
+  if (!Number.isFinite(damageMultiplier) || damageMultiplier <= 0) {
+    throw new Error(`meleeOutcome damageMultiplier must be a positive finite number: ${damageMultiplier}`);
+  }
   if (!rollHit(rng, attacker.accuracy ?? 80, defender.evasion ?? 0)) {
     return { hit: false, damage: 0, crit: false };
   }
   const raw = Math.round((attacker.attack ?? attacker.melee_attack ?? 1) * variance(rng));
   const crit = rng.int(1, 100) <= (attacker.crit_chance ?? 0);
   const advantage = advantageMultiplier(attacker.element ?? null, defender.element ?? null);
-  const damage = Math.max(1, Math.round(raw * advantage * (crit ? 1.5 : 1)) - (defender.defense ?? 0));
+  const baseDamage = Math.max(1, Math.round(raw * advantage * (crit ? 1.5 : 1)) - (defender.defense ?? 0));
+  const damage = damageMultiplier === 1 ? baseDamage : Math.max(1, Math.floor(baseDamage * damageMultiplier));
   return { hit: true, damage, crit };
 }
 
@@ -207,14 +214,18 @@ export function equippedEvasionSpellState(actor, parameters, equipment, buff = n
 
 // `actorLabel` is the full subject phrase in the fail-fast message (e.g. 'dungeon player'),
 // so each caller keeps its own exact wording while sharing this one MP-spend definition.
+// When remaining MP meets the normal melee cost, spends it and returns multiplier 1; when
+// below the cost, spends 0 MP and returns LOW_MP_MELEE_DAMAGE_MULTIPLIER (0.5).
 export function spendMeleeMana(actor, parameters, actorLabel) {
   if (!Number.isFinite(actor.mp) || !Number.isFinite(actor.max_mp)) {
     throw new Error(`${actorLabel} MP is required for melee attack`);
   }
   const cost = meleeManaCost(parameters);
-  if (actor.mp < cost) return { paid: false, cost };
+  if (actor.mp < cost) {
+    return { paid: false, cost, spent: 0, lowMp: true, damageMultiplier: LOW_MP_MELEE_DAMAGE_MULTIPLIER };
+  }
   actor.mp -= cost;
-  return { paid: true, cost };
+  return { paid: true, cost, spent: cost, lowMp: false, damageMultiplier: 1 };
 }
 
 export function recoverActorVitals(actor) {

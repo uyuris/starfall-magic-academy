@@ -1,7 +1,7 @@
-// 大書庫の頁の上の筆の姿（濃い木の軸・真鍮の口金と天冠・墨を含んだ穂の毛の束と、紙に落ちる影）を一本描く。
+// 大書庫の頁の上の筆の姿（濃い木材の軸・真鍮の口金と天冠・墨を含んだ穂先の毛並みと、紙に落ちる影）を一本描く。
 // 筆は頁 24cm の紙に置く小筆で、寸法は cm で持ち、呼ぶ側が渡す pxPerCm（頁の紙の 1cm が何 px か）で画面へ写す。
 // 写し方は読み手の側に座った右手の書き手の持ち方: 紙に 50°（法線から lean.tilt）・真手前から右へ lean.azimuth に倒し、
-// 見下ろし VIEW で写す。影は灯り（左上の奥）の反対の右手前へ、高さ h の点が LIGHT × h だけずれた紙の上に落ちる。
+// 見下ろし VIEW で写す。影は光源（左上の奥）の反対の右手前へ、高さ h の点が LIGHT × h だけずれた紙の上に落ちる。
 // 穂は書く向きと逆へ、押さえの分だけ撓む（中ほどが最大、根元と穂先は動かない）。
 //
 // 描くのは二枚の canvas で、shadow は紙と乗算で重ねる影、body は筆。どちらも呼ぶ側の座標（transform 込み）で筆先を tip に置く。
@@ -20,7 +20,7 @@ const RING = 0.32;               // 軸の輪を写す楕円の短径の割合�
 // 影の濃さ（筆先 0 → 上端の影 1 の位置・濃さ 0〜1）。
 const SHADOW_FADE = [[0, 1], [0.12, 0.75], [0.3, 0.3], [0.55, 0.08], [0.8, 0]];
 
-// 繰り返しの細部（木目・毛筋）の揺らぎ。毎フレーム同じ姿になるよう、番号から決まる値。
+// 繰り返しの細部（木目・毛筋）のばらつき。毎フレーム同じ姿になるよう、番号から決まる値。
 const jitter = (k) => {
   const x = Math.sin(k * 12.9898 + 78.233) * 43758.5453;
   return x - Math.floor(x);
@@ -88,7 +88,7 @@ export function paintLibraryBrush(canvases, { tip, pxPerCm, lean, bend, lift, op
   const u = [A[0] / span, A[1] / span];
   const n = [-u[1], u[0]];
   const angle = Math.atan2(n[1], n[0]);
-  // 筆の上の点: 筆先から t cm、軸に直交して w px（+n が灯りの側）。
+  // 筆の上の点: 筆先から t cm、軸に直交して w px（+n が光源側）。
   const at = (t, w = 0) => [origin[0] + raised[0] + A[0] * t + n[0] * w, origin[1] + raised[1] + A[1] * t + n[1] * w];
   const shadowAt = (t) => {
     const h = axis[2] * t + z;
@@ -106,13 +106,13 @@ export function paintLibraryBrush(canvases, { tip, pxPerCm, lean, bend, lift, op
     const c = at(t);
     g.ellipse(c[0], c[1], r, r * RING, angle, from, to, anticlockwise);
   };
-  // 円柱の面の上の点: 周の角 theta（0 が手前・+π/2 が灯りの側の縁）。
+  // 円柱の面の上の点: 周の角 theta（0 が手前・+π/2 が光源側の縁）。
   const surface = (t, r, theta) => {
     const p = at(t, r * Math.sin(theta));
     const bulge = r * RING * Math.cos(theta);
     return [p[0] - u[0] * bulge, p[1] - u[1] * bulge];
   };
-  // 軸に直交する向きの陰影（+n の灯りの側から -n へ）。
+  // 軸に直交する向きの陰影（+n の光源側から -n へ）。
   const across = (g, t, r, stops) => {
     const gradient = g.createLinearGradient(...at(t, r), ...at(t, -r));
     for (const [offset, color] of stops) gradient.addColorStop(offset, color);
@@ -141,7 +141,7 @@ export function paintLibraryBrush(canvases, { tip, pxPerCm, lean, bend, lift, op
   const dpr = window.devicePixelRatio;
   const hairline = Math.max(0.35, 0.028 * s);
 
-  // ── 影: 穂先に近い所ほど濃く鋭く、紙から高い所ほど淡く散る（灯りは広いので、高い所の影は紙に届く前にほどける）。
+  // ── 影: 穂先に近い所ほど濃く鋭く、紙から高い所ほど淡く散る（光源は広いので、高い所の影は紙に届く前にほどける）。
   // 濃さは筆先から影の先までの割合 SHADOW_FADE で落ち、軸の中ほどから先はほとんど紙に残らない。
   const sh0 = shadowAt(0);
   const sh1 = shadowAt(full);
@@ -181,7 +181,7 @@ export function paintLibraryBrush(canvases, { tip, pxPerCm, lean, bend, lift, op
   bg.lineJoin = 'round';
 
   // ── 穂: 口金の口から一つの塊として出て、腹で膨らみ、命毛へ丸くすぼまる。根元は乾いた狐色の毛、根元から 0.5〜0.58 から先は
-  // 墨を含んで黒く、その際は毛並みに沿ってぎざぎざに吸い上がる。毛の束の重なりは塊の表面の毛並み（淡い筋）として見せる。
+  // 墨を含んで黒く、その際は毛並みに沿ってぎざぎざに吸い上がる。毛筋の重なりは塊の表面の毛並み（淡い筋）として見せる。
   // 書いている間は書く向きと逆へ撓む。
   const wb = B.hairBase * s;
   const sway = [-dir[0] * press * B.bend * s, -dir[1] * press * B.bend * s];
@@ -209,7 +209,7 @@ export function paintLibraryBrush(canvases, { tip, pxPerCm, lean, bend, lift, op
     bg.closePath();
   };
   const line = Math.max(0.7, 0.05 * s);
-  // 塊の地: 乾いた毛の色（灯りの側が明るい）。
+  // 塊の地: 乾いた毛の色（光源側が明るい）。
   bg.fillStyle = across(bg, B.hair * (1 - BELLY_AT), halfAt(BELLY_AT), [[0, '#e2b878'], [0.3, '#c8955a'], [0.7, '#9a6a38'], [1, '#6e4a26']]);
   hairOutline();
   bg.fill();
@@ -279,11 +279,11 @@ export function paintLibraryBrush(canvases, { tip, pxPerCm, lean, bend, lift, op
     bg.lineTo(...hairAt(edge + 0.03, side * 0.95));
     bg.stroke();
   }
-  // 腹の丸み: 灯りの側（+n）は明るく、陰の側は暗く沈む。
+  // 腹の丸み: 光源側（+n）は明るく、陰の側は暗く沈む。
   bg.fillStyle = across(bg, B.hair * (1 - BELLY_AT), halfAt(BELLY_AT), [[0, 'rgba(255,236,200,0.16)'], [0.3, 'rgba(255,236,200,0)'], [0.6, 'rgba(10,6,2,0)'], [1, 'rgba(10,6,2,0.42)']]);
   hairOutline();
   bg.fill();
-  // 濡れの照り: 墨を含んだ腹の灯りの側に、細い強い照りとその周りの琥珀のにじみ。
+  // 濡れの照り: 墨を含んだ腹の光源側に、細い強い照りとその周りの琥珀のにじみ。
   const sheen = (side, from, to, width, color) => {
     bg.strokeStyle = color;
     bg.lineWidth = width;
@@ -325,7 +325,7 @@ export function paintLibraryBrush(canvases, { tip, pxPerCm, lean, bend, lift, op
     bg.stroke();
   }
 
-  // ── 軸: 濃い木（紫檀の色）を漆で磨いた丸軸。上端へわずかに太る。
+  // ── 軸: 濃い木材（紫檀の色）を漆で磨いた丸軸。上端へわずかに太る。
   const shaftFrom = ferruleTop - 0.02;
   const wood = (t) => across(bg, t, radius(t), [[0, '#7a4c2a'], [0.1, '#9a6538'], [0.26, '#714424'], [0.55, '#3e2311'], [0.84, '#1e1007'], [1, '#2e1a0c']]);
   bg.fillStyle = wood((shaftFrom + capFrom) / 2);
@@ -346,7 +346,7 @@ export function paintLibraryBrush(canvases, { tip, pxPerCm, lean, bend, lift, op
     surfaceLine(bg, shaftFrom, capFrom, theta, 48, wave);
     bg.stroke();
   }
-  // 板目の山形: 灯りの側の面に、先の尖った筋が入れ子に三つずつ。
+  // 板目の山形: 光源側の面に、先の尖った筋が入れ子に三つずつ。
   for (const [t0, length, center, widthFrac] of [[7.2, 3.4, 0.25, 0.32], [13.5, 4.2, -0.1, 0.36], [19.4, 2.8, 0.4, 0.26]]) {
     for (let ring2 = 0; ring2 < 3; ring2 += 1) {
       const w = widthFrac * (1 - ring2 * 0.28);
@@ -364,7 +364,7 @@ export function paintLibraryBrush(canvases, { tip, pxPerCm, lean, bend, lift, op
       bg.stroke();
     }
   }
-  // 漆の艶: 灯りの側に細い強い照り（磨いた面の映り込みで所々途切れる）と、広い柔らかな照り。暗い側の縁に琥珀の照り返し。
+  // 漆の艶: 光源側に細い強い照り（磨いた面の映り込みで所々途切れる）と、広い柔らかな照り。暗い側の縁に琥珀の照り返し。
   // 照りの強さは長さに沿って映り込みの明暗で揺れる（stops: [位置 0〜1, 強さ 0〜1]）。
   const gloss = (theta, width, [r, g, b, alpha], stops) => {
     const t0 = shaftFrom + 0.15;
@@ -501,7 +501,7 @@ export function paintLibraryBrush(canvases, { tip, pxPerCm, lean, bend, lift, op
     bg.arc(...point(tMid, halfWide * 0.2), Math.max(0.25, halfWide * 0.18), 0, Math.PI * 2);
     bg.fill();
   }
-  // 口金の照り: 灯りの側の強い一筋と、暗い側の縁の琥珀の照り返し。
+  // 口金の照り: 光源側の強い一筋と、暗い側の縁の琥珀の照り返し。
   bg.strokeStyle = 'rgba(255,252,236,0.85)';
   bg.lineWidth = Math.max(0.45, r0 * 0.08);
   bg.beginPath();

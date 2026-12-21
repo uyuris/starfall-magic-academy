@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 配信版の起動口。テレグラフが SERVE_PORT・SERVE_HOST を渡して
+// 配信サーバーのエントリーポイント。テレグラフが SERVE_PORT・SERVE_HOST を渡して
 // 1本 exec する。このリポのセーブ（data/mutable）で製品サーバーを前景のまま動かし、process group への
 // SIGTERM で書きかけを終えてから止まる。子 process は作らない。
 
@@ -18,4 +18,4 @@ if (!Number.isInteger(port) || port <= 0 || port > 65535) {
 }
 const host = requiredEnv('SERVE_HOST');
 
-await runRepositoryServerEntry({ owner: '配信版', host, port });
+await runRepositoryServerEntry({ owner: '配信サーバー', host, port });

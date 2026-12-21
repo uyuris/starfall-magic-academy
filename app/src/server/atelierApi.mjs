@@ -10,6 +10,7 @@
 
 import { resolvePostContentScreen } from '../playMode.mjs';
 import { createStorageApi } from '../storage.mjs';
+import { isRoutingContentResultOfThisWeek } from '../graduationEnding.mjs';
 import { ROUTING_CONTENT_RESULT_STATE_KEY, requireRoutingContentWeek } from '../routingContentResult.mjs';
 import { atelierInjectedSceneContext } from '../homunculusScene.mjs';
 import { isAtelierUnlocked } from '../homunculusUnlock.mjs';
@@ -106,9 +107,14 @@ export async function handleAtelierApi({
     const arrivalView = await buildAtelierArrivalView({ storage });
     const state = await storage.readJson('game_data/runtime_state.json');
     const week = requireRoutingContentWeek(state);
+    // content_entered: this visit already wrote to the save — a synthesis or farewell (this week's homunculus content
+    // result), a conversation started or finished — so the exit spends the week; until then the exit gives the week back
+    // (POST /api/routing/pre-entry/return). Looking at the slots, the 銘棚 and the material picker writes nothing.
+    const conversationSpent = isAtelierConversationSpent(state, week);
     return sendJson(res, {
       ...arrivalView,
-      conversation_spent: isAtelierConversationSpent(state, week),
+      conversation_spent: conversationSpent,
+      content_entered: conversationSpent || isRoutingContentResultOfThisWeek(state, 'homunculus'),
       post_content_screen: postContentScreen
     });
   }

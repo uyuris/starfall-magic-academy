@@ -19,7 +19,7 @@ import { normalizeParameters, magicParameterDefinitions } from '../parameters.mj
 import { createRng, deriveSeed } from './dungeonRng.mjs';
 import { homunculusCompanionViewFields } from './dungeonCompanion.mjs';
 import { deriveCombatStats } from './dungeonStats.mjs';
-import { generateFloor, itemKinds } from './dungeonGeneration.mjs';
+import { MILESTONE_FLOORS, generateFloor, itemKinds } from './dungeonGeneration.mjs';
 import { COMBAT_HEAL_MULTIPLIER, applyRestore, castSelfHealingSpell, combatMaxHp, equippedEvasionSpellState, equippedHealingSpellState, equippedPierceSpellState, equippedSpellManaCost, magicElementLabel, meleeOutcome, recoverActorVitals, spellOutcome, spendMeleeMana } from './combatResolution.mjs';
 import { EVASION_SPELL_DURATION } from './dungeonStats.mjs';
 import { canSeeCellWithinRadius, hasLineOfSight, isWalkable, manhattan, nearestFreeTile, pierceLineCells, stepToward } from './combatGeometry.mjs';
@@ -32,7 +32,9 @@ import { addEquipmentToBuffer, emptyEquipmentBuffer, equipmentBufferItems, readE
 import { dungeonMaterialDisplayNames, loadDungeonMaterialDefinitions } from '../dungeonMaterialCatalog.mjs';
 import { consumeInventoryItems, depositDungeonMaterials, grantInventoryRewards } from '../economy.mjs';
 import { rollDungeonWarmEgg, STAR_CRADLE_DUNGEON_EGG_ITEM } from '../starCradleDungeonDrop.mjs';
-import { PLAYER_EQUIP_TARGET, addEquipmentInstance, applyEquipmentToCombatStats, resolveRunEquipment } from '../equipment.mjs';
+import { awardDungeonKeepsake, dungeonKeepsakeRollHits } from '../keepsakeDungeonDrop.mjs';
+import { PLAYER_EQUIP_TARGET, addEquipmentInstance, applyEquipmentToCombatStats, recordEquipmentMilestones, resolveRunEquipment } from '../equipment.mjs';
+import { resolveCompanionRunEquipment } from '../companionGiftShowcase.mjs';
 import { MP_RESERVE_MAX, MP_RESERVE_MIN, loadMpReserveSurface, mpReservePercentFor } from '../mpReserve.mjs';
 
 export const MAX_FLOORS = 10;
@@ -40,6 +42,12 @@ export const MAX_FLOORS = 10;
 // TURN_MANA_REGEN for the dungeon's public contract (consumers import it from here).
 export { TURN_HEALTH_REGEN, TURN_MANA_REGEN } from './combatResolution.mjs';
 const RUNTIME_STATE_PATH = 'game_data/runtime_state.json';
+// A run starts on floor 1, or — once the save has defeated the floor-5 boss — on FLOOR6_START_FLOOR.
+export const DUNGEON_START_FLOORS = Object.freeze([1, 6]);
+const FLOOR5_BOSS_FLOOR = 5;
+const FLOOR6_START_FLOOR = 6;
+// runtime_state key recording that this save has defeated the floor-5 boss at least once. Absent = not yet.
+const FLOOR5_BOSS_DEFEATED_KEY = 'dungeon_floor5_boss_defeated';
 // The companion conversation prompt summarizes the most recent N action-log lines
 // (buildDungeonCompanionPromptTailContext's 直近ログ), so the LLM can react to how
 // the run is going.
@@ -68,6 +76,51 @@ async function loadRuntimeState(root) {
 
 async function saveRuntimeState(root, state) {
   await storageApiFor(root).writeJson(RUNTIME_STATE_PATH, state);
+}
+
+function dungeonRequestError(message, statusCode, errorCode) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  error.errorCode = errorCode;
+  return error;
+}
+
+// Whether this save has defeated the floor-5 boss. Absent = not yet; a non-boolean value is corrupt state.
+function floor5BossDefeated(state) {
+  const value = state[FLOOR5_BOSS_DEFEATED_KEY];
+  if (value === undefined) return false;
+  if (typeof value !== 'boolean') throw new Error(`runtime_state.${FLOOR5_BOSS_DEFEATED_KEY} must be a boolean: ${JSON.stringify(value)}`);
+  return value;
+}
+
+// Whether the entrance offers starting on floor 6 (the save has defeated the floor-5 boss).
+export async function loadFloor6EntryUnlocked({ root } = {}) {
+  if (!root) throw new Error('root is required');
+  return floor5BossDefeated(await loadRuntimeState(root));
+}
+
+// Validates a requested start floor: omitted = 1; otherwise exactly one of DUNGEON_START_FLOORS (an integer, not a string).
+export function resolveDungeonStartFloor(startFloor) {
+  if (startFloor === undefined) return 1;
+  if (!DUNGEON_START_FLOORS.includes(startFloor)) {
+    throw dungeonRequestError(`start_floor must be one of ${DUNGEON_START_FLOORS.join(', ')}: ${JSON.stringify(startFloor)}`, 400, 'invalid_start_floor');
+  }
+  return startFloor;
+}
+
+// Rejects starting on floor 6 for a save that has not defeated the floor-5 boss.
+function assertStartFloorUnlocked(state, startFloor) {
+  if (startFloor === FLOOR6_START_FLOOR && !floor5BossDefeated(state)) {
+    throw dungeonRequestError('starting on floor 6 requires defeating the floor-5 boss', 403, 'floor6_entry_locked');
+  }
+}
+
+// Checks a requested start floor against the save before any run is built: shape (400) and unlock (403).
+export async function assertDungeonStartFloorAllowed({ root, startFloor } = {}) {
+  if (!root) throw new Error('root is required');
+  const resolved = resolveDungeonStartFloor(startFloor);
+  assertStartFloorUnlocked(await loadRuntimeState(root), resolved);
+  return resolved;
 }
 
 // ----- occupancy -----
@@ -263,6 +316,14 @@ export function enemyActionCount(enemySpeed, referenceSpeed, turn) {
   return 1;
 }
 
+// An enemy attack's log line names the attacker only when the player can see it (the same
+// radius+LoS vision the view uses); a strike from outside the player's vision reads as coming
+// from somewhere unseen, whoever it lands on. A melee on the player needs no check: an
+// adjacent attacker is always within the player's vision.
+function playerSeesAttacker(run, enemy) {
+  return actorCanSeeCell(run, run.player, run.player_stats, 'player', 'enemy attack log', enemy.x, enemy.y);
+}
+
 function enemyAct(run, enemy, rng) {
   if (enemy.hp <= 0) return;
   // Prefer attacking the player; attack the companion only if it is the one adjacent.
@@ -287,7 +348,9 @@ function enemyAct(run, enemy, rng) {
         companion.down = true;
         pushLog(run, `${companion.name}は倒れて戦線を離れた。`);
       } else {
-        pushLog(run, `${enemy.name}が${companion.name}に${outcome.damage}ダメージ。`);
+        pushLog(run, playerSeesAttacker(run, enemy)
+          ? `${enemy.name}が${companion.name}に${outcome.damage}ダメージ。`
+          : `見えない所から${companion.name}に${outcome.damage}ダメージ。`);
       }
     }
   } else {
@@ -350,7 +413,8 @@ function enemyCast(run, enemy, target, rng) {
     pushLog(run, `${target.name}は倒れて戦線を離れた。`);
     return;
   }
-  pushLog(run, outcome.hit ? `${enemy.name}の${elementLabel}。${target.name}に${outcome.damage}ダメージ。` : `${enemy.name}の${elementLabel}は${target.name}に外れた。`);
+  const caster = playerSeesAttacker(run, enemy) ? enemy.name : '見えない所から';
+  pushLog(run, outcome.hit ? `${caster}の${elementLabel}。${target.name}に${outcome.damage}ダメージ。` : `${caster}の${elementLabel}は${target.name}に外れた。`);
 }
 
 function runEnemyTurns(run, rng) {
@@ -383,9 +447,10 @@ function dungeonCompanionField(run, rng) {
     canStand: (actor, x, y) => isWalkable(run, x, y) && !stairsAt(run, x, y) && actorAt(run, x, y, { ignore: 'companion' }) === null,
     spellManaCost: (actor, element) => equippedSpellManaCost(element, actor.parameters, actor.equipment),
     healingSpellState: (actor) => equippedHealingSpellState(actor, actor.parameters, actor.equipment),
+    enforceMpReserve: true,
     pushLog: (message) => pushLog(run, message),
     pushEvent: (event) => pushEvent(run, event),
-    onDefeat: (target) => defeatEnemy(run, target)
+    onDefeat: (target) => defeatEnemy(run, target, 'companion')
   };
 }
 
@@ -395,8 +460,14 @@ function runCompanionTurn(run, rng) {
   runActorAiTurn(dungeonCompanionField(run, rng), companion);
 }
 
-function defeatEnemy(run, enemy) {
+// The defeaters a run records: the hero (melee, spells, thrown consumables) or the companion (its own AI turn).
+const DUNGEON_DEFEATERS = Object.freeze(['player', 'companion']);
+
+function defeatEnemy(run, enemy, by) {
+  if (!DUNGEON_DEFEATERS.includes(by)) throw new Error(`dungeon defeat requires a defeater of ${DUNGEON_DEFEATERS.join('/')}, got ${by}`);
+  if (!Array.isArray(run.defeats)) throw new Error('dungeon run defeats must be an array');
   accrueEnemyDefeat(run.pending_gains, enemy.archetype_id, run.floor);
+  run.defeats.push({ name: enemy.name, by });
   pushLog(run, `${enemy.name}を倒した。`);
   // A defeated enemy may drop its element's material for the current floor's tier
   // (a boss always drops T4). The roll is derived from (seed, floor, uid), so it is
@@ -439,13 +510,23 @@ function playerMove(run, rng, dx, dy) {
   const enemy = livingEnemyAt(run, nx, ny);
   if (enemy) {
     const payment = spendMeleeMana(run.player, run.parameters, 'dungeon player');
-    if (!payment.paid) return { acted: false, error: 'insufficient_mp' };
-    const outcome = meleeOutcome(rng, { ...run.player_stats, attack: run.player_stats.melee_attack, element: null }, enemy);
+    const outcome = meleeOutcome(
+      rng,
+      { ...run.player_stats, attack: run.player_stats.melee_attack, element: null },
+      enemy,
+      { damageMultiplier: payment.damageMultiplier }
+    );
     pushEvent(run, { kind: 'melee', from: { x: run.player.x, y: run.player.y }, to: { x: enemy.x, y: enemy.y }, element: null, hit: outcome.hit, damage: outcome.damage, crit: outcome.crit, whiff: false });
     if (outcome.hit) {
       enemy.hp = Math.max(0, enemy.hp - outcome.damage);
-      pushLog(run, outcome.crit ? `${PLAYER_LOG_NAME}の会心の一撃。${enemy.name}に${outcome.damage}ダメージ。` : `${PLAYER_LOG_NAME}が${enemy.name}に${outcome.damage}ダメージ。`);
-      if (enemy.hp <= 0) defeatEnemy(run, enemy);
+      pushLog(run, payment.lowMp
+        ? (outcome.crit
+          ? `${PLAYER_LOG_NAME}が魔力不足のまま会心の一撃。${enemy.name}に${outcome.damage}ダメージ。`
+          : `${PLAYER_LOG_NAME}が魔力不足のまま攻撃。${enemy.name}に${outcome.damage}ダメージ。`)
+        : (outcome.crit
+          ? `${PLAYER_LOG_NAME}の会心の一撃。${enemy.name}に${outcome.damage}ダメージ。`
+          : `${PLAYER_LOG_NAME}が${enemy.name}に${outcome.damage}ダメージ。`));
+      if (enemy.hp <= 0) defeatEnemy(run, enemy, 'player');
     } else {
       pushLog(run, `${PLAYER_LOG_NAME}の攻撃は${enemy.name}に外れた。`);
     }
@@ -469,20 +550,20 @@ function playerMove(run, rng, dx, dy) {
   return { acted: true };
 }
 
-function playerCast(run, rng, element) {
+function playerCast(run, rng, element, targetUid) {
   if (!magicParameterDefinitions.some((definition) => definition.key === element)) {
     return { acted: false, error: 'unknown_element' };
   }
   const cost = playerSpellManaCost(run, element);
   if (run.player.mp < cost) return { acted: false, error: 'insufficient_mp' };
-  const target = nearestVisibleEnemy(run);
+  const target = playerSpellTarget(run, targetUid);
   if (!target) return { acted: false, error: 'no_target' };
   run.player.mp -= cost;
   const outcome = spellOutcome(rng, run.player_stats.spell_power[element], element, target);
   pushEvent(run, { kind: 'cast', from: { x: run.player.x, y: run.player.y }, to: { x: target.x, y: target.y }, element, hit: outcome.hit, damage: outcome.damage, crit: false, whiff: false });
   target.hp = Math.max(0, target.hp - outcome.damage);
   pushLog(run, `${PLAYER_LOG_NAME}の${magicElementLabel(element)}。${target.name}に${outcome.damage}ダメージ。`);
-  if (target.hp <= 0) defeatEnemy(run, target);
+  if (target.hp <= 0) defeatEnemy(run, target, 'player');
   return { acted: true };
 }
 
@@ -493,17 +574,17 @@ function playerHealingSpell(run) {
   });
 }
 
-// 貫通魔法 (dark + fire): a defense-IGNORING line attack. The first target is auto-selected exactly like
-// `cast` (nearest visible enemy with LoS; none → no_target); the spell then flies straight through it, hitting
+// 貫通魔法 (dark + fire): a defense-IGNORING line attack. The first target is chosen exactly like `cast`
+// (playerSpellTarget: the named visible enemy, else the nearest visible one; none → no_target); the spell then flies straight through it, hitting
 // every living enemy standing on the ray until the line leaves the board or meets a wall (enemies never stop
 // it, walls do — the magic-wall invariant still holds). MP short → turn-non-consuming action_error. Each hit
 // is resolved caster-near to caster-far so the variance rolls are drawn in a fixed order (deterministic), all
 // at the same power and MP cost (one cast). Every hit reuses the existing {kind:'cast'} dark event (no new kind).
 const PIERCE_EVENT_ELEMENT = 'dark';
-function playerPierce(run, rng) {
+function playerPierce(run, rng, targetUid) {
   const state = playerPierceSpellState(run);
   if (run.player.mp < state.mp_cost) return { acted: false, error: 'insufficient_mp' };
-  const target = nearestVisibleEnemy(run);
+  const target = playerSpellTarget(run, targetUid);
   if (!target) return { acted: false, error: 'no_target' };
   run.player.mp -= state.mp_cost;
   // The ray from the caster through the first target, extended to the board edge or the first wall.
@@ -519,7 +600,7 @@ function playerPierce(run, rng) {
     pushEvent(run, { kind: 'cast', from: { x: run.player.x, y: run.player.y }, to: { x: enemy.x, y: enemy.y }, element: PIERCE_EVENT_ELEMENT, hit: outcome.hit, damage: outcome.damage, crit: false, whiff: false });
     enemy.hp = Math.max(0, enemy.hp - outcome.damage);
     pushLog(run, `${PLAYER_LOG_NAME}の貫通魔法。${enemy.name}の防御を貫き${outcome.damage}ダメージ。`);
-    if (enemy.hp <= 0) defeatEnemy(run, enemy);
+    if (enemy.hp <= 0) defeatEnemy(run, enemy, 'player');
   }
   return { acted: true };
 }
@@ -539,6 +620,24 @@ function playerEvasion(run) {
 
 function nearestVisibleEnemy(run) {
   return nearestLivingEnemyVisibleToActor(run, run.player, run.player_stats, 'player', 'spell target');
+}
+
+// The first target of a `cast` / `pierce_spell`. Omitted targetUid = the nearest visible enemy (the automatic pick).
+// A named targetUid resolves only to a living enemy the player can see (vision radius + wall-blocked LoS); a missing,
+// downed, out-of-sight or wall-hidden enemy is null, which the caller turns into the turn-free `no_target`.
+function playerSpellTarget(run, targetUid) {
+  if (targetUid === undefined) return nearestVisibleEnemy(run);
+  const enemy = livingEnemies(run).find((candidate) => candidate.uid === targetUid);
+  if (!enemy) return null;
+  return actorCanSeeCell(run, run.player, run.player_stats, 'player', 'spell target', enemy.x, enemy.y) ? enemy : null;
+}
+
+// A spell action's optional target_uid: absent, or a non-empty string (400 otherwise).
+function assertSpellTargetUid(targetUid) {
+  if (targetUid === undefined) return;
+  if (typeof targetUid !== 'string' || targetUid.length === 0) {
+    throw dungeonRequestError(`action.target_uid must be a non-empty string: ${JSON.stringify(targetUid)}`, 400, 'invalid_target_uid');
+  }
 }
 
 function playerUseItem(run, kind) {
@@ -610,7 +709,7 @@ function dungeonConsumableAttack(run, enemy, power, element) {
     element,
     from: { x: run.player.x, y: run.player.y },
     pushEvent: (event) => pushEvent(run, event),
-    onDefeat: (target) => defeatEnemy(run, target)
+    onDefeat: (target) => defeatEnemy(run, target, 'player')
   });
 }
 
@@ -761,7 +860,7 @@ function dungeonItemDefinition(kind) {
   return definition;
 }
 
-function buildView(run, { availability = null, materialDisplayNames, consumables } = {}) {
+function buildView(run, { availability = null, materialDisplayNames, consumables, routing } = {}) {
   if (!(materialDisplayNames instanceof Map)) {
     throw new Error('buildView requires a materialDisplayNames Map to attach material buffer display names');
   }
@@ -790,7 +889,7 @@ function buildView(run, { availability = null, materialDisplayNames, consumables
     active: run.status === 'active' && !run.pending_finalize,
     pending_finalize: run.pending_finalize ?? null,
     // For a held run, the result surface the run-ending action returned (heldRunEndResult). Null for normal play views.
-    held_result: run.pending_finalize ? heldRunEndResult(run, materialDisplayNames) : null,
+    held_result: run.pending_finalize ? heldRunEndResult(run, materialDisplayNames, routing) : null,
     run_id: run.run_id,
     floor: run.floor,
     max_floors: run.max_floors,
@@ -808,6 +907,11 @@ function buildView(run, { availability = null, materialDisplayNames, consumables
     can_retreat: onStairs(run) || onEntrance(run),
     player: { ...run.player },
     player_stats: run.player_stats,
+    // The entry-snapshot C-12 normalized 11 parameters of the hero and the companion, read at the same moment
+    // (run entry), so the two never disagree on when they were taken. companion_parameters is null on a solo run.
+    // view.companion keeps its own shape (the homunculus marker contract of homunculusCompanionViewFields).
+    player_parameters: run.parameters,
+    companion_parameters: run.companion ? run.companion.parameters : null,
     enemies,
     items,
     inventory: run.inventory.map((entry) => ({ kind: entry.kind, name: itemKinds[entry.kind].name, glyph: itemKinds[entry.kind].glyph, count: entry.count })),
@@ -894,6 +998,127 @@ export function buildDungeonCompanionPromptTailContext(run) {
   ].join('\n');
 }
 
+// ----- milestone callouts -----
+//
+// Three moments in a companion run where the companion speaks up on its own (the frontend asks
+// POST /api/dungeon/companion/callout for the line): a milestone floor's boss first coming into the hero's
+// sight, the hero's or the companion's HP first dropping below a third of its max, and a milestone boss
+// falling. Each key fires at most once per run (run.milestone_callouts_fired), and one action fires at most
+// one key — the highest-priority unfired key whose condition holds after the action. Detection only reads the
+// run; it never touches combat, enemy AI or any RNG stream.
+export const MILESTONE_CALLOUT_KEYS = Object.freeze([
+  'boss_spotted_f5',
+  'boss_spotted_f10',
+  'low_hp_player',
+  'low_hp_companion',
+  'boss_defeated_f5',
+  'boss_defeated_f10'
+]);
+const BOSS_MILESTONE_KEYS = Object.freeze({
+  5: Object.freeze({ spotted: 'boss_spotted_f5', defeated: 'boss_defeated_f5' }),
+  10: Object.freeze({ spotted: 'boss_spotted_f10', defeated: 'boss_defeated_f10' })
+});
+for (const floor of MILESTONE_FLOORS) {
+  if (!BOSS_MILESTONE_KEYS[floor]) throw new Error(`milestone floor ${floor} has no milestone callout keys`);
+}
+// HP strictly below max_hp / LOW_HP_DIVISOR (and still above 0) is the low-HP milestone line.
+const LOW_HP_DIVISOR = 3;
+
+function milestoneCalloutsFired(run) {
+  const fired = run.milestone_callouts_fired;
+  if (!Array.isArray(fired)) throw new Error('dungeon run milestone_callouts_fired must be an array');
+  for (const key of fired) {
+    if (!MILESTONE_CALLOUT_KEYS.includes(key)) throw new Error(`unknown dungeon milestone callout key: ${key}`);
+  }
+  return fired;
+}
+
+function bossMilestoneKeys(run) {
+  const keys = BOSS_MILESTONE_KEYS[run.floor];
+  if (!keys) throw new Error(`dungeon boss on floor ${run.floor} has no milestone callout keys`);
+  return keys;
+}
+
+function livingBossUids(run) {
+  return new Set(run.enemies.filter((enemy) => enemy.boss === true && enemy.hp > 0).map((enemy) => enemy.uid));
+}
+
+function bossFellThisAction(run, bossUidsAliveBefore) {
+  return run.enemies.some((enemy) => enemy.boss === true && enemy.hp <= 0 && bossUidsAliveBefore.has(enemy.uid));
+}
+
+// The milestone records a milestone boss's fall earns: every piece in the run's entry snapshot — the hero's
+// own, and the companion's (named as the hand that wielded it) — for the floor's milestone kind.
+const BOSS_EQUIPMENT_MILESTONE_KINDS = Object.freeze({ 5: 'dungeon_floor5_boss', 10: 'dungeon_floor10_boss' });
+
+function bossDefeatMilestoneRecords(run, week) {
+  const kind = BOSS_EQUIPMENT_MILESTONE_KINDS[run.floor];
+  if (!kind) throw new Error(`dungeon boss on floor ${run.floor} has no equipment milestone kind`);
+  const wielders = [{ equipment: run.equipment, name: null }];
+  if (run.companion) wielders.push({ equipment: run.companion.equipment, name: run.companion.name });
+  return wielders.flatMap(({ equipment, name }) => Object.values(equipment?.slots ?? {})
+    .filter((piece) => piece !== null)
+    .map((piece) => ({ instance_id: piece.instance_id, kind, week, name })));
+}
+
+function belowLowHpLine(hp, maxHp) {
+  return hp > 0 && hp * LOW_HP_DIVISOR < maxHp;
+}
+
+// The keys whose condition holds now, highest priority first: boss defeated (a boss alive before this action is
+// dead after it) > boss spotted (a living boss inside the hero's sight) > low HP (hero, then companion).
+function milestoneCalloutCandidates(run, bossUidsAliveBefore) {
+  const candidates = [];
+  const bosses = run.enemies.filter((enemy) => enemy.boss === true);
+  if (bossFellThisAction(run, bossUidsAliveBefore)) {
+    candidates.push(bossMilestoneKeys(run).defeated);
+  }
+  if (bosses.some((enemy) => enemy.hp > 0 && actorCanSeeCell(run, run.player, run.player_stats, 'player', 'milestone callout', enemy.x, enemy.y))) {
+    candidates.push(bossMilestoneKeys(run).spotted);
+  }
+  if (belowLowHpLine(run.player.hp, run.player.max_hp)) candidates.push('low_hp_player');
+  if (belowLowHpLine(run.companion.hp, run.companion.max_hp)) candidates.push('low_hp_companion');
+  return candidates;
+}
+
+// Fires (records on the run) and returns the one milestone callout this action earned, or null. Only a run with a
+// standing companion can fire: the companion is the speaker, so a solo run or a downed companion fires nothing and
+// leaves every key unfired. A held-back lower-priority key stays unfired and fires on a later action while its
+// condition still holds.
+function fireMilestoneCallout(run, bossUidsAliveBefore) {
+  if (!run.companion || run.companion.down) return null;
+  const fired = milestoneCalloutsFired(run);
+  const key = milestoneCalloutCandidates(run, bossUidsAliveBefore).find((candidate) => !fired.includes(candidate));
+  if (!key) return null;
+  run.milestone_callouts_fired = [...fired, key];
+  return { key };
+}
+
+// The one-line situation of a fired milestone, for the companion's callout prompt. The key must be a closed-set key
+// this run has already fired (400 / 409 otherwise).
+export function buildDungeonMilestoneSituation(run, key) {
+  if (!run || typeof run !== 'object') throw new Error('dungeon run is required');
+  if (!run.companion) throw new Error('dungeon companion is required for a milestone callout');
+  if (!MILESTONE_CALLOUT_KEYS.includes(key)) {
+    const error = new Error(`unknown dungeon milestone callout key: ${key}`);
+    error.statusCode = 400;
+    error.errorCode = 'invalid_milestone';
+    throw error;
+  }
+  if (!milestoneCalloutsFired(run).includes(key)) {
+    const error = new Error(`dungeon milestone callout ${key} has not fired in this run`);
+    error.statusCode = 409;
+    error.errorCode = 'milestone_not_fired';
+    throw error;
+  }
+  if (key === 'boss_spotted_f5') return '第5層の主が、初めて主人公の視界に入った。';
+  if (key === 'boss_spotted_f10') return '第10層の主が、初めて主人公の視界に入った。';
+  if (key === 'boss_defeated_f5') return '第5層の主を、たった今倒した。';
+  if (key === 'boss_defeated_f10') return '第10層の主を、たった今倒した。';
+  if (key === 'low_hp_player') return '主人公の体力が、この探索で初めて3分の1を切った。';
+  return `${run.companion.name}自身の体力が、この探索で初めて3分の1を切った。`;
+}
+
 // ----- public API -----
 
 // Reads the runtime state for its stored run. A save written by code that let the living companion share the hero's
@@ -924,12 +1149,12 @@ async function loadMaterialDisplayNames(root) {
   return dungeonMaterialDisplayNames(await loadDungeonMaterialDefinitions({ root }));
 }
 
-export async function getDungeonView({ root } = {}) {
+export async function getDungeonView({ root, routing } = {}) {
   const run = await loadDungeonRun({ root });
   if (!run) return { active: false, run: null };
   const materialDisplayNames = await loadMaterialDisplayNames(root);
   const consumables = await loadRunConsumables(root);
-  return buildView(run, { materialDisplayNames, consumables });
+  return buildView(run, { materialDisplayNames, consumables, routing });
 }
 
 // Builds a fresh run object WITHOUT persisting it. Reads the player's parameters
@@ -937,8 +1162,11 @@ export async function getDungeonView({ root } = {}) {
 // persistence lets a streamed enter render the board and stream the companion
 // opening, then commit the run only once the opening succeeds — a failed opening
 // leaves no run, exactly the fail-fast the one-shot enter had.
-export async function prepareDungeonRun({ root, seed, companion = null } = {}) {
+// startFloor (optional, default 1) is 1 or 6; 6 requires the save to have defeated the floor-5 boss
+// (400 invalid_start_floor / 403 floor6_entry_locked). A floor-6 start is free and plays by the same rules.
+export async function prepareDungeonRun({ root, seed, companion = null, startFloor } = {}) {
   if (!root) throw new Error('root is required');
+  const resolvedStartFloor = resolveDungeonStartFloor(startFloor);
   const world = await loadWorldSettings({ root });
   const state = await loadRuntimeState(root);
   // Never overwrite an in-progress run: that would discard its pending gains
@@ -948,6 +1176,7 @@ export async function prepareDungeonRun({ root, seed, companion = null } = {}) {
     error.statusCode = 409;
     throw error;
   }
+  assertStartFloorUnlocked(state, resolvedStartFloor);
   const parameters = normalizeParameters(world.player_parameters);
   // Equipment is validated and resolved once, at entry: the hero's combat snapshot
   // folds in the stat-shaped effects here, so a mid-run equip change never touches
@@ -955,11 +1184,11 @@ export async function prepareDungeonRun({ root, seed, companion = null } = {}) {
   // never leak into bankPendingGains and pollute the persisted player parameters.
   const equipment = await resolveRunEquipment({ root, state, target: PLAYER_EQUIP_TARGET });
   const playerStats = applyEquipmentToCombatStats(deriveCombatStats(parameters), equipment);
-  // The selected companion's own equipment is resolved the same way, keyed by its
-  // character id, and snapshot onto run.companion — the same entry-snapshot contract,
-  // so a mid-run companion equip change never touches an in-progress run either.
+  // The selected companion's own equipment — per slot its lent instance, else its gifted one — is
+  // resolved at entry, keyed by its character id, and snapshot onto run.companion — the same
+  // entry-snapshot contract, so a mid-run companion equip change or gift never touches an in-progress run.
   const companionEquipment = companion
-    ? await resolveRunEquipment({ root, state, target: companion.character_id })
+    ? await resolveCompanionRunEquipment({ root, state, companionId: companion.character_id })
     : null;
   // The companion's MP reserve line is read once, at entry, and snapshot onto run.companion — the
   // same entry-snapshot contract as equipment, so a mid-run conversation that changes the line never
@@ -989,7 +1218,11 @@ export async function prepareDungeonRun({ root, seed, companion = null } = {}) {
     equipment_buffer: emptyEquipmentBuffer(),
     // The one-per-run dungeon-consumable revive gate; a used revive flips this so a second is rejected.
     revive_used: false,
+    // Milestone callout keys this run has fired (fireMilestoneCallout); each fires at most once per run.
+    milestone_callouts_fired: [],
     pending_gains: emptyPendingGains(),
+    // Every enemy this run has defeated, in order: its name and who defeated it (player / companion).
+    defeats: [],
     log: [],
     companion: companion ? buildCompanionRunState(companion, companionEquipment, companionMpReserve) : null,
     width: 0,
@@ -999,8 +1232,8 @@ export async function prepareDungeonRun({ root, seed, companion = null } = {}) {
     stairs: { x: 0, y: 0 },
     explored: []
   };
-  loadFloor(run, 1);
-  pushLog(run, run.companion ? `${run.companion.name}と遭遇し、ここから一緒に潜ることになった。` : 'ダンジョンへ潜った。');
+  loadFloor(run, resolvedStartFloor);
+  pushLog(run, run.companion ? `${run.companion.name}と遭遇し、ここから一緒に探索することになった。` : 'ダンジョンへ入場した。');
   return run;
 }
 
@@ -1027,8 +1260,8 @@ export async function dungeonRunView(run, { availability = null, root } = {}) {
   return buildView(run, { availability, materialDisplayNames, consumables });
 }
 
-export async function enterDungeon({ root, seed, companion = null } = {}) {
-  const run = await prepareDungeonRun({ root, seed, companion });
+export async function enterDungeon({ root, seed, companion = null, startFloor } = {}) {
+  const run = await prepareDungeonRun({ root, seed, companion, startFloor });
   return commitEnteredRun({ root, run });
 }
 
@@ -1081,7 +1314,8 @@ const MOVE_VECTORS = {
 };
 
 // Resolves one player action plus the ensuing companion and enemy turns.
-// Returns either an ongoing view ({ active: true, ... }) or an ended result.
+// Returns either an ongoing view ({ active: true, ... }) or an ended result. Every ongoing view carries
+// `milestone_callout`: the milestone this action fired ({ key }) or null.
 //
 // finalizeCompanion (optional): an async callback the caller supplies to finalize
 // the companion conversation when a run ends. It runs BEFORE any banking/clearing
@@ -1089,6 +1323,7 @@ const MOVE_VECTORS = {
 export async function dungeonAction({ root, action, postDungeonScreen, routing = false, now = new Date().toISOString() } = {}) {
   if (!root) throw new Error('root is required');
   if (!action || typeof action.type !== 'string') throw new Error('action.type is required');
+  if (action.type === 'cast' || action.type === 'pierce_spell') assertSpellTargetUid(action.target_uid);
   const resolvedPostDungeonScreen = assertPostDungeonScreen(postDungeonScreen);
   const state = await loadStoredRunState(root);
   const run = state.dungeon_run;
@@ -1117,12 +1352,12 @@ export async function dungeonAction({ root, action, postDungeonScreen, routing =
     // Greed ladder: you can only bank from a safe point — this floor's entrance
     // or its down-stair — so retreating deep means walking back through danger.
     if (!onStairs(run) && !onEntrance(run)) {
-      return { ...buildView(run, { materialDisplayNames, consumables }), action_error: 'retreat_not_here' };
+      return { ...buildView(run, { materialDisplayNames, consumables }), action_error: 'retreat_not_here', milestone_callout: null };
     }
     return routeRunEnd({ root, state, run, outcome: 'retreated', postDungeonScreen: resolvedPostDungeonScreen, routing, now });
   }
   if (action.type === 'descend') {
-    if (!onStairs(run)) return { ...buildView(run, { materialDisplayNames, consumables }), action_error: 'not_on_stairs' };
+    if (!onStairs(run)) return { ...buildView(run, { materialDisplayNames, consumables }), action_error: 'not_on_stairs', milestone_callout: null };
     if (run.floor >= run.max_floors) {
       accrueRunClear(run.pending_gains);
       return routeRunEnd({ root, state, run, outcome: 'cleared', postDungeonScreen: resolvedPostDungeonScreen, routing, now });
@@ -1132,22 +1367,24 @@ export async function dungeonAction({ root, action, postDungeonScreen, routing =
     recoverTurnVitals(run);
     run.turn += 1;
     pushLog(run, `${run.floor}階へ降りた。`);
+    const milestoneCallout = fireMilestoneCallout(run, new Set());
     await saveRuntimeState(root, { ...state, dungeon_run: { ...run, turn_events: [] } });
-    return buildView(run, { materialDisplayNames, consumables });
+    return { ...buildView(run, { materialDisplayNames, consumables }), milestone_callout: milestoneCallout };
   }
 
   const rng = createRng(deriveSeed(run.seed, 100000 + run.turn));
+  const bossUidsAliveBefore = livingBossUids(run);
   let result;
   if (action.type === 'move') {
     const vector = MOVE_VECTORS[action.direction];
     if (!vector) throw new Error(`invalid direction: ${action.direction}`);
     result = playerMove(run, rng, vector[0], vector[1]);
   } else if (action.type === 'cast') {
-    result = playerCast(run, rng, action.element);
+    result = playerCast(run, rng, action.element, action.target_uid);
   } else if (action.type === 'heal_spell') {
     result = playerHealingSpell(run);
   } else if (action.type === 'pierce_spell') {
-    result = playerPierce(run, rng);
+    result = playerPierce(run, rng, action.target_uid);
   } else if (action.type === 'evasion_spell') {
     result = playerEvasion(run);
   } else if (action.type === 'use_item') {
@@ -1164,7 +1401,7 @@ export async function dungeonAction({ root, action, postDungeonScreen, routing =
 
   if (!result.acted) {
     // An invalid action (wall, no target, no mp) does not pass a turn.
-    return { ...buildView(run, { materialDisplayNames, consumables }), action_error: result.error };
+    return { ...buildView(run, { materialDisplayNames, consumables }), action_error: result.error, milestone_callout: null };
   }
 
   // Player acted -> reveal, then companion + enemies take their turn (the enemy phase resolves against the
@@ -1177,13 +1414,25 @@ export async function dungeonAction({ root, action, postDungeonScreen, routing =
   run.turn += 1;
   revealAround(run, run.player, run.player_stats, 'player', 'turn reveal');
 
+  // A milestone boss falling this action is written to the save at once, before any run end routes, so the defeat
+  // stays recorded even when the same turn ends in a wipe or a later finalize fails: first the worn pieces'
+  // milestone (the equipment surface), then the floor-5 unlock (runtime_state).
+  if (bossFellThisAction(run, bossUidsAliveBefore)) {
+    await recordEquipmentMilestones({ root, records: bossDefeatMilestoneRecords(run, state.elapsed_weeks) });
+    if (run.floor === FLOOR5_BOSS_FLOOR && !floor5BossDefeated(state)) {
+      state[FLOOR5_BOSS_DEFEATED_KEY] = true;
+      await saveRuntimeState(root, { ...state, dungeon_run: { ...run, turn_events: [] } });
+    }
+  }
+
   if (run.player.hp <= 0) {
     pushLog(run, '力尽きた。道中の経験は失われた。');
     return routeRunEnd({ root, state, run, outcome: 'dead', postDungeonScreen: resolvedPostDungeonScreen, routing, now });
   }
 
+  const milestoneCallout = fireMilestoneCallout(run, bossUidsAliveBefore);
   await saveRuntimeState(root, { ...state, dungeon_run: { ...run, turn_events: [] } });
-  return buildView(run, { materialDisplayNames, consumables });
+  return { ...buildView(run, { materialDisplayNames, consumables }), milestone_callout: milestoneCallout };
 }
 
 // Routes a run end. A companion-backed run defers its (slow LLM) finalize so the
@@ -1198,7 +1447,7 @@ function assertPostDungeonScreen(screen) {
 function routeRunEnd({ root, state, run, outcome, postDungeonScreen, routing = false, now = new Date().toISOString() }) {
   // A companion run defers its commit to dungeonFinalizeRun; the routing content
   // record is written by commitRunEnd, so beginRunEnd needs no routing/now.
-  if (run.companion?.conversation_id) return beginRunEnd({ root, state, run, outcome, postDungeonScreen });
+  if (run.companion?.conversation_id) return beginRunEnd({ root, state, run, outcome, postDungeonScreen, routing });
   return commitRunEnd({ root, state, run, outcome, finalizeCompanion: null, postDungeonScreen, routing, now });
 }
 
@@ -1221,8 +1470,11 @@ function materialResultItems(buffer, displayNames) {
 
 // The result surface of a run held awaiting its deferred finalize: what the finalize will bank. The run-ending
 // action returns it (beginRunEnd) and the held run's view carries it (buildView), so a run resumed after a close or a
-// failed finalize shows the same result the run-ending action did.
-function heldRunEndResult(run, displayNames) {
+// failed finalize shows the same result the run-ending action did. keepsake_pending foresees, from the run seed and
+// depth alone, that the finalize's keepsake roll hits (a kept routing run only); the finalize's result says what it
+// handed out.
+function heldRunEndResult(run, displayNames, routing) {
+  if (typeof routing !== 'boolean') throw new Error(`a held run end result requires a boolean routing, got ${JSON.stringify(routing)}`);
   const outcome = run.pending_finalize.outcome;
   return {
     ended: true,
@@ -1241,18 +1493,19 @@ function heldRunEndResult(run, displayNames) {
     // The boss-chest equipment the deferred finalize will confirm into player_equipment (踏破/撤退)
     // or discard (敗北) — same greed ladder as materials.
     equipment: { items: equipmentBufferItems(readEquipmentBuffer(run)), retained: outcome !== 'dead' },
+    keepsake_pending: routing && outcome !== 'dead' && dungeonKeepsakeRollHits({ runSeed: run.seed, floorReached: run.floor }),
     companion: run.companion ? { character_id: run.companion.character_id, name: run.companion.name, conversation_id: run.companion.conversation_id } : null
   };
 }
 
-async function beginRunEnd({ root, state, run, outcome, postDungeonScreen }) {
+async function beginRunEnd({ root, state, run, outcome, postDungeonScreen, routing }) {
   const resolvedPostDungeonScreen = assertPostDungeonScreen(postDungeonScreen);
   const displayNames = dungeonMaterialDisplayNames(await loadDungeonMaterialDefinitions({ root }));
   run.pending_finalize = { outcome };
   const events = [...(run.turn_events ?? [])];
   await saveRuntimeState(root, { ...state, dungeon_run: { ...run, turn_events: [] } });
   return {
-    ...heldRunEndResult(run, displayNames),
+    ...heldRunEndResult(run, displayNames, routing),
     log: [...run.log],
     // The run-ending turn's combat (e.g. the fatal blow) so the frontend can play it before
     // the result screen. Empty for non-combat ends (retreat / cleared-by-descend).
@@ -1299,6 +1552,12 @@ async function commitRunEnd({ root, state, run, outcome, finalizeCompanion = nul
   if (routing && materialsResult.retained && rollDungeonWarmEgg(run.seed)) {
     await grantInventoryRewards({ root, rewards: [{ item_id: STAR_CRADLE_DUNGEON_EGG_ITEM, quantity: 1 }] });
   }
+  // Keepsake rare drop: a kept ROUTING run that reached the keepsake depth may yield one 学院生ゆかりの品
+  // (deterministic per run seed, its own stream). The depth gate and the pick live in keepsakeDungeonDrop. The run
+  // result carries the granted keepsake's { item_id, name, icon }, or null on every run that handed none out.
+  const keepsakeResult = routing && materialsResult.retained
+    ? (await awardDungeonKeepsake({ root, runSeed: run.seed, floorReached: run.floor })).keepsake
+    : null;
 
   // Kept run ends also confirm this run's opened boss-chest equipment into player_equipment as
   // validated one-of-a-kind C-08 instances; death discards the whole buffer. Runs BEFORE the state
@@ -1337,6 +1596,7 @@ async function commitRunEnd({ root, state, run, outcome, finalizeCompanion = nul
       appliedGains: banked.applied,
       totalApplied: banked.total_applied,
       companionCharacterId: run.companion?.character_id ?? null,
+      defeats: run.defeats,
       materials: materialsResult,
       equipment: equipmentContentResult
     });
@@ -1355,6 +1615,7 @@ async function commitRunEnd({ root, state, run, outcome, finalizeCompanion = nul
     total_applied: banked.total_applied,
     materials: materialsResult,
     equipment: equipmentResult,
+    keepsake: keepsakeResult,
     companion: run.companion ? { character_id: run.companion.character_id, name: run.companion.name, conversation_id: run.companion.conversation_id } : null,
     world,
     state: nextState,

@@ -1,8 +1,11 @@
 import { promises as fs } from 'node:fs';
 import { faceExpressions } from '../faceExpressions.mjs';
-import { conversationFinalizationStageFields } from '../routingMetaContext.mjs';
+import { conversationFinalizationStageFields, ROUTING_HUB_SOURCE_TYPE } from '../routingMetaContext.mjs';
+import { readRoutingPersonaKnownPlayerName } from '../routingPersona.mjs';
 import { recordLlmRequest } from './llmRequestLog.mjs';
 import { runWithLmRequestSlot } from './llmConcurrency.mjs';
+import { GEMINI_DEFAULT_MODEL, postGeminiGeneration } from './geminiClient.mjs';
+import { geminiConfigRequiredError, maskApiKeyInText, readGeminiApiKey } from './geminiKeyStore.mjs';
 
 function trimSlash(value) {
   return String(value ?? '').replace(/\/+$/, '');
@@ -17,6 +20,24 @@ function timeoutSignal(timeoutMs) {
 const LMSTUDIO_CONFIG_REQUIRED_MESSAGE = 'LM Studioの設定が必要です。設定画面で接続先とモデルを保存してください。';
 const LMSTUDIO_CONNECTION_UNAVAILABLE_MESSAGE = 'LM Studioの接続が確認できません。LM Studioを起動し、設定画面で接続先とモデルを確認してください。';
 const allowedThinkingEfforts = new Set(['low', 'medium', 'high']);
+const allowedProviders = new Set(['lmstudio', 'gemini']);
+
+function assertValidProvider(provider) {
+  if (!allowedProviders.has(provider)) {
+    throw new Error(`Unsupported LLM provider: ${JSON.stringify(provider)}`);
+  }
+  return provider;
+}
+
+export function resolveActiveLlmModel(config) {
+  if (!config || typeof config !== 'object') {
+    throw new Error('config is required');
+  }
+  const provider = assertValidProvider(config.provider);
+  return provider === 'gemini'
+    ? String(config.gemini_model ?? '').trim()
+    : String(config.chat_model ?? '').trim();
+}
 
 export function normalizeLmStudioThinkingEffort(value) {
   if (value === null || value === undefined) return null;
@@ -239,12 +260,40 @@ const stageFlagJudgmentResponseFormat = {
   }
 };
 
-// The sole inference transport. Every chat completion this process sends to LM Studio goes through here, and
-// the HTTP issue-and-read runs inside the process-wide LM request slot (`llmConcurrency.mjs`), so the
-// conversation main line, prompt prewarm, and the independent bundles all share the one concurrency ceiling.
+// The sole inference transport. Every completion this process sends goes through here, and the HTTP
+// issue-and-read runs inside the process-wide LM request slot (`llmConcurrency.mjs`), so the conversation
+// main line, prompt prewarm, and the independent bundles all share the one concurrency ceiling.
 // Config validation happens before taking the slot; the request timeout starts only once the slot is held, so
 // time spent waiting for a slot never counts against the request itself.
 async function postChatCompletion({ config, model, messages, stream = false, responseFormat, fetchImpl = fetch, onDelta, title = 'LM Studio request', kind = 'unknown' }) {
+  if (!config || typeof config !== 'object') {
+    throw new Error('config is required');
+  }
+  const provider = assertValidProvider(config.provider);
+  if (provider === 'gemini') {
+    const geminiModel = String(config.gemini_model ?? '').trim();
+    if (!geminiModel) throw geminiConfigRequiredError();
+    return await runWithLmRequestSlot(async () => {
+      const apiKey = await readGeminiApiKey(config.gemini_api_key_path);
+      const prompt = messages.map((message) => message.content ?? '').join('\n\n');
+      const text = await postGeminiGeneration({
+        config,
+        apiKey,
+        prompt,
+        stream,
+        onDelta,
+        responseFormat,
+        fetchImpl
+      });
+      recordLlmRequest({
+        title,
+        kind,
+        input: maskApiKeyInText(prompt, apiKey),
+        output: maskApiKeyInText(text, apiKey)
+      });
+      return text;
+    });
+  }
   const baseUrl = trimSlash(config.base_url);
   if (!baseUrl) throw lmStudioConfigRequiredError();
   const modelId = String(model ?? '').trim();
@@ -334,11 +383,27 @@ async function readSseText(response, onDelta) {
 }
 
 export function normalizeLmStudioConfig(config = {}) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error('LLM config must be a JSON object');
+  }
+  if (Object.prototype.hasOwnProperty.call(config, 'gemini_api_key')) {
+    throw new Error('gemini_api_key must not be stored in lmstudio.json');
+  }
+  const provider = assertValidProvider(config.provider);
+  let geminiModel = GEMINI_DEFAULT_MODEL;
+  if (config.gemini_model !== undefined) {
+    if (typeof config.gemini_model !== 'string') {
+      throw new Error('gemini_model must be a string');
+    }
+    geminiModel = config.gemini_model.trim();
+  }
   return {
     timeout_ms: 120000,
     stream: true,
     mock_provider_enabled: true,
     ...config,
+    provider,
+    gemini_model: geminiModel,
     stream: config.stream === undefined ? true : config.stream === true,
     thinking_effort: normalizeLmStudioThinkingEffort(config.thinking_effort)
   };
@@ -463,25 +528,54 @@ function buildWorkRecordUpdateFromPlainText({ text, conversation, workRecordId }
   };
 }
 
+// The hub work record's third line: the name the player introduced in this conversation, or 「なし」. Exactly
+// one such line is required; it is cut out before the title/body parse so it never reaches the summary.
+const ROUTING_HUB_INTRODUCED_NAME_LABEL = '名乗った名前';
+const ROUTING_HUB_NO_INTRODUCED_NAME = 'なし';
+
+function buildRoutingHubWorkRecordUpdateFromPlainText({ text, conversation, workRecordId }) {
+  const source = stripPlainRecordFences(text);
+  const linePattern = new RegExp(`^[ \\t]*${ROUTING_HUB_INTRODUCED_NAME_LABEL}[ \\t]*[:：][ \\t]*(.*)$`, 'gmu');
+  const lines = [...source.matchAll(linePattern)];
+  if (lines.length !== 1) {
+    throw new Error(`routing hub work record must hold exactly one 「${ROUTING_HUB_INTRODUCED_NAME_LABEL}:」 line, found ${lines.length}`);
+  }
+  const rawName = lines[0][1].trim().replace(/^「(.*)」$/u, '$1').trim();
+  if (rawName === '') throw new Error(`routing hub work record 「${ROUTING_HUB_INTRODUCED_NAME_LABEL}:」 line is empty`);
+  const remainder = source.replace(lines[0][0], '').trim();
+  return {
+    ...buildWorkRecordUpdateFromPlainText({ text: remainder, conversation, workRecordId }),
+    introduced_player_name: rawName === ROUTING_HUB_NO_INTRODUCED_NAME ? null : rawName
+  };
+}
+
+// What the guide knows of the player's name, for a hub conversation's records; other conversations carry none.
+function continuityKnownPlayerName(conversation, state) {
+  return conversation.source_type === ROUTING_HUB_SOURCE_TYPE ? readRoutingPersonaKnownPlayerName(state) : null;
+}
+
 function buildEmotionChoicePrompt({ profile, currentConversation = [], playerInput }) {
   const displayName = profile?.display_name ?? 'キャラクター';
   const conversationText = currentConversation.length === 0 ? '- なし' : currentConversation.map((message) => {
-    const speaker = message.role === 'assistant' ? displayName : 'プレイヤー';
+    const speaker = message.role === 'assistant' ? displayName : '主人公';
     return `- ${speaker}: ${message.content ?? ''}`;
   }).join('\n');
   return [
-    `次のプレイヤー入力を受け取った直後の${displayName}の感情を、顔アイコン用に1つだけ選ぶ。`,
+    `次の主人公の入力を受け取った直後の${displayName}の感情を、顔アイコン用に1つだけ選ぶ。`,
     '返答本文はまだ書かない。expressionだけをJSONで返す。',
     `使えるexpression: ${faceExpressionChoices.join(', ')}`,
     '',
     '直前までの会話:',
     conversationText,
     '',
-    `プレイヤーの発言: ${playerInput ?? ''}`
+    `主人公の発言: ${playerInput ?? ''}`
   ].join('\n');
 }
 
-function buildContinuityUpdatePrompt({ conversation, workRecordId, finalInstruction }) {
+function buildContinuityUpdatePrompt({ conversation, workRecordId, finalInstruction, knownPlayerName }) {
+  if (knownPlayerName !== null && (typeof knownPlayerName !== 'string' || knownPlayerName.trim() === '')) {
+    throw new Error('knownPlayerName must be a non-empty string or null');
+  }
   return [
     '次の会話セッションだけを根拠に、キャラクターの継続記録を1レコード作成する。',
     '"role": "assistant"がキャラクターの発言であり、"role": "user"が主人公の発言である。記録はキャラクター目線で作成する。',
@@ -493,6 +587,7 @@ function buildContinuityUpdatePrompt({ conversation, workRecordId, finalInstruct
       character_name: conversation.character_name ?? null,
       work_record_id: workRecordId,
       ...conversationFinalizationStageFields(conversation),
+      ...(knownPlayerName !== null ? { player_name_known_to_character: knownPlayerName } : {}),
       messages: conversation.messages
     }, null, 2),
     '',
@@ -502,35 +597,44 @@ function buildContinuityUpdatePrompt({ conversation, workRecordId, finalInstruct
 
 const continuitySubjectRule = 'キャラクター(assistant側)の行動・発言・変容などを記載する際は、必ずキャラクター名を主語として表記し、「AI」「assistant」「キャラクター」などの役割名では書かない。主人公(User側)の行動・発言を記載する際は、会話から名前が特定できる場合は必ずその名前を使い、そうでない場合は「主人公」を主語として使用する。';
 
-function buildMemoryUpdatePrompt({ conversation, workRecordId }) {
+function buildMemoryUpdatePrompt({ conversation, workRecordId, knownPlayerName }) {
   return buildContinuityUpdatePrompt({
     conversation,
     workRecordId,
+    knownPlayerName,
     finalInstruction: `memory_recordの本文だけを平文で出力する。memory_recordの責務は、主人公との関係性変化と、その変化がどの経験・会話から生じたかを残すこと。textは最大5文。可能な限り具体的な情報を盛り込み、誰が何を言った・したか、どの場面や対象から変化が生じたかを省略しすぎない。${continuitySubjectRule}`
   });
 }
 
-function buildSkillNecessityPrompt({ conversation, workRecordId }) {
+function buildSkillNecessityPrompt({ conversation, workRecordId, knownPlayerName }) {
   return buildContinuityUpdatePrompt({
     conversation,
     workRecordId,
+    knownPlayerName,
     finalInstruction: 'skill_record作成の必要性判定だけを行う。今後の振る舞いに決定的な影響を与える自己変化がこの会話で実際に起きた場合だけtrue、それ以外はfalse。回答はtrueもしくはfalseのみを返す。説明文、理由、補足、JSON、Markdownコードブロックは出力しない。'
   });
 }
 
-function buildSkillUpdatePrompt({ conversation, workRecordId }) {
+function buildSkillUpdatePrompt({ conversation, workRecordId, knownPlayerName }) {
   return buildContinuityUpdatePrompt({
     conversation,
     workRecordId,
+    knownPlayerName,
     finalInstruction: `skill_recordのタイトルと本文を平文で出力する。出力形式は必ず「タイトル: ...」改行「本文: ...」だけにする。責務は、キャラクター自身の変化と、その変化がどの経験・会話から生じたかを残すこと。descriptionは必ず1文。${continuitySubjectRule}`
   });
 }
 
-function buildWorkRecordUpdatePrompt({ conversation, workRecordId }) {
+const workRecordInstructionBody = 'work_recordの責務は、その会話セッションで行われたやり取りを、タイトルと最大20文の本文として残すこと。タイトルは1行。summaryは最大20文。具体的な情報をすべて盛り込み、誰が何を言った・したか、どの場面・対象・判断・変化があったかを決して省略せず、漏れが一切ないよう記述する。';
+
+function buildWorkRecordUpdatePrompt({ conversation, workRecordId, knownPlayerName }) {
+  const outputShape = conversation.source_type === ROUTING_HUB_SOURCE_TYPE
+    ? `出力形式は必ず「タイトル: ...」改行「本文: ...」改行「${ROUTING_HUB_INTRODUCED_NAME_LABEL}: ...」だけにする。${ROUTING_HUB_INTRODUCED_NAME_LABEL}には、この会話で主人公が自分の名前を名乗っていればその名前だけを書き、名乗っていなければ「${ROUTING_HUB_NO_INTRODUCED_NAME}」と書く。`
+    : '出力形式は必ず「タイトル: ...」改行「本文: ...」だけにする。';
   return buildContinuityUpdatePrompt({
     conversation,
     workRecordId,
-    finalInstruction: `work_recordのタイトルと本文を平文で出力する。出力形式は必ず「タイトル: ...」改行「本文: ...」だけにする。work_recordの責務は、その会話セッションで行われたやり取りを、タイトルと最大20文の本文として残すこと。タイトルは1行。summaryは最大20文。具体的な情報をすべて盛り込み、誰が何を言った・したか、どの場面・対象・判断・変化があったかを決して省略せず、漏れが一切ないよう記述する。${continuitySubjectRule}`
+    knownPlayerName,
+    finalInstruction: `work_recordのタイトルと本文を平文で出力する。${outputShape}${workRecordInstructionBody}${continuitySubjectRule}`
   });
 }
 
@@ -566,7 +670,7 @@ function buildStageFlagJudgmentPrompt({ conversation, workRecordId, flag }) {
   });
 }
 
-function buildEventFlagJudgmentPrompt({ conversation, workRecordId, flag }) {
+export function buildEventFlagJudgmentPrompt({ conversation, workRecordId, flag }) {
   return buildConversationEndProcessingPrompt({
     conversation,
     workRecordId,
@@ -574,6 +678,8 @@ function buildEventFlagJudgmentPrompt({ conversation, workRecordId, flag }) {
       'これはイベントフラグ判定であり、memory_record、skill_record、work_recordは出力しない。',
       '回答はtrueもしくはfalseのみを返す。',
       '会話内で具体的に成立している場合だけtrue。会話が行われた舞台は問わないが、曖昧な連想やこれから確認するだけの話はfalse。',
+      '質問が名指す物事そのものが会話の中で話題になった場合だけtrueとし、性質・見た目・働きが似た別の物事は質問の物事として含めずfalseにする。',
+      '質問が名指す物事の名が舞台や場所の情報にだけ現れる場合もfalseにする。',
       'JSON、Markdownコードブロック、理由、補足、ラベル、IDは出力しない。',
       `質問: ${flag.question ?? flag.condition}`
     ].join('\n')
@@ -737,42 +843,43 @@ export function createLmStudioProviders({ config, fetchImpl, onChatDelta } = {})
       title: '卒業ガイド締めくくり相手判定'
     }),
     promptPrewarmProvider: ({ prompt }) => callLmStudioChat({ config, prompt, fetchImpl, title: 'プロンプト事前ウォーム' }),
-    memoryUpdateProvider: async ({ conversation, workRecordId }) => buildMemoryUpdateFromPlainText({
+    memoryUpdateProvider: async ({ conversation, state, workRecordId }) => buildMemoryUpdateFromPlainText({
       text: await callLmStudioReflectionText({
         config,
-        prompt: buildMemoryUpdatePrompt({ conversation, workRecordId }),
+        prompt: buildMemoryUpdatePrompt({ conversation, workRecordId, knownPlayerName: continuityKnownPlayerName(conversation, state) }),
         fetchImpl,
         title: 'memory更新作成'
       }),
       conversation,
       workRecordId
     }),
-    skillNecessityJudgmentProvider: async ({ conversation, workRecordId }) => parseSkillNecessityAnswer(await callLmStudioReflectionText({
+    skillNecessityJudgmentProvider: async ({ conversation, state, workRecordId }) => parseSkillNecessityAnswer(await callLmStudioReflectionText({
       config,
-      prompt: buildSkillNecessityPrompt({ conversation, workRecordId }),
+      prompt: buildSkillNecessityPrompt({ conversation, workRecordId, knownPlayerName: continuityKnownPlayerName(conversation, state) }),
       fetchImpl,
       title: 'skill更新必要性判定'
     })),
-    skillUpdateProvider: async ({ conversation, workRecordId }) => buildSkillUpdateFromPlainText({
+    skillUpdateProvider: async ({ conversation, state, workRecordId }) => buildSkillUpdateFromPlainText({
       text: await callLmStudioReflectionText({
         config,
-        prompt: buildSkillUpdatePrompt({ conversation, workRecordId }),
+        prompt: buildSkillUpdatePrompt({ conversation, workRecordId, knownPlayerName: continuityKnownPlayerName(conversation, state) }),
         fetchImpl,
         title: 'skill更新作成'
       }),
       conversation,
       workRecordId
     }),
-    workRecordProvider: async ({ conversation, workRecordId }) => buildWorkRecordUpdateFromPlainText({
-      text: await callLmStudioReflectionText({
+    workRecordProvider: async ({ conversation, state, workRecordId }) => {
+      const text = await callLmStudioReflectionText({
         config,
-        prompt: buildWorkRecordUpdatePrompt({ conversation, workRecordId }),
+        prompt: buildWorkRecordUpdatePrompt({ conversation, workRecordId, knownPlayerName: continuityKnownPlayerName(conversation, state) }),
         fetchImpl,
         title: 'work_record更新作成'
-      }),
-      conversation,
-      workRecordId
-    }),
+      });
+      return conversation.source_type === ROUTING_HUB_SOURCE_TYPE
+        ? buildRoutingHubWorkRecordUpdateFromPlainText({ text, conversation, workRecordId })
+        : buildWorkRecordUpdateFromPlainText({ text, conversation, workRecordId });
+    },
     moneyDeltaProvider: ({ prompt }) => callLmStudioReflectionText({
       config,
       prompt,
@@ -874,7 +981,37 @@ export function createLmStudioProviders({ config, fetchImpl, onChatDelta } = {})
   };
 }
 
-// 談話室 (lounge) group finalization providers: the 5 LM seams the aggregate lounge finalizer calls, once per
+// The table-wide lounge event-flag judgment answer: one entry per candidate flag, the raising participant's id out
+// of the seated three (empty when not achieved). The finalizer re-validates every field and fails fast on shape.
+function loungeEventFlagJudgmentResponseFormat({ candidateFlags, participants }) {
+  return {
+    type: 'json_schema',
+    json_schema: {
+      name: 'lounge_event_flag_judgment_record',
+      schema: {
+        type: 'object',
+        properties: {
+          flag_results: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                flag_id: { type: 'string', enum: candidateFlags.map((flag) => flag.id) },
+                achieved: { type: 'boolean' },
+                source_character_id: { type: 'string', enum: [...participants.map((participant) => participant.character_id), ''] },
+                reason: { type: 'string' }
+              },
+              required: ['flag_id', 'achieved', 'source_character_id', 'reason']
+            }
+          }
+        },
+        required: ['flag_results']
+      }
+    }
+  };
+}
+
+// 談話室 (lounge) group finalization providers: the 6 LM seams the aggregate lounge finalizer calls, once per
 // seated participant. Unlike createLmStudioProviders' single-actor finalization providers (which build their own
 // 1:1 prompt from a `conversation`), these consume the group-aware `prompt` the lounge finalizer pre-builds — a
 // named, multi-speaker transcript with the target participant named — and shape the LM output into the same
@@ -915,6 +1052,13 @@ export function createLoungeFinalizationProviders({ config, fetchImpl } = {}) {
       prompt,
       fetchImpl,
       title: '談話好感度変化量判定'
+    }),
+    eventFlagJudgmentProvider: ({ prompt, record, candidateFlags }) => callLmStudioStructuredJson({
+      config,
+      prompt,
+      fetchImpl,
+      responseFormat: loungeEventFlagJudgmentResponseFormat({ candidateFlags, participants: record.participants }),
+      title: '談話イベントフラグ判定'
     })
   };
 }

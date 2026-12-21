@@ -1,0 +1,188 @@
+/* ── 談話室の 2 ポップアップ（舞台の詳細・相手の詳細）: 昼の会話と同じ、場面へ溶かす形と昼の帯 ──
+   色はどちらも談話室の昼の色の役（lounge.css の --lounge-day-*）から引く。 */
+
+/* 舞台の詳細: 昼の会話の舞台の詳細と同じく場の上へ溶かす。舞台の絵を画面そのものにし、押すと閉じる地を絵の左と下を
+   温墨へ溶かす暗がりにして、名と様子の一文はその暗がりの上に直に置く。箱（線・角・影・地）は持たない。 */
+#academy-lounge-stage-popup {
+  --lounge-popup-halo:
+    0 1px 2px color-mix(in srgb, var(--lounge-day-ink-0) 96%, transparent),
+    0 0 6px color-mix(in srgb, var(--lounge-day-ink-0) 88%, transparent),
+    0 0 14px color-mix(in srgb, var(--lounge-day-ink-0) 72%, transparent),
+    0 0 26px color-mix(in srgb, var(--lounge-day-ink-0) 48%, transparent);
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: 0 0 81px 122px;
+}
+
+/* 現れ方: 絵・幕・名・一文・閉じるが 0.9s でそろって現れる。どれも自分の重なりの層を持つ要素なので、移ろう間も重なりの順は変わらない。 */
+#academy-lounge-stage-popup :is(.lounge-stage-popup-image, .lounge-stage-popup-backdrop, .lounge-stage-popup-title, .lounge-stage-popup-text, .terrace-close) {
+  animation: lounge-stage-popup-fade 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@keyframes lounge-stage-popup-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+#academy-lounge-stage-popup .lounge-stage-popup-image {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-color: var(--lounge-day-ink-0);
+  background-size: cover;
+  background-position: center 60%;
+  background-repeat: no-repeat;
+}
+
+#academy-lounge-stage-popup .lounge-stage-popup-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    radial-gradient(ellipse 80% 80% at 60% 50%, color-mix(in srgb, var(--lounge-day-ink-0) 20%, transparent), color-mix(in srgb, var(--lounge-day-ink-0) 64%, transparent) 100%),
+    linear-gradient(90deg, color-mix(in srgb, var(--lounge-day-ink-0) 92%, transparent) 0, color-mix(in srgb, var(--lounge-day-ink-0) 68%, transparent) 30%, color-mix(in srgb, var(--lounge-day-ink-0) 14%, transparent) 58%, transparent 74%),
+    linear-gradient(0deg, color-mix(in srgb, var(--lounge-day-ink-0) 82%, transparent) 0, color-mix(in srgb, var(--lounge-day-ink-0) 26%, transparent) 32%, transparent 52%);
+}
+
+/* 場面の層はほどく（重なりの層を作らないので、中の絵が暗がりの下に、名と一文が暗がりの上に描かれる）。閉じるは場面の右上の角。 */
+#academy-lounge-stage-popup .lounge-stage-popup-scene {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 600px;
+  color: var(--lounge-day-ivory-strong);
+  text-shadow: var(--lounge-popup-halo);
+}
+
+#academy-lounge-stage-popup :is(.lounge-stage-popup-title, .lounge-stage-popup-text) {
+  position: relative;
+  z-index: 2;
+  margin: 0;
+}
+
+#academy-lounge-stage-popup .lounge-stage-popup-title {
+  color: var(--lounge-day-sun);
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  letter-spacing: 0.14em;
+}
+
+#academy-lounge-stage-popup .lounge-stage-popup-text {
+  color: var(--lounge-day-ivory-strong);
+  font-size: var(--fs-body);
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+
+/* 相手の詳細: 昼の会話の相手の詳細と同じ帯（hubTerrace.css の .night-band）を着て、帯の色の役を談話室の昼の色へ写す。 */
+#academy-lounge-character-popup {
+  --terrace-band-night: linear-gradient(
+    90deg,
+    transparent 0,
+    var(--lounge-day-panel) var(--terrace-band-inset),
+    var(--lounge-day-panel) calc(100% - var(--terrace-band-fade)),
+    color-mix(in srgb, var(--lounge-day-panel) 50%, transparent) calc(100% - var(--terrace-band-fade) / 2),
+    transparent 100%
+  );
+  --terrace-band-night-deep: linear-gradient(
+    90deg,
+    transparent 0,
+    var(--lounge-day-panel-strong) var(--terrace-band-inset),
+    var(--lounge-day-panel-strong) calc(100% - var(--terrace-band-fade)),
+    color-mix(in srgb, var(--lounge-day-panel-strong) 56%, transparent) calc(100% - var(--terrace-band-fade) / 2),
+    transparent 100%
+  );
+  --terrace-word: var(--lounge-day-ivory-strong);
+  --terrace-word-quiet: var(--lounge-day-ivory-dim);
+  --terrace-word-halo:
+    0 1px 2px color-mix(in srgb, var(--lounge-day-ink-0) 96%, transparent),
+    0 0 6px color-mix(in srgb, var(--lounge-day-ink-0) 88%, transparent),
+    0 0 14px color-mix(in srgb, var(--lounge-day-ink-0) 72%, transparent),
+    0 0 26px color-mix(in srgb, var(--lounge-day-ink-0) 48%, transparent);
+  --terrace-hairline: color-mix(in srgb, var(--lounge-day-gold) 18%, transparent);
+  --routing-line: var(--lounge-day-line);
+  --routing-night-1: var(--lounge-day-ink-1);
+  z-index: 7;
+}
+
+/* 姿: キャラ画像の共通の部品（characterFigure.css の .character-figure）に、帯の地の色と昼の金の光を渡す。 */
+#academy-lounge-character-popup .night-band-figure {
+  --character-figure-haze: color-mix(in srgb, var(--lounge-day-gold-bright) 35%, transparent);
+  --character-figure-ground: var(--lounge-day-ink-0);
+}
+
+#academy-lounge-character-popup .night-band-body .character-parameter-section h4 {
+  padding-bottom: 5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--lounge-day-gold) 22%, transparent);
+  color: var(--lounge-day-gold);
+  letter-spacing: 0.24em;
+}
+
+/* 11 能力の線画と金〜琥珀の 3px の目盛り。 */
+#academy-lounge-character-popup .night-band-body .character-parameter-item span {
+  color: var(--lounge-day-gold-bright);
+}
+
+#academy-lounge-character-popup .night-band-body .character-parameter-item span .terrace-sigil {
+  width: 24px;
+  height: 24px;
+  color: var(--lounge-day-gold-bright);
+  opacity: 0.96;
+  filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--lounge-day-ink-0) 85%, transparent)) drop-shadow(0 0 6px color-mix(in srgb, var(--lounge-day-gold-bright) 22%, transparent));
+}
+
+#academy-lounge-character-popup .night-band-body .character-parameter-item strong {
+  color: var(--lounge-day-ivory-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+#academy-lounge-character-popup .night-band-body .character-parameter-item meter,
+#academy-lounge-character-popup .night-band-body .character-parameter-item meter::-webkit-meter-bar {
+  height: 3px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--lounge-day-gold) 16%, transparent);
+}
+
+#academy-lounge-character-popup .night-band-body .character-parameter-item meter::-webkit-meter-optimum-value {
+  border-radius: 999px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--lounge-day-amber) 72%, transparent), var(--lounge-day-gold-bright));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--lounge-day-gold-bright) 36%, transparent);
+}
+
+#academy-lounge-character-popup .night-band-body .character-parameter-item meter::-webkit-meter-suboptimum-value {
+  border-radius: 999px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--lounge-day-amber) 48%, transparent), var(--lounge-day-gold));
+  box-shadow: none;
+}
+
+#academy-lounge-character-popup .night-band-body .character-parameter-item meter::-webkit-meter-even-less-good-value {
+  border-radius: 999px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--lounge-day-gold) 34%, transparent), color-mix(in srgb, var(--lounge-day-gold) 62%, transparent));
+  box-shadow: none;
+}
+
+/* 閉じる・帰還ボタン: 色の役を談話室の昼の色から写す。 */
+#academy-lounge-screen .day-close-button {
+  --day-close-ink: var(--lounge-day-ivory);
+  --day-close-lit: var(--lounge-day-gold-bright);
+  --day-close-ground: var(--lounge-day-ink-0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #academy-lounge-screen .lounge-seat,
+  #academy-lounge-screen .lounge-seat[data-departed],
+  #academy-lounge-screen .lounge-write-mark,
+  #academy-lounge-screen .lounge-writing textarea,
+  #academy-lounge-screen .lounge-invite-face,
+  #academy-lounge-screen .lounge-invite-well,
+  #academy-lounge-screen .lounge-invite-name { transition: none; }
+  #academy-lounge-screen .lounge-word.is-new,
+  #academy-lounge-screen .lounge-invite,
+  #academy-lounge-stage-popup :is(.lounge-stage-popup-image, .lounge-stage-popup-backdrop, .lounge-stage-popup-title, .lounge-stage-popup-text, .terrace-close) { animation: none; }
+}
+

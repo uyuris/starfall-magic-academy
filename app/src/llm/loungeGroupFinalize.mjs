@@ -1,10 +1,13 @@
-// 談話室 (lounge) aggregate finalizer: the conversation-end processing for a 3 NPC + プレイヤー group talk.
+// 談話室 (lounge) aggregate finalizer: the conversation-end processing for a 3 NPC + 主人公 group talk.
 // A 1:1 conversation finalizes one actor (memory/skill/work-record + affinity, plus the field/relationship/MP
 // side effects that only make sense for a single dialogue partner). A lounge talk finalizes THREE participants
 // off one shared transcript, and deliberately runs a narrower set: per-participant memory/skill/work-record
-// generation plus the ±10 affinity judgment, and nothing else. Field judgments (stage/event/money), buddy/enemy,
-// and the MP-reserve line are explicitly NOT part of the group policy — a casual dorm-lounge round is not a
-// field visit, a relationship-defining 1:1, or a dungeon-companion briefing.
+// generation plus the ±10 affinity judgment, and ONE event-flag judgment for the whole table. Stage flags, event
+// participant overrides / completions, money, buddy/enemy, and the MP-reserve line are explicitly NOT part of the
+// group policy — a casual dorm-lounge round is not a field visit, a relationship-defining 1:1, or a
+// dungeon-companion briefing. The event-flag judgment is table-wide (one LM call regardless of how many sit at the
+// table, never one per participant): a flag raised at the table records, as its event_flag_sources owner, the
+// seated participant the LM names as having brought the topic up.
 //
 // The three-piece generation projects the existing single-actor record path per participant, with two group
 // adaptations the 1:1 path cannot express: (1) every artifact is participant-scoped — the work-record id is
@@ -20,10 +23,12 @@
 //
 // Generation and application are two phases. The per-participant LLM chain (memory → skill necessity →
 // work record → [skill update] → affinity) reads only the shared record and the participant, never the state,
-// so the three chains are an independent bundle and run side by side through `runIndependentBundle` (bundle
-// concurrency bound in `llmConcurrency.mjs`). Only once every chain has returned are the results applied —
-// validated, written, and threaded through state — strictly in `record.participants` order, so the final state
-// and every artifact are identical to a serial run no matter which chain finished first.
+// and the table-wide event-flag judgment reads only the record, the participants, and the candidate flags chosen
+// before generation starts — so the three chains plus the judgment are one independent bundle and run side by side
+// through `runIndependentBundle` (bundle concurrency bound in `llmConcurrency.mjs`). Only once every item has
+// returned are the results applied — validated, written, and threaded through state — strictly in
+// `record.participants` order, then the event-flag judgment once, so the final state and every artifact are
+// identical to a serial run no matter which item finished first.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -34,8 +39,11 @@ import { resolveDialogueActor } from './dialogueActor.mjs';
 import { validateConversationRecordUpdates } from './validator.mjs';
 import { applyCharacterAffinityDelta, parseAffinityDeltaAnswer } from '../affinityState.mjs';
 import { runAtomicFinalizationWithStaging, runOutsideRoutingReadScope } from '../routingFinalizeQueue.mjs';
-import { validateLoungeGroupRecord } from './loungeGroupRecord.mjs';
+import { discardLoungeGroupRecord, validateLoungeGroupRecord } from './loungeGroupRecord.mjs';
 import { applyUnconsumedRoutingConversationPointerToState, LOUNGE_SOURCE_TYPE } from '../routingMetaContext.mjs';
+import { loadInventory } from '../economy.mjs';
+import { resolveAcademyWeekNumber } from '../graduationEnding.mjs';
+import { applyAcceptedEventFlags, loadEventFlags, selectEventFlagJudgmentTargets } from '../eventFlags.mjs';
 import {
   normalizeMemoryRecordForSave,
   renderWorkRecordMarkdown,
@@ -66,24 +74,28 @@ function participantWorkRecordId(conversationId, characterId) {
   return `wr_${conversationId}_${characterId}`;
 }
 
+// A lounge talk runs inside the week's action (the lounge is a routing destination), so its records carry that week.
 function academyWeekSnapshotFromState(state) {
-  const elapsed = Number(state?.elapsed_weeks);
-  const elapsedWeeks = Number.isFinite(elapsed) ? Math.max(0, Math.trunc(elapsed)) : 0;
   return {
-    academy_elapsed_weeks_at_start: elapsedWeeks,
-    academy_week_number: Math.max(1, elapsedWeeks + 1)
+    academy_elapsed_weeks_at_start: state.elapsed_weeks,
+    academy_week_number: resolveAcademyWeekNumber(state, { context: 'active_action' })
   };
 }
 
 // The explicit group finalization policy. Unlike the 1:1 actor-kind policy, a lounge talk runs ONLY the
-// per-participant three-piece continuity records and the conversation affinity delta; the field judgments
-// (stage/event/money), buddy/enemy relationship judgments, and the MP-reserve line are skipped for the whole
-// group. Kept a resolved object (not scattered checks) so the executed set is a single, testable fact.
+// per-participant three-piece continuity records, the conversation affinity delta, and one table-wide event-flag
+// judgment; stage flags, event participant overrides / completions, money, buddy/enemy relationship judgments, and
+// the MP-reserve line are skipped for the whole group. Kept a resolved object (not scattered checks) so the
+// executed set is a single, testable fact.
 export function resolveLoungeGroupFinalizationPolicy() {
   return {
     source_type: 'lounge',
     participant_count: 3,
-    runFieldJudgments: false,
+    runStageFlagJudgments: false,
+    eventFlagJudgment: 'table_once',
+    runEventParticipantOverrideJudgments: false,
+    runEventCompletionJudgments: false,
+    runMoneyJudgment: false,
     runRelationshipJudgments: false,
     runMpReserve: false,
     perParticipant: {
@@ -117,7 +129,7 @@ function loungeContinuitySubjectRule(record, participant) {
     .join('・');
   return [
     `対象キャラクター(${participant.character_name})の行動・発言・変容を記載する際は、必ず「${participant.character_name}」を主語として表記し、「AI」「assistant」「キャラクター」などの役割名では書かない。`,
-    '主人公(プレイヤー)の行動・発言を記載する際は「主人公」を主語として使用する。',
+    '主人公の行動・発言を記載する際は「主人公」を主語として使用する。',
     `他の参加者(${otherNames})の発言は文脈としてのみ扱い、対象キャラクターの記録に他人の内面や行動を混同しない。`
   ].join('');
 }
@@ -125,7 +137,7 @@ function loungeContinuitySubjectRule(record, participant) {
 function buildLoungeContinuityPrompt({ record, participant, workRecordId, finalInstruction }) {
   return [
     '次の談話(3人のキャラクターと主人公が交わした複数人の会話)だけを根拠に、対象キャラクターの継続記録を1レコード作成する。',
-    '各発言は「- 話者名: 本文」の形式で、話者名がそのまま発言者である。「主人公」はプレイヤーの発言。',
+    '各発言は「- 話者名: 本文」の形式で、話者名がそのまま発言者である。話者名が「主人公」の行は主人公の発言。',
     `記録の対象キャラクターは「${participant.character_name}」(${participant.character_id})。この対象キャラクター目線で、対象キャラクター自身の体験・関係性変化として記録する。`,
     '根拠はここに示す談話だけ。談話全文を出力レコードへ転載しない。',
     '',
@@ -187,7 +199,7 @@ function buildLoungeWorkRecordUpdatePrompt({ record, participant, workRecordId }
 function buildLoungeAffinityDeltaPrompt({ record, participant, workRecordId }) {
   return [
     '次の談話(3人のキャラクターと主人公が交わした複数人の会話)だけを根拠に、対象キャラクターの主人公への好感度の変化量を判定する。',
-    '各発言は「- 話者名: 本文」の形式で、話者名がそのまま発言者である。「主人公」はプレイヤーの発言。',
+    '各発言は「- 話者名: 本文」の形式で、話者名がそのまま発言者である。話者名が「主人公」の行は主人公の発言。',
     `対象キャラクターは「${participant.character_name}」(${participant.character_id})。この対象キャラクターから見た主人公への好感度の変化量だけを判定する。`,
     '',
     JSON.stringify({
@@ -206,6 +218,136 @@ function buildLoungeAffinityDeltaPrompt({ record, participant, workRecordId }) {
     '好感度の変化量を判定する基準: +10=距離が決定的に縮まる出来事があった／+5=心に残る良い会話／+1〜3=感じの良い会話／0=特筆なし／−1〜3=引っかかり／−5=明確な不快／−10=決定的な失望・裏切り',
     '回答は−10〜+10 の整数のみを出力する。説明・単位・JSON・Markdown・ラベル禁止。'
   ].join('\n');
+}
+
+// Table-wide event-flag judgment targets: the 1:1 selection (prerequisites met, not auto-ready, judged at
+// conversation end, not yet raised), narrowed so an event whose counterpart is fixed (`interaction.character_id`)
+// stays only when that student sits at this table — a table without them cannot raise their event.
+function selectLoungeEventFlagJudgmentTargets({ flags, state, inventory, record }) {
+  const participantIds = new Set(record.participants.map((participant) => participant.character_id));
+  return selectEventFlagJudgmentTargets({ flags, state, inventory, conversation: { id: record.id } })
+    .filter((flag) => !Object.hasOwn(flag.interaction ?? {}, 'character_id') || participantIds.has(flag.interaction.character_id));
+}
+
+function loungeEventFlagCandidateText(candidateFlags) {
+  return candidateFlags.map((flag) => [
+    `- flag_id: ${flag.id}`,
+    `  条件: ${flag.condition}`,
+    `  質問: ${flag.question}`
+  ].join('\n')).join('\n');
+}
+
+// The one event-flag judgment prompt for the whole table: the 1:1 event-flag question per candidate flag, judged
+// against the shared speaker-named transcript (the full transcript — every seated participant's words count,
+// including what an exited participant said before leaving), with each raised flag naming the participant who
+// brought the topic up out of the seated three.
+export function buildLoungeEventFlagJudgmentPrompt({ record, candidateFlags }) {
+  return [
+    '次の談話(3人のキャラクターと主人公が交わした複数人の会話)だけを根拠に、会話終了後のイベントフラグ判定を行う。',
+    'これはイベントフラグ判定であり、memory_record、skill_record、work_recordは出力しない。',
+    '各発言は「- 話者名: 本文」の形式で、話者名がそのまま発言者である。話者名が「主人公」の行は主人公の発言。',
+    '根拠はここに示す談話だけ。',
+    '',
+    JSON.stringify({
+      conversation_id: record.id,
+      location_name: record.location_name,
+      visible_situation: record.visible_situation
+    }, null, 2),
+    '',
+    '参加者:',
+    loungeParticipantRosterText(record),
+    '',
+    '談話:',
+    loungeTranscriptText(record),
+    '',
+    '判定するイベントフラグ:',
+    loungeEventFlagCandidateText(candidateFlags),
+    '',
+    '各イベントフラグについて、質問に答える。談話内で具体的に成立している場合だけachievedをtrueにする。会話が行われた舞台は問わないが、曖昧な連想やこれから確認するだけの話はfalse。',
+    '質問が名指す物事そのものが談話の中で話題になった場合だけtrueとし、性質・見た目・働きが似た別の物事は質問の物事として含めずfalseにする。',
+    '質問が名指す物事の名が舞台や場所の情報にだけ現れる場合もfalseにする。',
+    'achievedがtrueのフラグには、source_character_idにその話題を出した参加者のidを、上の参加者の括弧内のidから1つ選んで書く。主人公が話題を出した場合は、その話題に最も深く応じた参加者のidを書く。achievedがfalseのフラグのsource_character_idは空文字にする。',
+    'reasonには判定の根拠を1文で書く。',
+    '回答は {"flag_results":[{"flag_id":"...","achieved":true,"source_character_id":"...","reason":"..."}]} の形のJSONだけを返し、判定するイベントフラグごとに1件ずつ入れる。Markdownコードブロック、説明、補足は出力しない。'
+  ].join('\n');
+}
+
+function plainObject(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`);
+  return value;
+}
+
+// Strict shape of the judgment response. A broken shape (not an object, no flag_results array, an entry that is
+// not an object, a missing flag id, a non-boolean achieved, a non-string source/reason, a repeated flag id) throws,
+// failing the whole finalization so nothing is written. A well-formed entry whose source is missing or names
+// someone outside the table is NOT a shape break — it is judged and rejected at application.
+function parseLoungeEventFlagJudgmentResponse(raw) {
+  const response = plainObject(raw, 'lounge event flag judgment response');
+  if (!Array.isArray(response.flag_results)) throw new Error('lounge event flag judgment response flag_results must be an array');
+  const seen = new Set();
+  return response.flag_results.map((entry, index) => {
+    const label = `lounge event flag judgment response flag_results[${index}]`;
+    const result = plainObject(entry, label);
+    if (typeof result.flag_id !== 'string' || !result.flag_id.trim()) throw new Error(`${label}.flag_id must be a non-empty string`);
+    if (typeof result.achieved !== 'boolean') throw new Error(`${label}.achieved must be a boolean`);
+    if (result.source_character_id != null && typeof result.source_character_id !== 'string') throw new Error(`${label}.source_character_id must be a string`);
+    if (result.reason != null && typeof result.reason !== 'string') throw new Error(`${label}.reason must be a string`);
+    const flagId = result.flag_id.trim();
+    if (seen.has(flagId)) throw new Error(`lounge event flag judgment response repeats flag_id: ${flagId}`);
+    seen.add(flagId);
+    return {
+      flag_id: flagId,
+      achieved: result.achieved,
+      source_character_id: (result.source_character_id ?? '').trim(),
+      reason: result.reason ?? ''
+    };
+  });
+}
+
+// Generation of the table-wide judgment: one LM call over the record and the candidates (none when nothing is a
+// candidate). Reads neither state nor storage, so it runs in the same independent bundle as the participant chains.
+async function generateLoungeEventFlagJudgment({ record, candidateFlags, now, provider }) {
+  if (candidateFlags.length === 0) return { flag_results: [] };
+  const prompt = buildLoungeEventFlagJudgmentPrompt({ record, candidateFlags });
+  const raw = await provider({ prompt, record, candidateFlags, now });
+  return { flag_results: parseLoungeEventFlagJudgmentResponse(raw) };
+}
+
+// Application of the table-wide judgment, once, after every participant: a raised candidate flag whose named
+// source is one of the seated three is accepted with that participant as its event_flag_sources owner; a missing or
+// outside source, a non-candidate flag id, or a not-achieved answer is rejected (with its reason) and not written.
+// The log is the 1:1 `event_flag_judgments` shape, keyed by the group conversation id.
+async function applyLoungeEventFlagJudgment({ storage, record, state, candidateFlags, generated, now }) {
+  const participantIds = new Set(record.participants.map((participant) => participant.character_id));
+  const candidateIds = new Set(candidateFlags.map((flag) => flag.id));
+  const accepted = [];
+  const rejected = [];
+  for (const result of generated.flag_results) {
+    if (!candidateIds.has(result.flag_id)) {
+      rejected.push({ ...result, reason: 'not a candidate because prerequisites were missing, the flag is already raised, or its fixed counterpart is not seated at this table' });
+      continue;
+    }
+    const judged = { ...result, character_id: null, conversation_id: record.id, achieved_at: now };
+    if (!result.achieved) {
+      rejected.push(judged);
+    } else if (!result.source_character_id) {
+      rejected.push({ ...judged, reason: 'source_character_id is missing' });
+    } else if (!participantIds.has(result.source_character_id)) {
+      rejected.push({ ...judged, reason: `source_character_id is not a seated participant: ${result.source_character_id}` });
+    } else {
+      accepted.push({ ...judged, character_id: result.source_character_id });
+    }
+  }
+  const judgment = {
+    conversation_id: record.id,
+    judged_at: now,
+    candidate_flags: candidateFlags,
+    raw_result: { flag_results: generated.flag_results },
+    accepted,
+    rejected
+  };
+  await storage.writeJson(`game_data/logs/event_flag_judgments/${record.id}.json`, judgment);
+  return { judgment, state: applyAcceptedEventFlags(state, judgment) };
 }
 
 async function readLoungeRecordForFinalize({ storage, conversationId }) {
@@ -368,10 +510,10 @@ async function applyLoungeParticipantRecords({ storage, root, record, participan
 }
 
 // Runs the aggregate lounge finalization against a given root (a finalize-staging workspace under the atomic
-// path, or a plain root in unit tests). Finalizes all three seated participants off the shared transcript, then —
-// only after every participant succeeds — writes exactly one group finalization marker and discards the transcript
-// once. A missing record, an already-present finalization marker (re-finalization), or any participant failure
-// throws; the caller's staging discards the workspace so no partial finalize is promoted.
+// path, or a plain root in unit tests). Finalizes all three seated participants off the shared transcript and
+// applies the one table-wide event-flag judgment, then — only after every participant succeeds — writes exactly one
+// group finalization marker and discards the transcript once. A missing record, an already-present finalization
+// marker (re-finalization), any participant failure, or a broken judgment response shape throws; the caller's staging discards the workspace so no partial finalize is promoted.
 export async function runLoungeGroupFinalization({
   root,
   conversationId,
@@ -381,7 +523,8 @@ export async function runLoungeGroupFinalization({
   skillNecessityProvider,
   skillUpdateProvider,
   workRecordProvider,
-  affinityDeltaProvider
+  affinityDeltaProvider,
+  eventFlagJudgmentProvider
 }) {
   if (!root) throw new Error('root is required');
   const normalizedConversationId = assertConversationId(conversationId);
@@ -390,6 +533,7 @@ export async function runLoungeGroupFinalization({
   assertProvider(skillUpdateProvider, 'skillUpdateProvider');
   assertProvider(workRecordProvider, 'workRecordProvider');
   assertProvider(affinityDeltaProvider, 'affinityDeltaProvider');
+  assertProvider(eventFlagJudgmentProvider, 'eventFlagJudgmentProvider');
   const providers = { memoryUpdateProvider, skillNecessityProvider, skillUpdateProvider, workRecordProvider, affinityDeltaProvider };
 
   const policy = resolveLoungeGroupFinalizationPolicy();
@@ -419,12 +563,31 @@ export async function runLoungeGroupFinalization({
     return { participant, record: { ...record, messages: projectedMessages } };
   });
 
-  // Phase 1: the three participant chains are independent of each other and of state, so they run as one
-  // bundle. The results come back in participants order; any chain failure rejects the whole finalization
-  // before anything is written (the caller's staging then discards the workspace).
-  const generated = await runIndependentBundle(projections, {
-    run: (projection) => generateLoungeParticipantRecords({ record: projection.record, participant: projection.participant, now, providers })
+  // The table-wide event-flag candidates are chosen once, from the state and inventory at finalization start,
+  // before any generation — the judgment itself then reads only the record, the participants, and these candidates.
+  const eventFlagDefinitions = await loadEventFlags({ root });
+  const eventFlagCandidates = selectLoungeEventFlagJudgmentTargets({
+    flags: eventFlagDefinitions.flags,
+    state,
+    inventory: await loadInventory({ root }),
+    record
   });
+
+  // Phase 1: the three participant chains and the table-wide event-flag judgment are independent of each other
+  // and of state, so they run as one bundle. The results come back in item order (participants, then the
+  // judgment); any failure — a chain or a broken judgment shape — rejects the whole finalization before anything
+  // is written (the caller's staging then discards the workspace).
+  const bundleItems = [
+    ...projections.map((projection) => ({ kind: 'participant', projection })),
+    { kind: 'event_flags' }
+  ];
+  const generatedItems = await runIndependentBundle(bundleItems, {
+    run: (item) => (item.kind === 'participant'
+      ? generateLoungeParticipantRecords({ record: item.projection.record, participant: item.projection.participant, now, providers })
+      : generateLoungeEventFlagJudgment({ record, candidateFlags: eventFlagCandidates, now, provider: eventFlagJudgmentProvider }))
+  });
+  const generated = generatedItems.slice(0, projections.length);
+  const generatedEventFlagJudgment = generatedItems[projections.length];
 
   // Phase 2: apply strictly in participants order, threading the accepted flags through state exactly as a
   // serial run would, so completion order of the chains above never reaches the persisted result.
@@ -435,6 +598,17 @@ export async function runLoungeGroupFinalization({
     state = result.state;
     participantResults.push(result);
   }
+
+  // The table-wide event-flag judgment applies once, after every participant, against the threaded state.
+  const eventFlagResult = await applyLoungeEventFlagJudgment({
+    storage,
+    record,
+    state,
+    candidateFlags: eventFlagCandidates,
+    generated: generatedEventFlagJudgment,
+    now
+  });
+  state = eventFlagResult.state;
 
   // Unconsumed routing-conversation pointer set: the lounge group finalization writes its pointer in the SAME
   // atomic promotion as the group marker + per-participant validators. Applying it inside finalStateTransform
@@ -464,24 +638,17 @@ export async function runLoungeGroupFinalization({
   await storage.writeJson(`game_data/logs/finalization/${normalizedConversationId}.json`, finalizationMarker);
 
   // One transcript discard for the whole talk: the shared transcript is the finalization input, so it is dropped
-  // exactly once after all three participants have consumed it. The record keeps its participants/scene/cursor
-  // (a valid empty-message record) so the raw utterances are gone but the group's structure remains inspectable.
-  // The participant lifecycle is reset to all-active because `exited_after_message_count` is only well-formed in
-  // the range `1..messages.length` (the write-boundary invariant); with the transcript emptied there is no
-  // valid boundary to keep, and the terminal finalization marker / per-participant validator logs are the
-  // authoritative record of who was present. The alternative — carrying a stale boundary past discard — would
-  // silently break the record schema on read.
-  const discardedLifecycle = record.participants.map((participant) => ({
-    character_id: participant.character_id,
-    status: 'active'
-  }));
-  const discardedRecord = validateLoungeGroupRecord({ ...record, messages: [], participant_lifecycle: discardedLifecycle });
+  // exactly once after all three participants have consumed it. `discardLoungeGroupRecord` resets messages,
+  // participant_lifecycle, and cursor together so the persisted empty-transcript record remains valid under
+  // `validateLoungeGroupRecord` regardless of how many rounds elapsed or who exited mid-conversation.
+  const discardedRecord = discardLoungeGroupRecord(record);
   await storage.writeJson(loungeRecordPath(normalizedConversationId), discardedRecord);
 
   return {
     conversation_id: normalizedConversationId,
     policy,
     participants: participantResults,
+    event_flags: eventFlagResult.judgment,
     finalization_marker: finalizationMarker,
     record: discardedRecord,
     state: nextState
@@ -500,7 +667,8 @@ export async function finalizeLoungeGroupConversationAtomic({
   skillNecessityProvider,
   skillUpdateProvider,
   workRecordProvider,
-  affinityDeltaProvider
+  affinityDeltaProvider,
+  eventFlagJudgmentProvider
 }) {
   if (!root) throw new Error('root is required');
   return await runOutsideRoutingReadScope(() => runAtomicFinalizationWithStaging({
@@ -515,7 +683,8 @@ export async function finalizeLoungeGroupConversationAtomic({
       skillNecessityProvider,
       skillUpdateProvider,
       workRecordProvider,
-      affinityDeltaProvider
+      affinityDeltaProvider,
+      eventFlagJudgmentProvider
     })
   }));
 }

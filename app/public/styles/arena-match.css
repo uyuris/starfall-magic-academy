@@ -1,0 +1,426 @@
+/* --- 試合の段: 盤と右の列（HUD・持ち込み・呪文・ログ）が会場の絵の上に乗る --- */
+.arena-match {
+  position: absolute;
+  inset: 72px 20px 20px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.arena-hud {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 14px;
+  text-shadow: var(--venue-halo);
+}
+
+.arena-hud-status {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.arena-match-back {
+  flex-shrink: 0;
+}
+
+.an-hud-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 12px;
+  flex-shrink: 0;
+}
+
+.an-hud-chip-label { color: var(--arena-crimson-word); font-size: var(--fs-xs); }
+.an-hud-chip strong { color: var(--arena-ink-strong); font-variant-numeric: tabular-nums; }
+/* The round number reserves a fixed 4-digit width (tabular from the rule above) so 1→2→3→4 digits keep the chip and
+   the party columns beside it from shifting horizontally. */
+.arena-round-chip strong {
+  display: inline-block;
+  min-width: 4ch;
+  text-align: center;
+}
+
+.an-hud-party {
+  display: flex;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.an-hud-team {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.an-hud-team-label {
+  margin: 0;
+  color: var(--arena-ink-dim);
+  font-size: var(--fs-xs);
+}
+
+.an-hud-team--friendly .an-hud-team-label {
+  color: var(--arena-crimson-word);
+}
+
+.an-hud-actor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+}
+
+.an-hud-actor--down {
+  opacity: 0.55;
+}
+
+.an-hud-actor-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.an-hud-actor-name {
+  border-bottom: 1px solid transparent;
+  transition: border-color 160ms ease-out, box-shadow 160ms ease-out;
+  color: var(--arena-ink-strong);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-quiet);
+}
+
+/* 番の手の主: 上の名の下が光る。 */
+.an-hud-actor--turn .an-hud-actor-name {
+  border-bottom-color: var(--arena-gold);
+  box-shadow: 0 7px 8px -7px var(--arena-gold);
+}
+
+.an-hud-actor-state {
+  color: var(--arena-ink-dim);
+  font-size: var(--fs-xs);
+  flex-shrink: 0;
+}
+
+.an-hud-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.an-hud-bar-label {
+  color: var(--arena-crimson-word);
+  font-size: var(--fs-2xs);
+  min-width: 18px;
+}
+
+/* 目盛り: 溝（暗い地の縦のグラデーション）・細い真鍮の縁（1px の外の輪）・満ちた所の上面の淡い照り。HP は 8px・MP は 5px の太さで
+   読み分け、角は 2px。削れの残りと追従の時間はダンジョンと共有の .an-gauge-lag / .an-gauge-fill（combat-exchange.css）のまま。 */
+.an-hud-bar-track {
+  position: relative;
+  flex: 1;
+  min-width: 60px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--arena-gauge-groove);
+  box-shadow: 0 0 0 1px var(--arena-gauge-rim), 0 1px 3px var(--arena-gauge-drop);
+  overflow: hidden;
+}
+
+.an-hud-bar--mp .an-hud-bar-track { height: 5px; }
+
+.an-hud-bar--hp .an-gauge-fill { background: var(--arena-gauge-sheen), var(--arena-hp-fill); }
+.an-hud-bar--mp .an-gauge-fill { background: var(--arena-gauge-sheen), var(--arena-mp-fill); }
+
+.an-hud-bar-value {
+  color: var(--arena-ink);
+  min-width: 52px;
+  text-align: right;
+  font-size: var(--fs-xs);
+}
+
+/* --- body: the two-column match area under the HUD. The board column (.arena-stage) fills the left at the
+   6-share; the right rail (.arena-side) stacks the brought column, the spell/heal dock, and the action log at
+   the 5-share. The row height is the match column's viewport-bound height, so the board column height is fixed
+   by the viewport — not by the right-rail content (item count / log rows / replay controls coming and going).
+   That content independence is what keeps --an-cell stable across a match alongside the per-window freeze. --- */
+.arena-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+}
+
+/* The board column: the grid is its only in-flow child and fills it, and the targeting prompt floats over the
+   board from here (position: relative). It holds the 6-share of the row width and the full row height, so the
+   board renders as a large, near-square viewport down to the match surface's bottom. */
+.arena-stage {
+  position: relative;
+  flex: 6;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+/* The right rail: the brought column and spell/heal dock (fixed heights) over the action log (variable height,
+   scrolls internally). It holds the 5-share of the row width and the full row height; the log box takes all the
+   vertical slack (min-height: 0 so its log scrolls rather than growing the rail) while the item region and dock
+   keep their fixed heights. So the rail never changes the row height — and thus never resizes the board column /
+   --an-cell — no matter how many items, log rows, or replay controls it carries. */
+.arena-side {
+  flex: 5;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.arena-grid {
+  --an-gap: 2px;
+  --an-cell: 40px;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.an-viewport {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.an-board {
+  position: relative;
+}
+
+.an-tiles {
+  display: grid;
+  grid-template-columns: repeat(var(--an-cols), var(--an-cell));
+  grid-template-rows: repeat(var(--an-rows), var(--an-cell));
+  gap: var(--an-gap);
+}
+
+.an-cell {
+  width: var(--an-cell);
+  height: var(--an-cell);
+  border-radius: 3px;
+  transition: box-shadow 120ms ease-out;
+}
+.an-cell.an-direct-hover {
+  box-shadow: inset 0 0 0 1px var(--arena-line);
+  cursor: pointer;
+}
+
+.an-floor { background: var(--arena-floor); }
+.an-wall { background: var(--arena-wall); box-shadow: inset 0 0 0 1px var(--arena-wall-edge); }
+/* The board's enclosing wall ring keeps its place in the grid but paints nothing: the field ends where the floor ends. */
+.an-rim { visibility: hidden; }
+
+.an-entities,
+.an-effects {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.an-entity {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--an-cell);
+  height: var(--an-cell);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .an-entity, .an-gauge-lag, .an-gauge-fill, .an-cell { transition: none; }
+}
+
+.an-token {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.an-token-inner {
+  width: 78%;
+  height: 78%;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--arena-line);
+  background: var(--arena-panel);
+}
+
+.an-token-glyph {
+  font-size: var(--fs-place);
+  line-height: 1;
+  color: var(--arena-ink-strong);
+}
+
+/* The protagonist wears the hero crest inside the gold ring. */
+.an-token-inner .dm-crest {
+  width: 92%;
+  height: 92%;
+  filter: drop-shadow(0 2px 6px var(--venue-night));
+}
+
+/* A student unit's face image fills the circular token (like the dungeon ally token). */
+.an-token-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+.an-token--self .an-token-inner { border-color: var(--arena-self); box-shadow: 0 0 8px var(--arena-glow); }
+.an-token--ally .an-token-inner { border-color: var(--arena-ally); }
+.an-token--enemy .an-token-inner { border-color: var(--arena-enemy); }
+
+.an-token--el-light .an-token-inner { box-shadow: 0 0 6px var(--arena-el-light); }
+.an-token--el-dark .an-token-inner { box-shadow: 0 0 6px var(--arena-el-dark); }
+.an-token--el-fire .an-token-inner { box-shadow: 0 0 6px var(--arena-el-fire); }
+.an-token--el-water .an-token-inner { box-shadow: 0 0 6px var(--arena-el-water); }
+.an-token--el-earth .an-token-inner { box-shadow: 0 0 6px var(--arena-el-earth); }
+.an-token--el-wind .an-token-inner { box-shadow: 0 0 6px var(--arena-el-wind); }
+
+/* 駒の下の HP: HUD と同じ溝・縁・照りの 4px。満ちた所は側ごとの色（主人公＝金・味方＝青・相手＝臙脂）。 */
+.an-token-hp {
+  position: absolute;
+  bottom: 2px;
+  left: 12%;
+  width: 76%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--arena-gauge-groove);
+  box-shadow: 0 0 0 1px var(--arena-gauge-rim);
+  overflow: hidden;
+}
+
+.an-token-hp .an-gauge-fill { background: var(--arena-gauge-sheen), var(--arena-hp-fill); }
+.an-token--ally .an-token-hp .an-gauge-fill { background: var(--arena-gauge-sheen), var(--arena-hp-ally); }
+.an-token--enemy .an-token-hp .an-gauge-fill { background: var(--arena-gauge-sheen), var(--arena-hp-enemy); }
+.an-token--self .an-token-hp .an-gauge-fill { background: var(--arena-gauge-sheen), var(--arena-hp-self); }
+
+/* 足もとの輪: 入りで開いて駒が立ち（open）、番の手の主の足もとで明るむ（turn）、決着で勝った側の足もとに大きく開く（wide）。
+   色は駒の縁と同じ（主人公＝金・味方＝青・相手＝赤）。 */
+.an-token { z-index: 1; }
+.an-entity--self { --an-foot-color: var(--arena-self); }
+.an-entity--ally { --an-foot-color: var(--arena-ally); }
+.an-entity--enemy { --an-foot-color: var(--arena-enemy); }
+
+.an-foot {
+  position: absolute;
+  left: 50%;
+  bottom: -6%;
+  width: 92%;
+  height: 34%;
+  box-sizing: border-box;
+  border: 2px solid var(--an-foot-color);
+  border-radius: 50%;
+  box-shadow: 0 0 10px var(--an-foot-color), inset 0 0 6px var(--an-foot-color);
+  opacity: 0;
+  transform: translateX(-50%) scale(0.3);
+  transition: opacity 160ms ease-out, transform 160ms ease-out;
+  pointer-events: none;
+}
+.an-foot[data-ring="open"] { opacity: 0.85; transform: translateX(-50%) scale(1); transition-duration: 260ms; }
+.an-foot[data-ring="turn"] { opacity: 1; transform: translateX(-50%) scale(1); filter: brightness(1.3); }
+.an-foot[data-ring="wide"] { opacity: 0.9; transform: translateX(-50%) scale(1.7); transition-duration: 420ms; }
+
+/* 入りを待つ駒は見せない（輪は見せる）。倒れた学院生は灰色に褪せて少し沈み、盤に残る。 */
+.an-entity--waiting .an-token { opacity: 0; }
+.an-entity--down .an-token {
+  filter: grayscale(1) brightness(0.55);
+  opacity: 0.85;
+  transform: translateY(8%);
+  transition: filter 420ms ease-in, opacity 420ms ease-in, transform 420ms ease-in;
+}
+.an-entity--down .an-foot { opacity: 0; }
+
+/* 決着の一撃で盤が一瞬白む。 */
+.an-flash {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+  background: var(--arena-flash);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 決着の印: 盤の中ほどに「勝ち上がり」「優勝」「敗退」（ダンジョンの階の印と同じ出方）。 */
+.an-mark {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  font-family: var(--arena-mark-serif);
+  font-size: var(--fs-xl);
+  letter-spacing: 0.2em;
+  white-space: nowrap;
+  color: var(--arena-gold);
+  text-shadow: var(--venue-halo), 0 0 18px var(--arena-mark-glow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 260ms ease-out, translate 900ms ease-out;
+  z-index: 3;
+}
+.an-mark.is-shown { opacity: 1; translate: 0 -10px; }
+.an-mark[data-outcome="eliminated"] { color: var(--arena-ink); text-shadow: var(--venue-halo); }
+
+/* 盤の上の一声: 始まり・追い詰めは盤の上の縁、決着は決着の印（盤の 40% の高さ）のすぐ上。盤の寸法に関わらない浮いた欄で、出入りは
+   app.js が置く動き（showArenaVoice）。1440×900 舞台の盤の列の幅に合わせて --fs-place で組み、一行に全角 28 字が収まる。 */
+.arena-voice {
+  position: absolute;
+  left: 50%;
+  top: 9%;
+  z-index: 4;
+  box-sizing: border-box;
+  width: min(96%, 32.2em);
+  margin: 0;
+  transform: translate(-50%, 0);
+  padding: 10px 1em;
+  font-family: var(--arena-mark-serif);
+  font-size: var(--fs-place);
+  line-height: 1.6;
+  letter-spacing: 0.06em;
+  text-align: center;
+  text-wrap: balance;
+  word-break: auto-phrase;
+  color: var(--venue-word-warm);
+  text-shadow: var(--venue-halo);
+  background: radial-gradient(ellipse 50% 50% at 50% 50%, var(--arena-voice-core), var(--arena-voice-rim) 55%, transparent 100%);
+  opacity: 0;
+  pointer-events: none;
+}
+.arena-voice:empty { display: none; }
+.arena-voice[data-kind="finish"] { top: 25%; }
+.arena-voice[data-side="self"] { color: var(--venue-word); }
+.arena-voice .venue-failure-mark { display: inline-flex; width: 30px; height: 30px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .an-foot, .an-mark, .an-entity--down .an-token, .an-venue, .an-venue::before, .an-venue::after, .arena-dock-main { transition: none; }
+  /* 場の反応の層は出さない（app.js も層を起こさない）。 */
+  .arena-reaction { display: none; }
+}
+

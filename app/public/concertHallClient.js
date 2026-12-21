@@ -1,7 +1,8 @@
 // Pure, DOM-independent 奏楽堂 (concert hall) screen contract, shared by app.js and the headless unit tests
 // (the same seam as workshopArrivalClient.js): the fail-fast validators for the arrival payload
-// (GET /api/concert-hall), the compose SSE events (POST /api/concert-hall/compose: stage / done / error), the
-// 収蔵 piece (GET /api/concert-hall/pieces/<id>) and the score JSON, plus the screen's closed 9-state machine.
+// (GET /api/concert-hall, with the 由来 candidates), the compose SSE events (POST /api/concert-hall/compose: stage /
+// done / error), the 収蔵 piece with its 由来 (GET /api/concert-hall/pieces/<id>) and the score JSON, the compose
+// request body, plus the screen's closed 9-state machine.
 // app.js imports these and only assembles the DOM around them — no inline re-implementation.
 //
 // The stage output of the composer is the 楽師's PRE-PERFORMANCE narration: the stage cards on the 語り面 are
@@ -83,6 +84,11 @@ function requireNonEmptyString(value, label) {
 
 function requireNonNegativeInteger(value, label) {
   if (!Number.isInteger(value) || value < 0) throw new Error(`concert hall ${label} must be a non-negative integer: ${value}`);
+  return value;
+}
+
+function requirePositiveInteger(value, label) {
+  if (!Number.isInteger(value) || value < 1) throw new Error(`concert hall ${label} must be an integer of 1 or more: ${value}`);
   return value;
 }
 
@@ -191,12 +197,111 @@ export function concertHallScoreHeadline(score) {
   return `${score.key} ${CONCERT_HALL_MODE_LABELS[score.mode]}・♩=${score.tempo}・${score.meter}`;
 }
 
+// ---------- 由来 (inspiration) ----------
+
+// The 由来 kinds a piece can be composed from: a 会話の栞 or a 学院生との記憶.
+export const CONCERT_HALL_INSPIRATION_KINDS = Object.freeze(['bookmark', 'memory']);
+
+// The stored 由来 of a piece: null (free text only) or { kind, character_id, character_name, summary, week, source_id }
+// with `week` an integer of 1 or more for a bookmark and null for a memory. Returns it untouched.
+export function validateConcertHallInspiration(inspiration, label = 'inspiration') {
+  if (inspiration === null) return null;
+  assertExactKeys(inspiration, ['kind', 'character_id', 'character_name', 'summary', 'week', 'source_id'], label);
+  if (!CONCERT_HALL_INSPIRATION_KINDS.includes(inspiration.kind)) throw new Error(`concert hall ${label}.kind is not in the closed set: ${inspiration.kind}`);
+  for (const key of ['character_id', 'character_name', 'summary', 'source_id']) requireNonEmptyString(inspiration[key], `${label}.${key}`);
+  if (inspiration.kind === 'bookmark') requirePositiveInteger(inspiration.week, `${label}.week`);
+  else if (inspiration.week !== null) throw new Error(`concert hall ${label}.week must be null for a memory: ${inspiration.week}`);
+  return inspiration;
+}
+
+// The arrival's 由来 candidates: { bookmarks: [{ id, character_id, character_name, text, week, location_name }],
+// memories: [{ id, character_id, character_name, text }] }, both newest first as the server sends them.
+function validateConcertHallInspirationCandidates(candidates) {
+  assertExactKeys(candidates, ['bookmarks', 'memories'], 'arrival inspirations');
+  if (!Array.isArray(candidates.bookmarks)) throw new Error('concert hall arrival inspirations.bookmarks must be an array');
+  if (!Array.isArray(candidates.memories)) throw new Error('concert hall arrival inspirations.memories must be an array');
+  const bookmarkIds = new Set();
+  const bookmarks = candidates.bookmarks.map((bookmark, index) => {
+    const label = `arrival inspirations.bookmarks[${index}]`;
+    assertExactKeys(bookmark, ['id', 'character_id', 'character_name', 'text', 'week', 'location_name'], label);
+    const id = requireNonEmptyString(bookmark.id, `${label}.id`);
+    if (bookmarkIds.has(id)) throw new Error(`concert hall ${label}.id is duplicated: ${id}`);
+    bookmarkIds.add(id);
+    return {
+      id,
+      character_id: requireNonEmptyString(bookmark.character_id, `${label}.character_id`),
+      character_name: requireNonEmptyString(bookmark.character_name, `${label}.character_name`),
+      text: requireNonEmptyString(bookmark.text, `${label}.text`),
+      week: requirePositiveInteger(bookmark.week, `${label}.week`),
+      location_name: requireNonEmptyString(bookmark.location_name, `${label}.location_name`)
+    };
+  });
+  const memoryKeys = new Set();
+  const memories = candidates.memories.map((memory, index) => {
+    const label = `arrival inspirations.memories[${index}]`;
+    assertExactKeys(memory, ['id', 'character_id', 'character_name', 'text'], label);
+    const id = requireNonEmptyString(memory.id, `${label}.id`);
+    const characterId = requireNonEmptyString(memory.character_id, `${label}.character_id`);
+    const key = `${characterId}\u0000${id}`;
+    if (memoryKeys.has(key)) throw new Error(`concert hall ${label} is duplicated: ${characterId} ${id}`);
+    memoryKeys.add(key);
+    return {
+      id,
+      character_id: characterId,
+      character_name: requireNonEmptyString(memory.character_name, `${label}.character_name`),
+      text: requireNonEmptyString(memory.text, `${label}.text`)
+    };
+  });
+  return { bookmarks, memories };
+}
+
+// A candidate picked in the 思い出 picker → the compose request's 由来 reference: { kind: 'bookmark', id } or
+// { kind: 'memory', character_id, id }.
+export function concertHallInspirationRequest(kind, candidate) {
+  if (kind === 'bookmark') return { kind, id: requireNonEmptyString(candidate?.id, 'picked bookmark id') };
+  if (kind === 'memory') {
+    return {
+      kind,
+      character_id: requireNonEmptyString(candidate?.character_id, 'picked memory character_id'),
+      id: requireNonEmptyString(candidate?.id, 'picked memory id')
+    };
+  }
+  throw new Error(`concert hall picked 由来 kind is not in the closed set: ${kind}`);
+}
+
+// The POST /api/concert-hall/compose body: { free_text?, inspiration? } — the trimmed wish when there is one, the picked
+// 由来 when there is one. Both empty is refused here, before any request.
+export function concertHallComposeBody({ freeText, inspiration }) {
+  if (typeof freeText !== 'string') throw new Error('concert hall compose free text must be a string');
+  const text = freeText.trim();
+  const body = {};
+  if (text !== '') body.free_text = text;
+  if (inspiration !== null) {
+    if (!isObject(inspiration)) throw new Error('concert hall compose inspiration must be a 由来 reference or null');
+    body.inspiration = concertHallInspirationRequest(inspiration.kind, inspiration);
+  }
+  if (Object.keys(body).length === 0) throw new Error('concert hall compose needs a wish or a picked 由来');
+  return body;
+}
+
+// The quiet 由来 line of a finished piece: 「<name>の栞」 / 「<name>との記憶」, null for a free-text-only piece.
+export function concertHallInspirationLabel(inspiration) {
+  if (inspiration === null) return null;
+  validateConcertHallInspiration(inspiration);
+  return inspiration.kind === 'bookmark' ? `${inspiration.character_name}の栞` : `${inspiration.character_name}との記憶`;
+}
+
 // ---------- arrival payload ----------
 
-// GET /api/concert-hall → { week, postContentScreen, performer, pieces }. Exact keys throughout.
+// GET /api/concert-hall → { week, contentEntered, postContentScreen, performer, pieces, inspirations }. Exact keys
+// throughout. contentEntered: this week's piece is already composed (the exit then spends the week).
 export function validateConcertHallArrivalPayload(payload) {
-  assertExactKeys(payload, ['week', 'post_content_screen', 'performer', 'pieces'], 'arrival payload');
+  assertExactKeys(payload, ['week', 'content_entered', 'post_content_screen', 'performer', 'pieces', 'inspirations'], 'arrival payload');
   const week = requireNonNegativeInteger(payload.week, 'arrival week');
+  if (typeof payload.content_entered !== 'boolean') {
+    throw new Error(`concert hall arrival content_entered must be a boolean (got ${JSON.stringify(payload.content_entered)})`);
+  }
+  const contentEntered = payload.content_entered;
   const postContentScreen = requireNonEmptyString(payload.post_content_screen, 'arrival post_content_screen');
   assertExactKeys(payload.performer, ['name', 'greeting', 'empty_shelf'], 'arrival performer');
   const performer = {
@@ -207,7 +312,7 @@ export function validateConcertHallArrivalPayload(payload) {
   if (!Array.isArray(payload.pieces)) throw new Error('concert hall arrival pieces must be an array');
   const ids = new Set();
   const pieces = payload.pieces.map((piece, index) => {
-    assertExactKeys(piece, ['entry_id', 'title', 'direction_label', 'composed_week'], `arrival pieces[${index}]`);
+    assertExactKeys(piece, ['entry_id', 'title', 'direction_label', 'composed_week', 'inspiration'], `arrival pieces[${index}]`);
     const entryId = requireNonEmptyString(piece.entry_id, `arrival pieces[${index}].entry_id`);
     if (ids.has(entryId)) throw new Error(`concert hall arrival pieces entry_id is duplicated: ${entryId}`);
     ids.add(entryId);
@@ -215,10 +320,12 @@ export function validateConcertHallArrivalPayload(payload) {
       entry_id: entryId,
       title: requireNonEmptyString(piece.title, `arrival pieces[${index}].title`),
       direction_label: requireNonEmptyString(piece.direction_label, `arrival pieces[${index}].direction_label`),
-      composed_week: requireNonNegativeInteger(piece.composed_week, `arrival pieces[${index}].composed_week`)
+      composed_week: requireNonNegativeInteger(piece.composed_week, `arrival pieces[${index}].composed_week`),
+      inspiration: validateConcertHallInspiration(piece.inspiration, `arrival pieces[${index}].inspiration`)
     };
   });
-  return { week, postContentScreen, performer, pieces };
+  const inspirations = validateConcertHallInspirationCandidates(payload.inspirations);
+  return { week, contentEntered, postContentScreen, performer, pieces, inspirations };
 }
 
 // ---------- compose SSE events ----------
@@ -273,7 +380,7 @@ export function validateConcertHallStageEvent(data) {
 // The 収蔵 entry (the `done` event's piece and GET /api/concert-hall/pieces/<id>). Exact keys; the narration
 // must carry one skeleton line per score section; the score is validated in full.
 export function validateConcertHallPiece(piece) {
-  assertExactKeys(piece, ['entry_id', 'title', 'direction_id', 'subject_id', 'motif_category_id', 'materials', 'narration', 'score', 'composed_week'], 'piece');
+  assertExactKeys(piece, ['entry_id', 'title', 'direction_id', 'subject_id', 'motif_category_id', 'materials', 'narration', 'score', 'composed_week', 'inspiration'], 'piece');
   requireNonEmptyString(piece.entry_id, 'piece.entry_id');
   requireNonEmptyString(piece.title, 'piece.title');
   for (const key of ['direction_id', 'subject_id', 'motif_category_id']) requireNonEmptyString(piece[key], `piece.${key}`);
@@ -288,6 +395,7 @@ export function validateConcertHallPiece(piece) {
   if (skeleton.length !== piece.score.sections.length) throw new Error('concert hall piece.narration.skeleton must hold one line per score section');
   if (piece.score.title !== piece.title) throw new Error('concert hall piece.title must equal piece.score.title');
   requireNonNegativeInteger(piece.composed_week, 'piece.composed_week');
+  validateConcertHallInspiration(piece.inspiration, 'piece.inspiration');
   return piece;
 }
 

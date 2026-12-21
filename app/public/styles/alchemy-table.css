@@ -1,0 +1,157 @@
+/* ── 調合の表 ── */
+/* 効果の欄は「敵範囲に大ダメージ（半径4）」が一行に収まる幅（約 194px @1440）を取り、品名の説明は二行に収まる幅を残す。 */
+.academy-alchemy-row-body {
+  grid-template-columns: 42px minmax(0, 1.5fr) minmax(0, 1.3fr) minmax(0, 1.15fr) 72px;
+  column-gap: 10px;
+}
+
+/* 効果の札は切らない: 欄に収まらない効果（いくつもの値を上げる品）は札の中で「、」と空白の区切りで折り返し、全文を見せる。 */
+.academy-alchemy-cell-effect .table-room-effect {
+  border-radius: var(--radius-chip);
+  line-height: 1.45;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--alchemy-line);
+}
+
+.academy-alchemy-cell-money .table-room-cost {
+  justify-content: flex-end;
+}
+
+/* 表の部屋の部品のうち色を直に持つものを、調合室の中だけ調合室の色の層で描く（場所の名の暗がり・絞り込みの輪・行の hover・
+   スクロールの帯）。 */
+#academy-alchemy-screen .table-room-corner-dusk {
+  background: radial-gradient(ellipse 250px 110px at 60px 36px, var(--alchemy-veil-strong), var(--alchemy-veil-soft) 50%, transparent 100%);
+}
+
+/* 作りたい印の星（素材がまだ揃わない品）: 調合室の中では青白ではなく古い金で静かに光る（揃った品の明るい金とは明るさで分かれる）。 */
+#academy-alchemy-screen .academy-alchemy-row .craft-pin-toggle[data-pin-state='starlight'] {
+  color: var(--alchemy-gold);
+  filter: drop-shadow(0 0 6px var(--alchemy-line));
+}
+
+#academy-alchemy-screen .table-room-rows {
+  scrollbar-color: var(--alchemy-line) transparent;
+}
+
+#academy-alchemy-screen button.table-room-row-body:hover:not(:disabled) {
+  background: var(--alchemy-hover);
+}
+
+/* 足りる行の左の縁は細い金の一本線。 */
+#academy-alchemy-screen .table-room-row:not([data-lack]) .table-room-row-body {
+  box-shadow: inset 2px 0 0 var(--alchemy-gold);
+}
+
+/* 分類のアイコンと「いま作れるものだけ」のアイコンは、温かい単色の線画に寄せる（色相を畳み、象牙と金の濃淡だけにする）。 */
+#academy-alchemy-screen .table-room-sigil {
+  filter: sepia(1) saturate(0.6) brightness(1.06);
+}
+
+/* 行の分類の印: 細い金の輪だけ（塗らない）。 */
+.academy-alchemy-category-mark {
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 4px;
+  border: 1px solid var(--alchemy-line);
+  border-radius: 50%;
+}
+
+/* 絞り込みの輪: 細い線の輪。選んだ輪は明るい金の二重線で示す（塗らない）。 */
+#academy-alchemy-screen .table-room-mark-button {
+  border-color: var(--alchemy-line-strong);
+  background: var(--alchemy-control);
+}
+
+.academy-alchemy-filter-chip .academy-alchemy-category-mark {
+  width: 100%;
+  height: 100%;
+  padding: 1px;
+  border: 0;
+}
+
+#academy-alchemy-screen .table-room-mark-button[aria-pressed='true'] {
+  border-color: var(--alchemy-amber);
+  background: var(--alchemy-control);
+  box-shadow: inset 0 0 0 1px var(--alchemy-amber), 0 0 10px var(--alchemy-amber-soft);
+}
+
+.table-room-row[data-lack] .academy-alchemy-category-mark {
+  opacity: 0.62;
+}
+
+/* 系統を選ぶ品の素材の欄: 「T1 ×4」と六系統のアイコン＋所持。足りる系統は金の輪で押せ、足りない系統はアイコンが沈んで所持が足りない値の色。 */
+.academy-alchemy-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.academy-alchemy-choice-need {
+  color: var(--table-room-word);
+  font-size: var(--fs-quiet);
+}
+
+/* 六つのボタンが欄の幅に収まらない（2 桁の所持が 2 系統以上）ときは、入りきらないボタンを次の行へ折り返す。 */
+.academy-alchemy-choice-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+/* 費用の無い系統を選ぶ品は、空いた費用の列まで素材の欄を延ばし、六つのアイコンを一列に並べる。 */
+.academy-alchemy-row-body:has(.academy-alchemy-cell-money:empty) .academy-alchemy-cell-items:has(.academy-alchemy-choice) {
+  grid-column: span 2;
+}
+
+.academy-alchemy-row-body:has(.academy-alchemy-choice) .academy-alchemy-cell-money:empty {
+  display: none;
+}
+
+.academy-alchemy-choice-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 5px 2px 2px;
+  border: 1px solid var(--alchemy-line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--alchemy-control);
+  cursor: pointer;
+}
+
+.academy-alchemy-choice-option:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.academy-alchemy-choice-option[data-short] {
+  border-color: var(--alchemy-line-faint);
+}
+
+.academy-alchemy-choice-option[data-short] .academy-alchemy-choice-sigil {
+  opacity: 0.5;
+}
+
+.academy-alchemy-choice-sigil svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+.academy-alchemy-choice-held {
+  color: var(--table-room-word);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.academy-alchemy-choice-option[data-short] .academy-alchemy-choice-held {
+  color: var(--table-room-short);
+}
+

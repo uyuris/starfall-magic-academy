@@ -82,8 +82,8 @@ function resolveOfferTextGenerator({ requestedProvider, resolveLmStudioConfig, r
   };
 }
 
-// Resolves the host persona (name / standing / character description / speaking basis) the
-// character-fit skeleton and the own-voice appeal need. The host profile is read through
+// Resolves the host persona (name / standing / character description / speaking basis / first
+// person / second person) the character-fit skeleton and the own-voice appeal need. The host profile is read through
 // ensureSelectableCharacterStorage (the same materialize path decorateStudyCircleOffer already
 // runs for every offer at GET time, whose prompt_description is the sanitized conversation
 // version), so this adds no new side effect beyond the existing per-GET host materialization.
@@ -94,7 +94,9 @@ async function studyCircleHostPersona({ root, authoringRoot, hostCharacterId }) 
     school_year: profile.school_year,
     identity: profile.identity,
     prompt_description: profile.prompt_description,
-    speaking_basis: profile.speaking_basis
+    speaking_basis: profile.speaking_basis,
+    first_person: profile.first_person,
+    second_person: profile.second_person
   };
 }
 

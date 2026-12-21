@@ -129,16 +129,42 @@ function normalizePaths({ root, ...paths } = {}) {
   };
 }
 
-function resolveCharacterContentPath(paths, characterId, filename) {
-  return path.join(paths.characterContentRoot, characterId, filename);
+function resolveAuthoredCharacterProfilePath(paths, characterId) {
+  return resolveWithinBase(path.join(paths.characterContentRoot, characterId), 'profile.json');
 }
 
-function resolveMutableCharacterPath(paths, characterId, relativePath) {
-  return path.join(paths.mutableRoot, 'characters', characterId, relativePath);
+function resolveSlotCharacterProfilePath(paths, characterId) {
+  return resolveWithinBase(path.join(paths.mutableRoot, 'characters', characterId), 'profile.json');
+}
+
+function characterIdOfProfilePath(relativePath) {
+  const rest = splitLegacyGameDataPath(relativePath);
+  if (!rest) return null;
+  const [head, characterId, leaf, ...extra] = rest.split(path.sep);
+  if (head !== 'characters' || !characterId || leaf !== 'profile.json' || extra.length > 0) return null;
+  return characterId;
+}
+
+// A slot keeps only the play-changed parameters of a character: { character_id, parameters }.
+function validatedSlotCharacterParameters(characterId, value, fullPath) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`slot character parameters must be an object: ${fullPath}`);
+  }
+  if (value.character_id !== characterId) {
+    throw new Error(`slot character parameters character_id mismatch: expected ${characterId}, got ${value.character_id ?? '(missing)'}: ${fullPath}`);
+  }
+  const { parameters } = value;
+  if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)
+    || !parameters.magic || typeof parameters.magic !== 'object'
+    || !parameters.abilities || typeof parameters.abilities !== 'object') {
+    throw new Error(`slot character parameters must hold parameters.magic and parameters.abilities: ${fullPath}`);
+  }
+  return parameters;
 }
 
 function isMutableCharacterLeaf(leaf) {
-  return leaf === 'skills.json'
+  return leaf === 'parameters.json'
+    || leaf === 'skills.json'
     || leaf === 'flags.json'
     || leaf === 'affinity.json'
     || leaf === 'memory'
@@ -198,7 +224,7 @@ async function resolveLegacyReadPath(paths, relativePath) {
     if (await pathExists(configCandidate)) return configCandidate;
     return resolveWithinBase(paths.definitionsRoot, rest);
   }
-  if (rest === 'runtime_state.json' || rest === 'player_inventory.json' || rest === 'player_equipment.json' || rest === 'library_collection.json' || rest === 'concert_hall_pieces.json' || rest === 'homunculi.json' || rest === 'star_cradle.json' || rest === 'star_cradle_creatures.json' || rest === 'gathering_stock.json' || rest === 'mp_reserve.json' || rest === path.join('runtime', 'player_parameters.json')) {
+  if (rest === 'runtime_state.json' || rest === 'player_inventory.json' || rest === 'player_equipment.json' || rest === 'library_collection.json' || rest === 'quote_bookmarks.json' || rest === 'craft_pins.json' || rest === 'concert_hall_pieces.json' || rest === 'homunculi.json' || rest === 'star_cradle.json' || rest === 'star_cradle_creatures.json' || rest === 'gathering_stock.json' || rest === 'mp_reserve.json' || rest === 'companion_equipment.json' || rest === path.join('runtime', 'player_parameters.json')) {
     const mutableCandidate = resolveWithinBase(paths.mutableRoot, rest);
     if (await pathExists(mutableCandidate)) return mutableCandidate;
     return resolveWithinBase(paths.seedsRoot, rest);
@@ -252,7 +278,7 @@ function resolveLegacyWritePath(paths, relativePath) {
   if (rest === path.join('world', 'settings.json')) {
     return resolveWithinBase(paths.configRoot, path.join('world', 'settings.json'));
   }
-  if (rest === 'runtime_state.json' || rest === 'player_inventory.json' || rest === 'player_equipment.json' || rest === 'library_collection.json' || rest === 'concert_hall_pieces.json' || rest === 'homunculi.json' || rest === 'star_cradle.json' || rest === 'star_cradle_creatures.json' || rest === 'gathering_stock.json' || rest === 'mp_reserve.json' || rest === path.join('runtime', 'player_parameters.json')) {
+  if (rest === 'runtime_state.json' || rest === 'player_inventory.json' || rest === 'player_equipment.json' || rest === 'library_collection.json' || rest === 'quote_bookmarks.json' || rest === 'craft_pins.json' || rest === 'concert_hall_pieces.json' || rest === 'homunculi.json' || rest === 'star_cradle.json' || rest === 'star_cradle_creatures.json' || rest === 'gathering_stock.json' || rest === 'mp_reserve.json' || rest === 'companion_equipment.json' || rest === path.join('runtime', 'player_parameters.json')) {
     return resolveWithinBase(paths.mutableRoot, rest);
   }
   if (rest.startsWith(`logs${path.sep}`)) {
@@ -261,10 +287,13 @@ function resolveLegacyWritePath(paths, relativePath) {
   if (rest.startsWith(`characters${path.sep}`)) {
     const [, characterId, ...segments] = rest.split(path.sep);
     const leaf = segments.join(path.sep);
+    if (leaf === 'profile.json') {
+      throw new Error(`a character profile is authored and is not written through play storage: ${relativePath} (play writes game_data/characters/${characterId}/parameters.json)`);
+    }
     if (isMutableCharacterLeaf(leaf)) {
       return resolveWithinBase(path.join(paths.mutableRoot, 'characters', characterId), leaf);
     }
-    if (leaf === 'profile.json' || leaf === 'appearance.json') {
+    if (leaf === 'appearance.json') {
       return resolveWithinBase(path.join(paths.characterContentRoot, characterId), leaf);
     }
   }
@@ -291,8 +320,7 @@ export function createStorageApi(options = {}) {
   const { root, paths = {}, readOperationHooks = {}, requireRoutingReadScope = false } = options;
   const resolvedPaths = normalizePaths(root == null ? paths : { root, ...paths });
 
-  async function readJson(relativePath) {
-    const fullPath = await resolveLegacyReadPath(resolvedPaths, relativePath);
+  async function readJsonFile(relativePath, fullPath) {
     await routingReadPreFence({ fullPath, storagePaths: resolvedPaths, requireScope: requireRoutingReadScope });
     const raw = await fs.readFile(fullPath, 'utf8');
     if (typeof readOperationHooks.afterReadFile === 'function') {
@@ -300,6 +328,34 @@ export function createStorageApi(options = {}) {
     }
     await routingReadPostFence({ fullPath, storagePaths: resolvedPaths, requireScope: requireRoutingReadScope });
     return JSON.parse(raw);
+  }
+
+  // A character's profile is the authored profile with the slot's play-changed parameters laid over it, so
+  // authored persona edits reach every slot while a boost stays in the slot that earned it. A slot that still
+  // holds a whole profile copy (the previous slot form) is refused rather than read past.
+  async function readCharacterProfile(relativePath, characterId) {
+    const authoredPath = resolveAuthoredCharacterProfilePath(resolvedPaths, characterId);
+    const slotProfilePath = resolveSlotCharacterProfilePath(resolvedPaths, characterId);
+    if (slotProfilePath !== authoredPath && await pathExists(slotProfilePath)) {
+      throw new Error(`slot holds a whole character profile copy, which this build does not read; a slot keeps only game_data/characters/${characterId}/parameters.json: ${slotProfilePath}`);
+    }
+    const profile = await readJsonFile(relativePath, authoredPath);
+    const parametersRelativePath = `game_data/characters/${characterId}/parameters.json`;
+    const parametersPath = resolveLegacyWritePath(resolvedPaths, parametersRelativePath);
+    let slotParameters;
+    try {
+      slotParameters = await readJsonFile(parametersRelativePath, parametersPath);
+    } catch (error) {
+      if (error.code === 'ENOENT') return profile;
+      throw error;
+    }
+    return { ...profile, parameters: validatedSlotCharacterParameters(characterId, slotParameters, parametersPath) };
+  }
+
+  async function readJson(relativePath) {
+    const characterId = characterIdOfProfilePath(relativePath);
+    if (characterId) return await readCharacterProfile(relativePath, characterId);
+    return await readJsonFile(relativePath, await resolveLegacyReadPath(resolvedPaths, relativePath));
   }
 
   async function resolveReadPath(relativePath) {
@@ -321,6 +377,16 @@ export function createStorageApi(options = {}) {
 
   async function writeJson(relativePath, value) {
     await writeJsonFileAtomic(resolveLegacyWritePath(resolvedPaths, relativePath), value);
+  }
+
+  // The authored profile under the character content root, without the slot parameters laid over it. Only the
+  // authoring edits read and write here; play writes `game_data/characters/<id>/parameters.json`.
+  async function readAuthoredCharacterProfile(characterId) {
+    return JSON.parse(await fs.readFile(resolveAuthoredCharacterProfilePath(resolvedPaths, characterId), 'utf8'));
+  }
+
+  async function writeAuthoredCharacterProfile(characterId, profile) {
+    await writeJsonFileAtomic(resolveAuthoredCharacterProfilePath(resolvedPaths, characterId), profile);
   }
 
   async function readCharacter(characterId) {
@@ -395,6 +461,8 @@ export function createStorageApi(options = {}) {
     readJson,
     readJsonIfExists,
     writeJson,
+    readAuthoredCharacterProfile,
+    writeAuthoredCharacterProfile,
     readCharacter,
     listJson,
     listMarkdownRecords

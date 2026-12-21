@@ -1,7 +1,7 @@
 import { ensureSelectableCharacterStorage } from './characterCatalog.mjs';
 import { isHomunculusIdFormat } from './companionRoster.mjs';
 import { resolveActiveHomunculusActor } from './buddyResolution.mjs';
-import { latestAppliedRoutingWeekProgression } from './graduationEnding.mjs';
+import { latestAppliedRoutingWeekProgression, readReturnedPreEntryVisitOfThisWeek } from './graduationEnding.mjs';
 import { loadAlchemyDefinitions } from './alchemyDefinitions.mjs';
 import { loadStudyCircleDefinitions } from './studyCircleDefinitions.mjs';
 import { STUDY_CIRCLE_WEEKLY_OFFER_COUNT } from './routingStudyCircle.mjs';
@@ -181,7 +181,15 @@ async function buildRelationshipContext({ root, authoringRoot, state }) {
   return { buddy, enemies };
 }
 
-async function buildContentResultContext({ root, authoringRoot, state }) {
+// The visit the player came back from without entering, as the latest outing of this hub, or null.
+function buildPreEntryVisitContext(state) {
+  return readReturnedPreEntryVisitOfThisWeek(state);
+}
+
+// The content result is the latest outing only while no returned visit stands after it: the hub that sent the
+// player out to that visit already handed the result over, so it is not handed over again.
+async function buildContentResultContext({ root, authoringRoot, state, preEntryVisitContext }) {
+  if (preEntryVisitContext !== null) return null;
   const record = readRoutingContentResult(state);
   if (!record) return null;
   const latestProgression = latestAppliedRoutingWeekProgression(state);
@@ -265,6 +273,7 @@ export async function buildRoutingHubContextSnapshot({
   if (!root) throw new Error('root is required');
   if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('runtime state is required');
   const storage = storageFor(root);
+  const preEntryVisitContext = buildPreEntryVisitContext(state);
   return normalizeRoutingHubContext({
     persona_variant: personaVariant,
     unlocked_gated_destination_ids: await buildUnlockedGatedDestinationIds({ storage }),
@@ -274,6 +283,7 @@ export async function buildRoutingHubContextSnapshot({
     study_circle_context: await buildStudyCircleContext({ root }),
     arena_context: { bracket_size: ARENA_BRACKET_UNIT_COUNT },
     star_cradle_context: await buildStarCradleContext({ storage, state }),
-    content_result_context: await buildContentResultContext({ root, authoringRoot, state })
+    pre_entry_visit_context: preEntryVisitContext,
+    content_result_context: await buildContentResultContext({ root, authoringRoot, state, preEntryVisitContext })
   });
 }

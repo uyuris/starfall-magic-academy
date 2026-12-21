@@ -1,0 +1,269 @@
+/* ── 設定画面（#settings-screen）＝形而上の月夜（メタ層） ─────────────────────────────────────────────
+   タイトル/ロード/セーブ選択と同族の meta-moonlight 層。画面全体が月夜地（背景アート＋scrim）で、その上に
+   控えめな銀の hero と master-detail（カテゴリナビ＋パネル）が直接載る（背景の上に大ウィンドウを置く shell
+   外殻は無い）。settings スコープの CSS は var(--meta-*) のみ消費（literal 色 pin なし・test-by-token）。
+   --meta-* トークンは #settings-screen 自身のスコープで宣言済み。chrome recolor は .settings-content に閉じる。 */
+#settings-screen.active {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The category panels are toggled via the `hidden` attribute, but their .settings-card rules set display:grid,
+   which would override the UA [hidden] rule and keep them visible. This id-scoped guard (specificity beats the
+   .class rules) keeps any hidden settings element actually hidden — so only the selected category's panel
+   shows, matching the existing #academy-dungeon-screen [hidden] guard. */
+#settings-screen [hidden] {
+  display: none;
+}
+
+/* Full-screen night ground: the hero + master-detail body sit directly on the moonlight ground (no shell
+   window wrapper). This layer owns the screen padding and the hero/body row split the shell used to hold. */
+.settings-content {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 16px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 48px 56px;
+}
+
+/* Moonlight action buttons (hero return-to-title + the model fetch action): the shared academy button keeps
+   its layout/sizing while the settings content scope recolors the chrome to a silver filigree frame with a
+   starlight hover/focus-visible flare (var(--meta-*) only). */
+#settings-screen .settings-content .academy-map-action-button {
+  border: 1px solid var(--meta-line-strong);
+  background: var(--meta-panel);
+  color: var(--meta-silver-strong);
+}
+
+#settings-screen .settings-content .academy-map-action-button:hover:not(:disabled),
+#settings-screen .settings-content .academy-map-action-button:focus-visible {
+  border-color: var(--meta-starlight);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver-strong);
+  box-shadow: 0 0 14px var(--meta-glow);
+}
+
+/* Hero text over the night ground reads in the moonlight silver family. */
+#settings-screen .settings-screen-hero-copy h2 {
+  color: var(--meta-silver-strong);
+  text-shadow: var(--shadow-title-heading);
+}
+
+.academy-map-hero.settings-screen-hero {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.settings-screen-hero-copy {
+  max-width: 860px;
+}
+
+.settings-screen-hero-actions {
+  display: grid;
+  justify-items: end;
+  align-self: start;
+}
+
+.settings-screen-hero-actions .academy-map-action-button {
+  min-width: 148px;
+}
+
+/* Master-detail: a fixed category-nav column plus the selected category's panel. Only one panel is
+   ever shown (the others carry the `hidden` attribute), so the previous "stacked cards collapse each
+   other" failure mode cannot recur — the visible panel owns the whole detail column. */
+.settings-screen-body {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
+  gap: 16px;
+  overflow: hidden;
+}
+
+.settings-category-nav {
+  min-height: 0;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Moonlight category tabs (the routing-hub left-rail operation grammar): a deep-night silver-hairline button;
+   the active tab flares a starlight border + glow. */
+.settings-category-tab {
+  margin: 0;
+  padding: 12px 14px;
+  text-align: left;
+  border: 1px solid var(--meta-line);
+  border-radius: var(--radius-panel-compact);
+  background: var(--meta-panel);
+  color: var(--meta-silver);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-category-tab:hover:not(.is-active),
+.settings-category-tab:focus-visible {
+  border-color: var(--meta-line-strong);
+  color: var(--meta-silver-strong);
+}
+
+.settings-category-tab.is-active {
+  border-color: var(--meta-starlight);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver-strong);
+  box-shadow: 0 0 14px var(--meta-glow);
+}
+
+.settings-category-panels {
+  min-height: 0;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+}
+
+/* 深夜銀パネル: each settings panel is a deep-night silver panel with a starlight hairline, sitting directly on
+   the night ground (no shell / app-card wrapper). */
+.settings-card {
+  border: 1px solid var(--meta-line);
+  border-radius: var(--radius-card);
+  padding: 22px;
+  background: var(--meta-panel);
+  box-shadow: 0 0 0 1px var(--meta-line), 0 12px 30px var(--meta-shadow);
+  backdrop-filter: blur(10px);
+  display: grid;
+  gap: 18px;
+  align-content: start;
+}
+
+#settings-screen .settings-card h3,
+#settings-screen .settings-card h4 {
+  color: var(--meta-silver-strong);
+}
+
+.settings-card-heading {
+  align-items: start;
+}
+
+.settings-inline-status,
+.settings-model-status {
+  margin: 0;
+  color: var(--meta-silver);
+  overflow-wrap: anywhere;
+}
+
+/* Field labels + form controls recolor to the moonlight silver family so they read over the night panels. */
+#settings-screen .settings-content .character-description-editor {
+  color: var(--meta-silver);
+}
+
+#settings-screen .settings-content input,
+#settings-screen .settings-content select,
+#settings-screen .settings-content textarea {
+  border: 1px solid var(--meta-line);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver-strong);
+}
+
+#settings-screen .settings-content input:focus,
+#settings-screen .settings-content select:focus,
+#settings-screen .settings-content textarea:focus {
+  border-color: var(--meta-starlight);
+  outline: none;
+  box-shadow: 0 0 12px var(--meta-glow);
+}
+
+.settings-form {
+  display: grid;
+  gap: 18px;
+}
+
+.settings-field-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(150px, 220px);
+  gap: 14px;
+}
+
+.settings-field input {
+  margin-top: 8px;
+}
+
+.settings-model-block {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--meta-line);
+  border-radius: var(--radius-panel-compact);
+  background: var(--meta-panel-strong);
+}
+
+.settings-model-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+}
+
+.settings-model-heading h4 {
+  margin: 4px 0 0;
+  color: var(--meta-silver-strong);
+}
+
+.settings-model-field select {
+  margin-top: 8px;
+  width: 100%;
+}
+
+.settings-model-status {
+  margin: 0;
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-quiet);
+  line-height: 1.6;
+}
+
+/* Audio (BGM/SE) category: the on/off toggle sits inline next to its label; the volume slider stays a
+   column field with a subdued percent readout beside the track. Both controls read moonlight via --meta-*
+   tokens only (no literal color pin). */
+.settings-toggle-field {
+  grid-template-columns: auto auto;
+  justify-content: start;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-toggle-field input {
+  margin-top: 0;
+}
+
+#settings-screen .settings-content .settings-field input[type='checkbox'],
+#settings-screen .settings-content .settings-field input[type='range'] {
+  accent-color: var(--meta-starlight);
+}
+
+#settings-screen .settings-content .settings-custom-bgm-field {
+  grid-column: 1 / -1;
+}
+
+#settings-screen .settings-content .settings-custom-bgm-field[hidden] {
+  display: none;
+}
+
+#settings-screen .settings-content .settings-custom-bgm-field select {
+  width: 100%;
+  max-width: 420px;
+}
+

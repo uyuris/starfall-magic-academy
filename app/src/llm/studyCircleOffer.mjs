@@ -100,8 +100,10 @@ function memoryLines(memories) {
 
 // The appeal is the host speaking in their OWN voice, so the persona block is the heart of
 // the prompt: without the speaking_basis the model collapses every host into the same neutral
-// register (measured), so all four fields are required. This is prompt input, not model
-// output — a missing field is a caller/skeleton bug, a plain Error.
+// register (measured); the character description carries the age and gender the standing
+// line lacks; first_person / second_person are how the host refers to themself and to the
+// player. Every field is required. This is prompt input, not model output — a missing field
+// is a caller/skeleton bug, a plain Error.
 function studyCirclePersonaBlock(persona) {
   if (persona === null || typeof persona !== 'object' || Array.isArray(persona)) {
     throw new Error('study circle offer persona must be an object');
@@ -112,9 +114,15 @@ function studyCirclePersonaBlock(persona) {
   if (!schoolYear) throw new Error('study circle offer persona school_year is required');
   const identity = String(persona.identity ?? '').trim();
   if (!identity) throw new Error('study circle offer persona identity is required');
+  const promptDescription = String(persona.prompt_description ?? '').trim();
+  if (!promptDescription) throw new Error('study circle offer persona prompt_description is required');
   const speakingBasis = String(persona.speaking_basis ?? '').trim();
   if (!speakingBasis) throw new Error('study circle offer persona speaking_basis is required');
-  return { displayName, schoolYear, identity, speakingBasis };
+  const firstPerson = String(persona.first_person ?? '').trim();
+  if (!firstPerson) throw new Error('study circle offer persona first_person is required');
+  const secondPerson = String(persona.second_person ?? '').trim();
+  if (!secondPerson) throw new Error('study circle offer persona second_person is required');
+  return { displayName, schoolYear, identity, promptDescription, speakingBasis, firstPerson, secondPerson };
 }
 
 // The offer-skeleton persona block carries the same standing fields as the appeal PLUS the
@@ -210,12 +218,12 @@ function studyCircleAppealKosshiBlock(kosshi) {
   return { title, situation, motivation };
 }
 
-// Builds the appeal prompt: the host persona (name / standing / speaking basis), the study
-// circle activity + authored scene brief, the same memory materials, and the CONFIRMED
-// skeleton (title / situation / motivation), framed so the model writes AS the host inviting
+// Builds the appeal prompt: the host persona (name / standing / character description /
+// speaking basis / first person / second person), the study circle activity + authored
+// scene brief, the same memory materials, and the CONFIRMED skeleton (title / situation / motivation), framed so the model writes AS the host inviting
 // the player into the SAME study circle in their own voice. Pure: same inputs, same prompt.
 // The reward / achievement condition are intentionally absent (not the model's to decide),
-// and the second-person / no-name-symbol / single-paragraph clauses are what keep the
+// and the no-name / no-placeholder-symbol / single-paragraph clauses are what keep the
 // command-register hosts from emitting the placeholder brackets + newline the offer gate
 // forbids (measured). The 200〜300字 length line is the sweet-spot band from the study.
 export function buildStudyCircleAppealPrompt({ type, persona, memories, kosshi }) {
@@ -224,7 +232,7 @@ export function buildStudyCircleAppealPrompt({ type, persona, memories, kosshi }
   if (!name) throw new Error('study circle offer type name is required');
   const sceneBrief = String(type.scene_brief ?? '').trim();
   if (!sceneBrief) throw new Error('study circle offer type scene_brief is required');
-  const { displayName, schoolYear, identity, speakingBasis } = studyCirclePersonaBlock(persona);
+  const { displayName, schoolYear, identity, promptDescription, speakingBasis, firstPerson, secondPerson } = studyCirclePersonaBlock(persona);
   const { title, situation, motivation } = studyCircleAppealKosshiBlock(kosshi);
   const memoryBlock = memoryLines(memories);
   return [
@@ -233,7 +241,10 @@ export function buildStudyCircleAppealPrompt({ type, persona, memories, kosshi }
     'あなたの人物像:',
     `- 名前: ${displayName}`,
     `- 立場: ${schoolYear}・${identity}`,
+    `- 人物像: ${promptDescription}`,
     `- 話し方: ${speakingBasis}`,
+    `- 一人称: ${firstPerson}`,
+    `- 相手の呼び方: ${secondPerson}`,
     '',
     `開く研究会（活動）: ${name}`,
     `どんな場面か: ${sceneBrief}`,
@@ -249,9 +260,9 @@ export function buildStudyCircleAppealPrompt({ type, persona, memories, kosshi }
     '書き方:',
     '- 上の「確定した研究会」の内容（何をやる集まりか）をそのまま誘う。上の内容と違う別の活動・別の集まりを新しく作り出さない。',
     '- その場で主人公に直接語りかけるように、呼びかけの口調で書く。ただし引用符や鉤括弧で自分の言葉を囲わず、語り全体をそのまま地の文として書く。',
-    '- 一人称で、あなた自身の話し方（上の「話し方」）そのままの口調で語る。別人の声にならないようにする。',
+    '- 自分の口から、あなた自身の話し方（上の「話し方」）そのままの口調で語る。自分のことは上の「一人称」、主人公のことは上の「相手の呼び方」で指す。別人の声にならないようにする。',
     '- 何をしたくて研究会を開くのか、主人公に何を一緒にしてほしいのか、なぜ主人公を誘うのかが、あなた自身の言葉で自然に伝わるようにする。',
-    '- 主人公の名前は分からない。名前では呼ばず、あなたの口調に合う二人称（あなた・きみ・お前・そちら等）で呼ぶ。名前の空欄・伏字・記号（〇〇や（名前）など）は入れない。',
+    '- 主人公の名前は分からないので、名前では呼ばない。名前の空欄・伏字・記号（〇〇や（名前）など）は入れない。',
     '- 報酬や達成条件、点数のことは書かない（それは別に決まる）。',
     '- 第三者は話題・想定相手としてのみ出す。その場に居させず、第三者本人の台詞は作らない。',
     '- 改行はせず、ひとつながりの文章として書く。',

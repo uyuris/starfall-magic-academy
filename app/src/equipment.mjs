@@ -80,11 +80,14 @@ function validateEffects(effects, kind, label) {
   return effects;
 }
 
-// Strict, exact-shape instance validator. Weapons carry weapon_type; amulets do not.
+// Strict, exact-shape instance validator. Weapons carry weapon_type; amulets do not. `milestones` is optional:
+// absent means the piece has crossed no milestone; a present value is validated (validateMilestones).
 export function validateEquipmentInstance(instance) {
   if (instance === null || typeof instance !== 'object' || Array.isArray(instance)) throw new Error('equipment instance must be an object');
   if (!KIND_SET.has(instance.kind)) throw new Error(`equipment instance kind must be one of ${EQUIPMENT_KINDS.join('/')}: ${instance.kind}`);
-  assertExactKeys(instance, instance.kind === 'weapon' ? WEAPON_INSTANCE_KEYS : AMULET_INSTANCE_KEYS, `${instance.kind} instance`);
+  const baseKeys = instance.kind === 'weapon' ? WEAPON_INSTANCE_KEYS : AMULET_INSTANCE_KEYS;
+  const hasMilestones = Object.hasOwn(instance, 'milestones');
+  assertExactKeys(instance, hasMilestones ? [...baseKeys, 'milestones'] : baseKeys, `${instance.kind} instance`);
   nonEmptyString(instance.instance_id, 'instance_id');
   if (instance.kind === 'weapon' && !WEAPON_TYPE_SET.has(instance.weapon_type)) {
     throw new Error(`equipment weapon_type must be one of ${WEAPON_TYPES.join('/')}: ${instance.weapon_type}`);
@@ -96,6 +99,7 @@ export function validateEquipmentInstance(instance) {
   nonEmptyString(instance.flavor, 'flavor');
   validateEffects(instance.base_effects, instance.kind, 'base_effects');
   validateEffects(instance.bonus_effects, instance.kind, 'bonus_effects');
+  if (hasMilestones) validateMilestones(instance.milestones);
   return instance;
 }
 
@@ -135,25 +139,157 @@ export function findEquipmentInstance(surface, instanceId) {
   return surface.instances.find((instance) => instance.instance_id === instanceId) ?? null;
 }
 
-// Appends a validated instance. A duplicate instance_id throws before any write.
+// Appends a validated instance in one locked surface read-modify-write: the surface is read inside the lock and
+// written once. A duplicate instance_id throws before any write.
 export async function addEquipmentInstance({ root, storage, instance } = {}) {
   const api = storageFor({ root, storage });
-  const surface = await loadEquipmentSurface({ storage: api });
   validateEquipmentInstance(instance);
-  if (findEquipmentInstance(surface, instance.instance_id)) throw new Error(`equipment instance_id already exists: ${instance.instance_id}`);
-  const next = { version: 1, instances: [...surface.instances, instance] };
-  await api.writeJson(EQUIPMENT_SURFACE_PATH, next);
-  return next;
+  return withEquipmentSurfaceLock({ storage: api }, async () => {
+    const surface = await loadEquipmentSurface({ storage: api });
+    if (findEquipmentInstance(surface, instance.instance_id)) throw new Error(`equipment instance_id already exists: ${instance.instance_id}`);
+    const next = { version: 1, instances: [...surface.instances, instance] };
+    await api.writeJson(EQUIPMENT_SURFACE_PATH, next);
+    return next;
+  });
 }
 
-// Writes a whole validated surface. Used to restore a captured prior surface when a
-// wider transaction that added an instance must roll back (the surface write cannot
-// be left partially applied).
+// Writes a whole validated surface. Callers inside withEquipmentSurfaceLock use it to write
+// the surface they just re-read within the lock section.
 export async function writeEquipmentSurface({ root, storage, surface } = {}) {
   const api = storageFor({ root, storage });
   validateEquipmentSurface(surface);
   await api.writeJson(EQUIPMENT_SURFACE_PATH, surface);
   return surface;
+}
+
+// ----- surface write serialization (per surface file) -----
+//
+// player_equipment.json is written with a plain read-modify-write (no storage-level lock, and the HTTP server does
+// not serialize requests). Every equipment-domain write of the surface — a milestone record, an append, a reforge's,
+// sale's, gift's or consignment payout's compare-and-write, a history rewrite's compare-and-replace, and each one's
+// rollback — reads the surface afresh inside this per-file async mutex, so none of them can interleave with another.
+// The routing finalize's whole-slot copy-back (routingFinalizeQueue.mjs) does not take this lock. The lock is not re-entrant: a section never calls another locked
+// function.
+const surfaceLockChains = new Map();
+
+export function withEquipmentSurfaceLock({ root, storage } = {}, fn) {
+  if (typeof fn !== 'function') throw new Error('withEquipmentSurfaceLock requires a function');
+  const key = storageFor({ root, storage }).resolveWritePath(EQUIPMENT_SURFACE_PATH);
+  const prior = surfaceLockChains.get(key) ?? Promise.resolve();
+  const run = prior.then(fn, fn); // a prior section's failure must not stall the chain
+  surfaceLockChains.set(key, run.then(() => {}, () => {})); // the stored tail never rejects the next waiter
+  return run;
+}
+
+// ----- milestones -----
+//
+// A milestone the player's run crossed while a piece was worn is recorded on that piece as one entry of its optional
+// `milestones` field: `{ kind, week, name, rewritten }`. Recording touches nothing else — the flavor stays as it
+// is and no model is called. `rewritten` says whether the piece's flavor has since been rewritten to tell of the
+// milestone (llm/equipmentHistoryRewrite.mjs); a piece holding an entry with `rewritten: false` is waiting for
+// that rewrite. The kinds are a closed set and a piece carries each kind at most once. `week` is
+// runtime_state.elapsed_weeks at the milestone. `name` follows the kind: a dungeon kind names the companion the
+// piece was lent to (null on the hero's own piece), the solo championship names nobody, the pair championship
+// names the pair partner.
+const MILESTONE_NAME_RULES = Object.freeze({
+  dungeon_floor5_boss: 'optional',
+  dungeon_floor10_boss: 'optional',
+  arena_solo_champion: 'none',
+  arena_pair_champion: 'required'
+});
+export const EQUIPMENT_MILESTONE_KINDS = Object.freeze(Object.keys(MILESTONE_NAME_RULES));
+const MILESTONE_KEYS = ['kind', 'week', 'name', 'rewritten'];
+
+function assertMilestoneEvent({ kind, week, name }) {
+  if (!Object.hasOwn(MILESTONE_NAME_RULES, kind)) {
+    throw new Error(`equipment milestone kind must be one of ${EQUIPMENT_MILESTONE_KINDS.join('/')}: ${kind}`);
+  }
+  if (!Number.isInteger(week) || week < 0) throw new Error(`equipment milestone week must be a non-negative integer: ${week}`);
+  const rule = MILESTONE_NAME_RULES[kind];
+  if (name === null) {
+    if (rule === 'required') throw new Error(`equipment milestone ${kind} requires a name`);
+    return;
+  }
+  if (typeof name !== 'string' || name.trim() === '' || name.includes('\n')) {
+    throw new Error(`equipment milestone ${kind} name must be null or a non-empty single-line string: ${JSON.stringify(name)}`);
+  }
+  if (rule === 'none') throw new Error(`equipment milestone ${kind} takes no name: ${name}`);
+}
+
+// A present `milestones` field is a non-empty array of exact-shape entries, one per kind at most.
+function validateMilestones(milestones) {
+  if (!Array.isArray(milestones) || milestones.length === 0) throw new Error('equipment milestones must be a non-empty array');
+  const kinds = new Set();
+  for (const milestone of milestones) {
+    if (milestone === null || typeof milestone !== 'object' || Array.isArray(milestone)) throw new Error('equipment milestone must be an object');
+    assertExactKeys(milestone, MILESTONE_KEYS, 'milestone');
+    assertMilestoneEvent(milestone);
+    if (typeof milestone.rewritten !== 'boolean') throw new Error(`equipment milestone rewritten must be a boolean: ${milestone.rewritten}`);
+    if (kinds.has(milestone.kind)) throw new Error(`equipment milestone kind is recorded twice on one piece: ${milestone.kind}`);
+    kinds.add(milestone.kind);
+  }
+  return milestones;
+}
+
+// The milestones of a piece whose flavor does not tell of them yet. A piece without the field has none.
+export function unrewrittenEquipmentMilestones(instance) {
+  return (instance.milestones ?? []).filter((milestone) => !milestone.rewritten);
+}
+
+// Records milestones on the player's saved pieces in one locked surface read-modify-write. Each record is
+// `{ instance_id, kind, week, name }`, naming a piece by the id an entry snapshot carried. An id the surface does
+// not hold — a piece gifted to a companion, or one sold or given away since entry — is left alone, and a piece
+// already carrying the kind keeps its entry as it is. Every record is checked before anything is read or written.
+// Returns the instance ids that gained an entry.
+export async function recordEquipmentMilestones({ root, storage, records } = {}) {
+  if (!Array.isArray(records)) throw new Error('equipment milestone records must be an array');
+  for (const record of records) {
+    nonEmptyString(record.instance_id, 'milestone instance_id');
+    assertMilestoneEvent(record);
+  }
+  if (records.length === 0) return [];
+  const api = storageFor({ root, storage });
+  return withEquipmentSurfaceLock({ storage: api }, async () => {
+    const surface = await loadEquipmentSurface({ storage: api });
+    const recordedIds = [];
+    const instances = surface.instances.map((instance) => {
+      const milestones = [...(instance.milestones ?? [])];
+      const before = milestones.length;
+      for (const { instance_id, kind, week, name } of records) {
+        if (instance_id !== instance.instance_id || milestones.some((milestone) => milestone.kind === kind)) continue;
+        milestones.push({ kind, week, name, rewritten: false });
+      }
+      if (milestones.length === before) return instance;
+      recordedIds.push(instance.instance_id);
+      return { ...instance, milestones };
+    });
+    if (recordedIds.length === 0) return [];
+    await writeEquipmentSurface({ storage: api, surface: { version: 1, instances } });
+    return recordedIds;
+  });
+}
+
+// Replaces a piece's flavor with a rewrite that was composed from `source` (the piece as it was read before the
+// rewrite was composed) and marks every milestone of the piece rewritten, in one locked surface
+// read-compare-write. The saved piece is looked up afresh: 'missing' when the surface no longer holds it,
+// 'changed' when it differs from `source` in any way (a reforge, another milestone) — neither writes anything.
+// Otherwise the surface is written and 'rewritten' is returned.
+export async function replaceEquipmentFlavorIfUnchanged({ root, storage, source, flavor } = {}) {
+  validateEquipmentInstance(source);
+  if (unrewrittenEquipmentMilestones(source).length === 0) throw new Error(`equipment instance ${source.instance_id} has no milestone waiting for a rewrite`);
+  nonEmptyString(flavor, 'rewritten flavor');
+  const api = storageFor({ root, storage });
+  const sourceJson = JSON.stringify(source);
+  return withEquipmentSurfaceLock({ storage: api }, async () => {
+    const surface = await loadEquipmentSurface({ storage: api });
+    const index = surface.instances.findIndex((instance) => instance.instance_id === source.instance_id);
+    if (index === -1) return 'missing';
+    if (JSON.stringify(surface.instances[index]) !== sourceJson) return 'changed';
+    const instances = [...surface.instances];
+    instances[index] = { ...source, flavor, milestones: source.milestones.map((milestone) => ({ ...milestone, rewritten: true })) };
+    await writeEquipmentSurface({ storage: api, surface: { version: 1, instances } });
+    return 'rewritten';
+  });
 }
 
 // A non-player equip owner: a selectable companion character OR a homunculus companion, validated by

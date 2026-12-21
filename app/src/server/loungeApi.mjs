@@ -1,6 +1,6 @@
 // 談話室 (lounge) HTTP surface: the routing-destination server routes for `lounge` → `academy-lounge`. It exposes
-// the group-conversation lifecycle a 3 NPC + プレイヤー round talk needs — enter (fresh week slot / same-week
-// re-entry), the per-utterance streamed NPC turn (SSE, 1 request = 1 scheduled speaker), the player's
+// the group-conversation lifecycle a 3 NPC + プレイヤー round talk needs — the invitation candidates (the 縁のある生徒
+// the player may seat at the table), enter (fresh week slot / same-week re-entry, with 0..2 invited), the per-utterance streamed NPC turn (SSE, 1 request = 1 scheduled speaker), the player's
 // round-closing turn, and end (aggregate finalization + content result). It is a DEDICATED module, not optional
 // fields mixed into the 1:1 conversation lifecycle/streaming API — the group cursor, speaker identity, and
 // participant validation are a separate strict contract (upstream schema investigation Evidence 4).
@@ -16,12 +16,15 @@ import { resolvePostContentScreen } from '../playMode.mjs';
 import { createStorageApi } from '../storage.mjs';
 import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
 import {
+  listLoungeInviteCandidatesForRoot,
   startLoungeGroupConversation,
   runLoungeGroupTurn,
   readLoungeGroupRecord,
   appendLoungePlayerTurn
 } from '../llm/loungeGroupTurn.mjs';
 import { currentLoungeSpeaker, loungeAllParticipantsExited } from '../llm/loungeGroupRecord.mjs';
+import { LOUNGE_MAX_INVITES } from '../llm/loungeParticipants.mjs';
+import { loadLoungeSceneCatalog } from '../llm/loungeScene.mjs';
 import { finalizeLoungeGroupConversationAtomic } from '../llm/loungeGroupFinalize.mjs';
 import {
   ROUTING_ACTIVE_LOUNGE_STATE_KEY,
@@ -32,6 +35,7 @@ import {
 import { ROUTING_CONTENT_RESULT_STATE_KEY, buildLoungeContentResult } from '../routingContentResult.mjs';
 
 const ROUTES = new Set([
+  'GET /api/lounge/invite-candidates',
   'POST /api/lounge/enter',
   'POST /api/lounge/utterance/stream',
   'POST /api/lounge/player-turn',
@@ -377,9 +381,23 @@ export async function handleLoungeApi({
     });
   }
 
+  // LM-free: the invitation picker's list of 縁のある生徒 for the current save, with the room's authored name (the same
+  // catalog the enter's scene reads) so the entrance shows it at the top left before anyone is seated.
+  if (req.method === 'GET' && url.pathname === '/api/lounge/invite-candidates') {
+    try {
+      const candidates = await listLoungeInviteCandidatesForRoot({ root, authoringRoot });
+      const { location_name: locationName } = await loadLoungeSceneCatalog({ root });
+      return sendJson(res, { candidates, max_invites: LOUNGE_MAX_INVITES, location_name: locationName });
+    } catch (error) {
+      return sendLoungeError(res, sendJson, error);
+    }
+  }
+
   if (req.method === 'POST' && url.pathname === '/api/lounge/enter') {
     const body = await readBody(req);
     assertRecognizedRoutingProvider(body.provider);
+    // Omitted means no invitation; any present value is validated by the participant draw (400 before any write).
+    const invitedCharacterIds = Object.hasOwn(body, 'invited_character_ids') ? body.invited_character_ids : [];
     try {
       // The participant + scene draw is LM-free, but every subsequent utterance needs the model, so gate the
       // whole session on a configured LM here (nothing is persisted before the gate passes).
@@ -387,10 +405,11 @@ export async function handleLoungeApi({
       const state = await storage.readJson('game_data/runtime_state.json');
       const week = requireLoungeWeek(state);
       const now = new Date().toISOString();
-      // Always start FRESH: re-entering the same week reconstructs the same three participants (week seed) with a
-      // new transcript and overwrites any prior active-lounge pointer. There is no resume of an in-flight record.
+      // Always start FRESH: re-entering the same week with the same invitations reconstructs the same three
+      // participants (week seed) with a new transcript and overwrites any prior active-lounge pointer. There is no
+      // resume of an in-flight record.
       const conversationId = makeLoungeConversationId({ now, week });
-      const record = await startLoungeGroupConversation({ root, authoringRoot, id: conversationId, week });
+      const record = await startLoungeGroupConversation({ root, authoringRoot, id: conversationId, week, invitedCharacterIds });
       const nextState = {
         ...state,
         current_screen: 'academy-lounge',

@@ -1,0 +1,322 @@
+/* ── 購買（深夜の購買バリアント: --shop-* 正本参照） ── */
+.shop-screen {
+  --shop-mark-ink: var(--shop-accent-soft);
+  --shop-mark-lit: var(--shop-accent-bright);
+  --shop-mark-shadow: drop-shadow(0 1px 2px rgb(5 6 15 / 0.90));
+  --shop-mark-lit-shadow: drop-shadow(0 1px 2px rgb(5 6 15 / 0.90)) drop-shadow(0 0 8px var(--shop-glow));
+  --shop-vessel-bg: radial-gradient(circle at 50% 38%, rgb(42 34 24 / 0.92), var(--shop-bg-1));
+  --shop-vessel-shadow: 0 0 20px var(--shop-glow), 0 6px 18px rgb(5 6 15 / 0.64);
+  --shop-vessel-disabled-shadow: 0 6px 18px rgb(5 6 15 / 0.64);
+  --shop-bargain-shadow: 0 0 6px rgb(5 6 15 / 0.88);
+  --shop-bargain-outline: rgb(255 241 207 / 0.30);
+  --shop-bargain-outline-disabled: rgb(255 241 207 / 0.14);
+  --shop-bargain-vessel-shadow: 0 0 26px var(--shop-line), 0 6px 18px rgb(5 6 15 / 0.64);
+}
+
+.shop-wallet {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-lg);
+  letter-spacing: 0.04em;
+}
+
+.shop-coin {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+/* 学院マップに戻る: 右上の角の戻る（昼の標準アイコン・daySigils.css の .day-sigil-button）を、ほかの画面の角の戻ると同じ 30px で。
+   色の役は深夜の購買の棚の色から写し、棚の画面のボタンの既定（shelf.css の .shelf-screen button）が消す字の色と
+   余白を部品のものに戻す。 */
+.shop-screen .shelf-cluster .day-sigil-button {
+  --day-sigil-ink: var(--shelf-ink);
+  --day-sigil-lit: var(--shelf-star);
+  --day-sigil-ground: var(--shelf-ground-bg);
+  --day-sigil-size: 30px;
+  padding: 4px;
+  color: var(--day-sigil-ink);
+}
+
+/* 品の印（昼の標準アイコンの線画・currentColor）は、温金の線で描く。 */
+.shop-screen .shelf-sigil-mark {
+  color: var(--shop-mark-ink);
+  filter: var(--shop-mark-shadow);
+}
+
+.shop-screen .shelf-sigil:is(:hover, :focus-visible) .shelf-sigil-mark {
+  color: var(--shop-mark-lit);
+  filter: var(--shop-mark-lit-shadow);
+}
+
+.shop-shelves {
+  position: absolute;
+  inset: 214px 0 auto;
+  display: grid;
+  grid-template-rows: 238px auto;
+}
+
+.shop-shelf {
+  display: flex;
+  justify-content: center;
+  gap: 24px;
+}
+
+.shop-ware-slot {
+  width: 132px;
+  display: flex;
+  justify-content: center;
+}
+
+.shop-ware-slot:has(> .shop-ware:disabled) {
+  cursor: default;
+}
+
+.shop-screen .shop-ware {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  cursor: pointer;
+}
+
+.shop-screen .shop-ware:disabled {
+  pointer-events: none;
+}
+
+.shop-vessel,
+.shop-screen .shop-owned-token {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--shelf-line);
+  border-radius: 50%;
+  background: var(--shop-vessel-bg);
+  box-shadow: var(--shop-vessel-shadow);
+  transition: box-shadow 0.2s ease, opacity 0.2s ease;
+}
+
+.shop-vessel {
+  width: 80px;
+  height: 80px;
+}
+
+.shop-vessel .shelf-sigil-mark { width: 46px; height: 46px; }
+.shop-vessel .shelf-item-image { width: 54px; height: 54px; }
+
+.shop-ware:is(:hover, :focus-visible):not(:disabled) .shop-vessel {
+  box-shadow: 0 0 0 2px var(--shelf-star), 0 0 24px var(--shelf-lit);
+}
+
+.shop-ware:focus { outline: none; }
+
+/* 持ち金で届かない品は沈む。 */
+.shop-ware:disabled .shop-vessel {
+  opacity: 0.52;
+  filter: saturate(0.4);
+  box-shadow: var(--shop-vessel-disabled-shadow);
+}
+
+.shop-effect {
+  position: absolute;
+  top: -6px;
+  right: -10px;
+  padding: 1px 7px;
+  border: 1px solid var(--shelf-line);
+  border-radius: 10px;
+  background: var(--shelf-well);
+  color: var(--shelf-star);
+  font-size: var(--fs-quiet);
+}
+
+/* 今週の掘り出し物: 上の段の右の端の一品。円の上に淡い金の星の印と名を添え、円は象牙の輪と琥珀の暈をまとう。買ったあとは沈む。 */
+.shop-bargain-slot {
+  position: relative;
+}
+
+.shop-bargain-mark {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transform: translateX(-50%);
+  padding: 2px 12px;
+  border-image: var(--shelf-ellipse-bg) 0 fill / 0 / 13px 29px;
+  color: var(--shelf-star);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  text-shadow: var(--shelf-ellipse-shadow), var(--shop-bargain-shadow);
+  pointer-events: none;
+}
+
+.shop-bargain-star {
+  width: 11px;
+  height: 11px;
+  fill: currentColor;
+  filter: drop-shadow(0 0 4px var(--shelf-lit));
+}
+
+.shop-bargain-slot[data-sold-out="true"] .shop-bargain-mark {
+  opacity: 0.55;
+}
+
+.shop-bargain .shop-vessel {
+  outline: 1px solid var(--shop-bargain-outline);
+  outline-offset: 5px;
+  box-shadow: var(--shop-bargain-vessel-shadow);
+}
+
+.shop-bargain:disabled .shop-vessel {
+  outline-color: var(--shop-bargain-outline-disabled);
+}
+
+.shop-bargain-was {
+  margin-right: 6px;
+  font-size: var(--fs-2xs);
+  opacity: 0.7;
+}
+
+/* 棚の品のホバー／フォーカス 1 行案内: 棚と手もとの間の余白にそっと表示し、離れたら消える。 */
+.shop-ware-hint {
+  position: absolute;
+  left: 50%;
+  top: min(632px, calc(100% - 178px));
+  transform: translate(-50%, 4px);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 16px;
+  margin: 0;
+  padding: 2px 12px;
+  max-width: calc(var(--stage-w) - 88px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
+  letter-spacing: 0.04em;
+  color: var(--shelf-ink);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+}
+
+.shop-ware-hint[data-visible="true"] {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.shop-ware-hint-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shop-ware-hint-owned {
+  color: var(--shelf-ink-dim);
+  font-size: var(--fs-quiet);
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shop-ware-hint,
+  .shop-ware-hint[data-visible="true"] {
+    transform: translateX(-50%);
+    transition: opacity 140ms ease;
+  }
+}
+
+.shop-satchel {
+  position: absolute;
+  left: 44px;
+  bottom: 30px;
+  display: flex;
+  align-items: flex-end;
+  gap: 26px;
+}
+
+.shop-satchel-icon {
+  width: 46px;
+  height: 46px;
+  margin-bottom: 34px;
+  object-fit: contain;
+}
+
+/* 持ち物が無いときは袋の印だけが薄く残る。 */
+.shop-satchel[data-empty="true"] .shop-satchel-icon { opacity: 0.45; }
+
+.shop-owned-list {
+  display: flex;
+  align-items: flex-end;
+  gap: 26px;
+}
+
+.shop-owned {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.shop-screen .shop-owned-token {
+  width: 62px;
+  height: 62px;
+  cursor: pointer;
+}
+
+.shop-owned-token .shelf-sigil-mark { width: 36px; height: 36px; }
+.shop-owned-token .shelf-item-image { width: 44px; height: 44px; border-radius: 50%; }
+
+.shop-owned-token:focus { outline: none; }
+
+.shop-owned-token:is(:hover, :focus-visible),
+.shop-owned[data-open="true"] .shop-owned-token {
+  box-shadow: 0 0 0 2px var(--shelf-star), 0 0 22px var(--shelf-lit);
+}
+
+.shop-count {
+  position: absolute;
+  right: -12px;
+  bottom: -4px;
+  padding: 0 6px;
+  border: 1px solid var(--shelf-line);
+  border-radius: 9px;
+  background: var(--shelf-well);
+  font-size: var(--fs-quiet);
+}
+
+.shop-owned .shelf-label { margin-top: 8px; }
+
+.shop-ways {
+  position: absolute;
+  left: 50%;
+  top: -66px;
+  display: flex;
+  gap: 10px;
+  transform: translateX(-50%);
+}
+
+.shop-screen .shop-ways .shelf-sigil {
+  width: 48px;
+  height: 48px;
+}
+
+.shop-screen .shop-ways .shelf-sigil:disabled {
+  opacity: 0.45;
+  cursor: default;
+  pointer-events: none;
+}
+
+.shop-screen .shop-ways .shelf-sigil svg {
+  width: 30px;
+  height: 30px;
+}
+
+/* 購買の売り買い・使うの通知（#economy-message-box）は #shop-screen の外の固定の層なので、購買が出ている間だけ、棚の下と一行の
+   案内（.shop-ware-hint）の間の空きへ上げる。手もとの段と、札を開いたときの使う・売るの印（.shop-ways）より上に表示される。 */
+body:has(#shop-screen.active) .economy-message-box {
+  top: min(598px, calc(100% - 212px));
+  bottom: auto;
+}
+

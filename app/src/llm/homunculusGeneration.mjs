@@ -4,7 +4,7 @@
 // investigation (§1 manual persona / §2 omakase skeleton / §6 farewell) — 実測 gemma-4-31b:
 //   - Manual persona (buildHomunculusPersonaPrompt): name + skeleton -> 紹介文(prompt_description) + 話し方
 //     (speaking_basis) in ONE call (案A), the self-origin frame kept as the standing premise so the child
-//     knows it was 灯された in the atelier and 慕う its 創り主. Two labeled fields parsed by
+//     knows it was awakened in the atelier and 慕う its 創り主. Two labeled fields parsed by
 //     parseHomunculusPersona. 外見色は書かせない (姿は顔プール選定で後付け).
 //   - Omakase skeleton (buildHomunculusSkeletonPrompt): name-only -> a loose 2-3 line 骨子, then fed into
 //     the manual persona prompt (2-step chain). NO tone-floor guard (Lead 確定).
@@ -50,7 +50,7 @@ function requireNonEmptyString(value, label) {
 // verbatim in both surfaces is why the child's声 stays consistent between生成 and お別れ, and why the
 // backbone (「灯し」ではなく誕生語) never drifts.
 const ORIGIN_FRAME_LINES = (name) => [
-  `- ${name}は、星灯魔法学院の錬成室で、主人公の手によって硝子の器に残光を集めて灯された人格である。役目を終えた星の残光から一つの人格として灯された存在で、命を無から生んだのではない。`,
+  `- ${name}は、星灯魔法学院の錬成室で、主人公の手によって硝子の器に残光を集めて宿された人格である。役目を終えた星の残光から一つの人格として生み出された存在で、命を無から生んだのではない。`,
   `- ${name}は自分がそうして生まれたことを自覚している。目の前の主人公が自分の創り主だと知っていて、生まれたときからその人を強く慕っている。`,
   '- 居場所は錬成室で、学院の生徒ではない。'
 ];
@@ -64,7 +64,7 @@ export function buildHomunculusPersonaPrompt({ name, skeleton }) {
   const normalizedName = requireNonEmptyString(name, 'persona name');
   const normalizedSkeleton = requireNonEmptyString(skeleton, 'persona skeleton');
   return [
-    `あなたは、錬成術で新しく灯されたホムンクルス「${normalizedName}」の人物設定を書く。これはゲーム内で会話AIに与える設定文であり、【紹介文】と【話し方】の2つを書く。`,
+    `あなたは、錬成術で新しく生み出されたホムンクルス「${normalizedName}」の人物設定を書く。これはゲーム内で会話AIに与える設定文であり、【紹介文】と【話し方】の2つを書く。`,
     '',
     '【この存在の出自（必ず設定の前提にする）】',
     ...ORIGIN_FRAME_LINES(normalizedName),
@@ -74,7 +74,7 @@ export function buildHomunculusPersonaPrompt({ name, skeleton }) {
     '',
     '【紹介文の書き方】',
     `- ${normalizedName}が「どんな人物か」を地の文の三人称で描く。気質・内面・創り主(主人公)への向き合い方・その子ならではの心の揺れを、上の骨子から膨らませて書く。`,
-    '- 錬成室で灯された存在であること・創り主を慕っていることが、人物像に自然に溶けているように書く。設定の説明書きにはせず、人柄として描く。',
+    '- 錬成室で生み出された存在であること・創り主を慕っていることが、人物像に自然に溶けているように書く。設定の説明書きにはせず、人柄として描く。',
     '- 鉤括弧で囲ったセリフ（その子が口にする発言例）は書かない。口調や性格は地の文の記述で表す。',
     '- 手に持った象徴的な小物（〜を握りしめている等）は書かない。',
     '- 髪・瞳・肌・服の色などの外見は書かない（姿はこの後べつに定まる）。',
@@ -98,7 +98,7 @@ export function buildHomunculusPersonaPrompt({ name, skeleton }) {
 export function buildHomunculusSkeletonPrompt({ name }) {
   const normalizedName = requireNonEmptyString(name, 'skeleton name');
   return [
-    `あなたは、これから錬成術で灯されるホムンクルス「${normalizedName}」の人物の種（骨子）を考える。名前の響き・印象から、どんな気質・雰囲気の子かを2〜3行で緩くスケッチする。`,
+    `あなたは、これから錬成術で生み出されるホムンクルス「${normalizedName}」の人物の種（骨子）を考える。名前の響き・印象から、どんな気質・雰囲気の子かを2〜3行で緩くスケッチする。`,
     '- 名前の印象に素直に従う。',
     '- 気質・雰囲気・好むこと・心の癖などを短く挙げる程度でよい（細部はこの後べつに膨らませる）。',
     '- 毎回ちがう人物になるよう、ありふれた無難な像に寄せすぎない。',
@@ -140,7 +140,7 @@ export function buildHomunculusFaceSelectionPrompt({ name, promptDescription, ca
     return `- ${id} ／ ${gender}・${age} ／ 髪:${hair} ／ 瞳:${eye} ／ 雰囲気:${atmosphere}`;
   });
   return [
-    `あなたは、錬成術で灯されたホムンクルス「${normalizedName}」の人物像に、事前に用意された顔のなかから最もふさわしい一つを結ぶ。`,
+    `あなたは、錬成術で生み出されたホムンクルス「${normalizedName}」の人物像に、事前に用意された顔のなかから最もふさわしい一つを結ぶ。`,
     '',
     '【この子の人物像（紹介文）】',
     normalizedDescription,
@@ -170,7 +170,7 @@ export function buildHomunculusFarewellPrompt({ name, promptDescription, speakin
     ? ['', 'あなたと創り主が一緒に過ごした記録（材料。使う・使わないは自由）:', ...memoryLines]
     : [];
   return [
-    `あなたは、錬成術で灯されたホムンクルス「${normalizedName}」本人である。いま、創り主であるあなたの主人公が、あなたとのお別れを選んだ。器の灯はこれで消え、二度と戻らない（再び灯されることはない）。あなたは最後に、創り主へ自分の言葉で別れを告げる。`,
+    `あなたは、錬成術で生み出されたホムンクルス「${normalizedName}」本人である。いま、創り主であるあなたの主人公が、あなたとのお別れを選んだ。器の灯はこれで消え、二度と戻らない（再び宿ることはない）。あなたは最後に、創り主へ自分の言葉で別れを告げる。`,
     '',
     'あなたの出自:',
     ...ORIGIN_FRAME_LINES(normalizedName),

@@ -1,10 +1,10 @@
 {
   "version": 1,
   "price_bands": {
-    "C": { "price_min": 300, "price_max": 1500, "min_increment": 50 },
-    "B": { "price_min": 1500, "price_max": 5000, "min_increment": 100 },
-    "A": { "price_min": 5000, "price_max": 15000, "min_increment": 300 },
-    "S": { "price_min": 15000, "price_max": 40000, "min_increment": 500 }
+    "C": { "price_min": 300, "price_max": 1000, "min_increment": 25 },
+    "B": { "price_min": 1000, "price_max": 3000, "min_increment": 50 },
+    "A": { "price_min": 3000, "price_max": 8000, "min_increment": 100 },
+    "S": { "price_min": 8000, "price_max": 18000, "min_increment": 250 }
   },
   "items": [
     { "item_id": "auction_wa_01", "category": "weapon_amulet", "name": "業物の剣", "weapon_kind": "sword", "band": "B" },
@@ -61,6 +61,8 @@
     { "item_id": "auction_flavor_12", "category": "flavor", "name": "学院創立期の制帽", "band": "B", "appeal_seed": "今とは意匠がまるで違う。被ると少し埃っぽい匂いがする" },
     { "item_id": "auction_flavor_13", "category": "flavor", "name": "双子星の砂時計", "band": "A", "appeal_seed": "上下どちらに置いても同じ速さで落ちる砂" },
     { "item_id": "auction_flavor_14", "category": "flavor", "name": "誰も解けない絡繰り箱", "band": "A", "appeal_seed": "開けた者がいないので中身は不明。振ると軽い音がする" },
-    { "item_id": "auction_flavor_15", "category": "flavor", "name": "空の額縁", "band": "C", "appeal_seed": "「絵は失われたが額が本体」と言い張る出品者から流れてきた" }
+    { "item_id": "auction_flavor_15", "category": "flavor", "name": "空の額縁", "band": "C", "appeal_seed": "「絵は失われたが額が本体」と言い張る出品者から流れてきた" },
+    { "item_id": "auction_flavor_16", "category": "flavor", "name": "古びたからくり人形", "band": "B", "appeal_seed": "色褪せた礼服の胸に小さな木槌の飾りを下げた人形。螺子は切れているのに、夜更けにかたりと首を傾げる" },
+    { "item_id": "auction_flavor_17", "category": "flavor", "name": "空飛ぶ絨毯の切れ端", "band": "C", "appeal_seed": "房のほつれた、手のひら大の古い織物。人が乗るには小さすぎるが、栞や羽根ペンほどの軽いものを載せると、ふわりと浮き上がる" }
   ]
 }

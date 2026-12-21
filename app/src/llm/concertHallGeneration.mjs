@@ -33,10 +33,19 @@
 // one section. When every attempt violates, ConcertHallGenerationError (code
 // CONCERT_HALL_GENERATION_FAILED, stage, index, violations) is thrown.
 //
+// 由来 (inspiration): S1 / S2 / S4 take the hero's free-text wish and/or one entrusted memory (a resolved
+// `{ kind, character_id, character_name, summary, week, source_id }` — the canonical shape is
+// concertHallPieces.validateConcertHallInspiration). `inspiration` is null when none is entrusted;
+// `freeText` may be empty only when one is. The memory is handed to the performer as structured context
+// (whose memory, which week, what it held) — never inside quotation marks, never as a line to imitate —
+// and with a rule not to copy its words into the title or the narration. A free-text-only piece builds
+// byte-for-byte the same prompts as before inspirations existed.
+//
 // The closed-set constants, the chord / meter grammar, the skeleton and score validators and the S3
 // guidance lookup live in the catalog module (app/src/concertHallCatalog.mjs); this module imports them.
 
 import { callLmStudioStructuredJson } from './lmStudioClient.mjs';
+import { validateConcertHallInspiration } from '../concertHallPieces.mjs';
 import {
   CONCERT_HALL_ACCOMPANIMENT_STYLES,
   CONCERT_HALL_BEAT_GRID,
@@ -159,6 +168,45 @@ function requireAxes(axes) {
   return Object.fromEntries(AXIS_KEYS.map((key) => [key, requireAxisList(axes, key)]));
 }
 
+// ---------- the wish (free text and / or an entrusted memory) ----------
+
+const INSPIRATION_KIND_LABELS = Object.freeze({ bookmark: '会話の栞', memory: '学院生との記憶' });
+
+// The S1 / S2 / S4 wish inputs: `freeText` a string (trimmed; empty only when an inspiration is
+// entrusted) and `inspiration` null or a valid resolved inspiration. Both empty throws.
+function requireWish({ freeText, inspiration }) {
+  if (typeof freeText !== 'string') throw new Error('concert hall generation freeText must be a string');
+  if (inspiration === undefined) throw new Error('concert hall generation inspiration is required (null for none)');
+  if (inspiration !== null) validateConcertHallInspiration(inspiration);
+  const text = freeText.trim();
+  if (!text && inspiration === null) throw new Error('concert hall generation freeText or inspiration is required');
+  return { text, inspiration, noun: wishNoun({ text, inspiration }) };
+}
+
+// What the prompt calls the hero's request: 願い (free text), 思い出 (a memory alone), or both.
+function wishNoun({ text, inspiration }) {
+  if (inspiration === null) return '願い';
+  return text ? '願いと思い出' : '思い出';
+}
+
+function inspirationBlock(inspiration) {
+  const lines = [
+    `主人公が楽師に託した思い出（${INSPIRATION_KIND_LABELS[inspiration.kind]}）:`,
+    `- 相手: ${inspiration.character_name}`
+  ];
+  if (inspiration.week !== null) lines.push(`- 時期: 第 ${inspiration.week} 週`);
+  lines.push(`- 思い出の内容: ${inspiration.summary}`);
+  lines.push('- この思い出の言葉を題や語りにそのまま引き写さない。思い出の情景と気持ちを曲の材料にする。');
+  return lines.join('\n');
+}
+
+function wishBlock(wish) {
+  const blocks = [];
+  if (wish.inspiration !== null) blocks.push(inspirationBlock(wish.inspiration));
+  if (wish.text) blocks.push(`主人公の願い（自由文）:\n${wish.text}`);
+  return blocks.join('\n\n');
+}
+
 // ---------- candidate materials (S1 input) ----------
 
 const CANDIDATE_KINDS = [
@@ -214,16 +262,15 @@ export const CONCERT_HALL_MATERIALS_RESPONSE_FORMAT = {
   }
 };
 
-export function buildMaterialsPrompt({ freeText, candidates, performer }) {
-  const text = requireNonEmptyString(freeText, 'freeText');
+export function buildMaterialsPrompt({ freeText, inspiration, candidates, performer }) {
+  const wish = requireWish({ freeText, inspiration });
   const voice = requirePerformer(performer);
   const entries = concertHallCandidateEntries(candidates);
   const lines = entries.length ? entries.map(candidateLine).join('\n') : '- （候補材料なし）';
   const [motifMin, motifMax] = CONCERT_HALL_MOTIF_WORDS_RANGE;
-  return `${performerHeader(voice, 'これから主人公の願いに合わせて一曲を組み立てる。まず、曲の材料になるものを選ぶ。')}
+  return `${performerHeader(voice, `これから主人公の${wish.noun}に合わせて一曲を組み立てる。まず、曲の材料になるものを選ぶ。`)}
 
-主人公の願い（自由文）:
-${text}
+${wishBlock(wish)}
 
 いまは入学から ${candidates.week} 週目。
 
@@ -231,8 +278,8 @@ ${text}
 ${lines}
 
 やること:
-- 願いの気分に響き合う材料を候補から 0〜${CONCERT_HALL_MATERIALS_MAX} 個選び、その id を materials に並べる（同じ id を重ねない。願いと無関係なら選ばなくてよい）。
-- 願いから曲のモチーフになる言葉（情景・動き・質感を表す短い語）を ${motifMin}〜${motifMax} 個、motif_words に日本語で書く。
+- ${wish.noun}の気分に響き合う材料を候補から 0〜${CONCERT_HALL_MATERIALS_MAX} 個選び、その id を materials に並べる（同じ id を重ねない。${wish.noun}と無関係なら選ばなくてよい）。
+- ${wish.noun}から曲のモチーフになる言葉（情景・動き・質感を表す短い語）を ${motifMin}〜${motifMax} 個、motif_words に日本語で書く。
 - remark に、楽師として主人公へ一言だけ（1 文・40 字以内・改行なし・鉤括弧なし）語りかける。
 ${voiceRule(voice)}
 
@@ -300,22 +347,21 @@ function selectedMaterialLines(materials, candidates) {
   }).join('\n');
 }
 
-export function buildDirectionPrompt({ freeText, materials, candidates, axes, performer }) {
-  const text = requireNonEmptyString(freeText, 'freeText');
+export function buildDirectionPrompt({ freeText, inspiration, materials, candidates, axes, performer }) {
+  const wish = requireWish({ freeText, inspiration });
   const voice = requirePerformer(performer);
   const checkedAxes = requireAxes(axes);
   const materialLines = selectedMaterialLines(materials, candidates);
-  return `${performerHeader(voice, '主人公の願いに合わせて一曲を組み立てている。いま、曲の方向・題材・モチーフの分類を一つずつ決める。')}
+  return `${performerHeader(voice, `主人公の${wish.noun}に合わせて一曲を組み立てている。いま、曲の方向・題材・モチーフの分類を一つずつ決める。`)}
 
-主人公の願い（自由文）:
-${text}
+${wishBlock(wish)}
 
 選ばれた材料:
 ${materialLines}
 
 モチーフの言葉: ${materials.motif_words.join('、')}
 
-方向（direction_id はこの一覧の id から 1 つ。一覧に無い id を作らない。徴候は、願いにその気配があればその方向を選ぶ手がかり）:
+方向（direction_id はこの一覧の id から 1 つ。一覧に無い id を作らない。徴候は、${wish.noun}にその気配があればその方向を選ぶ手がかり）:
 ${axisLines(checkedAxes.directions)}
 
 題材（subject_id はこの一覧の id から 1 つ）:
@@ -325,7 +371,7 @@ ${axisLines(checkedAxes.subjects)}
 ${axisLines(checkedAxes.motif_categories)}
 
 やること:
-- 願いの気分と材料に最も合う方向・題材・モチーフ分類を 1 つずつ選ぶ。願いの気分と食い違う方向を選ばない。
+- ${wish.noun}の気分と材料に最も合う方向・題材・モチーフ分類を 1 つずつ選ぶ。${wish.noun}の気分と食い違う方向を選ばない。
 - remark に、楽師として「こういう曲にしよう」と主人公へ一言（1 文・50 字以内・改行なし・鉤括弧なし）。
 ${voiceRule(voice)}
 
@@ -389,12 +435,12 @@ export const CONCERT_HALL_CHORD_GRAMMAR_TEXT = `コード記号の文法（こ�
   例示ではなく文法として: 根音 G と種類 m7 なら "Gm7"、低音 B を添えるなら "G/B"。空白・括弧・「N.C.」・ローマ数字は使わない。`;
 
 function guidanceBlock(lines) {
-  return `この曲に効く指南（守ること）:
+  return `この曲に有効な指南（守ること）:
 ${lines.map((line) => `- ${line}`).join('\n')}`;
 }
 
-export function buildSkeletonPrompt({ freeText, materials, direction, guidance, performer }) {
-  const text = requireNonEmptyString(freeText, 'freeText');
+export function buildSkeletonPrompt({ freeText, inspiration, materials, direction, guidance, performer }) {
+  const wish = requireWish({ freeText, inspiration });
   const voice = requirePerformer(performer);
   const lines = requireGuidanceLines(guidance);
   if (!Array.isArray(materials?.motif_words)) throw new Error('concert hall generation materials must be a validated S1 result');
@@ -406,10 +452,9 @@ export function buildSkeletonPrompt({ freeText, materials, direction, guidance, 
   }
   const [sectionMin, sectionMax] = CONCERT_HALL_SECTION_COUNT_RANGE;
   const [barsMin, barsMax] = CONCERT_HALL_SECTION_BARS_RANGE;
-  return `${performerHeader(voice, '主人公の願いに合わせて一曲の骨子を書く。この段では音符は書かず、調・速度・拍子と、節ごとの小節数・コード進行・性格だけを決める。')}
+  return `${performerHeader(voice, `主人公の${wish.noun}に合わせて一曲の骨子を書く。この段では音符は書かず、調・速度・拍子と、節ごとの小節数・コード進行・性格だけを決める。`)}
 
-主人公の願い（自由文）:
-${text}
+${wishBlock(wish)}
 
 決まっていること:
 - モチーフの言葉: ${materials.motif_words.join('、')}
@@ -430,7 +475,7 @@ ${CONCERT_HALL_THEORY_PREAMBLE}
 - sections: ${sectionMin}〜${sectionMax} 個の節。各節は name（日本語の短い名）、bars（${barsMin}〜${barsMax} の整数）、chords（小節ごとに 1 つ、bars と同じ個数のコード記号の配列。1 小節 1 コード）、character（その節の性格を 1 文で）。
 ${CONCERT_HALL_CHORD_GRAMMAR_TEXT}
 
-同じ願いでも毎回違う曲になるように、調・速度・進行は指南の帯の中で自由に選ぶ。JSON だけを返す。`;
+同じ${wish.noun}でも毎回違う曲になるように、調・速度・進行は指南の帯の中で自由に選ぶ。JSON だけを返す。`;
 }
 
 // ---------- S5 section notes ----------
@@ -723,24 +768,24 @@ async function runGatedStage({ stage, index = null, config, fetchImpl, prompt, r
   throw new ConcertHallGenerationError({ stage, index, violations });
 }
 
-export async function generateConcertHallPiece({ config, fetchImpl, freeText, candidates, axes, guidanceCatalog, performer, onStage }) {
+export async function generateConcertHallPiece({ config, fetchImpl, freeText, inspiration, candidates, axes, guidanceCatalog, performer, onStage }) {
   if (typeof onStage !== 'function') throw new Error('concert hall generation onStage is required');
-  const text = requireNonEmptyString(freeText, 'freeText');
+  const { text } = requireWish({ freeText, inspiration });
   const voice = requirePerformer(performer);
   const candidateIds = new Set(concertHallCandidateEntries(candidates).map((entry) => entry.id));
   const checkedAxes = requireAxes(axes);
 
   const materials = await runGatedStage({
     stage: 'materials', config, fetchImpl, title: '奏楽堂 材料選び',
-    prompt: buildMaterialsPrompt({ freeText: text, candidates, performer: voice }),
+    prompt: buildMaterialsPrompt({ freeText: text, inspiration, candidates, performer: voice }),
     responseFormat: CONCERT_HALL_MATERIALS_RESPONSE_FORMAT,
     validate: (candidate) => validateMaterials(candidate, { candidateIds })
   });
   await onStage({ stage: 'materials', payload: materials });
 
   const direction = await runGatedStage({
-    stage: 'direction', config, fetchImpl, title: '奏楽堂 方向決め',
-    prompt: buildDirectionPrompt({ freeText: text, materials, candidates, axes: checkedAxes, performer: voice }),
+    stage: 'direction', config, fetchImpl, title: '奏楽堂 方向決定',
+    prompt: buildDirectionPrompt({ freeText: text, inspiration, materials, candidates, axes: checkedAxes, performer: voice }),
     responseFormat: CONCERT_HALL_DIRECTION_RESPONSE_FORMAT,
     validate: (candidate) => validateDirection(candidate, { axes: checkedAxes })
   });
@@ -755,7 +800,7 @@ export async function generateConcertHallPiece({ config, fetchImpl, freeText, ca
   };
   const skeleton = await runGatedStage({
     stage: 'skeleton', config, fetchImpl, title: '奏楽堂 骨子',
-    prompt: buildSkeletonPrompt({ freeText: text, materials, direction: directionForPrompt, guidance: guidance.lines, performer: voice }),
+    prompt: buildSkeletonPrompt({ freeText: text, inspiration, materials, direction: directionForPrompt, guidance: guidance.lines, performer: voice }),
     responseFormat: CONCERT_HALL_SKELETON_RESPONSE_FORMAT,
     validate: validateSkeleton
   });

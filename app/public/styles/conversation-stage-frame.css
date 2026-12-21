@@ -1,0 +1,95 @@
+/* ── Conversation screen (#conversation-day-screen) ──────────────────────────────────────────
+   The second consumer of the shared conversation stage (conversationStage.js). It shares the routing hub's
+   composition (backdrop + ambient, standee frame + corner ornaments, category rail + info drawer, week/moon
+   topbar, clean chat surface) but is authored on its OWN 黒夜 token layer (黒曜の地・琥珀の灯) — a
+   deliberately separate --cd-* scope so the --routing-* deep-night layer and the shared chat CSS stay
+   byte-equal. Obsidian grounds every surface and amber lamplight is the sole accent, matching the replaced
+   conversation_day art set. Every rule is .conversation-day-* scoped; the invariant chat mechanics come from
+   the stage. Every color the screen paints is a token on this layer — no literal color pin. */
+.conversation-day-screen {
+  /* Obsidian grounds: the screen base, raised card fills, and the meter track read as deepening black. */
+  --cd-bg-0: #0c0e13;
+  --cd-bg-1: #171a22;
+  --cd-bg-2: #20242e;
+  /* Warm ivory ink so text stays legible over obsidian (the amber-lit counterpart of the daytime navy ink). */
+  --cd-ink: #e7dcc4;
+  --cd-ink-strong: #f6ecd6;
+  --cd-ink-dim: rgb(231 220 196 / 0.62);
+  /* Amber lamplight is the sole accent; ember is the warm top tier of the ability-meter ramp (cool → amber →
+     ember reads cool→warm as the value rises), and cool is the low tier, a muted slate that stays distinct
+     from the --cd-bg-2 track so the low tier never reads as an empty bar. */
+  --cd-amber: var(--day-accent-warm);
+  --cd-ember: #e8733d;
+  --cd-cool: #5f7fa6;
+  /* A warm-lit moon over its obsidian shadow side (the horizontal lit-fraction split drives the 8 phases). */
+  --cd-moon-shadow: #2a2b33;
+  /* Amber-tinted hairlines: the frame/panel borders and the player-side bubble fills all read as lamplight on
+     black. The shared chat's player bubbles are deep navy for the night surfaces; here the daytime-scoped
+     rule re-skins the player speech to a soft amber tint and the player ground text (narration) to a deeper
+     ember tint — keeping the shared "player ground-text reads darker than player speech" distinction, in the
+     amber palette. The inherited --cd-ink text keeps a readable contrast (tuned on the bubble). */
+  --cd-line: rgb(240 178 74 / 0.24);
+  --cd-line-strong: rgb(240 178 74 / 0.44);
+  --cd-line-warm: rgb(240 178 74 / 0.5);
+  --cd-bubble-player: rgb(240 178 74 / 0.16);
+  --cd-bubble-player-narration: rgb(232 115 61 / 0.24);
+  /* Obsidian panel fills (the daytime ivory panels inverted to deep black surfaces). */
+  --cd-panel: rgb(20 23 30 / 0.74);
+  --cd-panel-strong: rgb(26 29 38 / 0.9);
+  --cd-glow: rgb(240 178 74 / 0.35);
+  /* Dark scrim + deep drop shadow so the info drawer / popup rules consume var(--cd-*) with no literal
+     color pin — the night counterparts of the routing scrim / shadow tokens. */
+  --cd-scrim: rgb(6 7 10 / 0.55);
+  --cd-shadow: rgb(0 0 0 / 0.5);
+  /* Face-frame edge: a faint cool-slate hairline (the --cd-cool hue at a rim alpha) so the daytime chat
+     companion face frame sinks into the obsidian chat surface — the 黒夜 counterpart of the routing hub's
+     silver-line frame edge, a thin recessed rim with no warm/gold ring (the face backing reuses the deepest
+     obsidian --cd-bg-0 so the frame reads as a dark well and only the face image floats). */
+  --cd-face-edge: rgb(95 127 166 / 0.3);
+  /* Surface-detail tokens that replace the former daytime literal pins (token-only, test-by-token): a
+     dark+warm veil over the obsidian backdrop image, an amber inner-ring in place of the old white rim, the
+     dark composer input fill, and the two soft-amber lamplight fills for the send / close controls. */
+  --cd-veil-0: rgb(8 9 12 / 0.34);
+  --cd-veil-1: rgb(22 15 6 / 0.44);
+  --cd-inner-ring: rgb(240 178 74 / 0.12);
+  --cd-input: rgb(10 12 17 / 0.72);
+  --cd-amber-soft: rgb(240 178 74 / 0.3);
+  /* Frame-decoration calibration offsets (px). Real declarations (not var() fallbacks) so the corner rules
+     consume var(--…) with no fallback — no default-value fallback. Baked value is 0px until the dev drag
+     tool (?calibrate=conversation-day) bakes the confirmed offsets back here. */
+  --cd-standee-corner-tl-dx: 0px;
+  --cd-standee-corner-tl-dy: 0px;
+  --cd-standee-corner-br-dx: 0px;
+  --cd-standee-corner-br-dy: 0px;
+  --cd-chat-corner-tl-dx: 0px;
+  --cd-chat-corner-tl-dy: 0px;
+  --cd-chat-corner-br-dx: 0px;
+  --cd-chat-corner-br-dy: 0px;
+  position: relative;
+  height: 100%;
+  min-height: 100%;
+  overflow: hidden;
+  color: var(--cd-ink);
+  background: var(--cd-bg-0);
+  font-family: var(--runtime-reading-font);
+}
+
+/* Fill the viewport for the daytime screen (a full-screen play surface) so its internal flex layout
+   resolves — the same body:has(#…screen.active) .layout height constraint the other play screens use
+   (academy dungeon / map / room), which is what makes the chat's internal scroll absorb into a fixed
+   height instead of growing the page down without end. */
+body:has(#conversation-day-screen.active) .layout {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* [hidden] guard: the info popup toggles via the hidden attribute; keep the UA [hidden] rule authoritative
+   so a display rule never re-shows it (the codebase's id-scoped [hidden] guard idiom). */
+#conversation-day-screen [hidden] {
+  display: none;
+}
+

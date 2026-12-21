@@ -4,13 +4,15 @@ import { finished } from 'node:stream/promises';
 import { buildCharacterPrompt } from './llm/promptBuilder.mjs';
 import { editConversationUserMessage, finalizeConversation, finalizeConversationAtomic, getContinuityRecordStatus, pendingRecalledWorkRecordIds, resetContinuityRecords, runConversationOpening, runConversationTurn, selectRelevantWorkRecords, startInteractionSession } from './llm/conversationPipeline.mjs';
 import { resolveCharacterSpeechConstraints } from './llm/characterSpeechConstraints.mjs';
-import { createLmStudioProviders, createLoungeFinalizationProviders, loadLmStudioConfig } from './llm/lmStudioClient.mjs';
+import { createLmStudioProviders, createLoungeFinalizationProviders, loadLmStudioConfig, resolveActiveLlmModel } from './llm/lmStudioClient.mjs';
+import { resolveGeminiApiKeyPath } from './llm/geminiKeyStore.mjs';
 import { listSelectableCharacters, ensureSelectableCharacterStorage, updateCharacterProfileText } from './characterCatalog.mjs';
 import { loadWorldSettings } from './worldSettings.mjs';
 import { canHandleSaveLoadApiRoute, handleSaveLoadApi, isSaveSlotLoadRoute } from './server/saveLoadApi.mjs';
 import { canHandleLmStudioSettingsRoute, handleLmStudioSettingsApi, ensureLmStudioConversationConfig, errorResponsePayload } from './server/lmStudioSettingsApi.mjs';
 import { canHandlePlayModeSettingsRoute, handlePlayModeSettingsApi, readPlayModeSettings } from './server/playModeSettingsApi.mjs';
 import { canHandleRoutingHubRoute, handleRoutingHubApi } from './server/routingHubApi.mjs';
+import { canHandleForestThanksApiRoute, handleForestThanksApi } from './server/forestThanksApi.mjs';
 import { canHandleErrandApiRoute, handleErrandApi } from './server/errandApi.mjs';
 import { canHandleAlchemyApiRoute, handleAlchemyApi } from './server/alchemyApi.mjs';
 import { canHandleStudyCircleApiRoute, handleStudyCircleApi } from './server/studyCircleApi.mjs';
@@ -32,13 +34,15 @@ import { canHandleDungeonApiRoute, handleDungeonApi } from './server/dungeonApi.
 import { canHandleArenaApiRoute, handleArenaApi } from './server/arenaApi.mjs';
 import { canHandleAuctionApiRoute, handleAuctionApi } from './server/auctionApi.mjs';
 import { canHandleLoungeApiRoute, handleLoungeApi } from './server/loungeApi.mjs';
-import { canHandleOverlookApiRoute, handleOverlookApi } from './server/overlookApi.mjs';
 import { canHandleDiaryApiRoute, handleDiaryApi } from './server/diaryApi.mjs';
+import { canHandleQuoteBookmarksRoute, handleQuoteBookmarksApi } from './server/quoteBookmarksApi.mjs';
+import { canHandleCraftPinsRoute, handleCraftPinsApi } from './server/craftPinsApi.mjs';
 import { beginLlmActivity } from './llm/llmActivity.mjs';
 import { canHandleInteractionContinuityApiRoute, handleInteractionContinuityApi, isInteractionStartRoute } from './server/interactionContinuityApi.mjs';
 import { canHandleAssetCompositeApiRoute, handleAssetCompositeApi } from './server/assetCompositeApi.mjs';
 import { canHandleConversationLifecycleApiRoute, handleConversationLifecycleApi, isConversationOpeningRoute } from './server/conversationLifecycleApi.mjs';
 import { canHandleConversationGiftApiRoute, handleConversationGiftApi } from './server/conversationGiftApi.mjs';
+import { canHandleGiftShowcaseApiRoute, handleGiftShowcaseApi } from './server/giftShowcaseApi.mjs';
 import { canHandleConversationStreamingApiRoute, handleConversationStreamingApi, isConversationOpeningStreamRoute } from './server/conversationStreamingApi.mjs';
 import { sendJson, openSse, sendSseEvent, readBody } from './server/httpHelpers.mjs';
 import { serveStatic } from './server/staticServing.mjs';
@@ -58,8 +62,6 @@ const defaultCanonicalVisualSetsRoot = defaultRuntimePaths.canonicalVisualSetsRo
 const defaultLmStudioConfigPath = path.join(defaultRuntimePaths.configRoot, 'lmstudio.json');
 const defaultPort = Number(process.env.PORT ?? 4173);
 const defaultHost = process.env.HOST ?? '127.0.0.1';
-// The 星見の窓 academy clock reads the server's wall clock.
-const overlookClock = Object.freeze({ now: () => Date.now() });
 // Per-server shutdown bookkeeping: `stopping` refuses new requests, `inFlight` holds one entry per accepted
 // request that settles once its handler has returned and its response has left the socket.
 const serverLifecycles = new WeakMap();
@@ -88,19 +90,6 @@ async function listMarkdownRecords(root, relativeDir, options = {}) {
   return storageFor(root, options).listMarkdownRecords(relativeDir);
 }
 
-function enrichEventContextWithSourceWorkRecord(eventContext, workRecords) {
-  if (!eventContext || typeof eventContext !== 'object') return null;
-  const sourceConversationId = String(eventContext.source_conversation_id ?? '').trim();
-  const sourceWorkRecordId = sourceConversationId ? `wr_${sourceConversationId}` : '';
-  const sourceWorkRecord = workRecords.find((record) => record.id === sourceWorkRecordId);
-  if (!sourceWorkRecord?.body) return { ...eventContext };
-  return {
-    ...eventContext,
-    source_work_record_id: sourceWorkRecord.id,
-    source_work_record_body: sourceWorkRecord.body
-  };
-}
-
 async function readCharacter(root, characterId) {
   const base = `game_data/characters/${characterId}`;
   const [profile, flags, skills] = await Promise.all([
@@ -116,7 +105,7 @@ async function resolveRuntimeProviders({ requestedProvider, context, onChatDelta
     return {
       chatProvider: async ({ playerInput }) => playerInput === null
         ? '……はい。まずはこの場所の様子を、落ち着いて見てみましょう。'
-        : '……はい。今の話を手がかりに、目の前の状況から一つずつ確かめます。',
+        : '……はい。今の話を手がかりに、目の前の状況から一つずつ確認します。',
       conversationContinuationProvider: async () => true,
       conversationCutoffProvider: async () => '今日はここで区切りましょう。また必要になったら声をかけてください。',
       // The mock errand achievement judgment is driven by the player input so a mock-mode test can
@@ -153,7 +142,7 @@ async function resolveRuntimeProviders({ requestedProvider, context, onChatDelta
   const config = await ensureLmStudioConversationConfig(context);
   const characterSpeechConstraints = await resolveCharacterSpeechConstraints({
     root: context.activeRoot ?? context.root,
-    chatModel: config.chat_model
+    chatModel: resolveActiveLlmModel(config)
   });
   return { ...createLmStudioProviders({ config, onChatDelta }), characterSpeechConstraints };
 }
@@ -248,6 +237,20 @@ async function routeApi(req, res, url, context, { routingRequest = false, readBo
       readBody: readBodyOverride,
       resolveRuntimeProviders,
       runConversationOpening,
+      runConversationFinalization: runConversationFinalizationForRequest,
+      activePlayMode
+    });
+    return;
+  }
+  if (canHandleForestThanksApiRoute(req.method, url.pathname)) {
+    await handleForestThanksApi({
+      req,
+      res,
+      url,
+      context,
+      sendJson,
+      readBody: readBodyOverride,
+      resolveLmStudioConfig: () => ensureLmStudioConversationConfig(context),
       activePlayMode
     });
     return;
@@ -449,24 +452,16 @@ async function routeApi(req, res, url, context, { routingRequest = false, readBo
     });
     return;
   }
-  if (canHandleOverlookApiRoute(req.method, url.pathname)) {
-    await handleOverlookApi({
-      req,
-      res,
-      url,
-      context,
-      sendJson,
-      readBody: readBodyOverride,
-      activePlayMode,
-      resolveLmStudioConfig: () => ensureLmStudioConversationConfig(context),
-      clock: overlookClock,
-      openSse,
-      sendSseEvent
-    });
-    return;
-  }
   if (canHandleDiaryApiRoute(req.method, url.pathname)) {
     await handleDiaryApi({ req, res, url, context, sendJson });
+    return;
+  }
+  if (canHandleQuoteBookmarksRoute(req.method, url.pathname)) {
+    await handleQuoteBookmarksApi({ req, res, url, context, sendJson, readBody: readBodyOverride });
+    return;
+  }
+  if (canHandleCraftPinsRoute(req.method, url.pathname)) {
+    await handleCraftPinsApi({ req, res, url, context, sendJson, readBody: readBodyOverride });
     return;
   }
   if (canHandleInteractionContinuityApiRoute(req.method, url.pathname)) {
@@ -493,6 +488,20 @@ async function routeApi(req, res, url, context, { routingRequest = false, readBo
       sendJson,
       readBody: readBodyOverride,
       resolveRuntimeProviders,
+      activePlayMode
+    });
+    return;
+  }
+  if (canHandleGiftShowcaseApiRoute(req.method, url.pathname)) {
+    await handleGiftShowcaseApi({
+      req,
+      res,
+      url,
+      context,
+      sendJson,
+      readBody: readBodyOverride,
+      resolveRuntimeProviders,
+      runConversationTurn,
       activePlayMode
     });
     return;
@@ -642,7 +651,7 @@ async function routeApiWithReadScope(req, res, url, context) {
     await routeApi(req, res, url, context, { routingRequest: false, readBodyOverride, activePlayMode });
     return;
   }
-  if (canHandleRoutingHubRoute(req.method, url.pathname)) {
+  if (canHandleRoutingHubRoute(req.method, url.pathname) || canHandleForestThanksApiRoute(req.method, url.pathname)) {
     await recoverRoutingEntryIfActive(context.activeRoot ?? context.root);
     await runRoutingReadScopeIfActive(
       { root: context.activeRoot ?? context.root },
@@ -677,6 +686,10 @@ async function routeApiWithReadScope(req, res, url, context) {
 
 export function createServer(options = {}) {
   const resolvedLmStudioConfigPath = path.resolve(options.lmStudioConfigPath ?? process.env.MAGIC_ACADEMY_LMSTUDIO_CONFIG ?? defaultLmStudioConfigPath);
+  const resolvedGeminiApiKeyPath = resolveGeminiApiKeyPath({
+    geminiApiKeyPath: options.geminiApiKeyPath,
+    lmStudioConfigPath: resolvedLmStudioConfigPath
+  });
   const context = {
     root: path.resolve(options.root ?? projectRoot),
     activeRoot: options.activeRoot ? path.resolve(options.activeRoot) : null,
@@ -688,6 +701,8 @@ export function createServer(options = {}) {
     characterAuthoringDisabledReason: options.characterAuthoringDisabledReason ?? null,
     lmStudioConfig: options.lmStudioConfig ?? null,
     lmStudioConfigPath: resolvedLmStudioConfigPath,
+    geminiApiKeyPath: resolvedGeminiApiKeyPath,
+    geminiFetchImpl: options.geminiFetchImpl ?? fetch,
     playModeSettingsPath: path.resolve(options.playModeSettingsPath ?? process.env.MAGIC_ACADEMY_PLAY_MODE_SETTINGS ?? path.join(path.dirname(resolvedLmStudioConfigPath), 'play-mode.json')),
     conversationPopupSettingsPath: path.resolve(options.conversationPopupSettingsPath ?? process.env.MAGIC_ACADEMY_CONV_POPUP_SETTINGS ?? path.join(path.dirname(resolvedLmStudioConfigPath), 'conversation-popup.json')),
     audioSettingsPath: path.resolve(options.audioSettingsPath ?? process.env.MAGIC_ACADEMY_AUDIO_SETTINGS ?? path.join(path.dirname(resolvedLmStudioConfigPath), 'audio.json')),
@@ -726,7 +741,11 @@ async function handleRequest(req, res, context, server) {
     if (url.pathname.startsWith('/api/')) await routeApiWithReadScope(req, res, url, context);
     else await serveStatic(req, res, url, context);
   } catch (error) {
-    sendJson(res, errorResponsePayload(error), error?.statusCode ?? 500);
+    const statusCode = error?.statusCode ?? 500;
+    // A 5xx is an internal failure the player cannot act on: its detail goes to the server log, which is
+    // the place to read it (the client shows only a short failure line).
+    if (statusCode >= 500) console.error(`${req.method} ${req.url} -> ${statusCode}`, error);
+    sendJson(res, errorResponsePayload(error), statusCode);
   }
 }
 

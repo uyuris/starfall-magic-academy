@@ -1,4 +1,3 @@
-# >>> fleet-owned block (managed by team-template-adjustment; do not edit) >>>
 # OS
 .DS_Store
 .AppleDouble
@@ -33,86 +32,31 @@ tmp/
 temp/
 *.tmp
 
-# Coverage
-coverage/
-htmlcov/
-.coverage
-.coverage.*
-coverage.xml
-*.cover
-
-# Python
-.venv/
-venv/
-env/
-ENV/
-__pycache__/
-*.py[cod]
-*$py.class
-.pytest_cache/
-.ruff_cache/
-.mypy_cache/
-.pyre/
-.tox/
-.nox/
-.hypothesis/
-*.egg-info/
-.eggs/
-pip-wheel-metadata/
-
-# Node / TypeScript
-node_modules/
+# Node
+node_modules
 .pnpm-store/
 .npm/
 .yarn/install-state.gz
-.turbo/
-.vite/
-.next/
-.nuxt/
-.svelte-kit/
-storybook-static/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Build outputs
+# Build outputs (build/ itself is tracked for Electron packaging resources)
 dist/
 /build/
 /out/
-target/
-.build/
-DerivedData/
-cmake-build-*/
-CMakeFiles/
-CMakeCache.txt
-
-# Databases and local service state
-*.sqlite
-*.sqlite3
-*.db
-*.db-shm
-*.db-wal
-*.pid
-
-# Agent-team runtime. Keep the skeleton in Git, but not live traffic.
-worktrees/
-.claude/settings.local.json
-# <<< fleet-owned block <<<
-
-# project: build/ は Starfall では ignore しない（fleet block の build/ を打ち消す）
 !build/
 
-# STARFALL MAGIC ACADEMY runtime-mutable state and local config
+# Python (asset pipeline)
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Local runtime state and configuration
 data/mutable/
-work/reports/generated/
-app/config/imported_runtime_staging/lmstudio.json
 app/config/lmstudio.json
 app/config/conversation-popup.json
 app/config/play-mode.json
 app/config/audio.json
-assets/source_archives/imported_generations/runtime_staging_character_visual_sets/
-imports/snapshots/runtime-staging/character_visual_sets_reference/
-
-# Original raw image_gen source sheets (1254x1254) for existing chars — intermediate input for re-slicing, not committed
-assets/original/

@@ -1,51 +1,49 @@
-/* 露台のハブ（#routing-hub-screen）の見た目。案内人を露台の中ほどに大きく立たせ、言葉を夜の上に灯し、7 つの印を床のアイコンに、
+/* ハブ画面（#routing-hub-screen）の見た目。案内人をハブの中ほどに大きく立たせ、言葉を夜の上に表示し、7 つの印を床のアイコンに、
    入力を下の一本の行にする。画面に見える文字は、週・案内人の名・会話の言葉だけ（印とボタンはアイコンで示す）。目に立つ動きは、言葉が
-   灯る・場所の窓が開いて閉じる・送り出しで幕が下りる、の三つだけ。左の七つの印と星の揺り籠から開く画面は、露台の夜の上に帯や
+   光る・場所のプレビューが開いて閉じる・送り出しで幕が下りる、の三つだけ。左の七つの印と星の揺り籠から開く画面は、ハブの夜の上に帯や
    沈めた夜として置く（枠の箱は持たない）。振る舞いは hubTerrace.js が持つ。
-   露台の色と帯の寸法は :root に置き、ハブと、ほかの画面で人を押して開く夜の帯（.night-band）が同じ値を読む。 */
+   ハブの色と帯の寸法は :root に置き、ハブと、ほかの画面で人を押して開く夜の帯（.night-band）が同じ値を読む。 */
 
 :root {
-  --routing-night-0: #05060f;
-  --routing-night-1: #0a0e1e;
-  --routing-night-2: #121834;
-  --routing-silver: #cdd6ea;
-  --routing-silver-strong: #eef3ff;
-  --routing-silver-dim: rgb(205 214 234 / 0.62);
-  --routing-starlight: #9fb4ff;
-  --routing-moon: #e7edff;
-  --routing-line: rgb(159 180 255 / 0.28);
-  --routing-line-strong: rgb(159 180 255 / 0.5);
-  --routing-panel: rgb(10 14 30 / 0.62);
-  --routing-panel-strong: rgb(9 12 26 / 0.82);
-  --routing-glow: rgb(159 180 255 / 0.35);
-  --routing-scrim: rgb(5 6 15 / 0.32);
-  --routing-veil-strong: rgb(5 6 15 / 0.78);
-  --routing-shadow: rgb(5 6 15 / 0.6);
-  --routing-gold-glow: rgb(255 214 120 / 0.55);
-  --terrace-ink: rgb(5 6 15);
-  --terrace-word: #eef3ff;
-  --terrace-word-quiet: rgb(205 214 234 / 0.7);
-  --terrace-word-halo: 0 0 2px rgb(5 6 15 / 0.95), 0 0 7px rgb(5 6 15 / 0.9), 0 0 16px rgb(5 6 15 / 0.8);
-  --terrace-place-glow: rgb(255 226 160);
-  --terrace-sigil: rgb(159 180 255 / 0.3);
-  --terrace-sigil-strong: rgb(159 180 255 / 0.62);
-  --terrace-standee-left: 7vw;
-  --terrace-words-right: 3.5vw;
-  --terrace-words-width: min(36vw, 560px);
-  --terrace-line-bottom: 4.6vh;
-  --terrace-band-left: calc(1.8vw + 72px);
-  --terrace-band-width: min(560px, 44vw);
+  --routing-night-0: var(--night-bg-0);
+  --routing-night-1: var(--night-bg-1);
+  --routing-night-2: var(--night-bg-2);
+  --routing-silver: var(--night-ink);
+  --routing-silver-strong: var(--night-ink-strong);
+  --routing-silver-dim: var(--night-ink-dim);
+  --routing-starlight: var(--night-accent);
+  --routing-moon: var(--night-accent-bright);
+  --routing-line: var(--night-line);
+  --routing-line-strong: var(--night-line-strong);
+  --routing-panel: color-mix(in srgb, var(--night-bg-1) 62%, transparent);
+  --routing-panel-strong: color-mix(in srgb, var(--night-bg-1) 82%, transparent);
+  --routing-glow: var(--night-glow);
+  --routing-scrim: color-mix(in srgb, var(--night-bg-0) 32%, transparent);
+  --routing-veil-strong: color-mix(in srgb, var(--night-bg-0) 78%, transparent);
+  --routing-shadow: color-mix(in srgb, var(--night-bg-0) 60%, transparent);
+  --routing-gold-glow: color-mix(in srgb, var(--night-gold) 55%, transparent);
+  --terrace-ink: var(--night-bg-0);
+  --terrace-word: var(--night-ink-strong);
+  --terrace-word-quiet: color-mix(in srgb, var(--night-ink) 70%, transparent);
+  --terrace-word-halo: var(--night-halo);
+  --terrace-place-glow: var(--night-gold);
+  --terrace-sigil: color-mix(in srgb, var(--night-accent) 30%, transparent);
+  --terrace-sigil-strong: color-mix(in srgb, var(--night-accent) 62%, transparent);
+  --terrace-standee-left: 101px;
+  --terrace-words-right: 50px;
+  --terrace-words-width: 518px;
+  --terrace-line-bottom: 41px;
+  --terrace-band-left: 98px;
+  --terrace-band-width: 560px;
   --terrace-band-inset: 60px;
   --terrace-band-fade: 128px;
-  --terrace-band-head-top: 4.4vh;
+  --terrace-band-head-top: 40px;
   --terrace-band-icon-size: 34px;
   --terrace-sigil-size: 26px;
-  --terrace-band-night:
-    linear-gradient(90deg, transparent 0, rgb(5 6 15 / 0.86) var(--terrace-band-inset), rgb(5 6 15 / 0.82) calc(100% - var(--terrace-band-fade)), rgb(5 6 15 / 0.46) calc(100% - var(--terrace-band-fade) / 2), transparent 100%);
-  --terrace-band-night-deep:
-    linear-gradient(90deg, transparent 0, rgb(5 6 15 / 0.99) var(--terrace-band-inset), rgb(5 6 15 / 0.985) calc(100% - var(--terrace-band-fade)), rgb(5 6 15 / 0.62) calc(100% - var(--terrace-band-fade) / 2), transparent 100%);
+  --terrace-band-night: linear-gradient(90deg, transparent 0, color-mix(in srgb, var(--night-bg-0) 86%, transparent) var(--terrace-band-inset), color-mix(in srgb, var(--night-bg-0) 82%, transparent) calc(100% - var(--terrace-band-fade)), color-mix(in srgb, var(--night-bg-0) 46%, transparent) calc(100% - var(--terrace-band-fade) / 2), transparent 100%);
+  --terrace-band-night-deep: linear-gradient(90deg, transparent 0, color-mix(in srgb, var(--night-bg-0) 99%, transparent) var(--terrace-band-inset), color-mix(in srgb, var(--night-bg-0) 98.5%, transparent) calc(100% - var(--terrace-band-fade)), color-mix(in srgb, var(--night-bg-0) 62%, transparent) calc(100% - var(--terrace-band-fade) / 2), transparent 100%);
   --terrace-star-point: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M5 0.6 L6.2 3.8 L9.4 5 L6.2 6.2 L5 9.4 L3.8 6.2 L0.6 5 L3.8 3.8 Z' fill='%23e8c877'/%3E%3C/svg%3E");
-  --terrace-hairline: rgb(205 214 234 / 0.14);
+  --terrace-hairline: color-mix(in srgb, var(--night-ink) 14%, transparent);
 }
 
 #routing-hub-screen {
@@ -61,7 +59,7 @@
 /* [hidden] guard: the popups, the retry glyph and the finalize notice toggle via the hidden attribute; keep it
    authoritative over their own display rules below so a display rule never re-shows them. */
 #routing-hub-screen [hidden],
-#routing-hub-screen :is(.routing-hub-info-popup, .routing-hub-equipment-popup, .routing-hub-star-cradle, .routing-hub-start-retry, .routing-hub-finalize-notice)[hidden] {
+#routing-hub-screen :is(.routing-hub-info-popup, .routing-hub-equipment-popup, .routing-hub-star-cradle, .routing-hub-start-retry, .routing-hub-finalize-notice, .routing-hub-craft-pin-lights, .routing-hub-craft-pin-light, .routing-hub-category-pin-light)[hidden] {
   display: none;
 }
 
@@ -77,7 +75,7 @@
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(180deg, rgb(5 6 15 / 0.5), rgb(5 6 15 / 0.62) 60%, rgb(5 6 15 / 0.82)),
+    linear-gradient(180deg, color-mix(in srgb, var(--night-bg-0) 50%, transparent), color-mix(in srgb, var(--night-bg-0) 62%, transparent) 60%, color-mix(in srgb, var(--night-bg-0) 82%, transparent)),
     url('/canonical/routing/background.jpg');
   background-size: cover, auto 140%;
   background-position: center, right 60%;
@@ -92,7 +90,7 @@
   pointer-events: none;
 }
 
-/* 能力のアイコンの symbol の置き場（それ自体は描かない）。 */
+/* 能力のアイコンの symbol の格納先（それ自体は描かない）。 */
 #routing-hub-screen .terrace-sigil-symbols {
   position: absolute;
   width: 0;
@@ -107,12 +105,23 @@
   100% { transform: translateY(0) rotate(0deg); }
 }
 
+@keyframes routing-hub-cradle-halo {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.82;
+    transform: scale(1.06);
+  }
+}
+
 #routing-hub-screen .routing-hub-cradle-globe {
   position: absolute;
-  top: 3vh;
-  left: 1.6vw;
+  top: 27px;
+  left: 23px;
   z-index: 4;
-  width: clamp(64px, 6vw, 92px);
+  width: 86px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -120,8 +129,24 @@
   filter: drop-shadow(0 0 18px var(--routing-glow));
   cursor: pointer;
   will-change: transform;
-  transition: filter 160ms ease;
+  transition: filter 160ms ease, opacity 240ms ease;
   animation: routing-hub-drift 120s ease-in-out infinite;
+}
+
+#routing-hub-screen .routing-hub-cradle-globe.is-ready {
+  opacity: 0.78;
+  filter: drop-shadow(0 0 14px var(--routing-gold-glow)) drop-shadow(0 0 26px var(--routing-gold-glow));
+}
+
+#routing-hub-screen .routing-hub-cradle-globe.is-ready::before {
+  content: '';
+  position: absolute;
+  inset: -24%;
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, var(--routing-gold-glow) 0%, transparent 70%);
+  animation: routing-hub-cradle-halo 4.8s ease-in-out infinite;
 }
 
 #routing-hub-screen .routing-hub-cradle-globe-img {
@@ -133,6 +158,12 @@
 #routing-hub-screen .routing-hub-cradle-globe:hover,
 #routing-hub-screen .routing-hub-cradle-globe:focus-visible {
   filter: drop-shadow(0 0 26px var(--routing-glow));
+}
+
+#routing-hub-screen .routing-hub-cradle-globe.is-ready:hover,
+#routing-hub-screen .routing-hub-cradle-globe.is-ready:focus-visible {
+  opacity: 0.92;
+  filter: drop-shadow(0 0 18px var(--routing-gold-glow)) drop-shadow(0 0 34px var(--routing-gold-glow));
 }
 
 #routing-hub-screen .routing-hub-cradle-globe:focus-visible {
@@ -154,19 +185,19 @@
   top: 0;
   right: 0;
   bottom: 0;
-  width: 54vw;
+  width: 778px;
   pointer-events: none;
-  background: radial-gradient(ellipse 62% 58% at 68% 46%, rgb(5 6 15 / 0.7), rgb(5 6 15 / 0.46) 55%, transparent 88%);
+  background: radial-gradient(ellipse 62% 58% at 68% 46%, color-mix(in srgb, var(--night-bg-0) 70%, transparent), color-mix(in srgb, var(--night-bg-0) 46%, transparent) 55%, transparent 88%);
 }
 
-/* 送り出しのあいだは、言葉の欄の全体（古い行の上端まで）に夜をもう一段沈め、幕が満ちる前から露台を夜の向きへ寄せる。 */
+/* 送り出しのあいだは、言葉の欄の全体（古い行の上端まで）に夜をもう一段沈め、幕が満ちる前からハブを夜の向きへ寄せる。 */
 #routing-hub-screen .terrace-hush::after {
   content: '';
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, transparent 0, rgb(5 6 15 / 0.5) 34%, rgb(5 6 15 / 0.58) 100%),
-    radial-gradient(ellipse 58% 60% at 68% 46%, rgb(5 6 15 / 0.6), transparent 85%);
+    linear-gradient(90deg, transparent 0, color-mix(in srgb, var(--night-bg-0) 50%, transparent) 34%, color-mix(in srgb, var(--night-bg-0) 58%, transparent) 100%),
+    radial-gradient(ellipse 58% 60% at 68% 46%, color-mix(in srgb, var(--night-bg-0) 60%, transparent), transparent 85%);
   opacity: 0;
   transition: opacity 3s ease-in-out;
 }
@@ -203,7 +234,7 @@
 #routing-hub-screen .routing-hub-topbar {
   position: absolute;
   z-index: 3;
-  top: 2.4vh;
+  top: 22px;
   left: 0;
   right: 0;
   display: flex;
@@ -211,7 +242,7 @@
   justify-content: center;
   color: var(--routing-silver-dim);
   letter-spacing: 0.14em;
-  font-size: 0.9rem;
+  font-size: var(--fs-sm);
   text-shadow: var(--terrace-word-halo);
 }
 
@@ -227,21 +258,25 @@
   padding: 2px 4px 4px;
 }
 
-/* ── 言葉: 案内人のそばの夜の上に、文字の周りの淡い影だけで灯す ── */
+/* ── 言葉: 案内人のそばの夜の上に、文字の周りの淡い影だけで表示する ── */
 #routing-hub-screen .routing-hub-message-stream {
   position: absolute;
   z-index: 3;
-  top: 11vh;
-  bottom: 17vh;
+  top: 99px;
+  bottom: 153px;
   right: var(--terrace-words-right);
   width: var(--terrace-words-width);
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 3vh 8px 0 0;
+  padding: 27px 8px 0 0;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
+}
+
+/* 上端の薄れの帯: 上へ送られた行があるあいだだけ掛け、古い行をそっと薄くする（app.js が列の送り位置から data-lines-above を立てる）。 */
+#routing-hub-screen .routing-hub-message-stream[data-lines-above] {
   mask-image: linear-gradient(180deg, transparent 0, #000 16%);
 }
 
@@ -275,7 +310,7 @@
   background: none;
   box-shadow: none;
   overflow-wrap: anywhere;
-  word-break: break-word;
+  word-break: auto-phrase;
 }
 
 #routing-hub-screen .routing-hub-message-stream .message-face {
@@ -283,10 +318,10 @@
   height: 40px;
   flex: 0 0 40px;
   margin-top: 4px;
-  border: 1px solid rgb(205 214 234 / 0.34);
+  border: 1px solid color-mix(in srgb, var(--night-ink) 34%, transparent);
   border-radius: 50%;
   background: var(--terrace-ink);
-  box-shadow: 0 0 12px rgb(5 6 15 / 0.85);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--night-bg-0) 85%, transparent);
 }
 
 /* The face shows the same source center crop as the conversation-session icon (the closeup scale token). */
@@ -301,7 +336,7 @@
   display: block;
   margin-bottom: 2px;
   color: var(--terrace-word-quiet);
-  font-size: 0.72rem;
+  font-size: var(--fs-2xs);
   font-weight: 400;
   letter-spacing: 0.14em;
   text-shadow: var(--terrace-word-halo);
@@ -313,9 +348,10 @@
   text-underline-offset: 2px;
 }
 
-#routing-hub-screen .routing-hub-message-stream .message-bubble p {
+#routing-hub-screen .routing-hub-message-stream .message-bubble p,
+#routing-hub-screen .routing-hub-message-stream .message-bubble .routing-hub-achievement-reward-tag {
   color: var(--terrace-word);
-  font-size: 1.05rem;
+  font-size: var(--fs-md);
   line-height: 1.85;
   letter-spacing: 0.03em;
   text-shadow: var(--terrace-word-halo);
@@ -327,9 +363,31 @@
 }
 
 /* 地の文（振る舞い）: 案内人もうゆりすさんも、一段控えめな同じ色・同じ大きさ。 */
-#routing-hub-screen .routing-hub-message-stream :is(.narration-message, .player-narration-message) .message-bubble p {
+#routing-hub-screen .routing-hub-message-stream :is(.narration-message, .player-narration-message) .message-bubble p,
+#routing-hub-screen .routing-hub-message-stream .narration-message .message-bubble .routing-hub-achievement-reward-tag {
   color: var(--terrace-word-quiet);
-  font-size: 0.92rem;
+  font-size: var(--fs-popup);
+}
+
+/* 達成の報酬の行: 伸びた能力の名と値の列と、金のアイコンと額を一行に並べる（字は地の文の規則を受ける）。 */
+#routing-hub-screen .routing-hub-message-stream .routing-hub-achievement-reward .routing-hub-achievement-reward-tag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+/* 森のお礼の品の札: 情景のひと言の下に、品の印・品名・個数を一行に並べる（字は地の文と同じ色・大きさ）。 */
+#routing-hub-screen .routing-hub-message-stream .routing-hub-forest-thanks .routing-hub-forest-thanks-tag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#routing-hub-screen .routing-hub-forest-thanks-tag .shelf-item-image {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
 }
 
 /* うゆりすさんの言葉: 案内人の言葉と同じ大きさで、主人公の言葉の色。 */
@@ -339,7 +397,7 @@
 
 #routing-hub-screen .routing-hub-message-stream .message-edit-button { display: none; }
 
-/* 言葉が灯る: 跳ねず、ゆっくり明るむだけ。 */
+/* 言葉が表示される: 跳ねず、ゆっくり明るむだけ。 */
 @keyframes terrace-kindle {
   0% { opacity: 0; filter: blur(2px); }
   100% { opacity: 1; filter: blur(0); }
@@ -349,19 +407,25 @@
   animation: terrace-kindle 1.8s ease-out both;
 }
 
-/* 行き先の名: 淡い光を差す。指を乗せると名のそばに場所の窓が開く。 */
+/* 視差効果を減らす端末では、達成の報酬の行は不透明度の変化だけで表示される。 */
+@keyframes terrace-fade-in {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+/* 行き先の名: 淡い光を差す。指を乗せると名のそばに場所のプレビューが開く。 */
 #routing-hub-screen .terrace-place {
-  color: var(--terrace-place-glow);
+  color: rgb(var(--c-gold));
   cursor: default;
-  text-shadow: var(--terrace-word-halo), 0 0 10px rgb(255 214 120 / 0.45);
+  text-shadow: var(--terrace-word-halo), 0 0 10px color-mix(in srgb, var(--night-gold) 45%, transparent);
   transition: text-shadow 1.2s ease-in-out;
 }
 
 #routing-hub-screen .terrace-place:hover {
-  text-shadow: var(--terrace-word-halo), 0 0 14px rgb(255 214 120 / 0.8);
+  text-shadow: var(--terrace-word-halo), 0 0 14px color-mix(in srgb, var(--night-gold) 80%, transparent);
 }
 
-/* ── 場所の窓: 行き先の絵を横 4 対 縦 3 の額に切り取って、触れた名のそばに見せる（縦の置き場は hubTerrace.js が触れた名の行に
+/* ── 場所のプレビュー: 行き先の絵を横 4 対 縦 3 の額に切り取って、触れた名のそばに見せる（縦の配置位置は hubTerrace.js が触れた名の行に
    合わせる）。横は言葉の欄の外側（左）に間を空けて置く。絵は額いっぱいに
    敷いてはみ出しを切り、明るさと色には手を加えない（どこを残すかは hubTerrace.js が object-position で決める）。額は細い銀の
    縁と、外へ沈む淡い星明かりの暈。文字は置かない。 ── */
@@ -370,16 +434,16 @@
   z-index: 4;
   right: calc(var(--terrace-words-right) + var(--terrace-words-width) + 28px);
   box-sizing: border-box;
-  width: clamp(240px, 20vw, 360px);
+  width: 288px;
   aspect-ratio: 4 / 3;
   border: 1px solid var(--routing-silver);
   border-radius: 2px;
   background: var(--terrace-ink);
   box-shadow:
-    0 0 0 3px rgb(5 6 15 / 0.72),
-    0 0 0 4px rgb(205 214 234 / 0.3),
-    0 0 20px 2px rgb(159 180 255 / 0.3),
-    0 0 64px 10px rgb(159 180 255 / 0.14);
+    0 0 0 3px color-mix(in srgb, var(--night-bg-0) 72%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--night-ink) 30%, transparent),
+    0 0 20px 2px color-mix(in srgb, var(--night-accent) 30%, transparent),
+    0 0 64px 10px color-mix(in srgb, var(--night-accent) 14%, transparent);
   pointer-events: none;
 }
 
@@ -415,16 +479,16 @@
   }
 }
 
-/* 状態の行（失敗の報せ）: 入力の行の上の夜に置く。報せのアイコンと名・文の並びは style.css の失敗の報せの規則が持つ。 */
+/* 状態の行（失敗の通知）: 入力の行の上の夜に置く。通知アイコンと名・文の配置は styles/routing-hub.css の失敗通知の規則が持つ。 */
 #routing-hub-screen .routing-hub-status {
   position: absolute;
   z-index: 3;
-  left: 22vw;
-  right: calc(var(--terrace-words-right) + 250px);
-  bottom: calc(var(--terrace-line-bottom) + 2.8em);
+  left: 317px;
+  right: calc(var(--terrace-words-right) + 140px);
+  bottom: calc(var(--terrace-line-bottom) + 3em + 20px);
   min-height: 1.2em;
   color: var(--routing-silver-dim);
-  font-size: 0.82rem;
+  font-size: var(--fs-quiet);
   letter-spacing: 0.06em;
   text-shadow: var(--terrace-word-halo);
 }
@@ -438,7 +502,7 @@
   display: block;
   width: 26px;
   height: 26px;
-  filter: drop-shadow(0 0 2px rgb(5 6 15 / 0.9)) drop-shadow(0 0 6px rgb(5 6 15 / 0.7));
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--night-bg-0) 90%, transparent)) drop-shadow(0 0 6px color-mix(in srgb, var(--night-bg-0) 70%, transparent));
   transition: filter 1.2s ease, opacity 1.2s ease;
 }
 
@@ -446,34 +510,36 @@
 #routing-hub-screen .routing-hub-composer {
   position: absolute;
   z-index: 3;
-  left: 22vw;
-  right: calc(var(--terrace-words-right) + 250px);
+  left: 317px;
+  right: calc(var(--terrace-words-right) + 140px);
   bottom: var(--terrace-line-bottom);
   display: flex;
   flex-direction: column;
 }
 
 #routing-hub-screen .routing-hub-composer textarea {
-  height: 2.4em;
-  min-height: 0;
-  margin: 0;
-  padding: 6px 2px;
+  box-sizing: border-box;
+  height: calc(1.5em + 7px);
+  min-height: calc(1.5em + 7px);
+  max-height: calc(3em + 7px);
+  margin: 6px 0 0;
+  padding: 0 2px 6px;
   resize: none;
-  overflow-y: hidden;
+  overflow-y: auto;
   border: 0;
-  border-bottom: 1px solid rgb(205 214 234 / 0.36);
+  border-bottom: 1px solid color-mix(in srgb, var(--night-ink) 36%, transparent);
   border-radius: 0;
   background: none;
   color: var(--terrace-word);
   font-family: var(--runtime-reading-font);
-  font-size: 1rem;
+  font-size: var(--fs-body);
   line-height: 1.5;
   text-shadow: var(--terrace-word-halo);
 }
 
 #routing-hub-screen .routing-hub-composer textarea:focus {
   outline: none;
-  border-bottom-color: rgb(159 180 255 / 0.7);
+  border-bottom-color: color-mix(in srgb, var(--night-accent) 70%, transparent);
 }
 
 #routing-hub-screen .routing-hub-composer .terrace-write-mark {
@@ -496,35 +562,14 @@
   right: var(--terrace-words-right);
   bottom: var(--terrace-line-bottom);
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 22px;
 }
 
-#routing-hub-screen .routing-hub-button-row .routing-hub-action-button {
-  padding: 4px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  cursor: pointer;
-  opacity: 0.86;
-}
-
-#routing-hub-screen .routing-hub-button-row .routing-hub-action-button:hover:not(:disabled) {
-  opacity: 1;
-}
-
-#routing-hub-screen .routing-hub-button-row .routing-hub-action-button:hover:not(:disabled) .terrace-icon,
 #routing-hub-screen .routing-hub-topbar .journey-hub-room-entry:hover .terrace-icon {
-  filter: drop-shadow(0 0 2px rgb(5 6 15 / 0.9)) drop-shadow(0 0 8px rgb(159 180 255 / 0.7));
-}
-
-#routing-hub-screen .routing-hub-topbar .journey-hub-room-entry:hover .terrace-icon {
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--night-bg-0) 90%, transparent)) drop-shadow(0 0 8px color-mix(in srgb, var(--night-accent) 70%, transparent));
   opacity: 1;
-}
-
-#routing-hub-screen .routing-hub-button-row .routing-hub-action-button:disabled {
-  cursor: default;
-  opacity: 0.34;
 }
 
 #routing-hub-screen .routing-hub-topbar .journey-hub-room-entry .terrace-icon {
@@ -569,8 +614,8 @@
 }
 
 #routing-hub-screen .routing-hub-start-retry-glyph {
-  width: clamp(22px, 2.2vw, 30px);
-  height: clamp(22px, 2.2vw, 30px);
+  width: 30px;
+  height: 30px;
   filter: drop-shadow(0 0 6px var(--routing-glow));
 }
 
@@ -587,26 +632,26 @@
   fill: currentColor;
 }
 
-/* ── 7 つの印: 露台の床に置かれた小さな印（床に寝た楕円の光の上のアイコン） ── */
+/* ── 7 つの印: ハブの床に置かれた小さな印（床に寝た楕円の光の上のアイコン） ── */
 #routing-hub-screen .routing-hub-category-rail {
   position: absolute;
   z-index: 3;
-  left: 1.8vw;
-  top: 22vh;
-  bottom: 15vh;
-  width: clamp(56px, 6vw, 76px);
+  left: 26px;
+  top: 198px;
+  bottom: 135px;
+  width: 76px;
   display: flex;
   flex-direction: column;
   justify-content: space-evenly;
 }
 
-/* 送り出しのあいだは、左の列の後ろにも夜の楕円を敷き、言葉の側と一緒に露台を夜の向きへ寄せる。 */
+/* 送り出しのあいだは、左の列の後ろにも夜の楕円を敷き、言葉の側と一緒にハブを夜の向きへ寄せる。 */
 #routing-hub-screen .routing-hub-category-rail::before {
   content: '';
   position: absolute;
-  inset: -6vh -2.4vw;
+  inset: -54px -35px;
   z-index: -1;
-  background: radial-gradient(ellipse 50% 50% at 50% 50%, rgb(5 6 15 / 0.66), rgb(5 6 15 / 0.4) 60%, transparent 100%);
+  background: radial-gradient(ellipse 50% 50% at 50% 50%, color-mix(in srgb, var(--night-bg-0) 66%, transparent), color-mix(in srgb, var(--night-bg-0) 40%, transparent) 60%, transparent 100%);
   opacity: 0;
   pointer-events: none;
   transition: opacity 3s ease-in-out;
@@ -638,24 +683,24 @@
   translate: -50% 0;
   border: 1px solid var(--terrace-sigil);
   border-radius: 50%;
-  background: radial-gradient(ellipse at center, rgb(159 180 255 / 0.24), rgb(159 180 255 / 0.06) 60%, transparent 75%);
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--night-accent) 24%, transparent), color-mix(in srgb, var(--night-accent) 6%, transparent) 60%, transparent 75%);
   transition: border-color 1.2s ease, box-shadow 1.2s ease;
 }
 
 #routing-hub-screen .routing-hub-category-button:hover::before,
 #routing-hub-screen .routing-hub-category-button.is-active::before {
   border-color: var(--terrace-sigil-strong);
-  box-shadow: 0 0 14px rgb(159 180 255 / 0.4);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--night-accent) 40%, transparent);
 }
 
-/* 印はボタンの箱より大きく、増えた丈は上へはみ出させる（ボタンの矩形・足もとの台・列の並びは印の大きさに引かれない）。 */
+/* 印はボタンの箱より大きく、増えた丈は上へはみ出させる（ボタンの矩形・足もとの台・列の整列は印の大きさに引かれない）。 */
 #routing-hub-screen .routing-hub-category-icon {
   width: 45px;
   height: 45px;
   margin-top: -15px;
   object-fit: contain;
   opacity: 0.9;
-  filter: drop-shadow(0 0 2px rgb(5 6 15 / 0.9)) drop-shadow(0 0 6px rgb(5 6 15 / 0.7));
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--night-bg-0) 90%, transparent)) drop-shadow(0 0 6px color-mix(in srgb, var(--night-bg-0) 70%, transparent));
 }
 
 /* 会話後処理の非常口: ハブの上、週の帯の空いた中ほどに浮かぶ一行。理由の行が出ても言葉の欄より上に収まる高さに詰める。 */
@@ -671,7 +716,7 @@
   padding: 2px 8px 2px 18px;
   border: 1px solid var(--routing-line-strong);
   border-radius: 14px;
-  background: rgb(9 12 26 / 0.82);
+  background: color-mix(in srgb, var(--night-bg-1) 82%, transparent);
   box-shadow: 0 0 18px var(--routing-glow);
   transform: translateX(-50%);
 }
@@ -682,32 +727,10 @@
   gap: 16px;
 }
 
-#routing-hub-screen .routing-hub-finalize-notice .routing-hub-action-button {
-  padding: 3px 18px;
-  border: 1px solid var(--routing-line-strong);
-  border-radius: 12px;
-  background: linear-gradient(180deg, rgb(159 180 255 / 0.18), rgb(9 12 26 / 0.6));
-  color: var(--routing-silver-strong);
-  cursor: pointer;
-  letter-spacing: 0.06em;
-  transition: box-shadow 160ms ease, border-color 160ms ease;
-}
-
-#routing-hub-screen .routing-hub-finalize-notice .routing-hub-action-button:hover {
-  border-color: var(--routing-starlight);
-  box-shadow: 0 0 14px var(--routing-glow);
-}
-
-#routing-hub-screen .routing-hub-finalize-notice .routing-hub-action-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-  box-shadow: none;
-}
-
 #routing-hub-screen .routing-hub-finalize-notice-line {
   margin: 0;
   color: var(--routing-silver-strong);
-  font-size: 0.92rem;
+  font-size: var(--fs-popup);
   letter-spacing: 0.06em;
 }
 
@@ -715,19 +738,19 @@
   margin: 0;
   line-height: 1.3;
   color: var(--routing-silver-dim);
-  font-size: 0.82rem;
+  font-size: var(--fs-quiet);
   letter-spacing: 0.04em;
   overflow-wrap: anywhere;
 }
 
 /* ── 送り出しの幕: 絵を持たない夜が画面を満たし、ハブを夜へ沈める（暗くなる向きにしか動かない）。満ちきるのは見送り読みポーズの
    終わりで（hubTerrace.js が transition の長さだけ前から満たし始める）、製品はその下で行き先へ進み、行き先へ入る待ち（#place-veil）は
-   満ちた夜から上がる。読み込みの箱へ行く道と区切り（タイトルへ）の道では、箱が出たところで幕が薄れて上がる（is-clearing） ── */
+   満ちた夜から上がる。読み込みの箱へ行く遷移と区切り（タイトルへ）の遷移では、箱が出たところで幕が薄れて上がる（is-clearing） ── */
 #terrace-opened {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 2147483000;
-  background: rgb(5 6 15);
+  background: var(--night-bg-0);
   opacity: 0;
   transition: opacity 2.6s ease-in-out;
 }
@@ -742,18 +765,18 @@
   #terrace-opened.is-clearing { transition: none; }
 }
 
-/* ══ 夜の帯（.night-band）: 左の列の右から露台の夜を一段沈めた帯を下ろし、中身を夜の上に直に置く ══════════════════════════
+/* ══ 夜の帯（.night-band）: 左の列の右からハブの夜を一段沈めた帯を下ろし、中身を夜の上に直に置く ══════════════════════════
    ハブの左の列から開く画面と、人を押して開く窓（会話の相手・ハブの案内人の名・うちの子・主人公の能力画面）が同じ class で着る。
    帯は端に線を持たない夜のグラデーション（左の列の側は短く溶け込み、右は長く夜へ溶ける）で、縁・角・影・暗幕・ぼかしは持たない。
    開くは上から下ろし、閉じるは hidden で一度に消える。見出しは印のアイコンだけ、閉じるは右上の角の戻るアイコン（.terrace-close）で、見出しに印のアイコンを持つ帯では
    そのアイコンの高さまで斜め 45° に左下へ下ろす。欄と行は枠で囲まず、間合いで区切る。
-   数値は文字のまま。人の窓は帯の頭に姿を置き、絵の四辺を帯の夜へ溶かす（絵の四角い縁を帯の中に立てない）。 */
+   数値は文字のまま。人のパネルは帯の頭に姿を置き、絵の四辺を帯の夜へ溶かす（絵の四角い縁を帯の中に立てない）。 */
 @keyframes terrace-band-lower {
   0% { opacity: 0; mask-position: 0 100%; }
   100% { opacity: 1; mask-position: 0 0; }
 }
 
-/* 帯の置き場: 背後の覆いは働き（押すと閉じる）だけ持つ透明な面。 */
+/* 帯の配置先: 背後の覆いは働き（押すと閉じる）だけ持つ透明な面。 */
 .night-band {
   position: absolute;
   inset: 0;
@@ -797,7 +820,7 @@
   justify-content: space-between;
   gap: 10px;
   flex: 0 0 auto;
-  padding: var(--terrace-band-head-top) calc(var(--terrace-band-fade) + 4px) 1.4vh calc(var(--terrace-band-inset) + 22px);
+  padding: var(--terrace-band-head-top) calc(var(--terrace-band-fade) + 4px) 13px calc(var(--terrace-band-inset) + 22px);
 }
 
 .night-band-heading {
@@ -807,7 +830,8 @@
   min-width: 0;
 }
 
-.night-band-title {
+.night-band-title,
+.night-band-count {
   display: none;
 }
 
@@ -816,52 +840,135 @@
   height: var(--terrace-band-icon-size);
   object-fit: contain;
   opacity: 0.92;
-  filter: drop-shadow(0 0 2px rgb(5 6 15 / 0.9)) drop-shadow(0 0 8px rgb(159 180 255 / 0.35));
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--night-bg-0) 90%, transparent)) drop-shadow(0 0 8px color-mix(in srgb, var(--night-accent) 35%, transparent));
 }
 
-/* ── アイコンのボタン（閉じる・戻る・処分の確かめ・揺り籠の操作） ──
-   閉じるのアイコン（.terrace-close）は、どの画面の窓でも星の揺り籠の閉じると同じアイコンのボタンで、露台の外の窓でもここの灯り方で灯る。 */
-:is(#routing-hub-screen .terrace-sigil-button, .night-band .terrace-sigil-button, .terrace-close) {
+/* ── アイコンのボタン（帰還・戻る・解除・選択リセット・タイトル帰還・送信・処分の確認・揺り籠の操作・『星の歩み』の奏でる／止める） ──
+   押されている（aria-pressed）アイコンのボタンは、触れたときと同じ光り方で光り続ける（『星の歩み』の鳴っている一曲の止める）。 */
+:is(#routing-hub-screen, .night-band, #star-journey-screen, #academy-atelier-screen, #settings-screen, #journey) .terrace-sigil-button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   min-width: 0;
   padding: 4px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 0;
   background: none;
-  color: var(--terrace-word-quiet);
+  box-shadow: none;
+  outline: none;
+  color: var(--routing-silver);
   cursor: pointer;
 }
 
-:is(#routing-hub-screen, .night-band, .terrace-close) .terrace-sigil {
+:is(#routing-hub-screen, .night-band, #star-journey-screen, #academy-atelier-screen, #settings-screen, #journey) .terrace-sigil-button[hidden] {
+  display: none;
+}
+
+:is(#routing-hub-screen, .night-band, #star-journey-screen, #academy-atelier-screen, #settings-screen, #journey) .terrace-sigil {
   display: block;
   width: var(--terrace-sigil-size);
   height: var(--terrace-sigil-size);
-  filter: drop-shadow(0 0 2px rgb(5 6 15 / 0.9)) drop-shadow(0 0 5px rgb(5 6 15 / 0.7));
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--night-bg-0) 90%, transparent)) drop-shadow(0 0 5px color-mix(in srgb, var(--night-bg-0) 70%, transparent));
   opacity: 0.86;
-  transition: filter 0.8s ease, opacity 0.8s ease;
+  transition: filter 0.8s ease, opacity 0.8s ease, transform 0.2s ease;
 }
 
-:is(#routing-hub-screen .terrace-sigil-button, .night-band .terrace-sigil-button, .terrace-close):hover:not(:disabled) .terrace-sigil,
-:is(#routing-hub-screen .terrace-sigil-button, .night-band .terrace-sigil-button, .terrace-close):focus .terrace-sigil {
+:is(#routing-hub-screen, .night-band, #star-journey-screen, #academy-atelier-screen, #settings-screen, #journey) .terrace-sigil-button:is(:hover, :focus-visible, :active):not(:disabled):not([aria-disabled='true']) {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  color: var(--routing-silver-strong);
+}
+
+:is(#routing-hub-screen, .night-band, #star-journey-screen, #academy-atelier-screen, #settings-screen, #journey) .terrace-sigil-button:is(:hover, :active):not(:disabled):not([aria-disabled='true']) .terrace-sigil,
+#star-journey-screen .terrace-sigil-button[aria-pressed='true'] .terrace-sigil {
   opacity: 1;
-  filter: drop-shadow(0 0 2px rgb(5 6 15 / 0.9)) drop-shadow(0 0 8px rgb(159 180 255 / 0.8));
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--night-bg-0) 90%, transparent)) drop-shadow(0 0 8px color-mix(in srgb, var(--night-accent) 80%, transparent));
 }
 
-:is(#routing-hub-screen .terrace-sigil-button, .night-band .terrace-sigil-button, .terrace-close):focus-visible {
-  outline: 1px solid rgb(159 180 255 / 0.55);
-  outline-offset: 2px;
+:is(#routing-hub-screen, .night-band, #star-journey-screen, #academy-atelier-screen, #settings-screen, #journey) .terrace-sigil-button:focus-visible {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
 }
 
-/* 閉じるのアイコン: 窓（帯・小窓・揺り籠・覗き）の右上の角から top 16px / right 22px に、30px の戻るアイコンを置く。夜の帯は右が夜へ溶けるので、
-   溶ける幅の真ん中（帯の見えている端）を窓の右の端とみる。 */
+:is(#routing-hub-screen, .night-band, #star-journey-screen, #academy-atelier-screen, #settings-screen, #journey) .terrace-sigil-button:focus-visible:not(:disabled):not([aria-disabled='true']) .terrace-sigil {
+  opacity: 1;
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--night-bg-0) 90%, transparent)) drop-shadow(0 0 12px color-mix(in srgb, var(--night-accent) 95%, transparent));
+  transform: scale(1.06);
+}
+
+/* 閉じるの記号: ポップアップ（帯・小窓・揺り籠・覗き）の右上の角から top 16px / right 22px に「×」を置く。夜の帯は右が夜へ溶けるので、
+   溶ける幅の真ん中（帯の見えている端）をポップアップの右の端とみる。昼のポップアップは .day-close-button を併記して昼の色へ揃える。 */
 .terrace-close {
   --terrace-sigil-size: 30px;
   position: absolute;
   top: 16px;
   right: 22px;
   z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--routing-silver);
+  font-family: inherit;
+  font-size: var(--fs-lg);
+  font-weight: 300;
+  line-height: 1;
+  text-shadow: var(--terrace-word-halo);
+  opacity: 0.86;
+  cursor: pointer;
+  transition: color 160ms ease, text-shadow 160ms ease, opacity 160ms ease;
+}
+
+.terrace-close:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--routing-silver-strong);
+  opacity: 1;
+  text-shadow: var(--terrace-word-halo), 0 0 12px var(--routing-glow);
+}
+
+.terrace-close:focus-visible {
+  outline: 1px solid var(--routing-starlight);
+  outline-offset: 2px;
+}
+
+.terrace-close:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+
+.terrace-close.day-close-button {
+  color: var(--day-close-ink);
+  text-shadow: 0 1px 2px var(--day-close-ground), 0 0 8px var(--day-close-ground);
+}
+
+.terrace-close.day-close-button:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--day-close-lit);
+  text-shadow: 0 1px 2px var(--day-close-ground), 0 0 12px color-mix(in srgb, var(--day-close-lit) 72%, transparent);
+}
+
+.terrace-close.day-close-button:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--day-close-lit) 66%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(#routing-hub-screen, .night-band, #star-journey-screen, #academy-atelier-screen, #settings-screen, #journey) .terrace-sigil,
+  .terrace-close {
+    transition: none;
+  }
+
+  :is(#routing-hub-screen, .night-band, #star-journey-screen, #academy-atelier-screen, #settings-screen, #journey) .terrace-sigil-button:focus-visible:not(:disabled):not([aria-disabled='true']) .terrace-sigil {
+    transform: none;
+  }
 }
 
 .night-band-card .terrace-close {
@@ -876,17 +983,21 @@
   right: calc(var(--terrace-band-fade) / 2 + 22px + var(--terrace-close-drop));
 }
 
-#routing-hub-screen .terrace-sigil-button:disabled {
+:is(#routing-hub-screen, .night-band, #star-journey-screen, #academy-atelier-screen, #settings-screen, #journey) .terrace-sigil-button:is(:disabled, [aria-disabled='true']) {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
   cursor: default;
 }
 
-#routing-hub-screen .terrace-sigil-button:disabled .terrace-sigil {
+:is(#routing-hub-screen, .night-band, #star-journey-screen, #academy-atelier-screen, #settings-screen, #journey) .terrace-sigil-button:is(:disabled, [aria-disabled='true']) .terrace-sigil {
   opacity: 0.3;
 }
 
 #routing-hub-screen .terrace-sigil-count {
   color: var(--terrace-word);
-  font-size: 0.8rem;
+  font-size: var(--fs-quiet);
   text-shadow: var(--terrace-word-halo);
 }
 
@@ -899,53 +1010,38 @@
   flex-direction: column;
   gap: 18px;
   margin: 0;
-  padding: 1.2vh var(--terrace-band-fade) 7vh calc(var(--terrace-band-inset) + 22px);
+  padding: 11px var(--terrace-band-fade) 63px calc(var(--terrace-band-inset) + 22px);
   scrollbar-width: none;
-  mask-image: linear-gradient(180deg, transparent 0, #000 22px, #000 calc(100% - 7vh), transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 22px, #000 calc(100% - 63px), transparent 100%);
   color: var(--terrace-word);
   text-shadow: var(--terrace-word-halo);
 }
 
-/* ── 姿: 帯の頭にいちばん大きく。絵の四辺は帯の夜へ溶け、四角い縁は帯の中に立たない ──
+/* ── 姿: 帯の頭にいちばん大きく。キャラ画像の共通の部品（characterFigure.css の .character-figure）を帯の幅（低い画面では高さの
+   56%）いっぱいに置き、帯の夜の色と光の色を渡す。ここは置き方だけを持つ。上は絵が閉じるのアイコンの下に来るだけ空け、箱の下の
+   霞だけの余白（箱の 12%）には、次の名を上げて置く ──
    姿を持つ帯は一段深い夜を敷き、帯の後ろの画面（会話の画面の額の絵など）の縁を帯の中に透かさない。 */
 .night-band-card:has(> .night-band-figure) {
   background: var(--terrace-band-night-deep);
 }
 
 .night-band-figure {
+  --character-figure-haze: var(--routing-glow);
+  --character-figure-ground: var(--routing-night-0);
+  --night-band-figure-box: min(100%, 504px);
   flex: 0 0 auto;
-  width: calc(100% - var(--terrace-band-inset) - var(--terrace-band-fade) / 2);
-  aspect-ratio: 1 / 1;
-  max-height: 50vh;
-  margin: 0 0 0 var(--terrace-band-inset);
-}
-
-.night-band-figure-art {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center top;
-  /* 絵の真ん中から外へ丸く夜へ溶かす（四隅は残らない）。顔の絵の単色の地も、部屋ごと描いた一枚絵の縁も四角く立たない。 */
-  mask-image: radial-gradient(closest-side at 50% 46%, #000 58%, transparent 100%);
-}
-
-/* 本文を持たない人の窓（姿と名だけ）: 帯は中身の高さで止め、名の下の幅だけで夜へ溶ける（中身の無い夜を下端まで敷かない）。
-   下ろす動きは同じ mask の送りのまま。 */
-.night-band-card:has(> .night-band-figure):not(:has(> .night-band-body)) {
-  height: auto;
-  align-self: flex-start;
-  padding-bottom: 12vh;
-  mask-image: linear-gradient(180deg, #000 0, #000 calc(50% - 12vh), transparent 50%);
+  align-self: center;
+  width: var(--night-band-figure-box);
+  margin: 8px 0 calc(var(--night-band-figure-box) * -0.12 + 14px);
 }
 
 /* 名: 姿の足もとに、夜の上の字で。 */
 .night-band-name {
   flex: 0 0 auto;
-  margin: -3vh 0 0;
-  padding: 0 var(--terrace-band-fade) 1.2vh calc(var(--terrace-band-inset) + 22px);
+  margin: 0;
+  padding: 0 var(--terrace-band-fade) 11px calc(var(--terrace-band-inset) + 22px);
   color: var(--terrace-word);
-  font-size: 1.15rem;
+  font-size: var(--fs-place);
   font-weight: 500;
   letter-spacing: 0.14em;
   text-shadow: var(--terrace-word-halo);
@@ -955,7 +1051,7 @@
 .night-band-body .character-parameter-section h4 {
   margin: 0;
   color: var(--terrace-word-quiet);
-  font-size: 0.72rem;
+  font-size: var(--fs-2xs);
   font-weight: 400;
   letter-spacing: 0.22em;
 }
@@ -994,25 +1090,35 @@
   align-items: center;
   gap: 6px;
   color: var(--terrace-word);
-  font-size: 0.86rem;
+  font-size: var(--fs-quiet);
 }
 
-.night-band-body .character-parameter-item span .terrace-sigil {
+.night-band-body :is(.character-parameter-item span, .academy-atelier-parameter-label) .terrace-sigil {
+  flex: none;
   width: 22px;
   height: 22px;
   opacity: 0.92;
+}
+
+.night-band-body :is(.character-parameter-item, .academy-atelier-parameter) .character-parameter-name {
+  color: var(--terrace-word-quiet);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .night-band-body :is(.character-parameter-item strong, .academy-atelier-parameter-value) {
   grid-area: value;
   justify-self: end;
   color: var(--terrace-word);
-  font-size: 0.92rem;
+  font-size: var(--fs-popup);
   font-weight: 400;
 }
 
 /* meter は border-box で、土台の上下 1px の枠線を持つ。高さは枠線 2px ＋ 目盛り 2px。満ちた長さは値の比のまま。
-   目盛りの色は値の段（low 33 / high 66）で分ける: 強い＝星明かり・中ほど＝銀・弱い＝沈んだ銀（露台の色だけ）。 */
+   目盛りの色は値の段（low 33 / high 66）で分ける: 強い＝星明かり・中ほど＝銀・弱い＝沈んだ銀（ハブの色だけ）。 */
 .night-band-body :is(.character-parameter-item meter, .academy-atelier-parameter-meter) {
   grid-area: meter;
   width: 100%;
@@ -1031,13 +1137,13 @@
 
 .night-band-body :is(.character-parameter-item meter, .academy-atelier-parameter-meter)::-webkit-meter-optimum-value {
   border-radius: 0;
-  background: linear-gradient(90deg, rgb(159 180 255 / 0.4), var(--routing-starlight));
-  box-shadow: 0 0 6px rgb(159 180 255 / 0.5);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--night-accent) 40%, transparent), var(--routing-starlight));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--night-accent) 50%, transparent);
 }
 
 .night-band-body :is(.character-parameter-item meter, .academy-atelier-parameter-meter)::-webkit-meter-suboptimum-value {
   border-radius: 0;
-  background: linear-gradient(90deg, rgb(205 214 234 / 0.4), var(--routing-silver));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--night-ink) 40%, transparent), var(--routing-silver));
   box-shadow: none;
 }
 
@@ -1058,10 +1164,40 @@
 #routing-hub-screen #routing-hub-character-popup { z-index: 6; }
 #routing-hub-screen .routing-hub-equipment-popup { z-index: 7; }
 
-/* 案内人の窓の名: 姿の額と同じ左右の幅に置き、その真ん中に収める。 */
+/* ハブの帯の本文（情報・案内人・装備の小窓）の言葉は、文節の切れ目で折る。 */
+#routing-hub-screen .night-band-body {
+  word-break: auto-phrase;
+}
+
+/* 案内人パネルの名: 姿の額と同じ左右の幅に置き、その真ん中に収める。 */
 #routing-hub-screen #routing-hub-character-popup .night-band-name {
-  padding: 0 calc(var(--terrace-band-fade) / 2) 1.2vh var(--terrace-band-inset);
+  padding: 0 calc(var(--terrace-band-fade) / 2) 11px var(--terrace-band-inset);
   text-align: center;
+}
+
+/* 案内人パネルの肩書と紹介: 名と同じ左右の幅の真ん中に、肩書は控えめの小さな字、紹介はその下に読む字で置く。
+   上の余白は本文の上端の溶け（22px）と同じにして、肩書を溶けの下から始める。 */
+#routing-hub-screen #routing-hub-character-popup .night-band-body {
+  gap: 10px;
+  padding-top: 22px;
+  padding-right: calc(var(--terrace-band-fade) / 2);
+  padding-left: var(--terrace-band-inset);
+  text-align: center;
+}
+
+.routing-hub-character-popup-label {
+  margin: 0;
+  color: var(--terrace-word-quiet);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.18em;
+}
+
+.routing-hub-character-popup-blurb {
+  margin: 0;
+  color: var(--terrace-word);
+  font-size: var(--fs-sm);
+  line-height: 1.8;
+  letter-spacing: 0.04em;
 }
 
 /* 帯・装備の小窓が開いている間も、左の列の印と天球儀はそれらの上に出て押せる（切り替え・閉じるは hubTerrace.js）。
@@ -1087,12 +1223,31 @@
   gap: 12px;
 }
 
+#routing-hub-screen .routing-hub-info-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
 #routing-hub-screen .routing-hub-info-section-title {
   margin: 0;
   color: var(--terrace-word-quiet);
-  font-size: 0.72rem;
+  font-size: var(--fs-2xs);
   font-weight: 400;
   letter-spacing: 0.22em;
+}
+
+#routing-hub-screen .routing-hub-info-section-count {
+  color: var(--terrace-word);
+  font-size: var(--fs-quiet);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-shadow: var(--terrace-word-halo);
+}
+
+#routing-hub-screen .routing-hub-info-section-count[hidden] {
+  display: none;
 }
 
 /* ── 行: 行の頭の小さな星の点と間合いで区切る ── */
@@ -1105,6 +1260,23 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+#routing-hub-screen .routing-hub-info-ledger-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+#routing-hub-screen .routing-hub-info-ledger-group-title {
+  margin: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--routing-line);
+  color: var(--routing-silver-dim);
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  letter-spacing: 0.16em;
 }
 
 #routing-hub-screen .routing-hub-info-ledger {
@@ -1214,7 +1386,7 @@
 #routing-hub-screen .routing-hub-info-equip-owned-row:hover,
 #routing-hub-screen .routing-hub-info-equip-candidate:hover,
 #routing-hub-screen .routing-hub-info-diary-roster-button:hover {
-  text-shadow: var(--terrace-word-halo), 0 0 10px rgb(159 180 255 / 0.55);
+  text-shadow: var(--terrace-word-halo), 0 0 10px color-mix(in srgb, var(--night-accent) 55%, transparent);
 }
 
 #routing-hub-screen .routing-hub-info-equip-equipped,
@@ -1245,9 +1417,50 @@
 /* 行の中の文字: 名は明るく、添えの行は一段控えめに。 */
 #routing-hub-screen .routing-hub-info-ledger-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+#routing-hub-screen .routing-hub-info-ledger-head-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+#routing-hub-screen .routing-hub-info-ledger-use-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--routing-line);
+  border-radius: 50%;
+  background: var(--routing-panel);
+  box-shadow: none;
+  color: var(--routing-silver-strong);
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
+}
+
+#routing-hub-screen .routing-hub-info-ledger-use-icon svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+#routing-hub-screen .routing-hub-info-ledger-use-icon:hover:not(:disabled),
+#routing-hub-screen .routing-hub-info-ledger-use-icon:focus-visible {
+  outline: none;
+  border-color: var(--routing-starlight);
+  box-shadow: 0 0 10px var(--routing-glow);
+}
+
+#routing-hub-screen .routing-hub-info-ledger-use-icon:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
 }
 
 #routing-hub-screen .routing-hub-info-ledger-head strong {
@@ -1267,10 +1480,10 @@
   letter-spacing: 0.04em;
 }
 
-#routing-hub-screen .routing-hub-info-buddy-name { font-size: 1.05rem; }
-#routing-hub-screen .routing-hub-info-equip-instance-name { margin: 0; font-size: 1rem; }
+#routing-hub-screen .routing-hub-info-buddy-name { font-size: var(--fs-md); }
+#routing-hub-screen .routing-hub-info-equip-instance-name { margin: 0; font-size: var(--fs-body); }
 #routing-hub-screen .routing-hub-info-diary-title,
-#routing-hub-screen .routing-hub-info-library-entry-title { font-size: 1.02rem; }
+#routing-hub-screen .routing-hub-info-library-entry-title { font-size: var(--fs-body); }
 
 #routing-hub-screen .routing-hub-info-ledger-desc,
 #routing-hub-screen .routing-hub-info-ledger-quantity,
@@ -1293,7 +1506,7 @@
 
 #routing-hub-screen .routing-hub-info-ledger-desc {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-quiet);
   line-height: 1.4;
   display: -webkit-box;
   overflow: hidden;
@@ -1304,10 +1517,10 @@
 #routing-hub-screen .routing-hub-info-roster-meta,
 #routing-hub-screen .routing-hub-info-equip-instance-meta,
 #routing-hub-screen .routing-hub-info-diary-count,
-#routing-hub-screen .routing-hub-info-library-entry-meta { font-size: 0.78rem; }
+#routing-hub-screen .routing-hub-info-library-entry-meta { font-size: var(--fs-xs); }
 
 #routing-hub-screen .routing-hub-info-equip-owned-meta,
-#routing-hub-screen .routing-hub-info-equip-candidate-meta { font-size: 0.76rem; }
+#routing-hub-screen .routing-hub-info-equip-candidate-meta { font-size: var(--fs-xs); }
 
 #routing-hub-screen .routing-hub-info-equip-instance-meta { margin: 0; }
 
@@ -1326,12 +1539,11 @@
   display: block;
   width: 40px;
   height: 40px;
-  filter: grayscale(1) brightness(1.5) drop-shadow(0 0 2px rgb(5 6 15 / 0.9)) drop-shadow(0 0 5px rgb(5 6 15 / 0.7));
-  opacity: 0.72;
+  filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--night-bg-0) 70%, transparent));
 }
 
 #routing-hub-screen .routing-hub-info-equip-slot-mark.is-empty {
-  outline: 1px dashed rgb(205 214 234 / 0.28);
+  outline: 1px dashed color-mix(in srgb, var(--night-ink) 28%, transparent);
   outline-offset: 1px;
 }
 
@@ -1354,13 +1566,13 @@
 
 #routing-hub-screen .routing-hub-info-equip-effect-label {
   flex: 0 0 auto;
-  font-size: 0.74rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0.06em;
 }
 
 #routing-hub-screen .routing-hub-info-equip-effect-none {
   color: var(--routing-silver-dim);
-  font-size: 0.74rem;
+  font-size: var(--fs-xs);
 }
 
 /* 札（属性・階級・性能・学年・クラブ）: 文字だけを間合いで並べる。 */
@@ -1371,13 +1583,13 @@
 }
 
 #routing-hub-screen .routing-hub-info-chip {
-  font-size: 0.74rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0.04em;
 }
 
 #routing-hub-screen .routing-hub-info-equip-effect,
 #routing-hub-screen .routing-hub-info-ledger-materia span {
-  font-size: 0.72rem;
+  font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1389,7 +1601,7 @@
   gap: 4px 14px;
 }
 
-/* 顔: 周りの夜へ溶ける丸（露台の言葉の頭の顔と同じ扱い）。 */
+/* 顔: 周りの夜へ溶ける丸（ハブの言葉の頭の顔と同じ扱い）。 */
 #routing-hub-screen .routing-hub-info-portrait,
 #routing-hub-screen .routing-hub-info-roster-face,
 #routing-hub-screen .routing-hub-info-diary-face {
@@ -1397,7 +1609,7 @@
   object-fit: cover;
   border-radius: 50%;
   background: var(--terrace-ink);
-  box-shadow: 0 0 12px rgb(5 6 15 / 0.85);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--night-bg-0) 85%, transparent);
   mask-image: radial-gradient(circle, #000 62%, transparent 72%);
 }
 
@@ -1405,16 +1617,13 @@
 #routing-hub-screen .routing-hub-info-roster-face { width: 44px; height: 44px; }
 #routing-hub-screen .routing-hub-info-diary-face { width: 52px; height: 52px; }
 
-/* 帯の中の文字のボタン（使う・渡す・お気に入り・処分）: 控えめな文字と下の細い線だけ。 */
-#routing-hub-screen .routing-hub-info-ledger-use,
-#routing-hub-screen .routing-hub-info-ledger-give,
+/* 帯の中の文字のボタン（お気に入り・脚注）: 控えめな文字と下の細い線だけ。 */
 #routing-hub-screen .routing-hub-info-library-favorite,
-#routing-hub-screen .routing-hub-info-library-dispose,
 #routing-hub-screen .library-footnotes-link,
 #routing-hub-screen .library-footnotes-retry {
   padding: 2px 0;
   border: 0;
-  border-bottom: 1px solid rgb(205 214 234 / 0.28);
+  border-bottom: 1px solid color-mix(in srgb, var(--night-ink) 28%, transparent);
   border-radius: 0;
   background: none;
   box-shadow: none;
@@ -1422,67 +1631,38 @@
   text-shadow: var(--terrace-word-halo);
 }
 
-#routing-hub-screen .routing-hub-info-ledger-use,
-#routing-hub-screen .routing-hub-info-ledger-give,
-#routing-hub-screen .routing-hub-info-library-favorite,
-#routing-hub-screen .routing-hub-info-library-dispose {
+#routing-hub-screen .routing-hub-info-library-favorite {
   font-family: inherit;
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-#routing-hub-screen .routing-hub-info-ledger-use { letter-spacing: 0.06em; }
-#routing-hub-screen .routing-hub-info-ledger-give { letter-spacing: 0.08em; }
-#routing-hub-screen .routing-hub-info-library-favorite,
-#routing-hub-screen .routing-hub-info-library-dispose { letter-spacing: 0.04em; white-space: nowrap; }
-
-/* 解除はアイコンのボタン（戻すアイコン）。 */
+/* 解除・渡す・処分はアイコンのボタン（.terrace-sigil-button）。 */
 #routing-hub-screen .routing-hub-info-equip-action { align-self: flex-start; }
 #routing-hub-screen .routing-hub-info-ledger-give { align-self: flex-end; margin-top: 2px; }
 
-#routing-hub-screen .routing-hub-info-ledger-use:hover:not(:disabled),
-#routing-hub-screen .routing-hub-info-ledger-give:hover:not(:disabled),
 #routing-hub-screen .routing-hub-info-library-favorite:hover,
-#routing-hub-screen .routing-hub-info-library-dispose:hover,
 #routing-hub-screen .library-footnotes-link:hover {
   color: var(--terrace-word);
-  border-bottom-color: rgb(159 180 255 / 0.7);
+  border-bottom-color: color-mix(in srgb, var(--night-accent) 70%, transparent);
   background: none;
 }
 
-#routing-hub-screen .routing-hub-info-library-favorite:focus-visible,
-#routing-hub-screen .routing-hub-info-library-dispose:focus-visible {
+#routing-hub-screen .routing-hub-info-library-favorite:focus-visible {
   outline: none;
 }
 
-#routing-hub-screen .routing-hub-info-ledger-use:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-#routing-hub-screen .routing-hub-info-ledger-give:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-#routing-hub-screen .routing-hub-info-ledger-actions,
 #routing-hub-screen .routing-hub-info-library-actions {
   display: flex;
   gap: 18px;
-}
-
-#routing-hub-screen .routing-hub-info-ledger-actions {
-  justify-content: flex-end;
-  margin-top: 2px;
-}
-
-#routing-hub-screen .routing-hub-info-library-actions {
   align-items: center;
 }
 
 #routing-hub-screen .routing-hub-info-library-favorite[data-on="true"] {
   color: var(--terrace-place-glow);
-  border-color: rgb(255 226 160 / 0.4);
+  border-color: color-mix(in srgb, var(--night-gold) 40%, transparent);
 }
 
 /* 並び替え: 下の細い線だけの行。 */
@@ -1494,7 +1674,7 @@
 
 #routing-hub-screen .routing-hub-info-library-sort-label {
   color: var(--terrace-word-quiet);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0.06em;
 }
 
@@ -1502,12 +1682,12 @@
   flex: 0 1 auto;
   padding: 2px 18px 2px 2px;
   border: 0;
-  border-bottom: 1px solid rgb(205 214 234 / 0.28);
+  border-bottom: 1px solid color-mix(in srgb, var(--night-ink) 28%, transparent);
   border-radius: 0;
   background-color: transparent;
   color: var(--terrace-word);
   font-family: inherit;
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0.04em;
   cursor: pointer;
 }
@@ -1541,7 +1721,7 @@
 #routing-hub-screen .routing-hub-info-equip-error-note {
   margin: 0;
   color: var(--routing-silver-dim);
-  font-size: 0.8rem;
+  font-size: var(--fs-quiet);
 }
 
 #routing-hub-screen .routing-hub-info-ledger-feedback,
@@ -1549,7 +1729,7 @@
 #routing-hub-screen .routing-hub-info-library-error {
   margin: 0;
   color: var(--terrace-word-quiet);
-  font-size: 0.8rem;
+  font-size: var(--fs-quiet);
 }
 
 #routing-hub-screen .routing-hub-info-ledger-feedback,
@@ -1571,28 +1751,28 @@
 }
 
 #routing-hub-screen .routing-hub-info-summary-count {
-  font-size: 1.3rem;
+  font-size: var(--fs-place);
   text-shadow: 0 0 10px var(--routing-glow);
 }
 
 #routing-hub-screen .routing-hub-info-summary-label,
 #routing-hub-screen .routing-hub-info-money-label {
-  font-size: 0.8rem;
+  font-size: var(--fs-quiet);
   letter-spacing: 0.08em;
 }
 
-#routing-hub-screen .routing-hub-info-money-label { font-size: 0.82rem; }
+#routing-hub-screen .routing-hub-info-money-label { font-size: var(--fs-quiet); }
 
 #routing-hub-screen .routing-hub-info-money-card {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 2vh 0 0;
+  padding: 18px 0 0;
 }
 
 #routing-hub-screen .routing-hub-info-money-value {
-  font-size: 2rem;
+  font-size: var(--fs-xl);
   letter-spacing: 0.06em;
   text-shadow: 0 0 14px var(--routing-glow);
 }
@@ -1602,7 +1782,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 1.6vh 0 1vh;
+  padding: 14px 0 9px;
   text-align: left;
 }
 
@@ -1615,7 +1795,7 @@
 #routing-hub-screen .routing-hub-info-empty-note {
   margin: 0;
   color: var(--terrace-word-quiet);
-  font-size: 0.82rem;
+  font-size: var(--fs-quiet);
 }
 
 /* ── 先へ進む画面: 日記の本文・収蔵庫の本は、同じ帯の中で本文を夜の上に置く ── */
@@ -1650,7 +1830,7 @@
 
 #routing-hub-screen .terrace-search:focus-within .terrace-sigil {
   opacity: 1;
-  filter: drop-shadow(0 0 2px rgb(5 6 15 / 0.9)) drop-shadow(0 0 8px rgb(159 180 255 / 0.8));
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--night-bg-0) 90%, transparent)) drop-shadow(0 0 8px color-mix(in srgb, var(--night-accent) 80%, transparent));
 }
 
 #routing-hub-screen .terrace-search-input {
@@ -1664,7 +1844,7 @@
   color: var(--terrace-word);
   caret-color: var(--routing-moon);
   font: inherit;
-  font-size: 0.98rem;
+  font-size: var(--fs-body);
   letter-spacing: 0.06em;
   text-shadow: var(--terrace-word-halo);
 }
@@ -1673,7 +1853,7 @@
 #routing-hub-screen .routing-hub-info-library-entry-text {
   margin: 0;
   color: var(--terrace-word);
-  font-size: 0.98rem;
+  font-size: var(--fs-body);
   line-height: 1.95;
   letter-spacing: 0.03em;
   white-space: pre-wrap;
@@ -1689,7 +1869,7 @@
 #routing-hub-screen .library-footnotes-heading,
 #routing-hub-screen .library-footnotes-status {
   color: var(--terrace-word-quiet);
-  font-size: 0.72rem;
+  font-size: var(--fs-2xs);
   letter-spacing: 0.22em;
 }
 
@@ -1710,7 +1890,7 @@
 
 #routing-hub-screen .routing-hub-info-library-head > * {
   grid-area: 1 / 1;
-  padding: 1.6vh 0 1vh;
+  padding: 14px 0 9px;
 }
 
 #routing-hub-screen .routing-hub-info-library-head + .routing-hub-info-library-bookcase {
@@ -1722,7 +1902,7 @@
   --library-tier-board: 24px;
   flex: 0 0 auto;
   margin-inline: calc(-12 / 350 * 100%);
-  filter: drop-shadow(0 0 14px rgb(120 127 158 / 0.16));
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--night-ink-dim) 16%, transparent));
 }
 
 #routing-hub-screen .routing-hub-info-library-crown {
@@ -1754,15 +1934,15 @@
   width: auto;
 }
 
-/* ── 棚へ降りてくる本: 板の上に淡い光の柱が低く立ち、背表紙が上から降りて板に立ち、強く灯ってから光が退く ──
-   光の柱は降りてくる本の立つ所に重ねて置く（列と、上から数えた段は app.js が指す）。一冊目のときは、空の字が薄れ、件数の題と並び替えの行が後から出る。
+/* ── 棚へ降りてくる本: 板の上に淡い光の柱が低く立ち、背表紙が上から降りて板に立ち、強く光ってから光が退く ──
+   光の柱は降りてくる本の立つ所に重ねて置く（列と、上から順に振った段は app.js が指す）。一冊目のときは、空の字が薄れ、件数の題と並び替えの行が後から出る。
    動きは帯が下り切るころ（0.7 秒後）に始まり、それまでは本の無い姿のまま。 */
 #routing-hub-screen .routing-hub-info-library-arrival-light {
   position: absolute;
   inset: calc(var(--library-arrival-tier) * (var(--library-tier-books) + var(--library-tier-board)) + var(--library-tier-books) - 156px) 0 auto;
   height: 156px;
-  background: linear-gradient(180deg, rgb(231 237 255 / 0), rgb(231 237 255 / 0.16) 50%, rgb(231 237 255 / 0.55));
-  box-shadow: 0 8px 20px -2px rgb(159 180 255 / 0.85);
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--night-accent-bright) 16%, transparent) 50%, color-mix(in srgb, var(--night-accent-bright) 55%, transparent));
+  box-shadow: 0 8px 20px -2px color-mix(in srgb, var(--night-accent) 85%, transparent);
   opacity: 0;
   transform-origin: bottom;
   pointer-events: none;
@@ -1786,16 +1966,16 @@
   0% { opacity: 0; transform: scaleY(0.12); }
   12%, 30% { opacity: 1; transform: scaleY(0.38); }
   60% { opacity: 1; transform: scaleY(1); }
-  72% { opacity: 1; transform: scaleY(1); box-shadow: 0 0 28px 6px rgb(231 237 255 / 0.6), 0 8px 18px -6px rgb(159 180 255 / 0.9); }
+  72% { opacity: 1; transform: scaleY(1); box-shadow: 0 0 28px 6px color-mix(in srgb, var(--night-accent-bright) 60%, transparent), 0 8px 18px -6px color-mix(in srgb, var(--night-accent) 90%, transparent); }
   100% { opacity: 0; transform: scaleY(1); }
 }
 
 @keyframes routing-hub-library-arrival-spine {
   0%, 30% { opacity: 0; translate: 0 -64px; }
   46% { opacity: 0.55; translate: 0 -30px; }
-  60% { opacity: 1; translate: 0 0; box-shadow: 0 0 22px rgb(159 180 255 / 0.45); }
-  72% { opacity: 1; translate: 0 0; box-shadow: 0 0 28px 4px rgb(231 237 255 / 0.55), 0 8px 18px -6px rgb(159 180 255 / 0.9); }
-  100% { opacity: 1; translate: 0 0; box-shadow: 0 0 0 0 rgb(231 237 255 / 0); }
+  60% { opacity: 1; translate: 0 0; box-shadow: 0 0 22px color-mix(in srgb, var(--night-accent) 45%, transparent); }
+  72% { opacity: 1; translate: 0 0; box-shadow: 0 0 28px 4px color-mix(in srgb, var(--night-accent-bright) 55%, transparent), 0 8px 18px -6px color-mix(in srgb, var(--night-accent) 90%, transparent); }
+  100% { opacity: 1; translate: 0 0; box-shadow: 0 0 0 0 transparent; }
 }
 
 @keyframes routing-hub-library-arrival-leave {
@@ -1836,7 +2016,7 @@
   border: 0;
   border-left: 2px solid var(--spine-accent);
   border-radius: 0;
-  background: linear-gradient(180deg, rgb(205 214 234 / 0.06), rgb(205 214 234 / 0.02));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--night-ink) 6%, transparent), color-mix(in srgb, var(--night-ink) 2%, transparent));
   color: var(--terrace-word);
   text-shadow: var(--terrace-word-halo);
   cursor: pointer;
@@ -1860,7 +2040,7 @@
   max-height: 132px;
   overflow: hidden;
   color: var(--routing-silver);
-  font-size: 0.76rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0.1em;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1870,7 +2050,7 @@
 #routing-hub-screen .routing-hub-info-library-spine-favorite {
   flex: 0 0 auto;
   color: var(--routing-moon);
-  font-size: 0.72rem;
+  font-size: var(--fs-2xs);
   line-height: 1;
 }
 
@@ -1878,9 +2058,23 @@
   visibility: hidden;
 }
 
-/* 帯の確かめ（収蔵庫の本の処分・持ち物を渡す）: 帯の上に夜の幕をもう一段かけ、枠を描かずに確かめの一文と二つのボタンを置く。幕は背後の操作も塞ぐ。
-   処分は本の題を一文の上に置き、ボタンはアイコン（やめる・処分する）。渡すは一文だけで、ボタンは字（やめる・渡す）を持ち物の帯の「渡す」と同じ下線の字で置く。 */
+/* 帯の確認（収蔵庫の本の処分・持ち物を渡す）: 帯の上に夜の幕をもう一段かけ、枠を描かずに確認の一文と二つのボタンを置く。幕は背後の操作も塞ぐ。
+   どちらも枠のない小さなポップアップ（quietPopup.css の .quiet-popup・夜の色調）で、品の名（本の題・渡す品の名）を一文の上に置き、
+   ボタンは静かな字の二択（やめる・処分する／やめる・渡す）。
+   ここは帯の中での置き方と、ハブの色を部品の --meta-* へ渡すことだけを持つ。幕は帯と同じ横の減衰で切り、帯の右の溶ける端に角を残さない。
+   幕の濃い芯は、確認の軸（帯の濃い所の中心）に合わせる。 */
 #routing-hub-screen :is(.routing-hub-info-library-confirm, .routing-hub-info-gift-confirm) {
+  --meta-night-0: var(--routing-night-0);
+  --meta-shadow: var(--routing-shadow);
+  --meta-silver-strong: var(--routing-silver-strong);
+  --meta-silver: var(--routing-silver);
+  --meta-silver-dim: var(--routing-silver-dim);
+  --meta-glow: var(--routing-glow);
+  --meta-starlight: var(--routing-starlight);
+  --quiet-veil-x: 64%;
+  --quiet-veil-y: 72%;
+  --quiet-veil-at: calc(50% + (var(--terrace-band-inset) - var(--terrace-band-fade)) / 2) 50%;
+  --quiet-veil-core: 30%;
   position: absolute;
   inset: 0;
   z-index: 4;
@@ -1888,73 +2082,51 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: var(--terrace-band-night-deep);
+  mask-image: linear-gradient(90deg, transparent 0, var(--routing-night-0) var(--terrace-band-inset), var(--routing-night-0) calc(100% - var(--terrace-band-fade)), transparent 100%);
 }
 
+/* 確認の釣り合い: 帯の濃い所（左の透明な inset と右の溶ける端を除いた所）の中心を軸にした中央揃え。星の罫 → 品の名 → 問い → 二択の順に、
+   間を少しずつ変えて置く。品の名は一回り大きく明るく、問いは一段静かに、二択はいちばん遠くに離す。二択のかたまりの中央を星の真下に置くのは
+   確認の二択の規則（quietPopup.css の .quiet-popup-pair）。
+   字間ぶんの後ろの空きは、同じ量の padding-left で打ち消して字そのものを軸に乗せる。 */
 #routing-hub-screen :is(.routing-hub-info-library-confirm-card, .routing-hub-info-gift-confirm-card) {
-  display: grid;
-  gap: 14px;
+  gap: 0;
+  justify-items: center;
   width: 100%;
-  padding: 0 var(--terrace-band-fade) 0 calc(var(--terrace-band-inset) + 22px);
-  text-align: left;
-  text-shadow: var(--terrace-word-halo);
+  padding: 0 var(--terrace-band-fade) 0 var(--terrace-band-inset);
+  text-align: center;
 }
 
-#routing-hub-screen .routing-hub-info-library-confirm-title {
-  margin: 0;
-  color: var(--terrace-word);
-  font-size: 0.94rem;
-  font-weight: 400;
-  letter-spacing: 0.04em;
-  overflow-wrap: anywhere;
+#routing-hub-screen :is(.routing-hub-info-library-confirm-title, .routing-hub-info-gift-confirm-title) {
+  margin-top: 16px;
+  padding-left: 0.08em;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  letter-spacing: 0.08em;
 }
 
 #routing-hub-screen :is(.routing-hub-info-library-confirm-question, .routing-hub-info-gift-confirm-question) {
-  margin: 0;
-  color: var(--terrace-word-quiet);
-  font-size: 0.84rem;
-  line-height: 1.7;
-}
-
-#routing-hub-screen .routing-hub-info-gift-confirm-question {
-  color: var(--terrace-word);
-  overflow-wrap: anywhere;
+  margin-top: 8px;
+  padding-left: 0.04em;
+  letter-spacing: 0.04em;
 }
 
 #routing-hub-screen :is(.routing-hub-info-library-confirm-row, .routing-hub-info-gift-confirm-row) {
-  display: flex;
-  justify-content: flex-start;
-  gap: 28px;
+  column-gap: 34px;
+  margin-top: 24px;
 }
 
-#routing-hub-screen .routing-hub-info-library-confirm-row .terrace-sigil {
-  width: 32px;
-  height: 32px;
+#routing-hub-screen :is(.routing-hub-info-library-confirm-row, .routing-hub-info-gift-confirm-row) button {
+  padding-left: 0.06em;
 }
 
-#routing-hub-screen :is(.routing-hub-info-gift-confirm-cancel, .routing-hub-info-gift-confirm-accept) {
-  padding: 2px 0;
-  border: 0;
-  border-bottom: 1px solid rgb(205 214 234 / 0.28);
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  color: var(--terrace-word-quiet);
-  font-family: inherit;
-  font-size: 0.84rem;
-  letter-spacing: 0.08em;
-  text-shadow: var(--terrace-word-halo);
-  cursor: pointer;
+/* 選んでいるボタン（はじめはやめる）は、マウスで開いても見えるように :focus でも光らせる（部品の光り方は quietPopup.css）。 */
+#routing-hub-screen :is(.routing-hub-info-library-confirm-row, .routing-hub-info-gift-confirm-row) button:focus {
+  color: var(--quiet-word-strong);
+  text-shadow: 0 0 2px var(--quiet-deep), 0 0 12px var(--quiet-glow);
 }
 
-/* 選んでいるボタン（はじめはやめる）は、マウスで開いても見えるように :focus で灯す。 */
-#routing-hub-screen :is(.routing-hub-info-gift-confirm-cancel, .routing-hub-info-gift-confirm-accept):is(:hover, :focus) {
-  outline: none;
-  color: var(--terrace-word);
-  border-bottom-color: rgb(159 180 255 / 0.7);
-}
-
-/* 関連する本へ移る間の覆い: 帯の中だけを塞ぐ待ちの幕。処分の確かめと同じ深い夜を帯と同じ横の減衰でかけ、前の本の本文を透かさない。
+/* 関連する本へ移る間の覆い: 帯の中だけを塞ぐ待機幕。処分の確認と同じ深い夜を帯と同じ横の減衰でかけ、前の本の本文を透かさない。
    右端は帯と一緒に透明へ溶ける。帯の夜の濃い所（左の透明 inset と右の減衰を除いた所）の真ん中で光る点が 3 つ脈打ち、その下に何を待っているかの字が出る。 */
 #routing-hub-screen .routing-hub-info-library-busy {
   position: absolute;
@@ -1993,7 +2165,7 @@
 
 #routing-hub-screen .routing-hub-info-library-busy-label {
   color: var(--routing-silver-strong);
-  font-size: 0.9rem;
+  font-size: var(--fs-sm);
   letter-spacing: 0.04em;
 }
 
@@ -2038,7 +2210,7 @@
   align-self: flex-start;
   margin: 0;
   color: var(--terrace-place-glow);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0.18em;
 }
 
@@ -2049,13 +2221,13 @@
 #routing-hub-screen .routing-hub-equipment-popup-meta {
   margin: 0;
   color: var(--terrace-word-quiet);
-  font-size: 0.8rem;
+  font-size: var(--fs-quiet);
 }
 
 #routing-hub-screen .routing-hub-equipment-popup-flavor {
   margin: 0;
   color: var(--terrace-word);
-  font-size: 0.88rem;
+  font-size: var(--fs-sm);
   line-height: 1.9;
 }
 
@@ -2071,23 +2243,23 @@
   100% { opacity: 1; }
 }
 
-/* 露台の要素（週・案内人・会話・左の列・天球儀）は揺り籠の間、地の下に隠れる。 */
+/* ハブの要素（週・案内人・会話・左の列・天球儀）は揺り籠の間、地の下に隠れる。 */
 #routing-hub-screen .routing-hub-star-cradle {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 60;
   overflow: hidden;
-  background: rgb(5 6 15);
+  background: var(--night-bg-0);
   animation: terrace-cradle-descend 1.2s ease-out both;
 }
 
-/* 地: 箱庭の絵（1600x900）を窓いっぱいに覆う一枚。座の位置はこの絵に対する割合なので、窓の縦横比が変わっても芝の上に留まる。 */
+/* 地: 箱庭の絵（1600x900）を 1440×900 舞台いっぱいに覆う一枚。座の位置はこの絵に対する割合なので芝の上に留まる。 */
 #routing-hub-screen .routing-hub-star-cradle-garden {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: max(100vw, 100vh * 16 / 9);
-  height: max(100vh, 100vw * 9 / 16);
+  width: 1600px;
+  height: 900px;
   transform: translate(-50%, -50%);
   background: url('/canonical/star_cradle/garden.jpg') 0 0 / 100% 100% no-repeat;
 }
@@ -2101,7 +2273,7 @@
   margin: 0;
   padding-left: 10px;
   color: var(--terrace-word);
-  font-size: 0.9rem;
+  font-size: var(--fs-sm);
   text-shadow: var(--terrace-word-halo);
 }
 
@@ -2118,7 +2290,7 @@
   height: 0;
 }
 
-/* 足元の淡い灯り: 鉢・生き物を置ける座（空きでも埋まっていても同じ）。選んだ座は金色に灯る。 */
+/* 足元の淡い光: 鉢・生き物を置ける座（空きでも埋まっていても同じ）。選んだ座は金色に光る。 */
 #routing-hub-screen .routing-hub-star-cradle-spot::before {
   content: '';
   position: absolute;
@@ -2127,12 +2299,12 @@
   width: 180px;
   height: 48px;
   border-radius: 50%;
-  background: radial-gradient(ellipse at center, rgb(159 180 255 / 0.38), rgb(159 180 255 / 0) 70%);
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--night-accent) 38%, transparent), transparent 70%);
   pointer-events: none;
 }
 
 #routing-hub-screen .routing-hub-star-cradle-spot.is-selected::before {
-  background: radial-gradient(ellipse at center, rgb(255 214 120 / 0.75), rgb(255 214 120 / 0) 72%);
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--night-gold) 75%, transparent), transparent 72%);
 }
 
 #routing-hub-screen .routing-hub-star-cradle-figure {
@@ -2166,7 +2338,7 @@
 }
 
 #routing-hub-screen .routing-hub-star-cradle-free-item .terrace-empty-art {
-  filter: drop-shadow(0 0 1.5px rgb(5 6 15 / 0.9)) drop-shadow(0 0 5px rgb(5 6 15 / 0.6));
+  filter: drop-shadow(0 0 1.5px color-mix(in srgb, var(--night-bg-0) 90%, transparent)) drop-shadow(0 0 5px color-mix(in srgb, var(--night-bg-0) 60%, transparent));
 }
 
 #routing-hub-screen .routing-hub-star-cradle-figure .terrace-empty-art {
@@ -2235,7 +2407,7 @@
   align-items: center;
   gap: 4px;
   color: var(--terrace-word);
-  font-size: 1.02rem;
+  font-size: var(--fs-body);
   letter-spacing: 0.06em;
   text-shadow: var(--terrace-word-halo);
 }
@@ -2251,7 +2423,7 @@
   filter: drop-shadow(0 0 6px var(--routing-gold-glow));
 }
 
-/* 育ちの粒: 開花（孵化・成体）までの週の数だけ並べ、経った週を灯す。孵化の週の後に小さな間を空ける。 */
+/* 育ちの粒: 開花（孵化・成体）までの週の数だけ並べ、経った週を点灯する。孵化の週の後に小さな間を空ける。 */
 #routing-hub-screen .routing-hub-star-cradle-meter {
   display: inline-flex;
   align-items: center;
@@ -2263,13 +2435,13 @@
   height: 7px;
   border-radius: 50%;
   border: 1px solid var(--terrace-word-quiet);
-  box-shadow: 0 0 4px rgb(5 6 15 / 0.9);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--night-bg-0) 90%, transparent);
 }
 
 #routing-hub-screen .routing-hub-star-cradle-pip.is-lit {
   border-color: var(--terrace-word);
   background: var(--terrace-word);
-  box-shadow: 0 0 6px rgb(159 180 255 / 0.8);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--night-accent) 80%, transparent);
 }
 
 #routing-hub-screen .routing-hub-star-cradle-pip.is-gap {
@@ -2283,7 +2455,7 @@
   gap: 2px;
   margin-left: 6px;
   color: var(--terrace-word-quiet);
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   text-shadow: var(--terrace-word-halo);
 }
 
@@ -2302,7 +2474,7 @@
 #routing-hub-screen .routing-hub-star-cradle-empty-note {
   margin: 0;
   color: var(--terrace-word);
-  font-size: 0.85rem;
+  font-size: var(--fs-quiet);
   letter-spacing: 0.04em;
   text-shadow: var(--terrace-word-halo);
 }
@@ -2322,7 +2494,7 @@
   background: none;
   color: var(--terrace-word);
   font: inherit;
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   text-shadow: var(--terrace-word-halo);
   cursor: pointer;
 }
@@ -2330,19 +2502,22 @@
 #routing-hub-screen .routing-hub-star-cradle-material img {
   width: 26px;
   height: 26px;
-  filter: drop-shadow(0 0 3px rgb(5 6 15 / 0.9));
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--night-bg-0) 90%, transparent));
 }
 
 /* 名付け: 名付けのアイコンを押すと、その場に名の入力が開く。 */
 #routing-hub-screen .routing-hub-star-cradle-name-input {
-  width: 9em;
+  box-sizing: border-box;
+  width: min(26em, 518px);
+  max-width: 100%;
   padding: 2px 6px;
   border: 0;
   border-bottom: 1px solid var(--terrace-word-quiet);
-  background: rgb(5 6 15 / 0.45);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--night-bg-0) 45%, transparent);
   color: var(--terrace-word);
   font: inherit;
-  font-size: 0.95rem;
+  font-size: var(--fs-popup);
   text-shadow: var(--terrace-word-halo);
 }
 
@@ -2356,6 +2531,7 @@
   position: absolute;
   left: 73.125%;
   top: 50.222%;
+  font-variant-numeric: tabular-nums;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -2373,7 +2549,7 @@
   align-items: center;
   gap: 2px;
   color: var(--terrace-word);
-  font-size: 1.15rem;
+  font-size: var(--fs-place);
   text-shadow: var(--terrace-word-halo);
 }
 
@@ -2391,7 +2567,7 @@
   background: none;
   color: var(--terrace-word);
   font: inherit;
-  font-size: 1rem;
+  font-size: var(--fs-body);
   text-shadow: var(--terrace-word-halo);
   cursor: pointer;
 }
@@ -2400,12 +2576,12 @@
   width: 30px;
   height: 30px;
   object-fit: contain;
-  filter: drop-shadow(0 0 3px rgb(5 6 15 / 0.9));
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--night-bg-0) 90%, transparent));
 }
 
 #routing-hub-screen .routing-hub-star-cradle-count {
   color: var(--terrace-word-quiet);
-  font-size: 0.8rem;
+  font-size: var(--fs-quiet);
 }
 
 #routing-hub-screen .routing-hub-star-cradle-seed .terrace-sigil {
@@ -2443,10 +2619,339 @@
 
 @media (prefers-reduced-motion: reduce) {
   #routing-hub-screen .routing-hub-cradle-globe,
+  #routing-hub-screen .routing-hub-cradle-globe.is-ready::before,
   #routing-hub-screen .routing-hub-message-stream .chat-message.pop-in,
   #routing-hub-screen .routing-hub-star-cradle,
   #routing-hub-screen .routing-hub-star-cradle-sprite-plant,
   #routing-hub-screen .routing-hub-star-cradle-sprite-creature {
     animation: none;
+  }
+
+  #routing-hub-screen .routing-hub-cradle-globe.is-ready::before {
+    opacity: 0.65;
+    transform: none;
+  }
+
+  #routing-hub-screen .routing-hub-message-stream .routing-hub-achievement-reward.pop-in {
+    animation: terrace-fade-in 0.4s ease-out both;
+  }
+}
+
+/* ── 会話の栞（ハブのホバー栞アイコン・左ドロワー「日記｜栞」切替） ──────────────────────── */
+#routing-hub-screen .routing-hub-message-stream .character-message {
+  align-items: flex-start;
+}
+
+#routing-hub-screen .routing-hub-message-stream .character-message .quote-bookmark-button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--routing-silver-dim);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease, color 160ms ease, filter 160ms ease;
+}
+
+#routing-hub-screen .routing-hub-message-stream .character-message:hover .quote-bookmark-button,
+#routing-hub-screen .routing-hub-message-stream .character-message:focus-within .quote-bookmark-button {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#routing-hub-screen .routing-hub-message-stream .character-message.is-bookmarked .quote-bookmark-button {
+  opacity: 0.72;
+  pointer-events: auto;
+  color: var(--terrace-place-glow);
+  filter: drop-shadow(0 0 6px var(--routing-gold-glow));
+}
+
+#routing-hub-screen .routing-hub-message-stream .character-message.is-bookmarked:hover .quote-bookmark-button,
+#routing-hub-screen .routing-hub-message-stream .character-message.is-bookmarked:focus-within .quote-bookmark-button {
+  opacity: 1;
+}
+
+#routing-hub-screen .routing-hub-message-stream .character-message .quote-bookmark-button:hover,
+#routing-hub-screen .routing-hub-message-stream .character-message .quote-bookmark-button:focus-visible {
+  color: var(--routing-starlight);
+  outline: none;
+  filter: drop-shadow(0 0 6px var(--routing-glow));
+}
+
+#routing-hub-screen .routing-hub-message-stream .character-message .quote-bookmark-button.is-bookmarked:hover,
+#routing-hub-screen .routing-hub-message-stream .character-message .quote-bookmark-button.is-bookmarked:focus-visible {
+  color: var(--terrace-place-glow);
+  filter: drop-shadow(0 0 8px var(--routing-gold-glow));
+}
+
+#routing-hub-screen .routing-hub-message-stream .quote-bookmark-icon {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#routing-hub-screen .routing-hub-message-stream .quote-bookmark-button.is-bookmarked .quote-bookmark-icon {
+  fill: currentColor;
+}
+
+#routing-hub-screen .routing-hub-message-stream .character-message.is-bookmarked .message-bubble p {
+  text-shadow: 0 0 12px var(--routing-gold-glow), var(--terrace-word-halo);
+}
+
+#routing-hub-screen[data-graduation-road] .quote-bookmark-button {
+  display: none;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-drawer-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-drawer-tab {
+  padding: 2px 4px;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--routing-silver-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.14em;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-drawer-tab:hover,
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-drawer-tab:focus-visible {
+  color: var(--routing-silver-strong);
+  outline: none;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-drawer-tab.is-active {
+  color: var(--routing-silver-strong);
+  border-bottom-color: var(--routing-starlight);
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-drawer-tab-sep {
+  color: var(--routing-line-strong);
+  font-size: var(--fs-xs);
+  user-select: none;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-drawer-panel {
+  display: grid;
+  gap: 12px;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-loading {
+  min-height: 48px;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-empty {
+  margin: 12px 0 0;
+  color: var(--routing-silver-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  letter-spacing: 0.04em;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-list {
+  display: grid;
+  gap: 16px;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-item {
+  display: grid;
+  gap: 8px;
+  padding: 2px 0 14px 12px;
+  border-left: 1px solid var(--routing-line);
+  border-bottom: 1px solid var(--routing-line);
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-item:last-child {
+  border-bottom: 0;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-text {
+  margin: 0;
+  color: var(--routing-silver-strong);
+  font-size: var(--fs-popup);
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--routing-silver-dim);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-delete {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--routing-silver-dim);
+  font-size: var(--fs-body);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.68;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-delete:hover,
+#routing-hub-screen .routing-hub-info-popup-body .quote-bookmark-delete:focus-visible {
+  opacity: 1;
+  color: var(--routing-starlight);
+  outline: none;
+}
+
+/* ── 作りたい印（ルーティングハブ連動）: 文字を置かず、淡い金色の光だけで示す ── */
+#routing-hub-screen .routing-hub-craft-pin-lights {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: 14px;
+}
+
+#routing-hub-screen .routing-hub-craft-pin-light {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px 7px;
+  border: 1px solid var(--routing-gold-glow);
+  border-radius: 999px;
+  background: var(--routing-panel);
+  color: var(--terrace-place-glow);
+  box-shadow: 0 0 12px var(--routing-gold-glow);
+  transition: opacity 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+#routing-hub-screen .routing-hub-craft-pin-dest-icon {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+#routing-hub-screen .routing-hub-craft-pin-light .craft-pin-star {
+  display: block;
+  width: 11px;
+  height: 11px;
+}
+
+#routing-hub-screen .terrace-place-pin-star {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 3px;
+  vertical-align: -0.1em;
+  color: var(--terrace-place-glow);
+  filter: drop-shadow(0 0 6px var(--routing-gold-glow));
+  transition: opacity 180ms ease, color 180ms ease;
+}
+
+#routing-hub-screen .terrace-place-pin-star .craft-pin-star {
+  display: block;
+  width: 12px;
+  height: 12px;
+}
+
+#routing-hub-screen .routing-hub-category-button[data-craft-pin-ready="true"]::before {
+  border-color: var(--routing-gold-glow);
+  box-shadow: 0 0 12px var(--routing-gold-glow);
+}
+
+#routing-hub-screen .routing-hub-category-pin-light {
+  position: absolute;
+  top: -12px;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--terrace-place-glow);
+  filter: drop-shadow(0 0 6px var(--routing-gold-glow));
+  pointer-events: none;
+  transition: opacity 180ms ease, color 180ms ease;
+}
+
+#routing-hub-screen .routing-hub-category-pin-light .craft-pin-star {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+
+#routing-hub-screen .routing-hub-info-ledger-materia .routing-hub-info-ledger-pin-badge,
+#routing-hub-screen .routing-hub-info-ledger-pin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  transition: opacity 180ms ease, color 180ms ease;
+}
+
+#routing-hub-screen .routing-hub-info-ledger-pin-badge .craft-pin-badge-count {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+}
+
+#routing-hub-screen .routing-hub-info-ledger-pin-badge .craft-pin-star {
+  display: block;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+}
+
+#routing-hub-screen .routing-hub-info-ledger-materia .routing-hub-info-ledger-pin-badge[data-pin-state="starlight"],
+#routing-hub-screen .routing-hub-info-ledger-pin-badge[data-pin-state="starlight"] {
+  color: var(--routing-starlight);
+  text-shadow: 0 0 8px var(--routing-glow);
+}
+
+#routing-hub-screen .routing-hub-info-ledger-materia .routing-hub-info-ledger-pin-badge[data-pin-state="gold"],
+#routing-hub-screen .routing-hub-info-ledger-pin-badge[data-pin-state="gold"] {
+  color: var(--terrace-place-glow);
+  text-shadow: 0 0 8px var(--routing-gold-glow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #routing-hub-screen .routing-hub-craft-pin-light,
+  #routing-hub-screen .terrace-place-pin-star,
+  #routing-hub-screen .routing-hub-category-pin-light,
+  #routing-hub-screen .routing-hub-info-ledger-pin-badge {
+    transition: opacity 80ms ease;
   }
 }

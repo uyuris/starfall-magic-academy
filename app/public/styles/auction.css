@@ -1,0 +1,728 @@
+/* ===== 競売場 (auction) screen ===== */
+/* 月相の絵を使う画面が共有する規則（conversationStage.js の月相の <img>）: the phase image fills its circular frame —
+   an opaque 500x500 square cover-fitted and clipped to the frame's border-radius. A missing asset surfaces as an
+   ordinary <img> load failure — no placeholder fallback is painted here. */
+.moon-phase-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The auction stands on the venue (会場で分け合う作り): the auction house's art fills the screen; 競売人ガロウ stands at
+   the back of the stage, the lot's picture stands on the rostrum with its name, one tagline and the price under it, the
+   week's 3〜5 bidders sit in the front rows left and right (filled from the corners inward, the inner seats further back
+   — higher and smaller), and the hand (the purse, the raise, the bid / drop buttons) is at the bottom middle. Faces are
+   matted onto the stage light (the conversation layer's litFace). Every word of the night stands in one place — the
+   spotlight band in front of the rostrum, one line at a time — and the seats tell the standing by light and the paddle
+   over the head. Its own --auction-* token layer holds the literal colors (test-by-token). */
+body:has(#academy-auction-screen.active) .layout {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+.academy-auction-screen {
+  --venue-accent: var(--day-accent-warm);
+  --place-art-position: center 46%;
+  --auction-amber: var(--day-accent-warm);
+  --auction-amber-deep: #c9a24a;
+  --auction-amber-glow: rgb(240 178 74 / 0.35);
+  --auction-amber-line: rgb(240 178 74 / 0.75);
+  --auction-ivory: var(--day-ink-strong);
+  --auction-amber-faint: rgb(240 178 74 / 0.18);
+  --auction-amber-rule: rgb(240 178 74 / 0.14);
+  --auction-window: rgb(5 6 15 / 0.62);
+  --auction-window-soft: rgb(5 6 15 / 0.48);
+  --auction-button-ground: rgb(5 6 15 / 0.6);
+  --auction-button-ground-off: rgb(5 6 15 / 0.35);
+  --auction-word-off: rgb(221 227 246 / 0.38);
+  --auction-line-off: rgb(221 227 246 / 0.22);
+  --auction-dusk: rgb(5 6 15 / 0.72);
+  --auction-dusk-soft: rgb(5 6 15 / 0.4);
+  --auction-dusk-corner: rgb(5 6 15 / 0.82);
+  --auction-dusk-corner-soft: rgb(5 6 15 / 0.42);
+  --auction-dusk-crown: rgb(5 6 15 / 0.85);
+  --auction-dusk-crown-soft: rgb(5 6 15 / 0.5);
+  --auction-light-rgb: 255 220 160;
+  --auction-lot-width: 560px;
+  --venue-dusk-middle:
+    radial-gradient(ellipse 170px 34px at 50% 38px, var(--auction-dusk-crown), var(--auction-dusk-crown-soft) 60%, transparent 100%),
+    radial-gradient(ellipse 330px 270px at 50% 58%, var(--auction-dusk), var(--auction-dusk-soft) 60%, transparent 100%),
+    radial-gradient(ellipse 380px 260px at 12% 100%, var(--auction-dusk-corner), var(--auction-dusk-corner-soft) 55%, transparent 100%),
+    radial-gradient(ellipse 380px 260px at 88% 100%, var(--auction-dusk-corner), var(--auction-dusk-corner-soft) 55%, transparent 100%);
+  overflow: hidden;
+}
+
+#academy-auction-screen.active {
+  display: block;
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--venue-night);
+}
+
+#academy-auction-screen [hidden] {
+  display: none;
+}
+
+.academy-auction-live {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+/* ── 演台: 品の絵が競売台に立ち、その下に分類・品名・一行の惹句・いまの額と持ち主。触れ込みの全文は演台に指かフォーカスが
+   乗ったときだけ、声の表示位置に出る ── */
+.academy-auction-lot {
+  position: absolute;
+  left: calc(50% - var(--auction-lot-width) / 2);
+  width: var(--auction-lot-width);
+  top: 340px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  text-shadow: var(--venue-halo);
+  outline: none;
+  cursor: default;
+}
+
+.academy-auction-lot p { margin: 0; }
+
+.academy-auction-lot-art {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 136px;
+  height: 136px;
+  margin-bottom: 4px;
+}
+
+/* 絵の後ろの光の溜まり（舞台の光の色）。 */
+.academy-auction-lot-art::before {
+  content: '';
+  position: absolute;
+  inset: -16px;
+  background: radial-gradient(closest-side, rgb(var(--auction-light-rgb) / 0.28), rgb(var(--auction-light-rgb) / 0.1) 58%, transparent 100%);
+}
+
+.academy-auction-lot-art img {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.academy-auction-lot-art[data-kind="face"] img {
+  -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 46%, #000 60%, transparent 100%);
+  mask-image: radial-gradient(ellipse 50% 50% at 50% 46%, #000 60%, transparent 100%);
+}
+
+.academy-auction-lot-art[data-kind="image"] img {
+  object-fit: contain;
+  filter: drop-shadow(0 4px 10px var(--venue-night)) drop-shadow(0 0 12px rgb(var(--auction-light-rgb) / 0.4));
+}
+
+.academy-auction-board-category {
+  color: var(--auction-amber-deep);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.24em;
+}
+
+.academy-auction-lot .academy-auction-board-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+  color: var(--auction-ivory);
+  font-size: var(--fs-xl);
+  letter-spacing: 0.12em;
+}
+
+.academy-auction-lot .academy-auction-board-tagline {
+  margin-top: 2px;
+  color: var(--venue-word-quiet);
+  font-size: var(--fs-popup);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+/* いまの額と、その額を持つ人（札の印と名。入札の前は「開始値」）。 */
+.academy-auction-standing {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 8px;
+}
+
+.academy-auction-price {
+  color: var(--auction-amber);
+  font-size: var(--fs-xl);
+  line-height: 1;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: var(--venue-halo), 0 0 22px var(--auction-amber-glow);
+}
+
+.academy-auction-price-unit {
+  margin-left: 6px;
+  font-size: var(--fs-lg);
+}
+
+.academy-auction-price.is-updated {
+  animation: academy-auction-price-pulse 0.9s ease-out;
+}
+
+@keyframes academy-auction-price-pulse {
+  0% { text-shadow: var(--venue-halo), 0 0 34px var(--auction-amber); }
+  100% { text-shadow: var(--venue-halo), 0 0 22px var(--auction-amber-glow); }
+}
+
+.academy-auction-holder {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--venue-word-quiet);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.academy-auction-holder .academy-auction-paddle {
+  width: 20px;
+  height: 20px;
+}
+
+/* 自分の出品の印（入札できない）: 品の名の前と、手元の入札の口の代わり。 */
+.academy-auction-consignor-badge { display: inline-flex; }
+.academy-auction-consignor-no-bid { display: inline-flex; }
+.academy-auction-no-bid-art {
+  width: 30px;
+  height: 30px;
+  fill: none;
+  stroke: var(--auction-amber);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 3px var(--venue-night)) drop-shadow(0 0 8px var(--auction-amber-glow));
+}
+
+.academy-auction-desk-no-bid {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--auction-amber);
+  font-size: var(--fs-popup);
+  text-shadow: var(--venue-halo);
+}
+
+.academy-auction-desk-no-bid .academy-auction-no-bid-art { width: 30px; height: 30px; }
+
+/* ── 声の表示位置: 演台の前の水平の帯。いま声を出している一人の名と言葉だけが立つ（一行 30 字ほどで 1〜2 行。長い発話は
+   頁に分けて同じ所で替わる）。地の文と自分の文は名なしで同じ所に立ち、手番が開くと空になる ── */
+.academy-auction-spotlight {
+  position: absolute;
+  left: 2.5%;
+  right: 2.5%;
+  top: 640px;
+  display: grid;
+  pointer-events: none;
+}
+
+.academy-auction-spotlight > * {
+  grid-area: 1 / 1;
+  align-self: start;
+  justify-self: center;
+  text-align: center;
+}
+
+.academy-auction-spotlight-speech {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+
+/* 話者の名: 琥珀の小さな字。左右に、名の側から消えていく極細の罫。 */
+.academy-auction-spotlight-name {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+  color: var(--auction-amber-deep);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  white-space: nowrap;
+  text-shadow: var(--venue-halo);
+}
+
+.academy-auction-spotlight-name::before,
+.academy-auction-spotlight-name::after {
+  content: '';
+  width: 72px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--auction-amber-line));
+}
+
+.academy-auction-spotlight-name::after { transform: scaleX(-1); }
+
+.academy-auction-word {
+  width: fit-content;
+  margin: 0;
+  color: var(--venue-word);
+  text-wrap: balance;
+  word-break: auto-phrase;
+  text-shadow: var(--venue-halo);
+  border-image: var(--venue-ellipse);
+}
+
+.academy-auction-spotlight-line {
+  max-width: 30em;
+  font-size: var(--fs-md);
+  line-height: 1.75;
+  letter-spacing: 0.03em;
+  text-align: center;
+}
+
+.academy-auction-spotlight-line[data-role="narration"] {
+  color: var(--venue-word-quiet);
+  font-size: var(--fs-popup);
+}
+
+/* 自分の文は主人公の声の色。 */
+.academy-auction-spotlight-line[data-seat="player"] { color: var(--player-word); }
+
+/* 頁の分け方を測るための、画面に出ない行。 */
+.academy-auction-spotlight-probe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* 囁きと触れ込み: 声の無いあいだだけ、同じ表示位置を借りて枠も箱も幕もなく浮かぶ（quietPopup.css の .quiet-popup・夜の色調）。
+   会場は --meta-* を持たないので、部品の色の役 --quiet-* を会場の夜の字（--venue-*）と競売の琥珀（--auction-*）から写す。 */
+#academy-auction-spotlight > .quiet-popup {
+  --quiet-deep: var(--venue-night);
+  --quiet-fade: var(--venue-shade);
+  --quiet-word-strong: var(--venue-word);
+  --quiet-word: var(--venue-word-quiet);
+  --quiet-word-dim: color-mix(in srgb, var(--venue-word-quiet) 62%, transparent);
+  --quiet-glow: var(--auction-amber-glow);
+  --quiet-accent: var(--auction-amber);
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  max-width: 34em;
+  font-size: var(--fs-popup);
+  text-shadow: var(--venue-halo);
+}
+
+#academy-auction-spotlight .academy-auction-whisper-name {
+  color: var(--auction-amber-deep);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.2em;
+}
+
+#academy-auction-spotlight :is(.academy-auction-whisper-line, .academy-auction-lot-detail-text) {
+  width: fit-content;
+  font-size: var(--fs-popup);
+  line-height: 1.7;
+  letter-spacing: 0.03em;
+  text-wrap: balance;
+  word-break: auto-phrase;
+  border-image: var(--venue-ellipse);
+}
+
+#academy-auction-spotlight .academy-auction-lot-detail-text { white-space: pre-line; }
+
+#academy-auction-spotlight .academy-auction-lot-detail-terms {
+  margin: 2px 0 0;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 席: 競売人は舞台の奥の中ほど、入札する人は客席の手前の左右（隅から内へ、内の席ほど奥 = 高く小さく） ── */
+.academy-auction-seats {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+}
+
+.academy-auction-seat {
+  position: absolute;
+  width: var(--seat-size);
+  margin: 0;
+  outline: none;
+  cursor: default;
+}
+
+/* 席の明暗だけで場況を語る: 待つ人・競っている人は舞台の暗さ、声を出している人・最高入札者・尋ねられた人は明るく、
+   降りた人は天鵞絨の暗がりへ一歩引いて沈む。 */
+.academy-auction-seat > * {
+  filter: brightness(0.8) saturate(0.9);
+  transition: filter 0.6s ease;
+}
+
+.academy-auction-seat[data-side] {
+  transform-origin: 50% 100%;
+  transition: translate 0.6s ease, scale 0.6s ease;
+}
+
+.academy-auction-seat-face {
+  aspect-ratio: 1;
+  -webkit-mask-image: radial-gradient(ellipse 50% 48% at 50% 48%, #000 56%, transparent 100%), linear-gradient(180deg, transparent 58%, #000 70%, #000 82%, transparent 100%), linear-gradient(90deg, transparent 0, #000 5%, #000 95%, transparent 100%);
+  -webkit-mask-composite: source-over, source-in;
+  mask-composite: add, intersect;
+  -webkit-mask-repeat: no-repeat;
+}
+
+/* 手前の隅の席は、絵の下の縁まで体が続く（下を溶かさない）。 */
+.academy-auction-seat[data-rank="0"] .academy-auction-seat-face {
+  -webkit-mask-image: radial-gradient(ellipse 50% 48% at 50% 48%, #000 56%, transparent 100%), linear-gradient(180deg, transparent 58%, #000 70%), linear-gradient(90deg, transparent 0, #000 5%, #000 95%, transparent 100%);
+}
+
+.academy-auction-seat-face img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.academy-auction-seat-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--seat-size) * 0.08);
+  margin: 0;
+  color: var(--venue-word-quiet);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.2em;
+  text-align: center;
+  white-space: nowrap;
+  text-shadow: var(--venue-halo);
+}
+
+.academy-auction-seat[data-seat="master"] { --seat-size: 210px; left: calc(50% - 105px); top: 14.2%; }
+.academy-auction-seat[data-seat="master"] .academy-auction-seat-name { bottom: -2px; }
+
+/* 席の配置は --seat-at（席の並ぶ面の幅の cqw）一つで、左の席は left、右の席は right に置く。 */
+.academy-auction-seat[data-side="left"] { left: var(--seat-at); }
+.academy-auction-seat[data-side="right"] { right: var(--seat-at); }
+.academy-auction-seat { --rank0-size: 250px; --rank0-at: 2.5cqw; --rank1-at: 17.5cqw; }
+.academy-auction-seat[data-rank="0"] { --seat-size: var(--rank0-size); --seat-at: var(--rank0-at); bottom: 0; }
+.academy-auction-seat[data-rank="1"] { --seat-size: 190px; --seat-at: var(--rank1-at); bottom: 9%; }
+
+/* 4 人・5 人の席: 内の席の名が手前の席の顔の外に収まるよう、内の席を隣の顔の脇まで離す。5 人は片側に 3 席並ぶので、
+   席を二回り詰めて隅へ寄せ、内の席ほど一段ずつ高く置く。 */
+.academy-auction-seat[data-count="4"] { --rank1-at: 19cqw; }
+.academy-auction-seat[data-count="5"][data-rank="0"] { --seat-size: 180px; --seat-at: 1cqw; }
+.academy-auction-seat[data-count="5"][data-rank="1"] { --seat-size: 150px; --seat-at: 16.25cqw; bottom: 14%; }
+.academy-auction-seat[data-count="5"][data-side="left"][data-rank="1"] { --seat-at: 9cqw; }
+.academy-auction-seat[data-count="5"][data-rank="2"] { --seat-size: 140px; --seat-at: 19cqw; bottom: 17%; }
+
+.academy-auction-seat[data-state="highest"] > * {
+  filter: brightness(1.06) drop-shadow(0 0 20px rgb(var(--auction-light-rgb) / 0.5));
+}
+
+.academy-auction-seat[data-state="down"] {
+  translate: 0 10px;
+  scale: 0.96;
+}
+
+.academy-auction-seat[data-state="down"] > * {
+  filter: brightness(0.2) saturate(0.5);
+}
+
+.academy-auction-seat:is([data-state="speaking"], [data-asked]) > * {
+  filter: brightness(1.04) drop-shadow(0 0 22px rgb(var(--auction-light-rgb) / 0.55));
+}
+
+/* 最高入札者の後ろの光の溜まり（舞台の光の色）。 */
+.academy-auction-seat[data-state="highest"]::before {
+  content: '';
+  position: absolute;
+  inset: -12% -12% 4%;
+  z-index: -1;
+  background: radial-gradient(closest-side, rgb(var(--auction-light-rgb) / 0.3), rgb(var(--auction-light-rgb) / 0.1) 60%, transparent 100%);
+}
+
+/* 札は頭の上に一つだけ: 最高入札者は光った札と額、まだ競っている人は光らない小さな札、降りた人と待つ人には無い。 */
+.academy-auction-seat-standing {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% - var(--seat-size) * 0.08);
+  translate: -50% 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--auction-amber);
+  font-size: var(--fs-md);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: var(--venue-halo), 0 0 18px var(--auction-amber-glow);
+}
+
+.academy-auction-paddle {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--auction-amber);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 3px var(--venue-night));
+}
+
+.academy-auction-seat-standing .academy-auction-paddle {
+  width: 22px;
+  height: 22px;
+  stroke: var(--auction-amber-deep);
+}
+
+.academy-auction-seat-standing[data-standing="highest"] .academy-auction-paddle {
+  width: 24px;
+  height: 24px;
+  stroke: var(--auction-amber);
+}
+
+.academy-auction-seat-standing[data-standing="highest"] .academy-auction-paddle,
+.academy-auction-desk-highest .academy-auction-paddle {
+  filter: drop-shadow(0 0 3px var(--venue-night)) drop-shadow(0 0 8px var(--auction-amber-line));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .academy-auction-seat[data-side] { transition: none; }
+}
+
+/* ── 手元: プレイヤーの席（画面のこちら側の下の中ほど）。所持金・上乗せ額・入札（額つき）・降りるを字で並べる ── */
+.academy-auction-desk {
+  position: absolute;
+  left: calc(50% - 420px);
+  width: 840px;
+  bottom: 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.academy-auction-bid-note {
+  margin: 0;
+  color: var(--venue-word-quiet);
+  font-size: var(--fs-sm);
+  text-shadow: var(--venue-halo);
+}
+
+.academy-auction-bid-note[data-reason="short"] { color: var(--auction-amber); }
+
+.academy-auction-desk-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+}
+
+.academy-auction-desk[data-consignment] .academy-auction-desk-row { gap: 40px; }
+.academy-auction-desk[data-consignment] :is(.academy-auction-raise, .academy-auction-ways) { display: none; }
+
+.academy-auction-purse {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--auction-ivory);
+  font-size: var(--fs-popup);
+  font-variant-numeric: tabular-nums;
+  text-shadow: var(--venue-halo);
+}
+
+.academy-auction-purse-mark {
+  width: 26px;
+  height: 22px;
+}
+
+.academy-auction-desk-highest {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--auction-amber);
+  font-size: var(--fs-popup);
+  text-shadow: var(--venue-halo);
+}
+
+.academy-auction-desk-highest .academy-auction-paddle {
+  width: 28px;
+  height: 28px;
+}
+
+.academy-auction-raise {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.academy-auction-raise-line {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--auction-amber-line);
+  text-shadow: var(--venue-halo);
+}
+
+.academy-auction-raise-name {
+  color: var(--auction-amber-deep);
+  font-size: var(--fs-quiet);
+}
+
+.academy-auction-raise-unit {
+  color: var(--auction-amber);
+  font-size: var(--fs-md);
+}
+
+.academy-auction-raise-floor {
+  color: var(--venue-word-quiet);
+  font-size: var(--fs-xs);
+  text-shadow: var(--venue-halo);
+}
+
+.academy-auction-bid-input {
+  width: 72px;
+  height: 1.4em;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--auction-ivory);
+  font: inherit;
+  font-size: var(--fs-lg);
+  line-height: 1.2;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  text-shadow: var(--venue-halo);
+  appearance: textfield;
+}
+
+.academy-auction-bid-input::-webkit-inner-spin-button,
+.academy-auction-bid-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.academy-auction-desk[data-active="false"] .academy-auction-raise { opacity: 0.45; }
+
+.academy-auction-ways {
+  display: flex;
+  gap: 16px;
+}
+
+/* 字のボタン（入札・降りる・出品しない）: 琥珀の線の楕円。押せないときは線も字も薄い。 */
+.academy-auction-word-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 20px;
+  border: 1px solid var(--auction-amber-line);
+  border-radius: 999px;
+  background: var(--auction-button-ground);
+  color: var(--auction-ivory);
+  font: inherit;
+  font-size: var(--fs-body);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  text-shadow: var(--venue-halo);
+  box-shadow: 0 0 8px var(--auction-amber-faint);
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease, color 160ms ease, background-color 160ms ease;
+}
+
+.academy-auction-word-button:is(:hover, :focus-visible):not(:disabled) {
+  outline: none;
+  border-color: var(--auction-amber);
+  box-shadow: 0 0 14px var(--auction-amber-glow);
+}
+
+.academy-auction-word-button:active:not(:disabled) { box-shadow: 0 0 4px var(--auction-amber-glow); }
+
+.academy-auction-word-button:disabled {
+  border-color: var(--auction-line-off);
+  background: var(--auction-button-ground-off);
+  color: var(--auction-word-off);
+  text-shadow: none;
+  box-shadow: none;
+  cursor: default;
+}
+
+.academy-auction-way-bid {
+  gap: 0.45em;
+  box-shadow: 0 0 14px var(--auction-amber-glow);
+}
+
+.academy-auction-bid-amount { font-variant-numeric: tabular-nums; }
+.academy-auction-bid-amount:empty { display: none; }
+
+/* ── 閉場: 今宵の結果が舞台に立ち、右上の出るアイコンでハブへ戻る ── */
+.academy-auction-closed {
+  position: absolute;
+  left: calc(50% - 320px);
+  width: 640px;
+  top: 40%;
+  z-index: 2;
+}
+
+.academy-auction-closed-results {
+  --result-serif: var(--runtime-reading-font);
+  --result-ink-dim: var(--venue-word-quiet);
+  --result-rule: var(--auction-amber-line);
+  --result-accent: var(--auction-amber);
+  --result-accent-glow: var(--auction-amber-glow);
+  font-variant-numeric: tabular-nums;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.academy-auction-closed-results li {
+  width: fit-content;
+  color: var(--venue-word);
+  font-size: var(--fs-body);
+  line-height: 1.8;
+  text-shadow: var(--venue-halo);
+  border-image: var(--venue-ellipse);
+}
+
+.academy-auction-closed-results li[data-result="passed_in"] { color: var(--venue-word-quiet); }
+
+/* 品名と結果を並べる一行。品名は語の途中で折れず、結果はそれだけで一つの塊。自分の落札は特別な報酬の段（resultType.css）。 */
+.academy-auction-closed-results li:not([data-result="won_by_player"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0 1.1em;
+}
+
+.academy-auction-closed-name {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.academy-auction-closed-outcome {
+  white-space: nowrap;
+}
+

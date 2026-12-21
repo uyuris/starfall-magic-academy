@@ -1,0 +1,898 @@
+#academy-map-screen.active {
+  display: grid;
+  height: 100%;
+  min-height: 0;
+}
+
+.academy-map-shell {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: var(--radius-map-shell);
+  padding: 18px;
+  background: var(--surface-map-shell);
+  border: 1px solid var(--border-shell-glass);
+  box-shadow: var(--shadow-map-shell);
+}
+
+.academy-map-shell.academy-training-shell {
+  grid-template-rows: minmax(0, 1fr);
+  padding: 12px;
+}
+
+.academy-map-shell:not(.academy-training-shell) {
+  border: 1px solid var(--border-warm);
+  border-radius: var(--radius-frame);
+  background: var(--surface-bigframe);
+  box-shadow: var(--shadow-academy-training-panel);
+}
+
+.academy-map-hero {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  margin-bottom: 10px;
+}
+
+.status-hero {
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 0.38fr);
+  margin-bottom: 20px;
+}
+
+.academy-map-hero h2 {
+  font-size: var(--fs-place);
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
+.academy-map-hero p:not(.eyebrow) {
+  max-width: 760px;
+  margin: 0;
+  color: var(--text-subtle);
+  line-height: 1.75;
+}
+
+/* Map screen reserves a right-edge column for the 学院/山林 region toggle. Scoped to the map
+   screen so the shared hero (companion/room/shop/settings) layout stays untouched. */
+#academy-map-screen .academy-map-hero {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+/* 夜のヘッダ帯: 英字 eyebrow をやめ、銀の控えめな夜見出し＋一行の説明にする。深夜地の上に座るので、見出しは
+   星明かり寄りの銀（--am-night-silver-strong）、説明は同じ銀を element opacity で落として読ませる。マップ画面
+   だけに scoped し、共有 hero へは触れない。 */
+#academy-map-screen .academy-map-heading {
+  display: grid;
+  gap: 4px;
+}
+
+#academy-map-screen .academy-map-heading h2 {
+  color: var(--am-night-silver-strong);
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 10px var(--am-night-glow);
+}
+
+#academy-map-screen #academy-map-lead {
+  /* Consume the --am-night-silver token and mute the sub-line with element opacity, so the header adds
+     no new color token and no literal color pin (token-consumption-only per the task acceptance). */
+  color: var(--am-night-silver);
+  opacity: 0.62;
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.03em;
+}
+
+.academy-map-hero-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.academy-map-region-toggle {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgb(var(--c-gold) / 0.30);
+  border-radius: var(--radius-pill);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-academy-training-panel);
+}
+
+.academy-map-region-button {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  padding: 7px 18px;
+  font: inherit;
+  font-size: var(--fs-quiet);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-subtle);
+  background: transparent;
+  cursor: pointer;
+  transition: color 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+
+.academy-map-region-button:hover:not(.is-active) {
+  color: var(--text-strong);
+  background: rgb(var(--c-gold) / 0.10);
+}
+
+.academy-map-region-button:focus-visible {
+  outline: 2px solid rgb(var(--c-gold) / 0.55);
+  outline-offset: 2px;
+}
+
+.academy-map-region-button.is-active {
+  color: var(--text-strong);
+  border-color: rgb(var(--c-gold) / 0.55);
+  background: rgb(var(--c-gold) / 0.20);
+  box-shadow: 0 0 16px rgb(var(--c-gold) / 0.20);
+}
+
+.academy-map-status-card {
+  display: grid;
+  gap: 7px;
+  box-sizing: border-box;
+  min-width: 360px;
+  min-height: 132px;
+  height: 132px;
+  overflow: hidden;
+  align-content: start;
+  border: 1px solid var(--border-warm);
+  border-radius: var(--radius-panel-compact);
+  padding: 16px;
+  background: var(--surface-map-status-card);
+  box-shadow: var(--shadow-map-status-card);
+}
+
+.academy-map-status-card span,
+.academy-map-status-card small {
+  color: var(--text-cool);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.11em;
+}
+.academy-map-status-card strong {
+  color: var(--text-strong);
+  font-size: var(--fs-place);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.academy-map-canvas {
+  position: relative;
+  width: min(100%, calc((var(--stage-h) - 164px) * 1672 / 941));
+  max-width: 100%;
+  aspect-ratio: 1672 / 941;
+  justify-self: center;
+  align-self: start;
+  overflow: hidden;
+  border: 1px solid rgb(var(--c-gold) / 0.24);
+  border-radius: var(--radius-map-canvas);
+  background:
+    var(--surface-map-canvas-overlay),
+    url('/canonical/academy_map/overview.jpg'),
+    var(--surface-map-canvas-base);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover, 100% 100%, cover;
+  box-shadow: var(--shadow-map-canvas);
+  transition: opacity 0.28s ease, filter 0.28s ease;
+}
+
+/* 山林（など学院以外）の地域に切り替えたときだけ俯瞰マップ画像を差し替える。
+   画像が未生成でもオーバーレイ／ベース層が残るのでレイアウトは破綻しない。 */
+.academy-map-canvas[data-map-region="sanrin"] {
+  background-image:
+    var(--surface-map-canvas-overlay),
+    url('/canonical/backgrounds/sanrin_overview_map.jpg'),
+    var(--surface-map-canvas-base);
+}
+
+/* 地域切り替えの無料ロード演出: 一瞬だけ俯瞰図を沈ませてから新地域のピンを出す。 */
+.academy-map-canvas.is-region-switching {
+  opacity: 0.45;
+  filter: saturate(0.7) brightness(0.92);
+}
+
+.academy-map-canvas.is-region-switching .academy-map-stage-layer {
+  opacity: 0;
+}
+
+.academy-map-hover-tooltip {
+  position: absolute;
+  z-index: 8;
+  display: grid;
+  gap: 5px;
+  width: 320px;
+  max-width: calc(100% - 32px);
+  padding: 12px 14px;
+  border: 1px solid rgb(var(--c-gold) / 0.62);
+  border-radius: var(--radius-map-tooltip);
+  background: var(--surface-map-hover-tooltip);
+  box-shadow: var(--shadow-map-tooltip);
+  backdrop-filter: blur(12px);
+  /* 位置は app.js が popup 実測サイズとキャンバス境界から left/top(px) を計算して設定する。
+     ここではフェード＋わずかな拡大の入場演出だけを持たせ、配置は持たない。 */
+  transform: scale(0.96);
+  transform-origin: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease, transform 150ms ease;
+}
+
+.academy-map-hover-tooltip.is-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* 説明文の無い吹き出し（購買・採取のピン）は名の大きさに収める。幅の上限は文のある吹き出しと同じ。 */
+.academy-map-hover-tooltip:has(> #academy-map-hover-description[hidden]) {
+  width: max-content;
+  max-width: min(320px, calc(100% - 32px));
+}
+
+.academy-map-hover-tooltip strong {
+  color: var(--text-strong);
+  font-size: var(--fs-popup);
+  line-height: 1.3;
+}
+
+.academy-map-hover-tooltip small {
+  color: var(--text-subtle);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  letter-spacing: 0.02em;
+}
+
+.academy-map-hover-occupants {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+  padding-top: 9px;
+  border-top: 1px solid rgb(var(--c-gold) / 0.22);
+}
+
+.academy-map-hover-occupants[hidden] {
+  display: none;
+}
+
+.academy-map-hover-occupants-label {
+  color: var(--eyebrow);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* 在室キャラ名は1名=1行で縦に積む。名前は途中で折り返さず、
+   万一チップ幅を超える長名は末尾省略（…）にして1行を保つ。 */
+.academy-map-hover-occupants-names {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.academy-map-hover-occupant-chip {
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid rgb(var(--c-gold) / 0.42);
+  border-radius: var(--radius-pill);
+  background: var(--surface-chip);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.academy-map-hover-occupant-chip.is-buddy {
+  color: var(--text-buddy-badge);
+  background: var(--surface-buddy-badge);
+}
+
+.academy-map-hover-occupant-chip.is-enemy {
+  color: var(--text-enemy);
+  background: var(--surface-enemy-badge);
+}
+
+.academy-map-hover-occupant-chip.is-creature {
+  color: var(--text-strong);
+  background: rgb(var(--c-gold) / 0.16);
+}
+
+.academy-map-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--surface-map-grid);
+}
+
+.academy-map-spine {
+  display: none;
+}
+
+.academy-map-stage-layer {
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.2s ease;
+}
+
+.academy-map-node {
+  /* 舞台ピンは region＋状態別のアセット画像。背景画像は app.js が
+     academyMapPinImageUrl(region, hasBuddy, hasEnemy) から set する。
+     ボックス下端中央を座標に合わせ、ピン先端が舞台位置を指す。 */
+  position: absolute;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center bottom;
+  background-size: contain;
+  color: var(--text-strong);
+  cursor: pointer;
+  transform: translate(-50%, -100%) rotate(0deg);
+  transform-origin: 50% 100%;
+  transition: filter 0.16s ease;
+  z-index: 1;
+  touch-action: none;
+}
+
+.academy-map-node.is-drag-editable {
+  cursor: grab;
+}
+
+.academy-map-node.is-dragging {
+  cursor: grabbing;
+  filter: brightness(1.22);
+  z-index: 4;
+}
+
+.academy-map-node:hover:not(:disabled),
+.academy-map-node:focus-visible:not(:disabled) {
+  transform: translate(-50%, -100%) rotate(0deg);
+  filter: brightness(1.16) drop-shadow(0 3px 7px var(--am-night-shadow));
+  outline: none;
+  z-index: 5;
+}
+
+.academy-map-location-card {
+  background: var(--surface-map-location-card);
+}
+
+.academy-map-action-button {
+  min-width: 132px;
+  padding: 11px 18px;
+  border-radius: var(--radius-pill);
+  border: var(--border-academy-action-button);
+  background: var(--btn-secondary-bg);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-map-button);
+  backdrop-filter: blur(12px);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
+}
+
+.academy-map-action-button:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.02);
+  border-color: rgb(var(--c-gold) / 0.74);
+  box-shadow: var(--shadow-map-button-hover);
+}
+
+/* ── 学院マップ画面「昼の学院」層（#academy-map-screen 専用） ─────────────────────────────────────────
+   陽射しを浴びた石造りの学院に調和する温墨・象牙色・アンティークゴールド・陽光の色調。画面全体が直接その画面で、
+   マップ・左カテゴリ rail→ドロワー・上部の週グリフ・到着演出が載る（青背景画像＋大ウィンドウの外殻は無い）。
+   他画面の --routing-* / --cd-* や共有シェル共有トークンには一切触れない。 */
+#academy-map-screen {
+  --am-night-0: var(--day-bg-0);
+  --am-night-1: var(--day-bg-1);
+  --am-night-2: var(--day-bg-2);
+  --am-night-silver: var(--day-ink);
+  --am-night-silver-strong: var(--day-ink-strong);
+  --am-night-silver-dim: var(--day-ink-dim);
+  --am-night-starlight: var(--day-accent);
+  --am-night-moon: var(--day-sun);
+  --am-night-line: var(--day-line);
+  --am-night-line-strong: var(--day-line-strong);
+  --am-night-panel: rgb(32 25 19 / 0.72);
+  --am-night-panel-strong: rgb(28 22 16 / 0.88);
+  --am-night-glow: rgb(242 217 152 / 0.44);
+  --am-night-scrim: rgb(24 18 12 / 0.34);
+  --am-night-shadow: rgb(22 16 10 / 0.62);
+  --am-sun-ray-mask: radial-gradient(circle, transparent 58%, #000 60% 74%, transparent 76%);
+  /* 隅飾りの位置オフセット(px)。実宣言（var() fallback を持たない）。?calibrate=academy-map が
+     ドラッグ確定値をここへ焼き戻す。 */
+  --am-corner-tl-dx: 0px;
+  --am-corner-tl-dy: 0px;
+  --am-corner-tr-dx: 0px;
+  --am-corner-tr-dy: 0px;
+  --am-corner-bl-dx: 0px;
+  --am-corner-bl-dy: 0px;
+  --am-corner-br-dx: 0px;
+  --am-corner-br-dy: 0px;
+}
+
+/* 外殻の廃止: 共有シェル（.academy-map-shell / :not(.academy-training-shell)＝会話セッション・購買と共有）の
+   「金枠＋大枠 fill＋角丸の大ウィンドウ」chrome を、この画面だけ打ち消す。学院マップは routing hub と同じ
+   「画面全体が直接その画面」構成にする — 深夜地（scrim/グラデーション＋星明かりグロウ）を shell に直接敷き、
+   マップ・rail・ドロワーがその上に載る。共有の base ルール（grid / rows / overflow / position）は温存する。 */
+#academy-map-screen .academy-map-shell {
+  padding: var(--space-5);
+  border: 0;
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 72% 12%, var(--am-night-glow), transparent 46%),
+    radial-gradient(circle at 12% 88%, var(--am-night-line), transparent 40%),
+    linear-gradient(160deg, var(--am-night-1), var(--am-night-0) 62%);
+  box-shadow: none;
+}
+
+/* 週グリフはハブの topbar と同じ「上部の控えめな常設」位置。グリッド行を増やすと canvas の縦予算
+   （--surface-map-canvas の 164px 予約）を崩すため、シェル上端中央に絶対配置で重ね、行を消費しない。 */
+.academy-map-topbar {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.academy-map-sun-glyph {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 42%, var(--am-night-moon), var(--am-night-starlight) 58%, transparent 74%);
+  box-shadow: 0 0 12px var(--am-night-glow);
+}
+
+/* 8本の光条（日時計/太陽モチーフ）。masked conic-gradient のリングで disc の外周に淡く出す。 */
+.academy-map-sun-glyph::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg,
+    var(--am-night-starlight) 0 3deg, transparent 3deg 42deg,
+    var(--am-night-starlight) 42deg 45deg, transparent 45deg 87deg,
+    var(--am-night-starlight) 87deg 90deg, transparent 90deg 132deg,
+    var(--am-night-starlight) 132deg 135deg, transparent 135deg 177deg,
+    var(--am-night-starlight) 177deg 180deg, transparent 180deg 222deg,
+    var(--am-night-starlight) 222deg 225deg, transparent 225deg 267deg,
+    var(--am-night-starlight) 267deg 270deg, transparent 270deg 312deg,
+    var(--am-night-starlight) 312deg 315deg, transparent 315deg 360deg);
+  -webkit-mask: var(--am-sun-ray-mask);
+          mask: var(--am-sun-ray-mask);
+  opacity: 0.85;
+}
+
+.academy-map-week {
+  color: var(--am-night-silver);
+  font-size: var(--fs-quiet);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-shadow: 0 1px 6px var(--am-night-shadow);
+}
+
+/* row 2 (canvas 行) を左 rail + マップの 2 カラムにする。canvas は自身の width/aspect と justify-self:center
+   を保つので縦予算は不変（rail は横方向を狭めるだけ）。 */
+.academy-map-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 18px;
+  min-height: 0;
+  align-items: start;
+}
+
+.academy-map-category-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--am-night-line);
+  border-radius: var(--radius-panel-compact);
+  background: var(--am-night-panel);
+  box-shadow: 0 12px 30px var(--am-night-shadow);
+  /* rail はドロワー表示中も使える: info popup の backdrop より前面に重ねて、開いたまま別カテゴリへ直接
+     切り替えられる（ハブと同じ操作文法・openAcademyMapInfo は既開でも切替）。閉じる操作（backdrop クリック /
+     閉じるのアイコン）はドロワー領域側で従来どおり機能する。 */
+  position: relative;
+  z-index: 7;
+}
+
+.academy-map-category-button {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  width: 60px;
+  padding: 7px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-panel-compact);
+  background: transparent;
+  color: var(--am-night-silver);
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+
+.academy-map-category-icon {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 5px var(--am-night-shadow));
+}
+
+.academy-map-category-label {
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--am-night-silver);
+  opacity: 0.85;
+}
+
+.academy-map-category-button:hover {
+  border-color: var(--am-night-line-strong);
+  background: var(--am-night-panel-strong);
+}
+
+.academy-map-category-button:focus-visible {
+  outline: none;
+  border-color: var(--am-night-line-strong);
+  box-shadow: 0 0 0 2px var(--am-night-glow);
+}
+
+.academy-map-category-button.is-active {
+  border-color: var(--am-night-starlight);
+  background: var(--am-night-panel-strong);
+  box-shadow: 0 0 14px var(--am-night-glow);
+}
+
+/* マップ額装: panel_9slice の 9-slice フレーム。透明 border に border-image を敷き、中央（マップ画像）は
+   fill せず透過。ピン（.academy-map-node z-index:1）はこの上に描かれる（frame は z-index 未指定で下）。 */
+.academy-map-frame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-style: solid;
+  border-width: 30px;
+  border-image-source: url('/canonical/academy_map/ui/panel_9slice.png');
+  border-image-slice: 100;
+  border-image-repeat: stretch;
+}
+
+/* 隅飾り: corner_01/corner_02 を四隅に置く。素材は左上向きに描かれているので、各隅へ回転して寄せる。
+   位置オフセットは --am-corner-*-dx/dy（実宣言）で与え、後続の校正ツール（?calibrate=academy-map）が拾う。 */
+.academy-map-corner {
+  position: absolute;
+  z-index: 3;
+  width: 72px;
+  height: auto;
+  pointer-events: none;
+  opacity: 0.92;
+  filter: drop-shadow(0 2px 6px var(--am-night-shadow));
+}
+
+.academy-map-corner-tl {
+  top: 0;
+  left: 0;
+  transform-origin: top left;
+  transform: translate(var(--am-corner-tl-dx), var(--am-corner-tl-dy));
+}
+
+.academy-map-corner-tr {
+  top: 0;
+  right: 0;
+  transform-origin: top right;
+  transform: translate(var(--am-corner-tr-dx), var(--am-corner-tr-dy)) rotate(90deg);
+}
+
+.academy-map-corner-bl {
+  bottom: 0;
+  left: 0;
+  transform-origin: bottom left;
+  transform: translate(var(--am-corner-bl-dx), var(--am-corner-bl-dy)) rotate(-90deg);
+}
+
+.academy-map-corner-br {
+  bottom: 0;
+  right: 0;
+  transform-origin: bottom right;
+  transform: translate(var(--am-corner-br-dx), var(--am-corner-br-dy)) rotate(180deg);
+}
+
+/* 到着着地演出: showScreen('academy-map') 時に #academy-map-screen へ is-day-arriving を~600ms 付与し、
+   マップが沈黙から立ち上がる（暗→通常の opacity/filter の settle-in）。class 名は app.js 側の behavior hook
+   なので温存する。routing 到着経路も loop 表示も同じ show 経由なので害はない。 */
+@keyframes academy-map-day-arrive {
+  0% { opacity: 0.55; filter: brightness(0.82) saturate(0.9); }
+  100% { opacity: 1; filter: brightness(1) saturate(1); }
+}
+
+#academy-map-screen.is-day-arriving .academy-map-canvas {
+  animation: academy-map-day-arrive 600ms ease-out;
+}
+
+/* 左カテゴリ rail→情報ポップアップ: 器は共有の夜の帯（.night-band・hubTerrace.css）。ここは重なりの順だけ。 */
+.academy-map-info-popup {
+  z-index: 6;
+}
+
+.academy-map-info-empty-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px dashed var(--am-night-line-strong);
+  border-radius: 14px;
+  background: var(--am-night-panel);
+}
+
+.academy-map-info-empty-title {
+  color: var(--am-night-silver-strong);
+  font-size: var(--fs-sm);
+}
+
+.academy-map-info-empty-note {
+  margin: 0;
+  color: var(--am-night-silver-dim);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.academy-map-info-loading {
+  padding: 18px 16px;
+  border: 1px dashed var(--am-night-line-strong);
+  border-radius: 14px;
+  background: var(--am-night-panel);
+  color: var(--am-night-silver-dim);
+  text-align: center;
+}
+
+.academy-map-info-buddy-card,
+.academy-map-info-roster-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--am-night-line);
+  border-radius: 14px;
+  background: var(--am-night-panel);
+}
+
+.academy-map-info-portrait {
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  object-fit: cover;
+  border: 1px solid var(--am-night-line-strong);
+}
+
+.academy-map-info-roster-face {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--am-night-line);
+}
+
+.academy-map-info-buddy-body,
+.academy-map-info-roster-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.academy-map-info-buddy-name,
+.academy-map-info-roster-name {
+  color: var(--am-night-silver-strong);
+  font-size: var(--fs-popup);
+}
+
+.academy-map-info-roster-meta {
+  color: var(--am-night-silver-dim);
+  font-size: var(--fs-xs);
+}
+
+.academy-map-info-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.academy-map-info-chip {
+  padding: 2px 10px;
+  border: 1px solid var(--am-night-line);
+  border-radius: 999px;
+  background: var(--am-night-line);
+  color: var(--am-night-silver);
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.04em;
+}
+
+.academy-map-info-roster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.academy-map-info-ledger-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.academy-map-info-ledger-group-title {
+  margin: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--am-night-line);
+  color: var(--am-night-silver-dim);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: 0.14em;
+}
+
+.academy-map-info-ledger {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.academy-map-info-ledger-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--am-night-line);
+  border-radius: 12px;
+  background: var(--am-night-panel);
+}
+
+.academy-map-info-ledger-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.academy-map-info-ledger-head-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.academy-map-info-ledger-head strong {
+  color: var(--am-night-silver-strong);
+  font-size: var(--fs-sm);
+}
+
+.academy-map-info-ledger-quantity {
+  color: var(--am-night-silver-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.academy-map-info-ledger-use-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--am-night-line);
+  border-radius: 50%;
+  background: var(--am-night-panel);
+  color: var(--am-night-silver-strong);
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
+}
+
+.academy-map-info-ledger-use-icon svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.academy-map-info-ledger-use-icon:hover:not(:disabled),
+.academy-map-info-ledger-use-icon:focus-visible {
+  outline: none;
+  border-color: var(--am-night-starlight);
+  box-shadow: 0 0 10px var(--am-night-glow);
+}
+
+.academy-map-info-ledger-use-icon:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.academy-map-info-ledger-feedback {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--am-night-line);
+  border-radius: 8px;
+  background: var(--am-night-panel);
+  color: var(--am-night-silver);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.academy-map-info-ledger-feedback[data-tone="error"] {
+  border-color: var(--am-night-line-strong);
+  color: var(--am-night-silver-strong);
+}
+
+.academy-map-info-ledger-desc {
+  margin: 0;
+  color: var(--am-night-silver-dim);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+}
+
+/* Dungeon-material meta badges (属性 + T<tier>): pill chips toned in the map night silver token layer. */
+.academy-map-info-ledger-materia { display: flex; flex-wrap: wrap; gap: 6px; }
+.academy-map-info-ledger-materia span {
+  padding: 1px 8px;
+  border: 1px solid var(--am-night-line);
+  border-radius: 999px;
+  background: var(--am-night-panel);
+  color: var(--am-night-silver-strong);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.academy-map-info-money-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  padding: 18px;
+  border: 1px solid var(--am-night-line-strong);
+  border-radius: 16px;
+  background: radial-gradient(circle at 30% 20%, var(--am-night-glow), var(--am-night-panel));
+}
+
+.academy-map-info-money-value {
+  color: var(--am-night-silver-strong);
+  font-size: var(--fs-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.academy-map-info-money-label {
+  color: var(--am-night-silver-dim);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.08em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #academy-map-screen.is-day-arriving .academy-map-canvas {
+    animation: none;
+  }
+}
+

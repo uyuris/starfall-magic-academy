@@ -30,9 +30,9 @@ const LIBRARY_COLLECTION_STYLE_IDS = new Set(['light', 'solemn', 'dry', 'intimat
 // re-sort at parse time — 並び替え is a separate display step). A non-object payload, a missing/non-array entries
 // field, or an entry missing a rendered field (entry_id a non-empty string unique across the surface, title /
 // category / text non-empty strings, layer in the closed set, book_id agreeing with the layer, read_week a
-// non-negative integer, favorite a boolean, style_id null or in the closed style set) is broken state → fail
-// fast (never a silent empty list, never a defaulted favorite or style). The same array is returned (identity), so
-// no copy/transform can silently drop entries or fields.
+// positive integer (1-based week number), favorite a boolean, style_id null or in the closed style set) is broken
+// state → fail fast (never a silent empty list, never a defaulted favorite or style). The same array is returned
+// (identity), so no copy/transform can silently drop entries or fields.
 export function parseLibraryCollectionEntries(payload) {
   if (!payload || typeof payload !== 'object') {
     throw new Error(`library collection response must be an object, got ${JSON.stringify(payload)}`);
@@ -69,8 +69,8 @@ export function parseLibraryCollectionEntries(payload) {
     } else if (typeof entry.book_id !== 'string' || entry.book_id === '') {
       throw new Error(`library collection ${entry.layer} entry requires a non-empty book_id, got ${JSON.stringify(entry)}`);
     }
-    if (!Number.isInteger(entry.read_week) || entry.read_week < 0) {
-      throw new Error(`library collection entry requires a non-negative integer read_week, got ${JSON.stringify(entry.read_week)}`);
+    if (!Number.isInteger(entry.read_week) || entry.read_week < 1) {
+      throw new Error(`library collection entry requires a positive integer read_week, got ${JSON.stringify(entry.read_week)}`);
     }
     if (typeof entry.favorite !== 'boolean') {
       throw new Error(`library collection entry requires a boolean favorite, got ${JSON.stringify(entry)}`);

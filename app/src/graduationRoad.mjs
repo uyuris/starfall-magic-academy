@@ -1,17 +1,19 @@
-// 卒業の星の道の材料: 一年に出会った人（道に灯る星）と、卒業の相手の最後の一言。どちらも保存の記録から読むだけで、LM は呼ばない。
-// 卒業の会話を締めるとその本文は消える（conversationPipeline の discardConversationContent）ので、frontend は締めの前にこれを読む。
+// 卒業の星路の材料: 一年に出会った人（星路に並ぶ星）と、卒業の相手の最後の一言。どちらも保存の記録から読むだけで、LM は呼ばない。
+// 卒業の会話を終了するとその本文は消える（conversationPipeline の discardConversationContent）ので、frontend は終了前にこれを読む。
 //
 // 人と星:
-// - 灯る候補は、締まった会話が一つでもある人（affinity.json の applied_affinity_conversation_ids が空でない人）と、卒業の相手。
-// - 関わりの深い順（好感度 → 会話の数 → 早く出会った順）に GRADUATION_ROAD_LIMIT 人まで灯す。案内人と卒業の相手は必ず灯る。
-// - 道に並ぶのは出会った順（その人の締まった会話のいちばん早い週。同じ週なら案内人が先）。締まった会話の無い相手は卒業の会話の週。
-// - 星の明るさは、灯る人の好感度の最低〜最高を GRADUATION_ROAD_DIMMEST〜1.0 へ線形に写す（全員同じなら全員 1.0）。
+// - 表示候補は、終了した会話が一つでもある人（affinity.json の applied_affinity_conversation_ids が空でない人）と、卒業の相手。
+// - 関わりの深い順（好感度 → 会話の数 → 早く出会った順）に GRADUATION_ROAD_LIMIT 人まで選んで表示する。案内人と卒業の相手は必ず含める。
+// - 星路に並ぶのは出会った順（その人の終了した会話のいちばん早い週。同じ週なら案内人が先）。終了した会話の無い相手は卒業の会話の週。
+// - 星の明るさは、表示する人の好感度の最低〜最高を GRADUATION_ROAD_DIMMEST〜1.0 へ線形に写す（全員同じなら全員 1.0）。
 // - 寄り添う星はバディーの成立（buddy_updates の established）とスキルの登録（skills.json の self_change）の数。
 // 最後の一言: 卒業の会話の最後の assistant の発話から、仕草（丸括弧の段。製品の吹き出しの分け方と同じ）を外した台詞の段。
+// 栞の一言: 星路の人と卒業の相手それぞれに、そのスロットの栞（quote_bookmarks.json）から一枚（いちばん新しい週、同じ週なら後に挟んだもの）を添える。栞が無ければ null。
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createStorageApi } from './storage.mjs';
 import { normalizeCharacterAffinityFile } from './affinitySchema.mjs';
+import { QUOTE_BOOKMARKS_PATH, normalizeQuoteBookmarks, selectLatestQuoteBookmarkForCharacter } from './quoteBookmarks.mjs';
 import { publicCanonicalFaceUrl, selectableCharacterDisplaySummary } from './characterCatalog.mjs';
 import { ROUTING_PERSONA_CHARACTER_ID, routingPersonaDisplayName } from './routingPersona.mjs';
 import { routingPersonaVisualSetId } from './routingPersonaVisual.mjs';
@@ -30,7 +32,7 @@ function graduationRoadError(message, statusCode = 409) {
   return error;
 }
 
-// 最後の一言の台詞の段（仕草を外し、残った段を空行・改行で分けたもの）。台詞が一つも残らない一言は道に置けない。
+// 最後の一言の台詞の段（仕草を外し、残った段を空行・改行で分けたもの）。台詞が一つも残らない一言は星路に置けない。
 export function lastLineSpeech(content) {
   if (typeof content !== 'string') throw graduationRoadError('the last line must be a string', 500);
   const speech = content.replace(GESTURE_PATTERN, '\n').split('\n').map((line) => line.trim()).filter(Boolean);
@@ -38,7 +40,7 @@ export function lastLineSpeech(content) {
   return speech;
 }
 
-// 灯す人を選び、出会った順に並べ、明るさを付ける（純関数）。people: { character_id, first_week, affinity, conversations, companions }
+// 表示する人を選び、出会った順に並べ、明るさを付ける（純関数）。people: { character_id, first_week, affinity, conversations, companions }
 export function arrangeRoadPeople(people, { partnerId }) {
   const ranked = [...people].sort((a, b) => b.affinity - a.affinity || b.conversations - a.conversations || a.first_week - b.first_week
     || a.character_id.localeCompare(b.character_id));
@@ -107,7 +109,12 @@ async function displayFor({ root, authoringRoot, characterId, personaVariant, ex
   return { name: summary.display_name, face_url: `${neutralFace[1]}${expression}.jpg` };
 }
 
-// GET /api/graduation/road の中身。卒業の会話が進行中（締めの前）でなければ 409。
+function bookmarkedLine(bookmarks, characterId) {
+  const bookmark = selectLatestQuoteBookmarkForCharacter(bookmarks, characterId);
+  return bookmark ? { text: bookmark.text, week: bookmark.week, location_name: bookmark.location_name } : null;
+}
+
+// GET /api/graduation/road の中身。卒業の会話が進行中（終了前）でなければ 409。
 export async function readGraduationRoad({ root, authoringRoot, readJson, readJsonIfExists, personaVariant }) {
   if (!root || !authoringRoot) throw new Error('graduation road: root and authoringRoot are required');
   const state = await readJson(root, 'game_data/runtime_state.json');
@@ -135,6 +142,8 @@ export async function readGraduationRoad({ root, authoringRoot, readJson, readJs
     throw graduationRoadError('the guide has no finalized conversation in this save', 500);
   }
   const lit = arrangeRoadPeople(records, { partnerId });
+  const storedBookmarks = await readJsonIfExists(root, QUOTE_BOOKMARKS_PATH);
+  const bookmarks = storedBookmarks === null ? [] : normalizeQuoteBookmarks(storedBookmarks);
   const people = [];
   for (const person of lit) {
     const display = await displayFor({ root, authoringRoot, characterId: person.character_id, personaVariant, expression: 'neutral' });
@@ -145,7 +154,8 @@ export async function readGraduationRoad({ root, authoringRoot, readJson, readJs
       first_week: person.first_week,
       affinity: person.affinity,
       brightness: person.brightness,
-      companions: person.companions
+      companions: person.companions,
+      bookmarked_line: bookmarkedLine(bookmarks, person.character_id)
     });
   }
   const partnerDisplay = await displayFor({ root, authoringRoot, characterId: partnerId, personaVariant, expression: lastMessage.expression });
@@ -155,7 +165,8 @@ export async function readGraduationRoad({ root, authoringRoot, readJson, readJs
       character_id: partnerId,
       name: partnerDisplay.name,
       face_url: partnerDisplay.face_url,
-      line: lastLineSpeech(lastMessage.content)
+      line: lastLineSpeech(lastMessage.content),
+      bookmarked_line: bookmarkedLine(bookmarks, partnerId)
     },
     people
   };

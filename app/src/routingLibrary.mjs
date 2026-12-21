@@ -17,10 +17,12 @@
 // Read resolves one book to its 文面: core = authored text (LM 不関与), periphery = skeleton ->
 // style -> fragment from the authored skeleton, generated = lazy skeleton -> style -> fragment. The
 // style stage picks one style_id (closed set of 4) from the 骨子 and the fragment prompt carries it;
-// the chosen id travels on the readResult (core: null) into the 収蔵 entry. Committing a read appends
-// the exact fragment to 収蔵 (the permanent surface, written first) and then folds the read identity
-// into the routing content-result slot (append within the same library week, else a fresh record —
-// the content result carries no style_id).
+// the chosen id travels on the readResult (core: null) into the 収蔵 entry. A read is asked on the 大書庫
+// or on the routing hub's 収蔵庫 drawer, nowhere else. Committing a read appends the exact fragment to 収蔵
+// (the permanent surface, written first); a 大書庫 read then folds the read identity into the routing
+// content-result slot (append within the same library week, else a fresh record — the content result
+// carries no style_id), and a hub read leaves the slot as it is. The commit keeps a read only while the
+// visit it was asked in (screen + week) is still the save's current one.
 //
 // The LLM is injected as a `generators` object ({ selectBookIds, generateTitles, generateSkeleton,
 // selectStyle, generateFragment }) so this module carries no LM config; the API resolves mock vs
@@ -28,6 +30,8 @@
 
 import { filterReadableLibraryBooks } from './libraryCatalog.mjs';
 import { appendLibraryCollectionEntry, loadLibraryCollection } from './libraryCollection.mjs';
+import { academyWeekNumberFromElapsedWeeks } from './graduationEnding.mjs';
+import { validatePlayMode } from './playMode.mjs';
 import {
   ROUTING_CONTENT_RESULT_STATE_KEY,
   buildLibraryContentResult,
@@ -208,16 +212,78 @@ export function makeLibraryCollectionEntryId({ now, seq }) {
   return `libentry_${stamp}_${seq}`;
 }
 
-// Commits one resolved read: append the exact fragment to 収蔵 (permanent surface, written first),
-// then merge the read identity into the routing content-result slot. `catalogBookIds` is the catalog
-// id set the collection append validates a core/periphery book_id against. Returns
-// { collection_entry_id, content_result, week }.
-export async function commitLibraryRead({ storage, readResult, catalogBookIds, now } = {}) {
+// The screens a read may be asked on, and what each one's read writes. The 大書庫 stay screen reads as the week's
+// library content (収蔵 + the content-result slot); the routing hub's 収蔵庫 drawer follows a 関連する本 link and only
+// shelves the book (収蔵 alone — the week's content result belongs to wherever the week was spent, never to the hub).
+const LIBRARY_STAY_SCREEN = 'academy-library';
+const LIBRARY_HUB_SCREEN = 'interaction';
+const LIBRARY_READ_SCREENS = new Set([LIBRARY_STAY_SCREEN, LIBRARY_HUB_SCREEN]);
+
+function libraryReadConflict(message, errorCode) {
+  const error = new Error(message);
+  error.statusCode = 409;
+  error.errorCode = errorCode;
+  return error;
+}
+
+function requireLibraryReadScreen(screen) {
+  if (!LIBRARY_READ_SCREENS.has(screen)) {
+    throw libraryReadConflict(
+      `library read is not allowed on screen ${JSON.stringify(screen)}: only ${[...LIBRARY_READ_SCREENS].map((name) => JSON.stringify(name)).join(' / ')}`,
+      'LIBRARY_READ_SCREEN_NOT_ALLOWED'
+    );
+  }
+  return screen;
+}
+
+// Derives the academyWeekNumberFromElapsedWeeks context for a library read:
+// - academy-library is inside the week's action ('active_action')
+// - routing-mode interaction (案内人のハブ) is before the week's action ('pre_action')
+// - loop-mode interaction is inside the week's action ('active_action')
+function libraryReadWeekContext({ screen, playMode }) {
+  const mode = validatePlayMode(playMode);
+  if (screen === LIBRARY_STAY_SCREEN) return 'active_action';
+  if (screen === LIBRARY_HUB_SCREEN) return mode === 'routing' ? 'pre_action' : 'active_action';
+  throw new Error(`library read week context is not defined for screen ${JSON.stringify(screen)}`);
+}
+
+// The visit a read belongs to: the screen and the week the save stood on when the read was asked for. A screen outside
+// the read screens is a 409 LIBRARY_READ_SCREEN_NOT_ALLOWED before any body is generated. The read's generation can
+// outlast the visit (the player gives the week back and returns to the hub while the body is still being written), so
+// the commit compares the save it is about to write against this and keeps nothing from a visit that has ended.
+export async function readLibraryReadVisit({ storage } = {}) {
+  if (!storage) throw new Error('library read visit requires storage');
+  const state = await storage.readJson(RUNTIME_STATE_PATH);
+  return { screen: requireLibraryReadScreen(state.current_screen ?? null), week: requireRoutingContentWeek(state) };
+}
+
+// Commits one resolved read: re-read the save and require the visit the read was asked in (`visit` from
+// readLibraryReadVisit) to still be the current one — same screen, same week — and to stand on a read screen before
+// anything is written; then derive the 1-based read_week for the screen/mode and append the exact fragment to 収蔵
+// (permanent surface, written first). On the 大書庫 the read identity is then merged into the routing content-result
+// slot of that same freshly read save; on the hub the save is left as it is. `catalogBookIds` is the catalog id set
+// the collection append validates a core/periphery book_id against. A changed visit is a 409 LIBRARY_READ_VISIT_CHANGED
+// and a screen outside the read screens a 409 LIBRARY_READ_SCREEN_NOT_ALLOWED, both with nothing written. Returns
+// { collection_entry_id, content_result, week } where week is the recorded 1-based read_week (content_result: the
+// merged record on the 大書庫, null on the hub).
+export async function commitLibraryRead({ storage, readResult, catalogBookIds, visit, now, playMode } = {}) {
   if (!storage) throw new Error('library commit requires storage');
   if (!readResult || typeof readResult !== 'object') throw new Error('library commit requires a readResult');
+  if (!visit || typeof visit !== 'object' || !Number.isInteger(visit.week)) {
+    throw new Error('library commit requires the read visit (readLibraryReadVisit)');
+  }
   const recordedAt = requireNonEmptyString(now, 'commit now');
   const state = await storage.readJson(RUNTIME_STATE_PATH);
   const week = requireRoutingContentWeek(state);
+  const screen = state.current_screen ?? null;
+  if (screen !== visit.screen || week !== visit.week) {
+    throw libraryReadConflict(
+      `library read visit ended before the read was kept: asked on ${JSON.stringify(visit.screen)} week ${visit.week}, now ${JSON.stringify(screen)} week ${week}`,
+      'LIBRARY_READ_VISIT_CHANGED'
+    );
+  }
+  requireLibraryReadScreen(screen);
+  const readWeek = academyWeekNumberFromElapsedWeeks(week, { context: libraryReadWeekContext({ screen, playMode }) });
 
   const surface = await loadLibraryCollection({ storage });
   const entryId = makeLibraryCollectionEntryId({ now: recordedAt, seq: surface.entries.length });
@@ -231,7 +297,7 @@ export async function commitLibraryRead({ storage, readResult, catalogBookIds, n
       category: readResult.category,
       layer: readResult.layer,
       text: readResult.text,
-      read_week: week,
+      read_week: readWeek,
       // A fresh 収蔵 is never pre-marked: favorite is written explicitly false rather than left to
       // a reader default, so the v3 shape is complete the moment the entry is stored.
       favorite: false,
@@ -241,9 +307,11 @@ export async function commitLibraryRead({ storage, readResult, catalogBookIds, n
     }
   });
 
+  if (screen === LIBRARY_HUB_SCREEN) return { collection_entry_id: entryId, content_result: null, week: readWeek };
+
   const existing = readRoutingContentResult(state);
   const record = mergeLibraryContentResult({ existing, week, now: recordedAt, book: readResult });
   await storage.writeJson(RUNTIME_STATE_PATH, { ...state, [ROUTING_CONTENT_RESULT_STATE_KEY]: record });
 
-  return { collection_entry_id: entryId, content_result: record, week };
+  return { collection_entry_id: entryId, content_result: record, week: readWeek };
 }

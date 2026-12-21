@@ -26,7 +26,7 @@ import { isHomunculusFaceId } from './homunculusSurface.mjs';
 export const ROUTING_CONTENT_RESULT_STATE_KEY = 'last_routing_content_result';
 export const ROUTING_TRAINING_WEEK_ACCUMULATOR_STATE_KEY = 'routing_training_week_accumulator';
 
-const CONTENT_KINDS = Object.freeze(['training', 'dungeon', 'errand', 'alchemy', 'study_circle', 'workshop', 'library', 'homunculus', 'arena', 'auction', 'lounge', 'concert_hall', 'overlook']);
+const CONTENT_KINDS = Object.freeze(['training', 'dungeon', 'errand', 'alchemy', 'study_circle', 'workshop', 'library', 'homunculus', 'arena', 'auction', 'lounge', 'concert_hall']);
 // The layer vocabulary shared by library collection entries and library content-result books:
 // core / periphery are catalog books (book_id present), generated is a catalog-external book (book_id null).
 const LIBRARY_BOOK_LAYERS = Object.freeze(['core', 'periphery', 'generated']);
@@ -47,19 +47,17 @@ const ARENA_TRIGGER = 'arena_tournament_concluded';
 const AUCTION_TRIGGER = 'auction_concluded';
 const LOUNGE_TRIGGER = 'lounge_concluded';
 const CONCERT_HALL_TRIGGER = 'concert_hall_piece_composed';
-const OVERLOOK_TRIGGER = 'overlook_concluded';
-// The 星見の窓 content result: the focused talks the player watched to their close (who, how it closed, what the
-// first speaker wished) and the children a written line set moving (who, the line, the wish it gave them). The
-// outcome vocabulary is the closing half of the overlook outcome judgment.
-const OVERLOOK_WATCHED_OUTCOMES = Object.freeze(['果たされた', '断られた', '別の決着']);
 // The 談話室 content result summarizes one week's group talk: the three学友 who sat in the round (identity only).
 // The raw transcript is discarded at finalization, so the hub only recalls WHO the player talked with, not what
 // was said. The vocabulary is a fixed three-participant set so a corrupt persisted detail fails fast.
 const LOUNGE_PARTICIPANT_COUNT = 3;
-// The 競売場 content result summarizes one week's closed auction (all three lots resolved): per lot, the
-// item's identity and how it resolved. `won_by_player` is what the player acquired this week; `won_by_other`
-// is an NPC win (a one-of-a-kind that left the world); `passed_in` is 流札 (no bid). The vocabulary is closed
-// so a corrupt persisted detail fails fast rather than reaching the hub renderer.
+// The 競売場 content result summarizes one week's closed auction: per resolved lot, the item's identity and how it
+// resolved. `won_by_player` is what the player acquired this week; `won_by_other` is an NPC win (a one-of-a-kind
+// that left the world); `passed_in` is 流札 (no bid). The outcome says how the auction closed: `closed` when all
+// three lots resolved, `left_early` when the player left mid-auction (途中退席) with 0..2 lots resolved — only the
+// resolved lots are listed, the unheld ones never appear. The vocabulary is closed so a corrupt persisted detail
+// fails fast rather than reaching the hub renderer.
+const AUCTION_OUTCOMES = Object.freeze(['closed', 'left_early']);
 const AUCTION_LOT_RESULTS = Object.freeze(['won_by_player', 'won_by_other', 'passed_in']);
 const AUCTION_DETAIL_CATEGORIES = Object.freeze(['weapon_amulet', 'treasure', 'being', 'flavor', 'caged_creature']);
 const AUCTION_DETAIL_BANDS = Object.freeze(['C', 'B', 'A', 'S']);
@@ -284,6 +282,45 @@ function copyDungeonEquipment(equipment) {
   };
 }
 
+const DUNGEON_DEFEATERS = Object.freeze(['player', 'companion']);
+
+// The enemies one run defeated, folded per (name, defeater) in first-defeat order. An empty list is a run that
+// defeated none.
+function validateDungeonDefeatedEnemies(defeatedEnemies) {
+  if (!Array.isArray(defeatedEnemies)) {
+    throw new Error('routing dungeon content result defeated_enemies must be an array');
+  }
+  const seen = new Set();
+  defeatedEnemies.forEach((entry, index) => {
+    const label = `routing dungeon content result defeated_enemies[${index}]`;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error(`${label} must be an object`);
+    assertExactKeys(entry, new Set(['name', 'by', 'count']), label);
+    if (typeof entry.name !== 'string' || !entry.name.trim()) throw new Error(`${label}.name must be a non-empty string`);
+    if (!DUNGEON_DEFEATERS.includes(entry.by)) throw new Error(`${label}.by must be one of: ${DUNGEON_DEFEATERS.join(', ')}`);
+    if (!Number.isInteger(entry.count) || entry.count <= 0) throw new Error(`${label}.count must be a positive integer`);
+    const key = `${entry.by}\u0000${entry.name}`;
+    if (seen.has(key)) throw new Error(`${label} duplicates ${entry.name} by ${entry.by}`);
+    seen.add(key);
+  });
+}
+
+// Folds a run's per-defeat list ({ name, by } in defeat order) into the content result's defeated_enemies.
+function foldDungeonDefeats(defeats) {
+  if (!Array.isArray(defeats)) throw new Error('buildDungeonContentResult requires the run defeats array');
+  const folded = new Map();
+  defeats.forEach((defeat, index) => {
+    if (!defeat || typeof defeat !== 'object' || Array.isArray(defeat)) {
+      throw new Error(`dungeon run defeats[${index}] must be an object`);
+    }
+    assertExactKeys(defeat, new Set(['name', 'by']), `dungeon run defeats[${index}]`);
+    const key = `${defeat.by}\u0000${defeat.name}`;
+    const entry = folded.get(key);
+    if (entry) entry.count += 1;
+    else folded.set(key, { name: defeat.name, by: defeat.by, count: 1 });
+  });
+  return [...folded.values()];
+}
+
 function validateDungeonDetail(detail) {
   if (typeof detail.outcome !== 'string' || !detail.outcome) {
     throw new Error('routing dungeon content result requires a non-empty outcome');
@@ -301,6 +338,10 @@ function validateDungeonDetail(detail) {
   if (detail.companion_character_id !== null
     && (typeof detail.companion_character_id !== 'string' || !detail.companion_character_id)) {
     throw new Error('routing dungeon content result companion_character_id must be a non-empty string or null');
+  }
+  validateDungeonDefeatedEnemies(detail.defeated_enemies);
+  if (detail.defeated_enemies.some((entry) => entry.by === 'companion') && detail.companion_character_id === null) {
+    throw new Error('routing dungeon content result defeated_enemies by companion requires a companion_character_id');
   }
   if (detail.materials !== undefined) validateDungeonMaterialsDetail(detail.materials);
   if (detail.equipment !== undefined) validateDungeonEquipmentDetail(detail.equipment);
@@ -371,7 +412,7 @@ function parameterDeltaMapHasEntries(map) {
 }
 
 function validateStudyCircleDetail(detail) {
-  const expectedKeys = new Set(['outcome', 'achieved', 'theme_id', 'theme_name', 'host_character_id', 'host_display_name', 'parameter_deltas']);
+  const expectedKeys = new Set(['outcome', 'achieved', 'theme_id', 'theme_name', 'host_character_id', 'host_display_name', 'parameter_deltas', 'reward_money']);
   for (const key of Object.keys(detail)) {
     if (!expectedKeys.has(key)) throw new Error(`study circle content result detail has unexpected key: ${key}`);
   }
@@ -405,6 +446,16 @@ function validateStudyCircleDetail(detail) {
   }
   if (!detail.achieved && hasDeltas) {
     throw new Error('routing study circle content result unachieved requires empty parameter_deltas');
+  }
+  // reward_money is the activity grant actually paid: positive when achieved, exactly 0 when unachieved.
+  if (!Number.isInteger(detail.reward_money) || detail.reward_money < 0) {
+    throw new Error('routing study circle content result requires a non-negative integer reward_money');
+  }
+  if (detail.achieved && detail.reward_money <= 0) {
+    throw new Error('routing study circle content result achieved requires a positive reward_money');
+  }
+  if (!detail.achieved && detail.reward_money !== 0) {
+    throw new Error('routing study circle content result unachieved requires reward_money 0');
   }
 }
 
@@ -647,11 +698,15 @@ function validateAuctionLotResult(lot, index) {
 
 function validateAuctionDetail(detail) {
   assertExactKeys(detail, new Set(['outcome', 'lots']), 'routing auction content result detail');
-  if (detail.outcome !== 'closed') {
-    throw new Error("routing auction content result outcome must be 'closed'");
+  if (!AUCTION_OUTCOMES.includes(detail.outcome)) {
+    throw new Error(`routing auction content result outcome must be one of: ${AUCTION_OUTCOMES.join(', ')}`);
   }
-  if (!Array.isArray(detail.lots) || detail.lots.length !== AUCTION_WEEKLY_LOT_COUNT) {
-    throw new Error(`routing auction content result requires exactly ${AUCTION_WEEKLY_LOT_COUNT} lots`);
+  if (!Array.isArray(detail.lots)) throw new Error('routing auction content result lots must be an array');
+  if (detail.outcome === 'closed' && detail.lots.length !== AUCTION_WEEKLY_LOT_COUNT) {
+    throw new Error(`routing auction content result outcome closed requires exactly ${AUCTION_WEEKLY_LOT_COUNT} lots: got ${detail.lots.length}`);
+  }
+  if (detail.outcome === 'left_early' && detail.lots.length >= AUCTION_WEEKLY_LOT_COUNT) {
+    throw new Error(`routing auction content result outcome left_early requires fewer than ${AUCTION_WEEKLY_LOT_COUNT} resolved lots: got ${detail.lots.length}`);
   }
   detail.lots.forEach((lot, index) => validateAuctionLotResult(lot, index));
 }
@@ -699,42 +754,6 @@ function validateLoungeDetail(detail) {
     }
     seen.add(participant.character_id);
   }
-}
-
-function validateOverlookChild(child, label) {
-  if (!child || typeof child !== 'object' || Array.isArray(child)) throw new Error(`${label} must be an object`);
-  assertExactKeys(child, new Set(['character_id', 'character_name']), label);
-  if (typeof child.character_id !== 'string' || !child.character_id) throw new Error(`${label} requires a non-empty character_id`);
-  if (typeof child.character_name !== 'string' || !child.character_name) throw new Error(`${label} requires a non-empty character_name`);
-}
-
-function requireOverlookLine(value, label) {
-  if (typeof value !== 'string' || !value) throw new Error(`${label} must be a non-empty string`);
-}
-
-function validateOverlookDetail(detail) {
-  assertExactKeys(detail, new Set(['watched_conversations', 'writing_movers']), 'routing overlook content result detail');
-  if (!Array.isArray(detail.watched_conversations)) throw new Error('routing overlook content result watched_conversations must be an array');
-  detail.watched_conversations.forEach((watched, index) => {
-    const label = `routing overlook content result watched_conversations[${index}]`;
-    if (!watched || typeof watched !== 'object' || Array.isArray(watched)) throw new Error(`${label} must be an object`);
-    assertExactKeys(watched, new Set(['initiator', 'partner', 'outcome', 'wish_line']), label);
-    validateOverlookChild(watched.initiator, `${label}.initiator`);
-    validateOverlookChild(watched.partner, `${label}.partner`);
-    if (!OVERLOOK_WATCHED_OUTCOMES.includes(watched.outcome)) {
-      throw new Error(`${label}.outcome must be one of: ${OVERLOOK_WATCHED_OUTCOMES.join(', ')}`);
-    }
-    requireOverlookLine(watched.wish_line, `${label}.wish_line`);
-  });
-  if (!Array.isArray(detail.writing_movers)) throw new Error('routing overlook content result writing_movers must be an array');
-  detail.writing_movers.forEach((mover, index) => {
-    const label = `routing overlook content result writing_movers[${index}]`;
-    if (!mover || typeof mover !== 'object' || Array.isArray(mover)) throw new Error(`${label} must be an object`);
-    assertExactKeys(mover, new Set(['character_id', 'character_name', 'writing_text', 'wish_line']), label);
-    validateOverlookChild({ character_id: mover.character_id, character_name: mover.character_name }, label);
-    requireOverlookLine(mover.writing_text, `${label}.writing_text`);
-    requireOverlookLine(mover.wish_line, `${label}.wish_line`);
-  });
 }
 
 export function validateRoutingContentResult(record) {
@@ -849,14 +868,6 @@ export function validateRoutingContentResult(record) {
       throw new Error(`routing concert hall content result trigger must be '${CONCERT_HALL_TRIGGER}'`);
     }
     validateConcertHallDetail(record.detail);
-  } else if (record.kind === 'overlook') {
-    if (record.destination_id !== 'overlook') {
-      throw new Error("routing overlook content result destination_id must be 'overlook'");
-    }
-    if (record.trigger !== OVERLOOK_TRIGGER) {
-      throw new Error(`routing overlook content result trigger must be '${OVERLOOK_TRIGGER}'`);
-    }
-    validateOverlookDetail(record.detail);
   }
   return record;
 }
@@ -962,6 +973,7 @@ export function buildDungeonContentResult({
   appliedGains,
   totalApplied,
   companionCharacterId = null,
+  defeats,
   materials = null,
   equipment = null
 }) {
@@ -978,6 +990,7 @@ export function buildDungeonContentResult({
       applied_gains: assertAndCopyParameterDeltaMap(appliedGains, 'routing dungeon content result applied_gains'),
       total_applied: totalApplied,
       companion_character_id: companionCharacterId ?? null,
+      defeated_enemies: foldDungeonDefeats(defeats),
       ...(materials === null ? {} : { materials: copyDungeonMaterials(materials) }),
       ...(equipment === null ? {} : { equipment: copyDungeonEquipment(equipment) })
     }
@@ -1061,7 +1074,8 @@ export function buildStudyCircleRoutingContentResult({
       parameter_deltas: assertAndCopyParameterDeltaMap(
         domainResult.detail.parameter_deltas,
         'routing study circle content result parameter_deltas'
-      )
+      ),
+      reward_money: domainResult.detail.reward_money
     }
   });
 }
@@ -1164,10 +1178,11 @@ export function buildLoungeContentResult({ week, now, participants }) {
   });
 }
 
-// Builds a 競売場 content result from a closed weekly auction: the three lots' resolved identities and outcomes.
-// The validator enforces the per-lot result↔price↔winner shape; writing the record onto runtime_state is the
+// Builds a 競売場 content result from a closed weekly auction: how it closed (`closed` = all three lots resolved,
+// `left_early` = 途中退席 with 0..2 resolved) and the resolved lots' identities and outcomes. The validator enforces
+// the outcome↔lot-count and per-lot result↔price↔winner shapes; writing the record onto runtime_state is the
 // auction session's job (at closure).
-export function buildAuctionContentResult({ week, now, lots }) {
+export function buildAuctionContentResult({ week, now, outcome, lots }) {
   if (!Array.isArray(lots)) throw new Error('routing auction content result requires a lots array');
   return validateRoutingContentResult({
     kind: 'auction',
@@ -1176,7 +1191,7 @@ export function buildAuctionContentResult({ week, now, lots }) {
     recorded_at: assertRecordedAt(now),
     trigger: AUCTION_TRIGGER,
     detail: {
-      outcome: 'closed',
+      outcome,
       lots: lots.map((lot, index) => ({
         lot_index: index,
         item_name: lot.item_name,
@@ -1245,34 +1260,6 @@ export function mergeConcertHallContentResult({ existing, week, now, piece }) {
         ...existing.detail.pieces.map((piece, index) => copyConcertHallPiece(piece, `routing concert hall content result pieces[${index}]`)),
         ...fresh.detail.pieces
       ]
-    }
-  });
-}
-
-// Builds a 星見の窓 content result at exit: the watched talks and the children a written line moved. Writing the
-// record onto runtime_state is the overlook exit's job.
-export function buildOverlookContentResult({ week, now, watchedConversations, writingMovers }) {
-  if (!Array.isArray(watchedConversations)) throw new Error('routing overlook content result requires watchedConversations');
-  if (!Array.isArray(writingMovers)) throw new Error('routing overlook content result requires writingMovers');
-  return validateRoutingContentResult({
-    kind: 'overlook',
-    destination_id: 'overlook',
-    week: assertNonNegativeIntegerWeek(week),
-    recorded_at: assertRecordedAt(now),
-    trigger: OVERLOOK_TRIGGER,
-    detail: {
-      watched_conversations: watchedConversations.map((watched) => ({
-        initiator: { character_id: watched.initiator.character_id, character_name: watched.initiator.character_name },
-        partner: { character_id: watched.partner.character_id, character_name: watched.partner.character_name },
-        outcome: watched.outcome,
-        wish_line: watched.wish_line
-      })),
-      writing_movers: writingMovers.map((mover) => ({
-        character_id: mover.character_id,
-        character_name: mover.character_name,
-        writing_text: mover.writing_text,
-        wish_line: mover.wish_line
-      }))
     }
   });
 }

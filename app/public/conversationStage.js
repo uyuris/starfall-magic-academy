@@ -26,14 +26,35 @@
 
 // ── DOM-independent, headless-testable helpers ───────────────────────────────
 
-// The week number shown on the stage (1-based). A missing / non-finite / negative elapsed_weeks is
-// broken runtime state, not a cue to fabricate week 1 or silently clamp — fail fast so it surfaces.
+// The 1-based academy week (第1週の行動＝第1週, the graduation week＝第50週). elapsed_weeks advances when the week's
+// action begins (routing dispatch / loop week start), so a screen derives the week by where it stands in the week —
+// the same split as the backend resolveAcademyWeekNumber (graduationEnding.mjs). A missing / non-integer /
+// out-of-range elapsed_weeks is broken runtime state, not a cue to fabricate week 1 or silently clamp — fail fast.
+
+// Before the week's action (routing hub, loop 自室): elapsed_weeks is a non-negative integer, the week is elapsed + 1.
 export function conversationStageWeek(elapsedWeeks) {
-  const elapsed = Number(elapsedWeeks);
-  if (!Number.isFinite(elapsed) || elapsed < 0) {
-    throw new Error(`conversation stage week requires a valid elapsed_weeks, got ${JSON.stringify(elapsedWeeks)}`);
+  if (!Number.isInteger(elapsedWeeks) || elapsedWeeks < 0) {
+    throw new Error(`conversation stage week requires a non-negative integer elapsed_weeks, got ${JSON.stringify(elapsedWeeks)}`);
   }
-  return elapsed + 1;
+  return elapsedWeeks + 1;
+}
+
+// Inside the week's action (a destination screen / conversation, a value recorded during the action): elapsed_weeks
+// is a positive integer and is itself the week.
+export function conversationStageActiveWeek(elapsedWeeks) {
+  if (!Number.isInteger(elapsedWeeks) || elapsedWeeks < 1) {
+    throw new Error(`conversation stage active week requires a positive integer elapsed_weeks, got ${JSON.stringify(elapsedWeeks)}`);
+  }
+  return elapsedWeeks;
+}
+
+// A graduation ending conversation is always the graduation week. Routing graduation runs inside the guide week with no
+// dispatch (elapsed_weeks totalWeeks - 1, before the action); loop graduation starts after its week start
+// (elapsed_weeks totalWeeks, inside the action). Any other elapsed_weeks under a graduation conversation throws.
+export function conversationStageGraduationWeek(elapsedWeeks, totalWeeks) {
+  if (elapsedWeeks === totalWeeks - 1) return conversationStageWeek(elapsedWeeks);
+  if (elapsedWeeks === totalWeeks) return conversationStageActiveWeek(elapsedWeeks);
+  throw new Error(`graduation conversation week requires elapsed_weeks ${totalWeeks - 1} or ${totalWeeks}, got ${JSON.stringify(elapsedWeeks)}`);
 }
 
 // The canonical at-bottom gate threshold (px). A face-image row-height wobble within this band still
@@ -220,14 +241,20 @@ export function createStarfieldAmbient({ canvasSelector, starColorRgb, starCount
 // resolves its nodes lazily), so a consumer can build the stage at module-eval time.
 export function createConversationStage(config, deps) {
   const el = (selector) => document.querySelector(selector);
-  // Own the stage's chat history and ambient / flash timers (per-stage state).
+  // Own the stage's chat history, active conversation id, and ambient / flash timers (per-stage state).
   let history = [];
+  let conversationId = null;
   let playerSpokeTimer = null;
   let dispatchClimaxTimer = null;
 
   const stage = {
     getHistory() { return history; },
-    setHistory(messages) { history = messages; },
+    setHistory(messages) {
+      history = messages;
+      if (!messages || messages.length === 0) conversationId = null;
+    },
+    getConversationId() { return conversationId; },
+    setConversationId(id) { conversationId = id ?? null; },
 
     streamIsAtBottom(stream) {
       return conversationStageStreamIsAtBottom({
@@ -247,7 +274,8 @@ export function createConversationStage(config, deps) {
       const stream = el(config.streamSelector);
       if (!stream) return;
       const stick = stage.streamIsAtBottom(stream);
-      stream.replaceChildren(...deps.createMessageRows(deps.displayMessages(messages), popFromDisplayIndex, false));
+      const rowOptions = config.quoteBookmark ? { quoteBookmark: () => config.quoteBookmark(stage) } : null;
+      stream.replaceChildren(...deps.createMessageRows(deps.displayMessages(messages), popFromDisplayIndex, false, rowOptions));
       if (!stick) return;
       stream.scrollTop = stream.scrollHeight;
       for (const image of stream.querySelectorAll('.message-face img')) {
@@ -291,11 +319,17 @@ export function createConversationStage(config, deps) {
     // assistantIdentity/commitState/refresh over this stage's own history — never the shared academy chat).
     surface: {
       getHistory: () => history,
-      setHistory: (messages) => { history = messages; },
+      setHistory: (messages) => stage.setHistory(messages),
       render: (messages, options) => stage.renderStream(messages, options),
-      mapMessages: (conversation) => deps.messagesFromConversation(conversation),
+      mapMessages: (conversation) => {
+        if (typeof conversation?.id === 'string' && conversation.id) conversationId = conversation.id;
+        return deps.messagesFromConversation(conversation);
+      },
       assistantIdentity: () => config.assistantIdentity(),
-      commitState: (result) => { history = deps.messagesFromConversation(result.conversation); },
+      commitState: (result) => {
+        if (typeof result?.conversation?.id === 'string' && result.conversation.id) conversationId = result.conversation.id;
+        history = deps.messagesFromConversation(result.conversation);
+      },
       refresh: () => config.refresh()
     },
 
@@ -391,12 +425,24 @@ export function createConversationStage(config, deps) {
       if (!icon) {
         throw new Error('conversation stage info popup icon node is missing (broken markup wiring)');
       }
+      if (config.infoCountSelector) {
+        const countEl = el(config.infoCountSelector);
+        if (!countEl) {
+          throw new Error('conversation stage info popup count node is missing (broken markup wiring)');
+        }
+        countEl.textContent = '';
+        countEl.hidden = true;
+      }
+      const wasHidden = popup.hidden;
+      const previousCategory = popup.dataset.category ?? null;
       title.textContent = categoryTitle;
       icon.src = config.categoryIconUrl(category);
       stage.renderInfoCategory(category, bodyEl);
       popup.hidden = false;
       popup.dataset.category = category;
       stage.setActiveCategory(category);
+      if (wasHidden) return 'opened';
+      return previousCategory !== category ? 'switched' : 'unchanged';
     },
     // Exactly one category button carries the selected state while its drawer is open; all are cleared on
     // close (category=null). Keyed off the same data-* category wiring.
@@ -410,6 +456,13 @@ export function createConversationStage(config, deps) {
     closeInfo() {
       const popup = el(config.infoPopupSelector);
       if (popup) popup.hidden = true;
+      if (config.infoCountSelector) {
+        const countEl = el(config.infoCountSelector);
+        if (countEl) {
+          countEl.textContent = '';
+          countEl.hidden = true;
+        }
+      }
       stage.setActiveCategory(null);
     },
     // Dispatch to the consumer's per-category renderer (axis 2). Clears the body, then renders; an unknown

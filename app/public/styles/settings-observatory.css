@@ -1,0 +1,514 @@
+/* ── 天文の部屋（製品の #settings-screen を部屋の器具の姿で描く） ───────────────────────────────── */
+/* ゲームの中から開いた部屋: いまの画面（ハブ）は切り替えず、その上に部屋の中身を重ねる。 */
+body.journey-room-lit #settings-screen {
+  display: grid;
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  height: auto;
+  overflow: hidden;
+}
+
+#settings-screen.active {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  height: auto;
+}
+
+#settings-screen {
+  animation: journey-room-light 900ms ease both;
+}
+
+@keyframes journey-room-light {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* 部屋の絵は #journey の層が持つ。設定の画面の題は部屋に置かない。 */
+#settings-screen .settings-screen-hero {
+  display: none;
+}
+
+#settings-screen .settings-content {
+  display: block;
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+#settings-screen .settings-screen-body {
+  display: block;
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+/* 分類 = 部屋の左上の月相の文字盤に並ぶ五つの月。部屋の絵（1600×900 を 1440×900 舞台に cover・中央で敷く）の月の上に置き、
+   名は月の外側に添える。--u は絵の 1px が舞台で占める長さ（1440×900 では 1px）、--ax/--ay は絵の中の月の中心。選んだ月が光る。 */
+#settings-screen .settings-screen-body {
+  --u: 1px;
+}
+
+#settings-screen .settings-category-nav {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+}
+
+#settings-screen .settings-category-tab {
+  --moon-r: calc(31 * var(--u));
+  position: absolute;
+  left: calc(50% + (var(--ax) - 800) * var(--u) - var(--moon-r));
+  top: calc(50% + (var(--ay) - 450) * var(--u));
+  display: flex;
+  align-items: center;
+  min-height: calc(2 * var(--moon-r));
+  margin: 0;
+  padding: 0 0 0 calc(2 * var(--moon-r) + 12px);
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-popup);
+  letter-spacing: 0.16em;
+  white-space: nowrap;
+  text-shadow: 0 1px 8px color-mix(in srgb, var(--night-bg-0) 95%, transparent), 0 0 3px color-mix(in srgb, var(--night-bg-0) 90%, transparent);
+  transform: translateY(-50%);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: color 600ms ease, text-shadow 600ms ease;
+}
+
+#settings-screen .settings-category-tab:nth-child(1) { --ax: 440; --ay: 103; }
+#settings-screen .settings-category-tab:nth-child(2) { --ax: 428; --ay: 183; }
+#settings-screen .settings-category-tab:nth-child(3) { --ax: 385; --ay: 257; }
+
+/* 月の縁の細い輪。選ぶと月が光る。 */
+#settings-screen .settings-category-tab::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: calc(2 * var(--moon-r));
+  height: calc(2 * var(--moon-r));
+  border: 1px solid color-mix(in srgb, var(--night-ink) 26%, transparent);
+  border-radius: 50%;
+  transform: translateY(-50%);
+  transition: border-color 600ms ease, box-shadow 600ms ease, background 600ms ease;
+}
+
+#settings-screen .settings-category-tab:hover:not(.is-active),
+#settings-screen .settings-category-tab:focus-visible {
+  outline: none;
+  color: var(--meta-silver);
+}
+
+#settings-screen .settings-category-tab:hover:not(.is-active)::before,
+#settings-screen .settings-category-tab:focus-visible::before {
+  border-color: color-mix(in srgb, var(--night-ink) 60%, transparent);
+}
+
+#settings-screen .settings-category-tab.is-active {
+  color: var(--meta-silver-strong);
+  text-shadow: 0 0 12px var(--meta-glow), 0 1px 8px color-mix(in srgb, var(--night-bg-0) 95%, transparent);
+}
+
+#settings-screen .settings-category-tab.is-active::before {
+  border-color: color-mix(in srgb, var(--night-ink-strong) 85%, transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--night-ink-strong) 20%, transparent), color-mix(in srgb, var(--night-accent) 10%, transparent) 60%, transparent 72%);
+  box-shadow: 0 0 16px var(--meta-glow), 0 0 40px color-mix(in srgb, var(--night-accent) 22%, transparent), inset 0 0 12px var(--meta-glow);
+}
+
+/* 項目 = 部屋の開いた夜空に直に置かれた行。縁の無い淡い陰だけが字を読ませる。 */
+#settings-screen .settings-category-panels {
+  position: absolute;
+  left: 40%;
+  right: 7%;
+  top: 12%;
+  bottom: 12%;
+  display: block;
+  overflow: visible;
+}
+
+#settings-screen .settings-card {
+  position: absolute;
+  inset: 0;
+  display: block;
+  padding: 45px 43px;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 0;
+  background: radial-gradient(ellipse 62% 60% at 48% 46%, color-mix(in srgb, var(--night-bg-0) 60%, transparent), color-mix(in srgb, var(--night-bg-0) 36%, transparent) 58%, transparent 82%);
+  box-shadow: none;
+  backdrop-filter: none;
+  mask-image: linear-gradient(180deg, transparent, #000 5%, #000 93%, transparent);
+  scrollbar-width: thin;
+  scrollbar-color: var(--night-line) transparent;
+}
+
+#settings-screen .settings-card[hidden] {
+  display: none;
+}
+
+#settings-screen .settings-card-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px 28px;
+  margin: 0 0 30px;
+  padding: 0;
+  border: 0;
+}
+
+#settings-screen .settings-card h3 {
+  margin: 0;
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: 0.26em;
+  text-shadow: 0 0 14px var(--meta-glow);
+}
+
+#settings-screen .settings-card h4 {
+  margin: 0;
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-popup);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+}
+
+#settings-screen .settings-inline-status,
+#settings-screen #lmstudio-model-status,
+#settings-screen #gemini-model-status {
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.06em;
+}
+
+#settings-screen .settings-form {
+  display: grid;
+  gap: 26px;
+}
+
+#settings-screen .settings-provider-block {
+  display: grid;
+  gap: 10px;
+}
+
+#settings-screen .settings-provider-label {
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.14em;
+}
+
+#settings-screen .settings-provider-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 22px;
+}
+
+#settings-screen .settings-provider-option {
+  margin: 0;
+  padding: 6px 4px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--meta-line);
+  border-radius: 0;
+  background: none;
+  color: var(--meta-silver-dim);
+  font: inherit;
+  font-size: var(--fs-popup);
+  letter-spacing: 0.12em;
+  cursor: pointer;
+}
+
+#settings-screen .settings-provider-option:hover:not(.is-active),
+#settings-screen .settings-provider-option:focus-visible {
+  outline: none;
+  border-bottom-color: var(--meta-line-strong);
+  color: var(--meta-silver-strong);
+}
+
+#settings-screen .settings-provider-option.is-active {
+  border-bottom-color: var(--meta-starlight);
+  color: var(--meta-silver-strong);
+  text-shadow: 0 0 12px var(--meta-glow);
+  box-shadow: 0 1px 0 0 var(--meta-starlight);
+}
+
+#settings-screen .settings-provider-panel {
+  display: grid;
+  gap: 26px;
+}
+
+#settings-screen .settings-provider-panel[hidden] {
+  display: none;
+}
+
+#settings-screen .settings-gemini-key-block {
+  display: grid;
+  gap: 8px;
+}
+
+#settings-screen .settings-gemini-key-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+#settings-screen .settings-key-status {
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.12em;
+}
+
+#settings-screen .settings-key-status[data-key-state='configured'] {
+  color: var(--meta-starlight);
+  text-shadow: 0 0 10px var(--meta-glow);
+}
+
+/* 項目は囲いを持たず、夜空に直に置かれた行。 */
+#settings-screen .settings-model-block {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+#settings-screen .settings-field-grid {
+  gap: 22px 40px;
+}
+
+#settings-screen .settings-content .character-description-editor {
+  display: grid;
+  gap: 8px;
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.14em;
+}
+
+#settings-screen .settings-model-block {
+  display: grid;
+  gap: 20px;
+}
+
+/* 文字で打つ項目・選ぶ項目 = 細い銀の線。 */
+#settings-screen .settings-content input[type='text'],
+#settings-screen .settings-content input[type='number'],
+#settings-screen .settings-content input[type='password'],
+#settings-screen .settings-content select,
+#settings-screen .settings-content textarea {
+  margin: 0;
+  padding: 6px 2px 7px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--night-ink) 42%, transparent);
+  border-radius: 0;
+  background: transparent;
+  color: var(--meta-silver-strong);
+  font: inherit;
+  font-size: var(--fs-body);
+  letter-spacing: 0.08em;
+  box-shadow: none;
+}
+
+#settings-screen .settings-content select {
+  appearance: none;
+  padding-right: 22px;
+  background:
+    linear-gradient(135deg, transparent 50%, color-mix(in srgb, var(--night-ink) 70%, transparent) 50%) calc(100% - 9px) 55% / 5px 5px no-repeat,
+    linear-gradient(225deg, transparent 50%, color-mix(in srgb, var(--night-ink) 70%, transparent) 50%) calc(100% - 4px) 55% / 5px 5px no-repeat;
+}
+
+#settings-screen .settings-content select option {
+  background: var(--meta-night-1);
+  color: var(--meta-silver-strong);
+}
+
+#settings-screen .settings-content input[type='text']:focus,
+#settings-screen .settings-content input[type='number']:focus,
+#settings-screen .settings-content input[type='password']:focus,
+#settings-screen .settings-content select:focus,
+#settings-screen .settings-content textarea:focus {
+  outline: none;
+  border-bottom-color: var(--meta-starlight);
+  box-shadow: 0 1px 0 0 var(--meta-starlight), 0 8px 14px -12px var(--meta-glow);
+}
+
+#settings-screen .settings-content input:disabled {
+  color: var(--meta-silver-dim);
+  border-bottom-style: dotted;
+}
+
+/* BGM の灯: 小さな星の粒。 */
+#settings-screen .settings-content input[type='checkbox'] {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--night-ink) 60%, transparent);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+#settings-screen .settings-content input[type='checkbox']:checked {
+  border-color: var(--meta-starlight);
+  background: radial-gradient(circle, var(--night-ink-strong) 0 2.5px, color-mix(in srgb, var(--night-accent) 70%, transparent) 3.5px, transparent 6px);
+  box-shadow: 0 0 10px var(--meta-glow);
+}
+
+#settings-screen .settings-content .settings-toggle-field {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  justify-self: start;
+  align-self: center;
+  gap: 12px;
+  cursor: pointer;
+}
+
+#settings-screen .settings-content .settings-toggle-field input[type='checkbox'] {
+  flex: 0 0 auto;
+  padding: 0;
+}
+
+#settings-screen .settings-content .settings-range-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(4.5ch, auto);
+  align-items: center;
+  gap: 14px;
+}
+
+#settings-screen .settings-content .settings-range-control input[type='range'] {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+#settings-screen .settings-content .settings-range-value {
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 音量 = 銀の細い線の上の星。 */
+#settings-screen .settings-content input[type='range'] {
+  appearance: none;
+  width: 100%;
+  height: 16px;
+  margin: 0;
+  background: linear-gradient(color-mix(in srgb, var(--night-ink) 45%, transparent), color-mix(in srgb, var(--night-ink) 45%, transparent)) center / 100% 1px no-repeat;
+  cursor: pointer;
+}
+
+#settings-screen .settings-content input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--night-ink-strong) 0 2px, color-mix(in srgb, var(--night-accent) 85%, transparent) 3px, transparent 6px);
+  box-shadow: 0 0 10px var(--meta-glow);
+}
+
+#settings-screen .settings-model-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+/* 押す項目（モデル一覧を取得）も箱を持たない銀の字。 */
+#settings-screen .settings-content .academy-map-action-button {
+  min-width: 0;
+  padding: 6px 4px 8px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--night-accent) 40%, transparent);
+  border-radius: 0;
+  background: none;
+  color: var(--meta-silver);
+  font: inherit;
+  font-size: var(--fs-sm);
+  letter-spacing: 0.16em;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+#settings-screen .settings-content .academy-map-action-button:hover:not(:disabled),
+#settings-screen .settings-content .academy-map-action-button:focus-visible {
+  outline: none;
+  border-bottom-color: var(--meta-starlight);
+  background: none;
+  color: var(--meta-silver-strong);
+  box-shadow: none;
+  text-shadow: 0 0 12px var(--meta-glow);
+}
+
+/* セリフの出かた見本プレビュー（月夜トークン --meta-* のみ消費）。 */
+#settings-screen .settings-speech-preview {
+  display: grid;
+  gap: 16px;
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--meta-line);
+}
+
+#settings-screen .settings-speech-preview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+#settings-screen .settings-speech-preview-label {
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.14em;
+}
+
+#settings-screen .settings-speech-preview-lines {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+#settings-screen .settings-speech-preview-line {
+  margin: 0;
+  max-width: 34em;
+  padding: 10px 16px;
+  border: 1px solid var(--meta-line);
+  border-radius: var(--radius-panel-compact);
+  background: var(--meta-panel);
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  letter-spacing: 0.04em;
+  box-shadow: 0 4px 16px var(--meta-shadow);
+  opacity: 0;
+  visibility: hidden;
+}
+
+#settings-screen .settings-speech-preview-line.is-visible {
+  opacity: 1;
+  visibility: visible;
+  animation: bubble-pop-in var(--bubble-pop-in-duration) cubic-bezier(0.18, 0.92, 0.24, 1) both;
+}
+
+/* 部屋から出る道（門へ・元の画面へ）。 */
+#settings-screen .journey-room-way {
+  position: absolute;
+  left: 101px;
+  bottom: 72px;
+  z-index: 2;
+  --terrace-sigil-size: 30px;
+}
+

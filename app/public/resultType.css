@@ -1,0 +1,177 @@
+/* ── 結果・能力上昇・報酬の欄の字の組み（resultType.js の部品）────────────────────────────────────────────────────────
+   書体は明朝、数字の字はすべて等幅（tabular-nums）。能力上昇は「名」と「値」を一組にした項目の列で、組の途中では折れず、折れるのは組と
+   組のあいだだけ。区切りの記号は置かず余白で分ける。報酬の品の名は語の途中で折れない。特別な報酬は罫と星を上に置いた一つの段で、表示されると
+   品名が金にゆっくり光る。
+   色と書体は部品のトークンだけで塗る。置く画面の規則が次の五つを自分のトークンから渡す:
+     --result-serif         明朝の書体
+     --result-ink-dim       添え書きの薄い字
+     --result-rule          特別な報酬の罫
+     --result-accent        特別な報酬の品名と星の金
+     --result-accent-glow   金の光のにじみ */
+
+/* 能力上昇の列 */
+.result-gains {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15em 1.1em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--result-serif);
+  font-variant-numeric: tabular-nums;
+}
+
+.result-gain {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4em;
+  white-space: nowrap;
+}
+
+.result-gain-note {
+  font-size: var(--fs-xs);
+  color: var(--result-ink-dim);
+}
+
+/* 報酬の品の行 */
+.result-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-family: var(--result-serif);
+  font-variant-numeric: tabular-nums;
+}
+
+.result-item-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.result-item-words {
+  min-width: 0;
+}
+
+.result-item-name {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.result-item-count {
+  white-space: nowrap;
+}
+
+/* 特別な報酬の段 */
+.result-special {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin: 0;
+  font-family: var(--result-serif);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 上の細い罫と星（quietPopup.css の .quiet-popup-ornament と同じ形）。表示されると星の側から罫が伸びる。 */
+.result-special-ornament {
+  position: relative;
+  display: block;
+  width: min(100%, 248px);
+  height: 13px;
+}
+
+.result-special-ornament::before,
+.result-special-ornament::after {
+  content: '';
+  position: absolute;
+  opacity: 0;
+  transition: opacity 700ms ease-out, transform 900ms ease-out;
+}
+
+.result-special-ornament::before {
+  top: 6px;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--result-rule) 30%,
+    var(--result-rule) calc(50% - 16px),
+    transparent calc(50% - 16px),
+    transparent calc(50% + 16px),
+    var(--result-rule) calc(50% + 16px),
+    var(--result-rule) 70%,
+    transparent
+  );
+  transform: scaleX(0.35);
+  transform-origin: center;
+}
+
+.result-special-ornament::after {
+  top: 0;
+  left: calc(50% - 6.5px);
+  width: 13px;
+  height: 13px;
+  background: var(--result-accent);
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+  filter: drop-shadow(0 0 4px var(--result-accent-glow));
+}
+
+.result-special.is-lit .result-special-ornament::before,
+.result-special.is-lit .result-special-ornament::after {
+  opacity: 1;
+  transform: none;
+}
+
+.result-special-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+}
+
+.result-special-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+
+.result-special-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.result-special-name {
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  color: var(--result-accent);
+  opacity: 0.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  transition: opacity 1600ms ease-out 300ms, text-shadow 1600ms ease-out 300ms;
+}
+
+.result-special.is-lit .result-special-name {
+  opacity: 1;
+  text-shadow: 0 0 14px var(--result-accent-glow);
+}
+
+.result-special-note {
+  font-size: var(--fs-quiet);
+  color: var(--result-ink-dim);
+}
+
+/* 動きを減らす設定では、表示演出は動かずに表示済みの姿へ切り替わる。 */
+@media (prefers-reduced-motion: reduce) {
+  .result-special-ornament::before,
+  .result-special-ornament::after,
+  .result-special-name {
+    transition: none;
+  }
+}

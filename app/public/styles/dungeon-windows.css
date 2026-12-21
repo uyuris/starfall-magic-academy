@@ -1,0 +1,546 @@
+/* ── 終わり: 盤は終わりの一瞬の絵として残り（文字も button も重ねない）、結果の一覧は柱に出る。一覧はすべて明朝・数字は等幅で、
+   能力上昇の列・品の行・ゆかりの品の段の字の組みは結果の部品（resultType.css）が持つ ─────────────────────────────── */
+.dungeon-screen[data-scene="result"] .dn-rail > :not(.dn-result) { display: none; }
+.dn-result {
+  --result-serif: var(--dungeon-serif);
+  --result-ink-dim: var(--dungeon-ink-dim);
+  --result-rule: var(--dungeon-amber-line);
+  --result-accent: var(--dungeon-amber);
+  --result-accent-glow: rgb(var(--dungeon-amber-rgb) / 0.55);
+  flex: 1 1 auto;
+  font-family: var(--dungeon-serif);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 4px 0 8px;
+}
+.dn-result[hidden] { display: none; }
+.dn-result-title {
+  margin: 0;
+  font-weight: 500;
+  font-size: var(--fs-lg);
+  letter-spacing: 0.14em;
+  animation: dn-result-in 700ms ease-out 500ms both;
+}
+.dn-result-reach { margin: 0; color: var(--dungeon-ink-dim); animation: dn-result-in 600ms ease-out 800ms both; }
+@keyframes dn-result-in { from { opacity: 0; } to { opacity: 1; } }
+.dn-result-lines { display: grid; gap: 6px; margin-top: 8px; }
+.dn-result-line { margin: 0; display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); line-height: 1.55; }
+.dn-result-line.is-head { margin-top: 8px; font-size: var(--fs-xs); letter-spacing: 0.2em; color: var(--dungeon-ink-faint); }
+.dn-result-gains { font-size: var(--fs-sm); line-height: 1.55; }
+.dn-result-keepsake { margin-top: 14px; font-size: var(--fs-sm); }
+.dn-result-back {
+  align-self: flex-start;
+  margin-top: 18px;
+  animation: dn-result-in 400ms ease-out both;
+}
+
+/* 持ち帰って終わる探索: 盤が歩いた所全体へ引き、一度見た所まで明るさが戻る。一覧は琥珀。 */
+.dungeon-screen[data-scene="result"] .dn-board { transition: transform 900ms ease-in-out; }
+.dungeon-screen[data-scene="result"][data-outcome="kept"] .dn-cell,
+.dungeon-screen[data-scene="result"][data-outcome="kept"] .dn-cell::before { transition-duration: 900ms; }
+.dungeon-screen[data-scene="result"][data-outcome="kept"] .dn-floor.is-seen { --dn-tone: var(--dungeon-floor-kept); --dn-grain: 1; --dn-veil-share: 45%; }
+.dungeon-screen[data-scene="result"][data-outcome="kept"] .dn-wall.is-seen { --dn-tone: var(--dungeon-wall-lit-top); --dn-face-tone: var(--dungeon-wall-lit-face); --dn-rim: rgb(var(--dn-lit-rim-rgb) / 0.3); --dn-veil-share: 55%; }
+.dungeon-screen[data-scene="result"][data-outcome="kept"] .dn-cell.is-seen > .dn-feature { filter: none; }
+.dungeon-screen[data-outcome="kept"] .dn-result-title { color: var(--dungeon-amber); text-shadow: 0 0 22px rgb(var(--dungeon-amber-rgb) / 0.55); }
+
+/* 失って終わる探索: 盤の明るさがすべて落ち、駒も薄れる。失ったものは薄く、取り消し線で並ぶ。 */
+.dungeon-screen[data-scene="result"][data-outcome="lost"] .dn-cell::after { opacity: 1; background-color: var(--dungeon-bg-0); transition-duration: 1100ms; }
+.dungeon-screen[data-scene="result"][data-outcome="lost"] .dn-entity { opacity: 0.12; transition: opacity 1100ms ease-in; }
+.dungeon-screen[data-outcome="lost"] .dn-result-title { color: rgb(var(--dungeon-ink-rgb) / 0.55); }
+.dungeon-screen[data-outcome="lost"] .dn-result-line.is-item { text-decoration: line-through; text-decoration-color: rgb(var(--dungeon-ink-rgb) / 0.3); }
+
+.dn-help-body p { font-size: var(--fs-sm); line-height: 1.7; margin: 0 0 8px; }
+.dn-help-keys { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0 0 14px; font-size: var(--fs-sm); }
+.dn-help-keys dt { color: var(--dungeon-amber); }
+.dn-help-keys dd { margin: 0; }
+
+/* 昼の標準部品（.day-sigil-button / .day-close-button）: ダンジョンの --dungeon-* から色の役を写す。 */
+#academy-dungeon-screen .day-sigil-button {
+  --day-sigil-ink: var(--dungeon-ink);
+  --day-sigil-lit: var(--dungeon-amber);
+  --day-sigil-ground: var(--dungeon-bg-0);
+}
+
+#academy-dungeon-screen .day-close-button {
+  --day-close-ink: var(--dungeon-ink);
+  --day-close-lit: var(--dungeon-amber);
+  --day-close-ground: var(--dungeon-bg-0);
+}
+
+/* ── ダンジョンの四つの窓（操作案内・撤退の確認・人物の詳細・装備）: 昼の枠のない小窓（quietPopup.css の .quiet-popup・data-tone="day"）。
+   箱・線・影を持たず、盤の上の幕（.dn-popup-veil）に字の濃淡だけで浮かぶ。ダンジョンは昼の会話の層（--cl-day-*）を持たないので、部品の色の役
+   （--quiet-*）を、ここで画面の --dungeon-* から写す（調合室の結果のポップアップと同じ形）。 */
+#academy-dungeon-screen .dn-popup {
+  --quiet-deep: var(--dungeon-bg-0);
+  --quiet-fade: color-mix(in srgb, var(--dungeon-bg-0) 56%, transparent);
+  --quiet-word-strong: var(--dungeon-ink-strong);
+  --quiet-word: var(--dungeon-ink);
+  --quiet-word-dim: var(--dungeon-ink-dim);
+  --quiet-glow: color-mix(in srgb, var(--dungeon-amber) 35%, transparent);
+  --quiet-accent: var(--dungeon-amber);
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  font-family: var(--dungeon-sans);
+}
+#academy-dungeon-screen .dn-popup[hidden] { display: none; }
+#academy-dungeon-screen .dn-popup-veil { position: absolute; inset: 0; }
+#academy-dungeon-screen .dn-popup-frame {
+  position: relative;
+  width: min(460px, 100%);
+  max-height: calc(100% - 64px);
+  overflow-y: auto;
+  padding: 22px 28px 24px;
+}
+/* 左揃えの窓（操作案内・人物の詳細・装備）: 星の罫は枠の幅の中央に立ち、その下に見出しの行（見出しと隅の閉じる）を置く。 */
+#academy-dungeon-screen .dn-popup-frame > .quiet-popup-ornament { justify-self: center; align-self: center; }
+#academy-dungeon-screen .dn-popup-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#academy-dungeon-screen .dn-popup-close {
+  flex: 0 0 auto;
+  margin: -4px -4px -4px 0;
+}
+
+/* 撤退の確認: 確認の二択の構図。星・見出し・問い・二択（左に「続ける」・右に「撤退する」の同じ字のボタン）が一本の縦の軸に乗る。
+   二択のかたまりの中央を軸に置くのは確認の二択の規則（quietPopup.css の .quiet-popup-pair）。字間ぶんの後ろの空きを同じ量の padding-left で
+   打ち消して、字そのものを軸に乗せる。 */
+#dungeon-retreat-modal {
+  --quiet-veil-x: 34%;
+  --quiet-veil-y: 36%;
+  --quiet-veil-core: 30%;
+}
+#dungeon-retreat-modal .dn-popup-frame { justify-items: center; text-align: center; gap: 0; }
+#dungeon-retreat-modal .quiet-popup-ornament { margin-bottom: 16px; }
+#dungeon-retreat-modal .quiet-popup-title { margin-bottom: 10px; padding-left: 0.04em; }
+#dungeon-retreat-modal .quiet-popup-actions { margin-top: 22px; }
+#dungeon-retreat-modal .quiet-popup-actions button { padding-left: 0.06em; }
+
+/* 操作案内: 見出しの行の下に、キーと働きの並び。 */
+#dungeon-help-modal { --quiet-veil-x: 38%; --quiet-veil-y: 46%; --quiet-veil-core: 34%; }
+#dungeon-help-modal .dn-help-body { margin-top: 2px; }
+
+/* 装備: 二つの枠を横に並べる幅をとる。 */
+#dungeon-equip-modal { --quiet-veil-x: 60%; --quiet-veil-y: 58%; --quiet-veil-core: 46%; }
+#dungeon-equip-modal .dn-popup-frame { width: min(760px, 100%); }
+
+/* 人物の詳細の窓: 闘技会の出場者の詳細（#arena-actor-detail）と同じ外の形（幕・枠・飾り・見出しの行）と同じ中の組み（actor-detail-*:
+   絵・能力値・装備・獲得予定）を、昼の色の役とダンジョンの琥珀の token で描く。 */
+#dungeon-detail-modal { --quiet-veil-x: 68%; --quiet-veil-y: 64%; --quiet-veil-at: 50% 48%; --quiet-veil-core: 70%; }
+#dungeon-detail-modal .dn-popup-frame {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(640px, 100%);
+  max-height: 88%;
+}
+#dungeon-detail-modal .dn-popup-frame:has(.actor-detail-image-section) { width: min(1160px, 100%); }
+#dungeon-detail-modal .actor-detail-head { padding: 0 0 12px; border-bottom: 1px solid var(--dungeon-line); }
+#dungeon-detail-modal .actor-detail-title {
+  margin: 0;
+  color: var(--quiet-word-strong);
+  font-size: var(--fs-md);
+  font-weight: 400;
+  letter-spacing: 0.1em;
+}
+#dungeon-detail-modal .actor-detail-sections { display: flex; flex-direction: column; gap: 16px; }
+#dungeon-detail-modal .actor-detail-section { display: flex; flex-direction: column; gap: 10px; }
+#dungeon-detail-modal .actor-detail-section + .actor-detail-section { padding-top: 14px; border-top: 1px solid var(--dungeon-line-soft); }
+#dungeon-detail-modal .actor-detail-section-head {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  letter-spacing: 0.16em;
+  color: var(--dungeon-amber);
+}
+/* 絵: キャラ画像の共通の部品（characterFigure.css の .character-figure）に、幕の芯の色と琥珀の光を渡す。絵を持つパネルは横に広げ、
+   絵を左の列に、能力値・装備を右の列の中ほどに並べる。 */
+:is(#dungeon-detail-modal, .arena-actor-detail) .actor-detail-sections:has(> .actor-detail-image-section) {
+  display: grid;
+  grid-template-columns: minmax(0, 579px) minmax(0, 1fr);
+  grid-template-rows: 1fr auto auto 1fr;
+  gap: 16px 28px;
+}
+:is(#dungeon-detail-modal, .arena-actor-detail) .actor-detail-image-section { grid-area: 1 / 1 / -1 / 2; align-items: center; }
+:is(#dungeon-detail-modal, .arena-actor-detail) .actor-detail-image-section ~ .actor-detail-section { grid-column: 2; }
+:is(#dungeon-detail-modal, .arena-actor-detail) .actor-detail-image-section + .actor-detail-section { grid-row: 2; padding-top: 0; border-top: 0; }
+:is(#dungeon-detail-modal, .arena-actor-detail) .actor-detail-image-section + .actor-detail-section + .actor-detail-section { grid-row: 3; }
+#dungeon-detail-modal .character-figure {
+  --character-figure-haze: var(--quiet-glow);
+  --character-figure-ground: var(--quiet-deep);
+}
+#dungeon-detail-modal .actor-detail-parameters-section { flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 10px 28px; }
+#dungeon-detail-modal .actor-detail-parameters-section > .actor-detail-section-head { flex: 1 1 100%; }
+#dungeon-detail-modal .actor-detail-parameters-section > .character-parameter-section {
+  flex: 1 1 240px;
+  min-width: 0;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+#dungeon-detail-modal .character-parameter-section h4 {
+  margin: 0;
+  color: var(--dungeon-ink-dim);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  letter-spacing: 0.16em;
+}
+#dungeon-detail-modal .character-parameter-group { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; }
+#dungeon-detail-modal .character-parameter-item { padding: 0; border: 0; border-radius: 0; background: none; gap: 4px 8px; }
+#dungeon-detail-modal .character-parameter-item span { color: var(--dungeon-ink); font-size: var(--fs-quiet); letter-spacing: 0.04em; }
+#dungeon-detail-modal .character-parameter-item strong {
+  color: var(--dungeon-ink-strong);
+  font-family: var(--dungeon-serif);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+#dungeon-detail-modal .character-parameter-item meter {
+  height: 4px;
+  border: 1px solid var(--dungeon-line);
+  border-radius: var(--radius-pill);
+  background: var(--dungeon-gauge-track);
+}
+#dungeon-detail-modal .character-parameter-item meter::-webkit-meter-bar { height: 2px; border: 0; border-radius: 0; background: var(--dungeon-gauge-track); }
+#dungeon-detail-modal .character-parameter-item meter::-webkit-meter-optimum-value {
+  border-radius: 0;
+  background: linear-gradient(90deg, rgb(var(--dungeon-amber-deep-rgb)), var(--dungeon-amber));
+  box-shadow: 0 0 6px rgb(var(--dungeon-amber-rgb) / 0.4);
+}
+#dungeon-detail-modal .character-parameter-item meter::-webkit-meter-suboptimum-value {
+  border-radius: 0;
+  background: linear-gradient(90deg, var(--dungeon-ink-dim), var(--dungeon-ink));
+  box-shadow: none;
+}
+#dungeon-detail-modal .character-parameter-item meter::-webkit-meter-even-less-good-value { border-radius: 0; background: var(--dungeon-ink-dim); box-shadow: none; }
+#dungeon-detail-modal .actor-detail-equipment { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 18px; }
+#dungeon-detail-modal .actor-detail-equipment-slot { display: flex; flex-direction: column; gap: 8px; }
+#dungeon-detail-modal .actor-detail-equipment-slot-mark { display: inline-flex; align-self: flex-start; padding: 3px; border-radius: 999px; }
+#dungeon-detail-modal .actor-detail-equipment-slot-mark .dm {
+  display: block;
+  width: 40px;
+  height: 40px;
+  filter: drop-shadow(0 2px 6px rgb(var(--dungeon-obsidian-rgb) / 0.7));
+}
+#dungeon-detail-modal .actor-detail-equipment-slot-mark.is-empty { outline: 1px dashed var(--dungeon-ink-faint); outline-offset: 1px; }
+#dungeon-detail-modal .actor-detail-equipment-slot-mark.is-empty .dm { filter: grayscale(1) brightness(0.45); opacity: 0.5; }
+#dungeon-detail-modal .actor-detail-equipment-instance { display: flex; flex-direction: column; gap: 6px; }
+#dungeon-detail-modal .actor-detail-equipment-instance-name { margin: 0; color: var(--dungeon-ink-strong); font-size: var(--fs-body); font-weight: 400; letter-spacing: 0.04em; }
+#dungeon-detail-modal .actor-detail-equipment-instance-meta { margin: 0; color: var(--dungeon-ink-dim); font-size: var(--fs-xs); }
+#dungeon-detail-modal .actor-detail-equipment-effects { display: flex; flex-direction: column; gap: 4px; }
+#dungeon-detail-modal .actor-detail-equipment-effect-row { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+#dungeon-detail-modal .actor-detail-equipment-effect { color: var(--dungeon-ink-dim); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+#dungeon-detail-modal .actor-detail-acquisition { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+#dungeon-detail-modal .dungeon-equipment-effect-row { flex-wrap: nowrap; }
+#dungeon-detail-modal .dungeon-equipment-effect-label { flex: 0 0 auto; }
+
+/* ── 動きを減らす設定: 移ろいと粒を止め、数字と語だけを静かに出す ─────────────────────────────────────── */
+.dungeon-screen[data-motion="reduced"] .dn-cell,
+.dungeon-screen[data-motion="reduced"] .dn-entity,
+.dungeon-screen[data-motion="reduced"] .dn-board,
+.dungeon-screen[data-motion="reduced"] .dn-gauge-lag,
+.dungeon-screen[data-motion="reduced"] .dn-gauge-fill,
+.dungeon-screen[data-motion="reduced"] .dn-veil,
+.dungeon-screen[data-motion="reduced"] .dn-minimap,
+.dungeon-screen[data-motion="reduced"] .dn-sigil-button,
+.dungeon-screen[data-motion="reduced"] .dn-card,
+.dungeon-screen[data-motion="reduced"] .dn-floor-mark,
+.dungeon-screen[data-motion="reduced"] :is(.dn-entry-token--ally, .dn-entry-face, .dm-tether-ring, .dm-tether-star) { transition: none !important; }
+.dungeon-screen[data-motion="reduced"] .dn-journal .chat-message.pop-in,
+.dungeon-screen[data-motion="reduced"] .dn-wait-dot,
+.dungeon-screen[data-motion="reduced"] .dn-token-face,
+.dungeon-screen[data-motion="reduced"] .dn-result-title,
+.dungeon-screen[data-motion="reduced"] .dn-result-reach,
+.dungeon-screen[data-motion="reduced"] .dn-result-back { animation: none; }
+.dungeon-screen[data-motion="reduced"] .dn-popup :is(.dn-popup-close, .quiet-popup-actions button) { transition: none !important; }
+.dungeon-screen[data-motion="reduced"] .dn-popup .quiet-popup-ornament::before,
+.dungeon-screen[data-motion="reduced"] .dn-popup .quiet-popup-ornament::after { animation: none !important; }
+
+/* 寄せたときに出る名は、動きを減らす設定では位置を動かさずに不透明度だけで出す。 */
+.dungeon-screen[data-motion="reduced"] .dn-rail [data-hint]::after,
+.dungeon-screen[data-motion="reduced"] .dn-rail [data-hint]:is(:hover, :focus-visible)::after { translate: 0 0; transition: opacity 140ms ease-out; }
+
+/* ── 製品の画面の出入りと部品の細部（試作は独立ページなので持たない） ───────────────────────────────────────────── */
+/* 共有の input の角を会話の入力に持ち込まない。 */
+#dungeon-talk-input { border-radius: 0; }
+
+/* --- 装備の付け替えパネルの中身（#dungeon-equip-modal）: 対象のタブ・二つの枠（枠名・印と、装備中の品か「未装備」と手持ちの装備一覧）・
+   装備補正を、地・角の箱を持たずに、上の細い線と間合いと字の濃淡だけで置く。字は小窓の書体（ボタンも inherit）・重さ 400。色は --dungeon-* だけ。 --- */
+.dungeon-equipment {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dungeon-equipment-status {
+  margin: 0;
+  color: var(--dungeon-ink);
+}
+
+.dungeon-equipment-status[data-tone="error"] {
+  color: var(--dungeon-danger);
+}
+
+/* 主人公 / バディーのタブ: 小窓の二択と同じ静かな字のボタン。選んでいる方は濃い字に琥珀のにじみ、ほかは淡い字。バディーがいなければ空。 */
+.dungeon-equipment-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+
+#dungeon-equip-modal .dungeon-equip-target {
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--quiet-word-dim);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-shadow: inherit;
+  cursor: pointer;
+  transition: color 150ms ease, text-shadow 150ms ease;
+}
+
+#dungeon-equip-modal .dungeon-equip-target:is(:hover, :focus-visible) {
+  outline: none;
+  color: var(--quiet-word-strong);
+}
+
+#dungeon-equip-modal .dungeon-equip-target[data-active="true"] {
+  color: var(--quiet-word-strong);
+  text-shadow: 0 0 2px var(--quiet-deep), 0 0 12px var(--quiet-glow);
+}
+
+/* 二つの枠を横に並べる（狭い幅では縦）。枠は縦積み gap 8px・線なし。 */
+.dungeon-equipment-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 28px;
+}
+
+#dungeon-equip-modal .dungeon-equip-slot,
+#dungeon-equip-modal .dungeon-equip-equipped,
+#dungeon-equip-modal .dungeon-equip-instance,
+#dungeon-equip-modal .dungeon-equip-effects,
+#dungeon-equip-modal .dungeon-equip-candidates {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#dungeon-equip-modal .dungeon-equip-slot,
+#dungeon-equip-modal .dungeon-equip-equipped { gap: 8px; }
+
+/* 枠と装備補正の区切り: 上に夜の色の細い線一本（箱にしない）。 */
+#dungeon-equip-modal .dungeon-equip-slot,
+#dungeon-equip-modal .dungeon-equipment-run {
+  padding-top: 12px;
+  border-top: 1px solid var(--dungeon-line-soft);
+}
+
+/* 枠名（武器・護符）と装備補正の見出し: 琥珀の小さな字。 */
+#dungeon-equip-modal .dungeon-equip-slot-name,
+#dungeon-equip-modal .dungeon-equip-run-title {
+  margin: 0;
+  color: var(--dungeon-amber);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  letter-spacing: 0.16em;
+}
+
+/* 空の枠の状態「未装備」: 一段控えめの字。 */
+#dungeon-equip-modal .dungeon-equip-slot-state {
+  margin: 0;
+  color: var(--dungeon-ink-dim);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.06em;
+}
+
+/* 手持ちの装備の見出し: 候補一覧の頭に淡い小さな字。 */
+#dungeon-equip-modal .dungeon-equip-candidates { margin-top: 4px; }
+#dungeon-equip-modal .dungeon-equip-candidates-title {
+  margin: 0;
+  color: var(--dungeon-ink-faint);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.12em;
+}
+#dungeon-equip-modal .dungeon-equip-instance { gap: 6px; }
+#dungeon-equip-modal .dungeon-equip-effects { gap: 4px; }
+#dungeon-equip-modal .dungeon-equip-candidates { gap: 10px; }
+
+/* 枠の印: ハブと同じ絵 44px。空の枠は同じ絵の暗い影と 1px の破線の台。 */
+#dungeon-equip-modal .dungeon-equip-slot-mark {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 3px;
+  border-radius: 999px;
+}
+
+#dungeon-equip-modal .dungeon-equip-slot-mark .dm {
+  display: block;
+  width: 44px;
+  height: 44px;
+  filter: drop-shadow(0 2px 6px rgb(var(--dungeon-obsidian-rgb) / 0.7));
+}
+
+#dungeon-equip-modal .dungeon-equip-slot-mark.is-empty {
+  outline: 1px dashed var(--dungeon-ink-faint);
+  outline-offset: 1px;
+}
+
+#dungeon-equip-modal .dungeon-equip-slot-mark.is-empty .dm {
+  filter: grayscale(1) brightness(0.45);
+  opacity: 0.5;
+}
+
+/* 装備中の品と候補: 名は明るく、識別の行と効果の札は一段控えめに。札は字だけ。 */
+#dungeon-equip-modal .dungeon-equip-instance-name,
+#dungeon-equip-modal .dungeon-equip-candidate-name {
+  color: var(--dungeon-ink-strong);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+#dungeon-equip-modal .dungeon-equip-instance-name { margin: 0; font-size: var(--fs-body); }
+#dungeon-equip-modal .dungeon-equip-candidate-name { font-size: var(--fs-popup); }
+
+#dungeon-equip-modal .dungeon-equip-instance-meta,
+#dungeon-equip-modal .dungeon-equip-candidate-meta,
+#dungeon-equip-modal .dungeon-equip-effect {
+  color: var(--dungeon-ink-dim);
+}
+
+#dungeon-equip-modal .dungeon-equip-instance-meta { margin: 0; font-size: var(--fs-xs); }
+#dungeon-equip-modal .dungeon-equip-candidate-meta { font-size: var(--fs-xs); }
+
+#dungeon-equip-modal .dungeon-equip-effect-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+#dungeon-equip-modal .dungeon-equip-effect {
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 候補は名と識別の行の字のボタン（押すと着ける）。触れると字が光り、名に琥珀の下線が入り、識別の行が一段明るくなる。 */
+#dungeon-equip-modal .dungeon-equip-candidate {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--dungeon-ink);
+  font-family: inherit;
+  font-weight: 400;
+  text-align: left;
+  text-shadow: inherit;
+  cursor: pointer;
+  transition: text-shadow 150ms ease;
+}
+
+#dungeon-equip-modal .dungeon-equip-candidate-name {
+  text-decoration: underline 1px transparent;
+  text-underline-offset: 4px;
+  transition: text-decoration-color 150ms ease;
+}
+
+#dungeon-equip-modal .dungeon-equip-candidate-meta { transition: color 150ms ease; }
+
+#dungeon-equip-modal .dungeon-equip-candidate:is(:hover, :focus-visible) {
+  outline: none;
+  text-shadow: 0 0 2px var(--quiet-deep), 0 0 12px var(--quiet-glow);
+}
+
+#dungeon-equip-modal .dungeon-equip-candidate:is(:hover, :focus-visible) .dungeon-equip-candidate-name { text-decoration-color: var(--dungeon-amber-line); }
+#dungeon-equip-modal .dungeon-equip-candidate:is(:hover, :focus-visible) .dungeon-equip-candidate-meta { color: var(--dungeon-ink); }
+
+/* 外す: 昼の標準アイコン（.day-sigil-button）。 */
+#dungeon-equip-modal .dungeon-equip-action {
+  align-self: flex-start;
+  padding: 4px 12px;
+  font-size: var(--fs-xs);
+}
+
+/* 装備補正: 枠を持たず、小さな見出しの下に、名と値の行。 */
+.dungeon-equipment-run {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#dungeon-equip-modal .dungeon-equip-run-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 4px 28px;
+}
+
+#dungeon-equip-modal .dungeon-equip-run-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-quiet);
+}
+
+#dungeon-equip-modal .dungeon-equip-run-label { color: var(--dungeon-ink); }
+
+#dungeon-equip-modal .dungeon-equip-run-value {
+  color: var(--dungeon-ink-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+#dungeon-equip-modal .dungeon-equip-run-none {
+  margin: 0;
+  color: var(--dungeon-ink-dim);
+  font-size: var(--fs-quiet);
+}
+
+.dungeon-screen[data-motion="reduced"] #dungeon-equip-modal :is(.dungeon-equip-target, .dungeon-equip-candidate, .dungeon-equip-candidate-name, .dungeon-equip-candidate-meta, .dungeon-equip-action) { transition: none !important; }
+
+/* 人物の詳細パネルの獲得予定の行（buildDungeonDetailGainRow）の札。 */
+.dungeon-equipment-effect-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.dungeon-equipment-effect-label {
+  color: var(--dungeon-ink-dim);
+  font-size: var(--fs-quiet);
+}
+
+.dungeon-equipment-effect-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dungeon-equipment-effect {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--dungeon-line-soft);
+  background: var(--dungeon-inset);
+  color: var(--dungeon-ink);
+  font-size: var(--fs-quiet);
+}
+
+.dungeon-equipment-effect-none {
+  color: var(--dungeon-ink-dim);
+  font-size: var(--fs-quiet);
+}

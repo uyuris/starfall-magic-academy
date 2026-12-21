@@ -1,6 +1,6 @@
 // 競売場 (auction house) backend — the LM-non-involved pure domain layer.
 //
-// This module owns everything about the auction that does NOT call the model: the authored 52-item catalog
+// This module owns everything about the auction that does NOT call the model: the authored 54-item catalog
 // (strict loader + validator), the deterministic weekly-seed lot draw (three lots, NPC bidders, NPC budgets,
 // one-of-a-kind exclusion, B/D re-list suppression), the single-week slot state (validate / read / build /
 // record award / closed judgment), the persistent sold ledger, and the pure derivations the ownership writers
@@ -49,8 +49,8 @@ export const AUCTION_CAGED_CREATURE_BANDS = Object.freeze(['C', 'B']);
 export const AUCTION_CREATURE_LOT_CHANCE = 0.25;
 
 // Per-category authored counts (a drifted count
-// fails the loader). weapon_amulet 12 / treasure 10 / being 15 / flavor 15 = 52.
-const AUCTION_CATEGORY_COUNTS = Object.freeze({ weapon_amulet: 12, treasure: 10, being: 15, flavor: 15 });
+// fails the loader). weapon_amulet 12 / treasure 10 / being 15 / flavor 17 = 54.
+const AUCTION_CATEGORY_COUNTS = Object.freeze({ weapon_amulet: 12, treasure: 10, being: 15, flavor: 17 });
 const AUCTION_ITEM_COUNT = Object.values(AUCTION_CATEGORY_COUNTS).reduce((sum, count) => sum + count, 0);
 
 const AUCTION_ITEM_ID_PATTERN = /^auction_[a-z0-9_]+$/;
@@ -75,7 +75,7 @@ const DUNGEON_EFFECT_KINDS = Object.freeze([
 const AUCTION_WEEK_SEED_BASE = 0x41554354; // 'AUCT'
 
 // Which lot draws from which bands: lot 1 小物枠 = C〜B, lot 2 中堅枠 = B〜A, lot 3 目玉枠 = A〜S. Lot 1 spans
-// C〜B (not C alone) so it is not pinned to the four authored C-band flavor items — it draws across categories.
+// C〜B (not C alone) so it is not pinned to the five authored C-band flavor items — it draws across categories.
 const AUCTION_LOT_BANDS = Object.freeze([
   Object.freeze(['C', 'B']),
   Object.freeze(['B', 'A']),
@@ -428,8 +428,11 @@ function selectAuctionBidders({ roster, seed }) {
 // Draws the deterministic weekly skeleton: three distinct lots (band-filtered pools, one-of-a-kind sold items
 // excluded, prior-week treasure/flavor suppressed), each with a band-rolled initial price, the band's minimum
 // increment, and a per-bidder non-public budget. NPC bidders are fixed for the week. No LLM, no prose.
-export function drawWeeklyAuctionLots({ week, roster, soldLedger = [], previousLotItemIds = [], catalog }) {
+// `atelierUnlocked` (boolean, required) is the 錬成室 unlock state: while it is false no being lot is drawn — the
+// atelier is a hidden facility and a being can only be adopted into it.
+export function drawWeeklyAuctionLots({ week, roster, soldLedger = [], previousLotItemIds = [], catalog, atelierUnlocked }) {
   const normalizedWeek = nonNegativeInteger(week, 'auction week');
+  if (typeof atelierUnlocked !== 'boolean') throw new Error('auction draw atelierUnlocked must be a boolean');
   const normalizedCatalog = catalog?.items ? catalog : validateAuctionCatalog(catalog);
   const normalizedRoster = normalizeRoster(roster);
   const soldSet = new Set(readAuctionSoldLedger({ [AUCTION_SOLD_LEDGER_STATE_KEY]: soldLedger }));
@@ -444,6 +447,7 @@ export function drawWeeklyAuctionLots({ week, roster, soldLedger = [], previousL
     const bandSet = new Set(bands);
     const eligible = normalizedCatalog.items.filter((item) => {
       if (!bandSet.has(item.band)) return false;
+      if (!atelierUnlocked && item.category === 'being') return false;
       if (chosen.has(item.item_id)) return false;
       if (ONE_OF_A_KIND_CATEGORIES.has(item.category) && soldSet.has(item.item_id)) return false;
       // Prior-week suppression is a whole-catalog invariant: no item — re-listable OR one-of-a-kind — repeats in
@@ -456,7 +460,7 @@ export function drawWeeklyAuctionLots({ week, roster, soldLedger = [], previousL
     }
     // Per-lot seeded pick from the week seed (independent salt per lot), so the long-run item frequency is even —
     // the FNV-min-value ordering skewed specific items to the pool head. Deterministic in (week, soldLedger,
-    // previousLotItemIds, roster) because the eligible order and the seed are fixed. No compat draw / hash fallback.
+    // previousLotItemIds, roster, atelierUnlocked) because the eligible order and the seed are fixed. No compat draw / hash fallback.
     const itemRng = createRng(deriveSeed(seed, stableHash(`auction-item:${lotIndex}`)));
     const item = itemRng.pick(eligible);
     chosen.add(item.item_id);
@@ -483,6 +487,148 @@ export function drawWeeklyAuctionLots({ week, roster, soldLedger = [], previousL
   });
 
   return { week: normalizedWeek, bidders, lots };
+}
+
+// ----- 事前の呟き: the one most-interested seated 客 (deterministic・LM 非経由) -----
+
+// How many of the top-budget eligible 客 the murmur speaker is drawn from: the speaker is the most interested 客,
+// but not always the single top budget (a fixed top-1 would make the murmur a budget tell).
+const AUCTION_MURMUR_CANDIDATE_COUNT = 2;
+
+// Selects the 客 who murmurs before a lot's bidding opens. Only a seated bidder whose non-public budget reaches the
+// first legal bid (`minFirstBid` = initial_price + min_increment) is eligible; none eligible (the lot is a certain
+// 流札) returns null — the explicit contract that the murmur is skipped and bidding opens at once. Otherwise the
+// top AUCTION_MURMUR_CANDIDATE_COUNT eligible by budget (ties in seat order) are drawn from with a (week, saltKey)
+// seeded rng, so a given lot always names the same speaker. Returns the seated bidder entry or null.
+export function selectAuctionMurmurBidder({ week, saltKey, bidders, npcBudgets, minFirstBid }) {
+  const normalizedWeek = nonNegativeInteger(week, 'auction murmur week');
+  const salt = requiredString(saltKey, 'auction murmur saltKey');
+  const threshold = positiveInteger(minFirstBid, 'auction murmur minFirstBid');
+  if (!Array.isArray(bidders) || bidders.length === 0) throw new Error('auction murmur bidders must be a non-empty array');
+  requiredObject(npcBudgets, 'auction murmur npcBudgets');
+  const ranked = bidders
+    .map((bidder, seat) => {
+      const characterId = requiredString(bidder?.character_id, `auction murmur bidders[${seat}].character_id`);
+      return { bidder, seat, budget: positiveInteger(npcBudgets[characterId], `auction murmur npcBudgets.${characterId}`) };
+    })
+    .filter((entry) => entry.budget >= threshold)
+    .sort((a, b) => (b.budget - a.budget) || (a.seat - b.seat))
+    .slice(0, AUCTION_MURMUR_CANDIDATE_COUNT);
+  if (ranked.length === 0) return null;
+  const rng = createRng(deriveSeed(auctionWeekSeed(normalizedWeek), stableHash(salt)));
+  return rng.pick(ranked).bidder;
+}
+
+// ----- 演台の絵と惹句 (lot art + tagline・pure) -----
+//
+// Every lot on the 演台 shows a painted asset under assets/canonical/ (served at /canonical/). The art is a closed
+// mapping onto existing files — never a line-drawn symbol — and an unmapped category / kind fails fast.
+//   - { kind: 'face', character_id }  a being's face set (assets/canonical/character_visual_sets/<ab_NNN>)
+//   - { kind: 'image', url }          a painted PNG
+const AUCTION_DUNGEON_ICON_DIR = '/canonical/dungeon/icons';
+const AUCTION_CHEST_ART_URL = `${AUCTION_DUNGEON_ICON_DIR}/dungeon_chest.png`;
+const AUCTION_VIAL_ART_URL = `${AUCTION_DUNGEON_ICON_DIR}/consumable_vial.png`;
+// weapon_type / amulet -> the dungeon equipment icon (the same files the dungeon's equipment marks use: a short rod
+// is the wand picture, an amulet the charm picture).
+const AUCTION_EQUIPMENT_ART_URLS = Object.freeze({
+  sword: `${AUCTION_DUNGEON_ICON_DIR}/equip_sword.png`,
+  staff: `${AUCTION_DUNGEON_ICON_DIR}/equip_staff.png`,
+  short_rod: `${AUCTION_DUNGEON_ICON_DIR}/equip_wand.png`,
+  amulet: `${AUCTION_DUNGEON_ICON_DIR}/equip_charm.png`
+});
+// treasure effect category -> picture: a gift is a boxed present (the chest), a boost or a consumable a vial.
+const AUCTION_TREASURE_ART_URLS = Object.freeze({
+  gift: AUCTION_CHEST_ART_URL,
+  self_boost: AUCTION_VIAL_ART_URL,
+  dungeon_consumable: AUCTION_VIAL_ART_URL
+});
+// A flavor (愛玩の品) has no per-item picture, and neither does a consignable inventory item without an authored
+// icon: both show the chest.
+const AUCTION_FLAVOR_ART_URL = AUCTION_CHEST_ART_URL;
+const AUCTION_ICONLESS_ITEM_ART_URL = AUCTION_CHEST_ART_URL;
+
+// Every fixed art URL this module can return (the face sets and the per-variety creature pictures are named by
+// data, not listed here). The asset-existence check walks this list.
+export const AUCTION_FIXED_ART_URLS = Object.freeze([...new Set([
+  ...Object.values(AUCTION_EQUIPMENT_ART_URLS),
+  ...Object.values(AUCTION_TREASURE_ART_URLS),
+  AUCTION_FLAVOR_ART_URL,
+  AUCTION_ICONLESS_ITEM_ART_URL
+])]);
+
+function imageArt(url) {
+  return { kind: 'image', url };
+}
+
+// The equipment art: `equipmentKind` is 'weapon' (then `weaponType` picks the picture) or 'amulet'.
+export function auctionEquipmentArt({ equipmentKind, weaponType = null }) {
+  const key = equipmentKind === 'amulet' ? 'amulet' : equipmentKind === 'weapon' ? weaponType : null;
+  const url = AUCTION_EQUIPMENT_ART_URLS[key];
+  if (!url) throw new Error(`auction equipment art has no picture for ${equipmentKind}/${weaponType}`);
+  return imageArt(url);
+}
+
+// A caged creature's picture: the 変貌 form when it took one, else the variety's adult form (a caged creature is
+// always an adult).
+export function auctionCreatureArt({ variety, mutation }) {
+  const varietyId = requiredString(variety?.id, 'auction creature art variety.id');
+  const form = mutation ? requiredString(mutation.id, 'auction creature art mutation.id') : 'adult';
+  return imageArt(`/canonical/star_cradle/creatures/${varietyId}_${form}.png`);
+}
+
+// A consignable inventory item's picture: its authored icon, or the chest for an icon-less item.
+export function auctionInventoryItemArt(icon) {
+  if (icon === null || icon === undefined) return imageArt(AUCTION_ICONLESS_ITEM_ART_URL);
+  const url = requiredString(icon, 'auction inventory item icon');
+  if (!url.startsWith('/canonical/')) throw new Error(`auction inventory item icon must be a /canonical/ asset: ${url}`);
+  return imageArt(url);
+}
+
+// The house lot art by category. A caged creature re-derives its variety/変貌 from (item_id, seed) through C-28's
+// roll, so the star cradle catalog is required for that category only.
+export function auctionLotArt(item, { starCradleCatalog = null } = {}) {
+  const value = requiredObject(item, 'auction lot art item');
+  if (value.category === 'being') {
+    const faceId = requiredString(value.face_id, 'auction being face_id');
+    if (!AUCTION_FACE_ID_PATTERN.test(faceId)) throw new Error(`auction being face_id is outside the auction face pool: ${faceId}`);
+    return { kind: 'face', character_id: faceId };
+  }
+  if (value.category === 'caged_creature') {
+    if (!starCradleCatalog?.seedItemsById) throw new Error('auction caged creature art requires the star cradle catalog');
+    return auctionCreatureArt(resolveCreatureIdentity(starCradleCatalog, { item_id: value.item_id, seed: value.seed, feed: {} }));
+  }
+  if (value.category === 'weapon_amulet') {
+    return value.weapon_kind === 'amulet'
+      ? auctionEquipmentArt({ equipmentKind: 'amulet' })
+      : auctionEquipmentArt({ equipmentKind: 'weapon', weaponType: value.weapon_kind });
+  }
+  if (value.category === 'treasure') {
+    const url = AUCTION_TREASURE_ART_URLS[value.effect?.category];
+    if (!url) throw new Error(`auction treasure art has no picture for effect category ${value.effect?.category}`);
+    return imageArt(url);
+  }
+  if (value.category === 'flavor') return imageArt(AUCTION_FLAVOR_ART_URL);
+  throw new Error(`auction lot art unknown category: ${value.category}`);
+}
+
+// Validates a persisted image art (a consignment carries the art decided when it was listed).
+function validateAuctionImageArt(value, label) {
+  const art = requiredObject(value, label);
+  assertExactKeys(art, ['kind', 'url'], label);
+  if (art.kind !== 'image') throw new Error(`${label}.kind must be image: ${art.kind}`);
+  const url = requiredString(art.url, `${label}.url`);
+  if (!url.startsWith('/canonical/') || !url.endsWith('.png')) throw new Error(`${label}.url must be a /canonical/ PNG: ${url}`);
+  return { kind: 'image', url };
+}
+
+// The 演台's one-line 惹句: the first sentence of the 触れ込み (up to the first line break, then up to the first
+// 句点, the 句点 itself dropped). An empty result fails fast.
+export function auctionLotTagline(blurb) {
+  const firstLine = requiredString(blurb, 'auction lot blurb').split(/\r?\n/u)[0];
+  const stop = firstLine.indexOf('。');
+  const tagline = (stop >= 0 ? firstLine.slice(0, stop) : firstLine).trim();
+  if (!tagline) throw new Error(`auction lot tagline is empty for blurb: ${blurb}`);
+  return tagline;
 }
 
 // ----- caged creature house lot (星の揺り籠 connection・落札側) -----
@@ -677,10 +823,11 @@ export function validateAuctionSlot(slot) {
     throw new Error(`auction slot awards length must equal current_lot_index (${currentLotIndex}): got ${slot.awards.length}`);
   }
   const awards = slot.awards.map((award, index) => validateAuctionAward(award, index, { lots, bidderIds }));
-  // Progress ↔ status: the auction is closed exactly when all three lots have resolved.
-  const closed = currentLotIndex === AUCTION_WEEKLY_LOT_COUNT;
-  if (closed !== (slot.status === 'closed')) {
-    throw new Error(`auction slot status ${slot.status} does not match current_lot_index ${currentLotIndex}`);
+  // Progress ↔ status: an in-progress auction always has a lot left to resolve; a closed one has resolved all three
+  // lots (通常閉場) or 0..2 of them (途中退席による早期閉場・closeAuctionSlotEarly). Either way awards.length equals
+  // current_lot_index (checked above), so the resolved lots are exactly awards[0..current_lot_index).
+  if (slot.status === 'in_progress' && currentLotIndex === AUCTION_WEEKLY_LOT_COUNT) {
+    throw new Error(`auction slot status in_progress requires current_lot_index below ${AUCTION_WEEKLY_LOT_COUNT}: got ${currentLotIndex}`);
   }
   return { week, bidders, lots, status: slot.status, current_lot_index: currentLotIndex, awards };
 }
@@ -699,7 +846,8 @@ export function readAuctionSlotForWeek(state, week) {
   return slot.week === nonNegativeInteger(week, 'auction week') ? slot : null;
 }
 
-// Whether the current week's auction has closed (all three lots resolved) — the 同週再訪=閉場表示 judgment.
+// Whether the current week's auction has closed (all three lots resolved, or closed early by 途中退席) — the
+// 同週再訪=閉場表示 judgment.
 export function isAuctionClosedForWeek(state, week) {
   const slot = readAuctionSlotForWeek(state, week);
   return slot !== null && slot.status === 'closed';
@@ -738,6 +886,15 @@ export function recordAuctionLotAward(slot, { lotIndex, outcome, winnerCharacter
   });
 }
 
+// Closes the in-progress auction early (途中退席): the resolved lots' awards and the progress cursor stay exactly as
+// they are, and the status becomes 'closed' — the unresolved lots are never held this week. Fails fast when the
+// auction is already closed. Returns the next validated slot.
+export function closeAuctionSlotEarly(slot) {
+  const current = validateAuctionSlot(slot);
+  if (current.status === 'closed') throw new Error('cannot close the auction early: it is already closed');
+  return validateAuctionSlot({ ...current, status: 'closed' });
+}
+
 // ----- consignment (player-listed lot・出品側) -----
 //
 // The player consigns ONE owned asset per visit (an unequipped equipment instance or a sell_price>0 inventory
@@ -750,14 +907,27 @@ const AUCTION_CONSIGNMENT_STATUSES = Object.freeze(['listed', 'resolved', 'skipp
 // caged creature (a one-off instance from star_cradle_creatures.json・C-28 connection).
 const AUCTION_CONSIGNMENT_SOURCE_KINDS = Object.freeze(['equipment', 'item', 'star_cradle_creature']);
 
-// The consignment 市場評価額 (auction market value) multipliers. A player's shop/workshop sale price is far below the
-// house落札 band 金額感 (C=300..1500 / B=1500..5000 / A=5000..15000 / S=15000..40000G), so the consignment band /
+// The consignment 市場評価額 (auction market value) multipliers. A player's shop/workshop sale price sits below the
+// house落札 band 金額感 (C=300..1000 / B=1000..3000 / A=3000..8000 / S=8000..18000G), so the consignment band /
 // initial price / NPC budget are calibrated off the sale price scaled up to a market value instead of the raw sale
-// price. The multipliers are domain-owned tunables (not env-configurable, no default-value fallback), calibrated so
-// the house equipment 写像 stays consistent on resale — tier3 excellent (sell 135)→2700=B, tier4 masterwork
-// (sell 448)→8960=A — and 調合 product (sell 300/900/2600/7000)→900/2700/7800/21000=C/B/A/S.
-export const AUCTION_CONSIGNMENT_EQUIPMENT_VALUE_MULTIPLIER = 20;
-export const AUCTION_CONSIGNMENT_ITEM_VALUE_MULTIPLIER = 3;
+// price. The multipliers are domain-owned tunables (not env-configurable, no default-value fallback). Equipment ×2
+// keeps the house equipment 写像 consistent on resale — tier3 excellent (sell 540)→1080=B, tier4 masterwork
+// (sell 1960)→3920=A. Items ×8/5 (=×1.6, integer-exact ceil) keep a listed 調合 product a modest premium over its
+// sale price rather than a jump to a higher band — product (sell 100/280/800/1800)→160/448/1280/2880=C/C/B/B.
+export const AUCTION_CONSIGNMENT_EQUIPMENT_VALUE_MULTIPLIER = 2;
+export const AUCTION_CONSIGNMENT_ITEM_VALUE_NUMERATOR = 8;
+export const AUCTION_CONSIGNMENT_ITEM_VALUE_DENOMINATOR = 5;
+
+// The consignment NPC budget range follows the lot's own initial price as well as its band, because a consigned
+// asset's initial price sits anywhere inside the band (the value anchor clamped into it), not at a band-random
+// point. Floor = max(band price_min, initial × 4/5); ceiling = max(band price_max × 6/5, initial × 29/20). A
+// low/mid-band asset keeps the band range (price_min .. price_max×1.2); a band-top asset's range rides up with
+// its initial price, so each bidder can still open it in roughly two out of three draws, and no budget exceeds
+// ×1.45 of the initial price.
+const AUCTION_CONSIGNMENT_BUDGET_FLOOR_NUMERATOR = 4;
+const AUCTION_CONSIGNMENT_BUDGET_FLOOR_DENOMINATOR = 5; // ×0.8 of the initial price
+const AUCTION_CONSIGNMENT_BUDGET_CEILING_NUMERATOR = 29;
+const AUCTION_CONSIGNMENT_BUDGET_CEILING_DENOMINATOR = 20; // ×1.45 of the initial price
 
 // The market value of a consignable equipment instance: its deterministic sell price × the equipment multiplier. The
 // sell price must be a positive integer (equipmentSellPrice's contract) — a non-positive value fails fast here rather
@@ -766,10 +936,11 @@ export function auctionConsignmentEquipmentMarketValue(sellPrice) {
   return positiveInteger(sellPrice, 'consignment equipment sell price') * AUCTION_CONSIGNMENT_EQUIPMENT_VALUE_MULTIPLIER;
 }
 
-// The market value of a consignable inventory item: its sell_price × the item multiplier. Same positive-integer
+// The market value of a consignable inventory item: its sell_price × 8/5, ceiled to an integer. Same positive-integer
 // contract — a zero/negative sell_price item is not consignable and is rejected upstream, never banded from a fallback.
 export function auctionConsignmentItemMarketValue(sellPrice) {
-  return positiveInteger(sellPrice, 'consignment item sell price') * AUCTION_CONSIGNMENT_ITEM_VALUE_MULTIPLIER;
+  const price = positiveInteger(sellPrice, 'consignment item sell price');
+  return Math.floor((price * AUCTION_CONSIGNMENT_ITEM_VALUE_NUMERATOR + AUCTION_CONSIGNMENT_ITEM_VALUE_DENOMINATOR - 1) / AUCTION_CONSIGNMENT_ITEM_VALUE_DENOMINATOR);
 }
 
 // Maps a player asset's G market value (equipment/item 市場評価額, or a caged creature's band floor) to an auction
@@ -858,7 +1029,7 @@ export function validateConsignment(record) {
     assertExactKeys(value, ['week', 'status'], 'auction consignment');
     return { week, status };
   }
-  assertExactKeys(value, ['week', 'status', 'source', 'presentation', 'band', 'initial_price', 'min_increment', 'npc_budgets', 'award'], 'auction consignment');
+  assertExactKeys(value, ['week', 'status', 'source', 'presentation', 'art', 'band', 'initial_price', 'min_increment', 'npc_budgets', 'award'], 'auction consignment');
   const band = requiredString(value.band, 'auction consignment band');
   if (!AUCTION_BANDS.includes(band)) throw new Error(`auction consignment band must be one of: ${AUCTION_BANDS.join(', ')}`);
   const initialPrice = positiveInteger(value.initial_price, 'auction consignment initial_price');
@@ -870,6 +1041,7 @@ export function validateConsignment(record) {
     status,
     source: normalizeConsignmentSource(value.source),
     presentation: normalizeConsignmentPresentation(value.presentation),
+    art: validateAuctionImageArt(value.art, 'auction consignment art'),
     band,
     initial_price: initialPrice,
     min_increment: positiveInteger(value.min_increment, 'auction consignment min_increment'),
@@ -880,11 +1052,13 @@ export function validateConsignment(record) {
 
 // Builds the listed consignment lot from the player's chosen asset: the caller-resolved band, initial price =
 // the value anchor clamped into the band, the band's minimum increment, and a per-bidder non-public budget rolled
-// the same band-connected way house lots use (rng.int(price_min, price_max×1.2)), keyed on the source asset so a
-// given asset always draws the same budgets in a given week. `bidders` are the week's seated slot bidders. The band
+// over the band- and initial-price-connected consignment range (rng.int(max(price_min, initial×4/5),
+// max(price_max×6/5, initial×29/20))), keyed on the source asset so a given asset always draws the same budgets
+// in a given week. `bidders` are the week's seated slot bidders. The band
 // is an explicit input (equipment/item map their value anchor through bandForConsignmentValue; a caged creature
-// bands by its rarity/変貌 rule) — there is no hidden default band derivation here.
-export function buildConsignmentLot({ week, source, presentation, band, valueAnchor, bidders, catalog }) {
+// bands by its rarity/変貌 rule) — there is no hidden default band derivation here. `art` is the caller-resolved
+// 演台 picture, kept on the record so a resolved lot (whose asset has left the player's hands) still shows it.
+export function buildConsignmentLot({ week, source, presentation, art, band, valueAnchor, bidders, catalog }) {
   const normalizedWeek = nonNegativeInteger(week, 'auction week');
   const normalizedCatalog = catalog?.price_bands ? catalog : validateAuctionCatalog(catalog);
   const normalizedSource = normalizeConsignmentSource(source);
@@ -897,17 +1071,25 @@ export function buildConsignmentLot({ week, source, presentation, band, valueAnc
   const initialPrice = Math.max(bandDef.price_min, Math.min(bandDef.price_max, anchor));
   const sourceKey = normalizedSource.kind === 'item' ? normalizedSource.item_id : normalizedSource.instance_id;
   const seed = auctionWeekSeed(normalizedWeek);
-  const budgetCeiling = Math.floor(bandDef.price_max * AUCTION_NPC_BUDGET_CEILING_NUMERATOR / AUCTION_NPC_BUDGET_CEILING_DENOMINATOR);
+  const budgetFloor = Math.max(
+    bandDef.price_min,
+    Math.floor(initialPrice * AUCTION_CONSIGNMENT_BUDGET_FLOOR_NUMERATOR / AUCTION_CONSIGNMENT_BUDGET_FLOOR_DENOMINATOR)
+  );
+  const budgetCeiling = Math.max(
+    Math.floor(bandDef.price_max * AUCTION_NPC_BUDGET_CEILING_NUMERATOR / AUCTION_NPC_BUDGET_CEILING_DENOMINATOR),
+    Math.floor(initialPrice * AUCTION_CONSIGNMENT_BUDGET_CEILING_NUMERATOR / AUCTION_CONSIGNMENT_BUDGET_CEILING_DENOMINATOR)
+  );
   const npcBudgets = {};
   for (const bidder of seatedBidders) {
     const budgetRng = createRng(deriveSeed(seed, stableHash(`auction-consign-budget:${bidder.character_id}:${sourceKey}`)));
-    npcBudgets[bidder.character_id] = budgetRng.int(bandDef.price_min, budgetCeiling);
+    npcBudgets[bidder.character_id] = budgetRng.int(budgetFloor, budgetCeiling);
   }
   return validateConsignment({
     week: normalizedWeek,
     status: 'listed',
     source: normalizedSource,
     presentation: normalizedPresentation,
+    art,
     band: normalizedBand,
     initial_price: initialPrice,
     min_increment: bandDef.min_increment,
@@ -919,6 +1101,18 @@ export function buildConsignmentLot({ week, source, presentation, band, valueAnc
 // The skipped consignment (the player chose not to list anything this visit): a terminal per-week decision.
 export function buildConsignmentSkip(week) {
   return validateConsignment({ week: nonNegativeInteger(week, 'auction week'), status: 'skipped' });
+}
+
+// The week's consignment once the player leaves early (途中退席): an undecided (null) or still-listed consignment
+// closes as skipped — no settlement writer runs, so a listed asset never left the player's hands and stays there —
+// while a resolved or skipped record is already terminal and is kept as it is. `record` is this week's consignment
+// (readConsignmentForWeek) or null.
+export function closeConsignmentForEarlyLeave(record, week) {
+  const normalizedWeek = nonNegativeInteger(week, 'auction week');
+  if (record === null) return buildConsignmentSkip(normalizedWeek);
+  const current = validateConsignment(record);
+  if (current.week !== normalizedWeek) throw new Error(`auction consignment week ${current.week} is not the closing week ${normalizedWeek}`);
+  return current.status === 'listed' ? buildConsignmentSkip(normalizedWeek) : current;
 }
 
 export function readConsignment(state) {

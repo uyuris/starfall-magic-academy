@@ -1,0 +1,118 @@
+#academy-conversation-session-character-standee {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  height: 340px;
+  border: var(--border-session-media);
+  border-radius: var(--radius-session-media);
+  background-color: var(--surface-session-media);
+  object-fit: cover;
+  object-position: 50% bottom;
+  box-shadow: var(--shadow-session-media);
+}
+
+.academy-conversation-session-chat-panel {
+  display: grid;
+  box-sizing: border-box;
+  grid-template-rows: minmax(0, 1fr) auto auto auto;
+  height: 100%;
+  min-height: 0;
+  border: var(--border-session-chat-panel);
+  background: var(--surface-session-panel);
+}
+
+.conversation-status {
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  border: var(--border-session-status);
+  border-radius: var(--radius-session-status);
+  background: var(--surface-session-status);
+  color: var(--text-session-status);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.conversation-status[data-tone="error"] {
+  border-color: var(--border-session-status-error);
+  color: var(--text-title-status-error);
+}
+
+.conversation-status[hidden] {
+  display: none;
+}
+
+#academy-conversation-session-message-stream {
+  height: auto;
+  min-height: 0;
+  max-height: none;
+}
+
+#academy-conversation-session-message-stream .message-face {
+  border-radius: var(--radius-session-media);
+  border: var(--border-session-media);
+  background: var(--surface-session-media);
+  box-shadow: var(--shadow-session-media);
+}
+
+#academy-conversation-session-message-stream .message-face img {
+  object-fit: cover;
+  transform: scale(var(--conversation-face-closeup-scale));
+  transform-origin: center center;
+}
+
+.academy-conversation-session-chat-panel .chat-composer {
+  margin-top: 10px;
+}
+
+#academy-conversation-session-player-input {
+  min-height: 78px;
+  margin-bottom: 10px;
+}
+
+.academy-conversation-session-button-row {
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.academy-conversation-session-button-row .academy-map-action-button {
+  min-width: 126px;
+  max-width: 176px;
+  padding: 10px 13px;
+  border-radius: var(--radius-pill);
+  border: var(--border-academy-action-button);
+  background: var(--btn-secondary-bg);
+  color: var(--text-strong);
+  text-align: center;
+}
+
+.academy-conversation-session-button-row .academy-map-action-button::before {
+  content: none;
+}
+
+#academy-conversation-session-location-detail-dialog {
+  box-sizing: border-box;
+  width: min(1240px, 96%);
+  max-width: min(1240px, 96%);
+}
+
+#academy-conversation-session-location-detail-dialog .interaction-detail-card {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+}
+
+#academy-conversation-session-location-detail-image {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.academy-conversation-session-location-detail-text {
+  width: 100%;
+  margin: 12px 0 0;
+  max-width: none;
+  color: var(--text-subtle);
+  line-height: 1.75;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+

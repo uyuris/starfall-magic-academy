@@ -167,33 +167,9 @@ export function validateWorkshopRecipe(recipe) {
   const element = assertOneOf(recipe.element, WORKSHOP_ELEMENTS, 'element');
   const tier = assertWorkshopInteger(recipe.tier, 'tier', { min: 1, max: 4 });
   const baseEffects = workshopEffectEntries(recipe.base_effects, 'base_effects');
-
-  const costs = recipe.costs;
-  if (!costs || typeof costs !== 'object') throw new Error(`workshop: costs must be an object (got ${JSON.stringify(costs)})`);
-  if (!Array.isArray(costs.items)) throw new Error(`workshop: costs.items must be an array (got ${JSON.stringify(costs.items)})`);
-  const items = costs.items.map((cost) => {
-    if (!cost || typeof cost !== 'object') throw new Error(`workshop: cost row must be an object (got ${JSON.stringify(cost)})`);
-    const required = assertWorkshopNumber(cost.required, 'costs.items[].required', { positive: true });
-    const held = assertWorkshopNumber(cost.held, 'costs.items[].held');
-    return {
-      item_id: assertWorkshopString(cost.item_id, 'costs.items[].item_id'),
-      display_name: assertWorkshopString(cost.display_name, 'costs.items[].display_name'),
-      required,
-      held,
-      short: held < required
-    };
-  });
-  const money = costs.money;
-  if (!money || typeof money !== 'object') throw new Error(`workshop: costs.money must be an object (got ${JSON.stringify(money)})`);
-  const moneyRequired = assertWorkshopNumber(money.required, 'costs.money.required');
-  const moneyHeld = assertWorkshopNumber(money.held, 'costs.money.held');
-
+  const { items, money } = validateWorkshopCosts(recipe.costs, 'costs');
   if (typeof recipe.affordable !== 'boolean') throw new Error(`workshop: affordable must be a boolean (got ${JSON.stringify(recipe.affordable)})`);
-
-  const outlook = recipe.outlook;
-  if (!outlook || typeof outlook !== 'object') throw new Error(`workshop: outlook must be an object (got ${JSON.stringify(outlook)})`);
-  const band = assertWorkshopInteger(outlook.band, 'outlook.band', { min: 0, max: 3 });
-  const outlookLabel = assertWorkshopString(outlook.label, 'outlook.label');
+  const outlook = validateWorkshopOutlook(recipe.outlook, 'outlook');
 
   return {
     recipe_id: recipeId,
@@ -204,19 +180,135 @@ export function validateWorkshopRecipe(recipe) {
     tier,
     base_effects: baseEffects,
     items,
-    money: { required: moneyRequired, held: moneyHeld, short: moneyHeld < moneyRequired },
+    money,
     affordable: recipe.affordable,
-    outlook: { band, label: outlookLabel }
+    outlook
   };
 }
 
-// Validate the whole GET /api/workshop payload and return the validated week + normalized recipes + the
-// server-authoritative exit. Fail-fast on a non-object response, a missing/invalid week (a non-negative integer
-// elapsed_weeks — the header source), a set that is not exactly 96 recipes, any malformed recipe, or a
+// Validate + normalize one cost block ({ items[{item_id,display_name,required,held}], money{required,held} }) — the
+// same priced shape the recipes and the reforge targets carry. Each row gets its `short` flag.
+function validateWorkshopCosts(costs, label) {
+  if (!costs || typeof costs !== 'object') throw new Error(`workshop: ${label} must be an object (got ${JSON.stringify(costs)})`);
+  if (!Array.isArray(costs.items)) throw new Error(`workshop: ${label}.items must be an array (got ${JSON.stringify(costs.items)})`);
+  const items = costs.items.map((cost) => {
+    if (!cost || typeof cost !== 'object') throw new Error(`workshop: ${label} row must be an object (got ${JSON.stringify(cost)})`);
+    const required = assertWorkshopNumber(cost.required, `${label}.items[].required`, { positive: true });
+    const held = assertWorkshopNumber(cost.held, `${label}.items[].held`);
+    return {
+      item_id: assertWorkshopString(cost.item_id, `${label}.items[].item_id`),
+      display_name: assertWorkshopString(cost.display_name, `${label}.items[].display_name`),
+      required,
+      held,
+      short: held < required
+    };
+  });
+  const money = costs.money;
+  if (!money || typeof money !== 'object') throw new Error(`workshop: ${label}.money must be an object (got ${JSON.stringify(money)})`);
+  const moneyRequired = assertWorkshopNumber(money.required, `${label}.money.required`);
+  const moneyHeld = assertWorkshopNumber(money.held, `${label}.money.held`);
+  return { items, money: { required: moneyRequired, held: moneyHeld, short: moneyHeld < moneyRequired } };
+}
+
+function validateWorkshopOutlook(outlook, label) {
+  if (!outlook || typeof outlook !== 'object') throw new Error(`workshop: ${label} must be an object (got ${JSON.stringify(outlook)})`);
+  const band = assertWorkshopInteger(outlook.band, `${label}.band`, { min: 0, max: 3 });
+  return { band, label: assertWorkshopString(outlook.label, `${label}.label`) };
+}
+
+// A reforge target is one owned tier 1..3 instance the player can reforge in place to tier+1. Its row carries the
+// instance as it is now (quality / base / bonus effects), the recipe-fixed target base_effects, the priced cost, the
+// S-derived outlook and who holds it. The reforge ROLL (the resulting quality / bonus_effects) is withheld until the
+// player reforges, so a target carrying any roll output is a leak → throw; the row's keys are a closed set, so any
+// other unexpected key is malformed as well.
+const WORKSHOP_REFORGE_WITHHELD_KEYS = Object.freeze(['reforged', 'quality_improved', 'target_quality', 'target_bonus_effects']);
+const WORKSHOP_REFORGE_TARGET_KEYS = Object.freeze([
+  'instance_id', 'name', 'flavor', 'kind', 'weapon_type', 'element', 'tier', 'target_tier', 'quality',
+  'base_effects', 'target_base_effects', 'bonus_effects', 'costs', 'affordable', 'outlook', 'equipped_by'
+]);
+
+// equipped_by is null (held loose) or { target, label }: target 'player' for the hero, otherwise the borrowing
+// companion's id, and label the holder text the row shows (装備中 / the companion's name).
+function validateWorkshopEquippedBy(equippedBy, label) {
+  if (equippedBy === null) return null;
+  if (!equippedBy || typeof equippedBy !== 'object' || Array.isArray(equippedBy)) {
+    throw new Error(`workshop: ${label} must be null or { target, label } (got ${JSON.stringify(equippedBy)})`);
+  }
+  const keys = Object.keys(equippedBy).sort();
+  if (keys.length !== 2 || keys[0] !== 'label' || keys[1] !== 'target') {
+    throw new Error(`workshop: ${label} keys must be exactly {label, target} (got {${keys.join(', ')}})`);
+  }
+  return {
+    target: assertWorkshopString(equippedBy.target, `${label}.target`),
+    label: assertWorkshopString(equippedBy.label, `${label}.label`)
+  };
+}
+
+// Validate + normalize one reforge target row. Strict shape: weapons carry weapon_type and amulets do not, tier is
+// 1..3 and target_tier is exactly tier+1, quality is in the frozen set, the instance's current base / bonus effects
+// follow the instance-shape contract (empty allowed), the target base_effects are recipe-fixed (never empty), and
+// any withheld reforge-roll output or unknown key throws.
+export function validateWorkshopReforgeTarget(target) {
+  if (!target || typeof target !== 'object' || Array.isArray(target)) {
+    throw new Error(`workshop: malformed reforge target ${JSON.stringify(target)}`);
+  }
+  for (const leaked of WORKSHOP_REFORGE_WITHHELD_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(target, leaked)) {
+      throw new Error(`workshop: reforge target must not carry the withheld reforge roll ${JSON.stringify(leaked)} (the reforged craftsmanship is revealed only on reforge)`);
+    }
+  }
+  for (const key of Object.keys(target)) {
+    if (!WORKSHOP_REFORGE_TARGET_KEYS.includes(key)) throw new Error(`workshop: reforge target has an unknown key ${JSON.stringify(key)}`);
+  }
+  const instanceId = assertWorkshopString(target.instance_id, 'reforge_targets[].instance_id');
+  const kind = assertOneOf(target.kind, WORKSHOP_EQUIPMENT_KINDS, 'reforge_targets[].kind');
+  let weaponType = null;
+  if (kind === 'weapon') {
+    weaponType = assertOneOf(target.weapon_type, WORKSHOP_WEAPON_TYPES, 'reforge_targets[].weapon_type');
+  } else if (Object.prototype.hasOwnProperty.call(target, 'weapon_type')) {
+    throw new Error(`workshop: a ${kind} reforge target must not carry weapon_type (got ${JSON.stringify(target.weapon_type)})`);
+  }
+  const element = assertOneOf(target.element, WORKSHOP_ELEMENTS, 'reforge_targets[].element');
+  const tier = assertWorkshopInteger(target.tier, 'reforge_targets[].tier', { min: 1, max: 3 });
+  const targetTier = assertWorkshopInteger(target.target_tier, 'reforge_targets[].target_tier', { min: 2, max: 4 });
+  if (targetTier !== tier + 1) {
+    throw new Error(`workshop: reforge target ${JSON.stringify(instanceId)} target_tier ${targetTier} must be tier + 1 (tier ${tier})`);
+  }
+  const quality = assertOneOf(target.quality, WORKSHOP_EQUIPMENT_QUALITIES, 'reforge_targets[].quality');
+  if (typeof target.affordable !== 'boolean') throw new Error(`workshop: reforge_targets[].affordable must be a boolean (got ${JSON.stringify(target.affordable)})`);
+  const { items, money } = validateWorkshopCosts(target.costs, 'reforge_targets[].costs');
+  return {
+    instance_id: instanceId,
+    name: assertWorkshopString(target.name, 'reforge_targets[].name'),
+    flavor: assertWorkshopString(target.flavor, 'reforge_targets[].flavor'),
+    kind,
+    ...(weaponType ? { weapon_type: weaponType } : {}),
+    category: kind === 'weapon' ? weaponType : kind,
+    element,
+    tier,
+    target_tier: targetTier,
+    quality,
+    base_effects: workshopEffectEntries(target.base_effects, 'reforge_targets[].base_effects', { allowEmpty: true }),
+    target_base_effects: workshopEffectEntries(target.target_base_effects, 'reforge_targets[].target_base_effects'),
+    bonus_effects: workshopEffectEntries(target.bonus_effects, 'reforge_targets[].bonus_effects', { allowEmpty: true }),
+    items,
+    money,
+    affordable: target.affordable,
+    outlook: validateWorkshopOutlook(target.outlook, 'reforge_targets[].outlook'),
+    equipped_by: validateWorkshopEquippedBy(target.equipped_by, 'reforge_targets[].equipped_by')
+  };
+}
+
+// Validate the whole GET /api/workshop payload and return the validated week + normalized recipes + the normalized
+// reforge targets + whether this week's craft or reforge is already made (content_entered — the exit then spends the
+// week) + the server-authoritative exit. Fail-fast on a non-object response, a missing/invalid week (a non-negative
+// integer elapsed_weeks — the header source), a set that is not exactly 96 recipes, any malformed recipe, a missing /
+// non-array reforge_targets, any malformed reforge target or a repeated instance_id, a non-boolean content_entered, or a
 // missing/empty post_content_screen (the exit the stay-and-craft screen leaves through — the workshop has NO
 // affordability guarantee, so the exit MUST be present rather than depending on a craftable recipe). There is
 // deliberately NO "at least one affordable" invariant (every recipe may be unaffordable — that is a valid, if
-// unlucky, week, and the exit is how the player leaves).
+// unlucky, week, and the exit is how the player leaves); an empty reforge_targets is valid too (nothing to reforge).
+// The reforge targets keep the server's order (the owned equipment's own order).
 export function validateWorkshopArrivalPayload(payload) {
   if (!payload || typeof payload !== 'object') throw new Error(`workshop arrival: malformed response ${JSON.stringify(payload)}`);
   if (typeof payload.week !== 'number' || !Number.isInteger(payload.week) || payload.week < 0) {
@@ -226,9 +318,21 @@ export function validateWorkshopArrivalPayload(payload) {
   if (!Array.isArray(recipes) || recipes.length !== WORKSHOP_RECIPE_COUNT) {
     throw new Error(`workshop arrival: expected exactly ${WORKSHOP_RECIPE_COUNT} recipes, got ${Array.isArray(recipes) ? recipes.length : JSON.stringify(recipes)}`);
   }
+  if (!Array.isArray(payload.reforge_targets)) {
+    throw new Error(`workshop arrival: reforge_targets must be an array (got ${JSON.stringify(payload.reforge_targets)})`);
+  }
+  if (typeof payload.content_entered !== 'boolean') {
+    throw new Error(`workshop arrival: content_entered must be a boolean (got ${JSON.stringify(payload.content_entered)})`);
+  }
   const postContentScreen = assertWorkshopString(payload.post_content_screen, 'post_content_screen');
   const normalized = recipes.map((recipe) => validateWorkshopRecipe(recipe));
-  return { week: payload.week, recipes: normalized, postContentScreen };
+  const reforgeTargets = payload.reforge_targets.map((target) => validateWorkshopReforgeTarget(target));
+  const seenInstanceIds = new Set();
+  for (const target of reforgeTargets) {
+    if (seenInstanceIds.has(target.instance_id)) throw new Error(`workshop arrival: reforge_targets repeats instance_id ${JSON.stringify(target.instance_id)}`);
+    seenInstanceIds.add(target.instance_id);
+  }
+  return { week: payload.week, recipes: normalized, reforgeTargets, contentEntered: payload.content_entered, postContentScreen };
 }
 
 // A stable sort of validated recipes into 種別 (category) → 属性 (element) → tier order, so the board reads as one
@@ -240,9 +344,10 @@ export function sortWorkshopRecipes(recipes) {
     categoryRank(a) - categoryRank(b) || elementRank(a) - elementRank(b) || a.tier - b.tier);
 }
 
-// The board's client-side filter is a 3-axis AND composition (種別 × ティア × 属性) over the ALREADY-VALIDATED
-// normalized recipes. WORKSHOP_FILTER_ALL on an axis drops that constraint; the default filter is すべて on every
-// axis (the whole board). The filter never re-fetches or re-builds the board — it only decides which rows show.
+// The board's client-side filter is an AND composition (種別 × ティア × 属性 × craftableOnly) over the ALREADY-VALIDATED
+// normalized recipes. WORKSHOP_FILTER_ALL on an axis drops that constraint; craftableOnly: true narrows to affordable
+// recipes only. The default filter is すべて on every axis with craftableOnly: false (the whole board). The filter never
+// re-fetches or re-builds the board — it only decides which rows show.
 export const WORKSHOP_FILTER_ALL = 'all';
 
 // The distinct tier values present in this week's board, ascending — the DATA-DERIVED ティア filter axis (すべて +
@@ -254,18 +359,27 @@ export function workshopTierValues(recipes) {
   return [...tiers].sort((a, b) => a - b);
 }
 
-// Whether one normalized recipe satisfies the 3-axis AND filter: each axis is WORKSHOP_FILTER_ALL (unconstrained)
-// or an exact value the recipe must equal (category / element are the frozen strings, tier is the integer). A
-// recipe passes only when EVERY constrained axis matches.
-export function workshopRecipeMatchesFilter(recipe, filter) {
-  return (filter.category === WORKSHOP_FILTER_ALL || recipe.category === filter.category)
-    && (filter.tier === WORKSHOP_FILTER_ALL || recipe.tier === filter.tier)
-    && (filter.element === WORKSHOP_FILTER_ALL || recipe.element === filter.element);
+function assertWorkshopFilter(filter) {
+  if (!filter || typeof filter !== 'object' || typeof filter.craftableOnly !== 'boolean') {
+    throw new Error(`workshop filter: craftableOnly must be a boolean (got ${JSON.stringify(filter?.craftableOnly)})`);
+  }
 }
 
-// The subset of the board the 3-axis filter shows, preserving input order. An empty result is a real, honest state:
+// Whether one normalized recipe satisfies the 3-axis + craftableOnly AND filter: each axis is WORKSHOP_FILTER_ALL
+// (unconstrained) or an exact value the recipe must equal (category / element are the frozen strings, tier is the
+// integer), and craftableOnly requires recipe.affordable === true. A recipe passes only when EVERY constraint matches.
+export function workshopRecipeMatchesFilter(recipe, filter) {
+  assertWorkshopFilter(filter);
+  return (filter.category === WORKSHOP_FILTER_ALL || recipe.category === filter.category)
+    && (filter.tier === WORKSHOP_FILTER_ALL || recipe.tier === filter.tier)
+    && (filter.element === WORKSHOP_FILTER_ALL || recipe.element === filter.element)
+    && (!filter.craftableOnly || recipe.affordable === true);
+}
+
+// The subset of the board the filter shows, preserving input order. An empty result is a real, honest state:
 // the caller shows the explicit 「該当するレシピがありません」 message rather than a silently blank table.
 export function workshopVisibleRecipes(recipes, filter) {
+  assertWorkshopFilter(filter);
   return recipes.filter((recipe) => workshopRecipeMatchesFilter(recipe, filter));
 }
 
@@ -338,6 +452,77 @@ export function resolveWorkshopCraft(response, recipe) {
       element: instance.element,
       tier: instance.tier,
       quality: instance.quality,
+      name: instance.name,
+      flavor: instance.flavor,
+      base_effects: instance.baseEffects,
+      bonus_effects: instance.bonusEffects
+    }
+  };
+}
+
+// Validate the POST /api/workshop/reforge response against the SELECTED reforge target and resolve what the result
+// popup shows. The response ({ result, state, post_content_screen }) is authoritative for what the server actually
+// reforged; the reforged item is cross-checked against the selection so the popup can never present a divergent item:
+//   - `result.instance_id`, `result.previous.instance_id` and `result.instance.instance_id` must all equal the
+//     selected target's instance_id (the server reforged the instance the player pressed, in place);
+//   - `result.previous.tier` must equal the target's tier and the reforged instance's tier its target_tier;
+//   - the reforged instance keeps the target's identity (name / kind / weapon_type / element) and carries the
+//     target's recipe-fixed target_base_effects as its base_effects.
+// The roll outputs (quality / bonus_effects) and the appended flavor come from the validated response — they are
+// knowable only post-reforge. The workshop is a STAY screen, so the returned state is adopted and the popup keeps the
+// player in the workshop. Any missing field or ANY divergence is a contract violation → throw (no silent fallback to
+// a stale display).
+export function resolveWorkshopReforge(response, target) {
+  if (!target || typeof target !== 'object' || typeof target.instance_id !== 'string' || !Array.isArray(target.target_base_effects)) {
+    throw new Error(`workshop reforge: a validated selected reforge target is required (got ${JSON.stringify(target)})`);
+  }
+  if (!response || typeof response !== 'object') throw new Error(`workshop reforge: malformed response ${JSON.stringify(response)}`);
+  const result = response.result;
+  if (!result || typeof result !== 'object') throw new Error(`workshop reforge: response is missing the result (got ${JSON.stringify(result)})`);
+  if (!response.state || typeof response.state !== 'object') throw new Error(`workshop reforge: response is missing state (got ${JSON.stringify(response.state)})`);
+  const postContentScreen = assertWorkshopString(response.post_content_screen, 'post_content_screen');
+
+  const resultInstanceId = assertWorkshopString(result.instance_id, 'result.instance_id');
+  if (resultInstanceId !== target.instance_id) {
+    throw new Error(`workshop reforge: the reforged instance ${JSON.stringify(resultInstanceId)} does not match the selected ${JSON.stringify(target.instance_id)}`);
+  }
+  const previous = result.previous;
+  if (!previous || typeof previous !== 'object') throw new Error(`workshop reforge: result.previous must be an object (got ${JSON.stringify(previous)})`);
+  if (previous.instance_id !== target.instance_id || previous.tier !== target.tier) {
+    throw new Error(`workshop reforge: result.previous ${JSON.stringify(previous.instance_id)} T${previous.tier} does not match the selected ${JSON.stringify(target.instance_id)} T${target.tier}`);
+  }
+  if (typeof result.quality_improved !== 'boolean') {
+    throw new Error(`workshop reforge: result.quality_improved must be a boolean (got ${JSON.stringify(result.quality_improved)})`);
+  }
+  const rawInstance = result.instance;
+  if (!rawInstance || typeof rawInstance !== 'object') throw new Error(`workshop reforge: result.instance must be an object (got ${JSON.stringify(rawInstance)})`);
+  if (rawInstance.instance_id !== target.instance_id) {
+    throw new Error(`workshop reforge: result.instance ${JSON.stringify(rawInstance.instance_id)} does not match the selected ${JSON.stringify(target.instance_id)}`);
+  }
+  const instance = validateCraftedInstance(rawInstance);
+  const selectedWeaponType = target.kind === 'weapon' ? target.weapon_type : null;
+  if (instance.name !== target.name || instance.kind !== target.kind || instance.weaponType !== selectedWeaponType || instance.element !== target.element) {
+    throw new Error(`workshop reforge: the reforged ${JSON.stringify(instance.name)} (${instance.kind}/${instance.weaponType}/${instance.element}) lost the selected identity ${JSON.stringify(target.name)} (${target.kind}/${selectedWeaponType}/${target.element})`);
+  }
+  if (instance.tier !== target.target_tier) {
+    throw new Error(`workshop reforge: the reforged tier T${instance.tier} does not match the selected target T${target.target_tier}`);
+  }
+  const effectsText = (entries) => entries.map((entry) => `${entry.key}+${entry.value}`).join(',');
+  if (effectsText(instance.baseEffects) !== effectsText(target.target_base_effects)) {
+    throw new Error(`workshop reforge: the reforged base_effects {${effectsText(instance.baseEffects)}} do not match the target's {${effectsText(target.target_base_effects)}}`);
+  }
+  return {
+    state: response.state,
+    postContentScreen,
+    display: {
+      instance_id: target.instance_id,
+      kind: instance.kind,
+      ...(instance.weaponType ? { weapon_type: instance.weaponType } : {}),
+      element: instance.element,
+      tier: instance.tier,
+      previous_tier: target.tier,
+      quality: instance.quality,
+      quality_improved: result.quality_improved,
       name: instance.name,
       flavor: instance.flavor,
       base_effects: instance.baseEffects,

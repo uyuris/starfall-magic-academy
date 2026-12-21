@@ -1,0 +1,168 @@
+/* ── 待機紋章（#wait-sigil・app.js の syncWaitSigil）: 場所の絵の上の待機幕・読み込みの箱・画面内の待機が出ているあいだ、右下の隅で
+   透明地の天球儀・星見盤が角度と速度差のある多層軌道環で回り続ける。夜の道行きの層と場所の絵の上の待機幕より上にあり、押させない。待機と
+   一緒に薄く現れ、待機が解除される（data-wait-sigil="leaving"）と層と同じ 1.2s の ease-out で薄れる。動きを減らす設定では全層の動きを止め、
+   静止紋章として表示する。 */
+#wait-sigil {
+  position: absolute;
+  right: 28px;
+  bottom: 28px;
+  z-index: 2147483200;
+  width: 48px;
+  height: 48px;
+  overflow: visible;
+  pointer-events: none;
+  filter:
+    drop-shadow(0 0 5px var(--routing-glow))
+    drop-shadow(0 0 1px var(--routing-silver-dim));
+  animation: wait-sigil-appear 480ms ease-out backwards;
+  transition: opacity 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#wait-sigil[hidden] { display: none; }
+
+/* ハブを地に待機する経路（会話の無いハブの「もう一度」・卒業の週の「今日はここまで」＝ハブの上で上げた、地が画面そのままの待機）では、
+   右下にハブのボタンの列があるので、アイコンはボタンの列の右端にそろえ、列と言葉の欄（舞台下端基準）の間の空へ上げる。 */
+#place-veil[data-veil-ground="screen"][data-veil-over="routing-hub"]:not([hidden]) ~ #wait-sigil {
+  right: 50px;
+  bottom: 93px;
+}
+
+/* ハブの上の画面の中の待機（札の読み込み・揺り籠・収蔵庫など）も、アイコンをボタンの列の右端にそろえて列の上の空へ上げる。 */
+body:has(#routing-hub-screen.active .screen-wait-mark) #wait-sigil {
+  right: 50px;
+  bottom: 93px;
+}
+
+#wait-sigil[data-wait-sigil="leaving"] { opacity: 0; }
+
+#wait-sigil .wait-sigil-layer {
+  transform-box: view-box;
+  transform-origin: 32px 32px;
+}
+
+#wait-sigil .wait-sigil-dial {
+  animation: wait-sigil-turn-cw 12s linear infinite;
+}
+
+#wait-sigil .wait-sigil-orbit-a {
+  animation: wait-sigil-turn-ccw 6s linear infinite;
+}
+
+#wait-sigil .wait-sigil-orbit-b {
+  animation: wait-sigil-turn-cw 4s linear infinite;
+}
+
+#wait-sigil .wait-sigil-inner-ring {
+  animation: wait-sigil-turn-ccw 6s linear infinite;
+}
+
+#wait-sigil .wait-sigil-ring-outer {
+  fill: none;
+  stroke: var(--routing-silver);
+  stroke-width: 0.9;
+  opacity: 0.82;
+}
+
+#wait-sigil .wait-sigil-ring-sub {
+  fill: none;
+  stroke: var(--routing-line-strong);
+  stroke-width: 0.7;
+  stroke-dasharray: 1.4 3.4;
+}
+
+#wait-sigil .wait-sigil-tick-major {
+  fill: none;
+  stroke: var(--routing-silver-strong);
+  stroke-width: 1;
+  stroke-linecap: round;
+  opacity: 0.9;
+}
+
+#wait-sigil .wait-sigil-tick-minor {
+  fill: none;
+  stroke: var(--routing-silver-dim);
+  stroke-width: 0.75;
+  stroke-linecap: round;
+}
+
+#wait-sigil .wait-sigil-orbit-silver {
+  fill: none;
+  stroke: var(--routing-starlight);
+  stroke-width: 1.05;
+  opacity: 0.85;
+}
+
+#wait-sigil .wait-sigil-orbit-arc {
+  fill: none;
+  stroke: var(--terrace-place-glow);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+#wait-sigil .wait-sigil-orbit-gold {
+  fill: none;
+  stroke: rgb(var(--c-gold) / 0.84);
+  stroke-width: 0.95;
+}
+
+#wait-sigil .wait-sigil-ring-inner {
+  fill: none;
+  stroke: var(--routing-silver-dim);
+  stroke-width: 0.85;
+  stroke-dasharray: 6.2 3.2 1.2 3.2;
+  stroke-linecap: round;
+}
+
+#wait-sigil .wait-sigil-node-gold {
+  fill: var(--terrace-place-glow);
+}
+
+#wait-sigil .wait-sigil-node-silver {
+  fill: var(--routing-moon);
+  opacity: 0.88;
+}
+
+#wait-sigil .wait-sigil-core {
+  filter: drop-shadow(0 0 3px var(--routing-gold-glow));
+}
+
+#wait-sigil .wait-sigil-star-major {
+  fill: var(--routing-silver-strong);
+}
+
+#wait-sigil .wait-sigil-star-minor {
+  fill: rgb(var(--c-gold) / 0.88);
+}
+
+#wait-sigil .wait-sigil-star-core {
+  fill: var(--terrace-place-glow);
+}
+
+/* 画面の中の待機印（app.js の screenWaitMark）: 字で待機を示していた所に置く、大きさの無い印。見えているあいだ右下で
+   待機アイコンが回る。 */
+.screen-wait-mark {
+  display: inline-block;
+  width: 0;
+  height: 0;
+}
+
+@keyframes wait-sigil-appear {
+  from { opacity: 0; }
+}
+
+@keyframes wait-sigil-turn-cw {
+  to { transform: rotate(1turn); }
+}
+
+@keyframes wait-sigil-turn-ccw {
+  to { transform: rotate(-1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #wait-sigil,
+  #wait-sigil .wait-sigil-layer {
+    animation: none;
+    transition: none;
+  }
+}
+

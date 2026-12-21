@@ -1,0 +1,384 @@
+/* ── 札の部屋（依頼の札 #academy-errand-screen・研究会の札 #academy-study-circle-screen）──────────────────────────────────
+   二つの画面は一つの作り（app.js の ROOM_CARD_ROOMS）。地は部屋の絵（送り出しの幕と同じ一枚。app.js が --room-cards-art に
+   置く）を画面いっぱいに cover・中央で敷き、ぼかさない。左上の週と場所の名は会話の層と同じ場所・同じ字（conversationLayer.css の
+   .room-cards-screen・場所の名は placeHeading.css の .place-heading）。札は画面の上半分の中ほどに三枚横に並び、部屋の掲示の紙と同じ生成りの紙で、絵の上に直に置いて少しずつ
+   傾ける。下の三分の一は空けておく（選んだ後に相手が現れて言葉が出る場）。
+   一つを押すと（札の列の data-step="chosen"）ほかの二枚は退き、押した札は舞台の光（--cl-light-rgb）を帯びて息をしながら会話の
+   始まりを待つ。会話の画面へ移るとき札の列は会話の画面へ持ち込まれ（data-step="held"）、選んだ札は元の列位置から画面右余白
+   （right: 32px, top: 32px・傾き 0deg）へ滑らかに移動して留まる。最初の返事を送るか札そのものを押すと、残った札も右余白の
+   位置を保ったまま静かに退く（"leaving"）。動きを減らす設定では移動の遷移を掛けず即座に配置する。 */
+body:has(.room-cards-screen.active) .layout {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+.room-cards-screen {
+  /* 地の絵の置き方（ビューポート座標・待機層 #place-veil も読む）: 画面を覆う大きさで、真ん中。 */
+  --place-art-size: cover;
+  --place-art-position: center;
+}
+
+.room-cards-screen.active {
+  position: relative;
+  height: 100%;
+  min-height: 100%;
+  overflow: hidden;
+}
+
+.room-cards-screen [hidden] {
+  display: none;
+}
+
+.room-cards-ground {
+  position: absolute;
+  inset: 0;
+  background-image: var(--room-cards-art);
+  background-size: var(--place-art-size);
+  background-position: var(--place-art-position);
+}
+
+/* 札の列: 札の紙と字の色はこの列に宣言し、札の部屋でも会話の画面へ持ち込まれた先でも同様に適用される。 */
+.room-cards {
+  --room-card-paper: linear-gradient(172deg, #f1e6ca 0%, #e8d9b6 55%, #dcc9a0 100%);
+  --room-card-ink: #2b1d11;
+  --room-card-ink-soft: #4a3826;
+  --room-card-ink-quiet: #6b5640;
+  --room-card-amber-ink: #7a4f0e;
+  --room-card-indigo-ink: #2c3778;
+  --room-card-rule: rgb(122 86 40 / 0.32);
+  --room-card-face-ring: rgb(122 86 40 / 0.55);
+  --room-card-face-shadow: 0 0 0 2px var(--room-card-face-ring), 0 2px 6px rgb(5 6 15 / 0.35);
+  --room-card-coin-shadow: drop-shadow(0 1px 1px rgb(60 36 10 / 0.45));
+  --room-card-gain: rgb(44 55 120 / 0.12);
+  --room-card-shade: 0 14px 28px rgb(5 6 15 / 0.5), 0 2px 5px rgb(5 6 15 / 0.42), inset 0 0 26px rgb(122 86 40 / 0.24);
+  --room-card-lit: 0 0 0 3px rgb(var(--cl-light-rgb) / 0.9), 0 0 46px 6px rgb(var(--cl-light-rgb) / 0.62);
+  --room-card-lit-low: 0 0 0 2px rgb(var(--cl-light-rgb) / 0.62), 0 0 26px 2px rgb(var(--cl-light-rgb) / 0.34);
+  --room-card-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --room-card-width: 286px;
+  --room-card-gap: 34px;
+  --room-card-room-top: 120px;
+  --room-card-held-right: 32px;
+  --room-card-held-top: 32px;
+  --room-card-held-tilt: 0deg;
+  --room-card-held-duration: 0.65s;
+  container-type: inline-size;
+  position: absolute;
+  z-index: 2;
+  top: var(--room-card-room-top);
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: var(--room-card-gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--runtime-reading-font);
+  pointer-events: none;
+}
+
+.room-card {
+  width: var(--room-card-width);
+  pointer-events: auto;
+  transform: var(--room-card-room-transform);
+}
+
+.room-card:nth-child(1) {
+  --room-card-room-transform: rotate(-1.4deg);
+  --room-card-held-dx: calc(
+    50cqi + 0.5 * var(--room-card-width) + var(--room-card-gap) - var(--room-card-held-right)
+  );
+}
+
+.room-card:nth-child(2) {
+  --room-card-room-transform: rotate(0.7deg) translateY(10px);
+  --room-card-held-dx: calc(
+    50cqi - 0.5 * var(--room-card-width) - var(--room-card-held-right)
+  );
+}
+
+.room-card:nth-child(3) {
+  --room-card-room-transform: rotate(-0.5deg) translateY(-4px);
+  --room-card-held-dx: calc(
+    50cqi - 1.5 * var(--room-card-width) - var(--room-card-gap) - var(--room-card-held-right)
+  );
+}
+
+.room-card-button {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  padding: 18px 20px 16px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--room-card-paper);
+  color: var(--room-card-ink);
+  box-shadow: var(--room-card-shade);
+  font: inherit;
+  text-align: left;
+  transition: translate 0.4s var(--room-card-ease), box-shadow 0.4s var(--room-card-ease);
+}
+
+/* 指を乗せた札は少し持ち上がり、舞台の光の縁を帯びる。 */
+.room-card-button:is(:hover, :focus-visible):not(:disabled) {
+  outline: none;
+  translate: 0 -4px;
+  box-shadow: var(--room-card-lit-low), var(--room-card-shade);
+}
+
+.room-card-button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.room-card-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.room-card-face {
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: var(--room-card-face-shadow);
+}
+
+.room-card-name {
+  color: var(--room-card-ink-quiet);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+}
+
+.room-card-title {
+  font-size: var(--fs-md);
+  font-weight: 700;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+.room-card-venue {
+  margin-top: 4px;
+  color: var(--room-card-indigo-ink);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.06em;
+}
+
+.room-card-appeal {
+  margin-top: 10px;
+  color: var(--room-card-ink-soft);
+  font-size: var(--fs-sm);
+  line-height: 1.68;
+  word-break: auto-phrase;
+}
+
+/* 札の値（下の縁）: 依頼は金のアイコンと額、研究会は伸びる値の名と幅の印と、右寄せの活動助成金（金のアイコンと額）。数字は等幅。 */
+.room-card-worth {
+  display: flex;
+  font-variant-numeric: tabular-nums;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--room-card-rule);
+}
+
+.room-card-coin {
+  width: 30px;
+  height: 30px;
+  filter: var(--room-card-coin-shadow);
+}
+
+.room-card-money {
+  color: var(--room-card-amber-ink);
+  font-size: var(--fs-md);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.room-card-purse {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.room-card-gain {
+  padding: 1px 10px;
+  border-radius: 999px;
+  background: var(--room-card-gain);
+  color: var(--room-card-indigo-ink);
+  font-size: var(--fs-quiet);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* 選んだ: ほかの二枚は退き（透明度と少しの沈み）、選んだ札は舞台の光を帯びる。札の部屋で始まりを待つあいだは光が息をする。 */
+@keyframes room-card-retreat {
+  from { opacity: 1; translate: 0 0; filter: brightness(1); }
+  to { opacity: 0; translate: 0 10px; filter: brightness(0.7); }
+}
+
+@keyframes room-card-await {
+  0%, 100% { box-shadow: var(--room-card-lit-low), var(--room-card-shade); }
+  50% { box-shadow: var(--room-card-lit), var(--room-card-shade); }
+}
+
+.room-cards[data-step="chosen"] .room-card:not([data-chosen]) {
+  animation: room-card-retreat 0.7s var(--room-card-ease) both;
+  pointer-events: none;
+}
+
+.room-cards[data-step="chosen"] .room-card[data-chosen] .room-card-button {
+  translate: 0 0;
+  animation: room-card-await 2.4s ease-in-out infinite;
+}
+
+/* 会話の画面へ持ち込まれた: 退いた二枚は消えたまま、選んだ札は光を帯びたまま元の列位置から画面右余白へ滑らかに移動して留まる。選んだ札は押せる（押すと退く）。 */
+.room-cards:is([data-step="held"], [data-step="leaving"]) .room-card:not([data-chosen]) {
+  visibility: hidden;
+}
+
+.room-cards:is([data-step="held"], [data-step="leaving"]) .room-card[data-chosen] {
+  transform: translate(
+    var(--room-card-held-dx),
+    calc(var(--room-card-held-top) - var(--room-card-room-top))
+  ) rotate(var(--room-card-held-tilt));
+  transition: transform var(--room-card-held-duration) var(--room-card-ease);
+}
+
+@starting-style {
+  .room-cards[data-step="held"] .room-card[data-chosen] {
+    transform: var(--room-card-room-transform);
+  }
+}
+
+.room-cards:is([data-step="held"], [data-step="leaving"]) .room-card[data-chosen] .room-card-button {
+  box-shadow: var(--room-card-lit), var(--room-card-shade);
+}
+
+.room-cards[data-step="held"] .room-card:not([data-chosen]),
+.room-cards[data-step="leaving"] .room-card {
+  pointer-events: none;
+}
+
+/* 最初の返事を送った・札そのものを押した: 残った札も退く。 */
+.room-cards[data-step="leaving"] .room-card[data-chosen] {
+  animation: room-card-retreat 0.9s var(--room-card-ease) both;
+}
+
+/* 会話の画面に着いたとき、言葉の列の後ろと足もとの暗がりは札の部屋の絵から満ちる（地は同じ絵のまま）。 */
+@keyframes room-cards-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+#conversation-day-screen[data-room-card-held] .conversation-day-backdrop::after {
+  animation: room-cards-scrim-in 1.4s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+/* ルーティングハブへ戻る: 右上の角の帰還ボタン（昼の標準アイコン・daySigils.css の .day-sigil-button）。札を選ぶまでだけ押せ、選ぶと
+   隠れる（app.js の chooseRoomCard）。 */
+.room-cards-exit {
+  position: absolute;
+  top: 16px;
+  right: 22px;
+  z-index: 3;
+}
+
+/* 失敗の通知ともう一度のアイコンのボタン: 札の場所（札の列の下）に、絵の上の字として出す。 */
+.room-cards-trouble {
+  --room-card-retry-bg: var(--night-shadow);
+  --room-card-retry-glow: color-mix(in srgb, var(--night-accent) 45%, transparent);
+  position: absolute;
+  z-index: 3;
+  top: 468px;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  pointer-events: none;
+}
+
+.room-cards-status {
+  margin: 0;
+  color: var(--cl-word);
+  text-shadow: var(--cl-halo);
+  letter-spacing: 0.08em;
+}
+
+.room-cards-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  border: 1px solid var(--cl-sigil);
+  border-radius: 14px;
+  background: var(--room-card-retry-bg);
+  color: var(--cl-word-quiet);
+  pointer-events: auto;
+  transition: border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.room-cards-retry:is(:hover, :focus-visible) {
+  outline: none;
+  border-color: var(--cl-sigil-strong);
+  color: var(--cl-moon);
+  box-shadow: 0 0 12px var(--room-card-retry-glow);
+}
+
+.room-cards-retry-glyph {
+  width: 30px;
+  height: 30px;
+  filter: drop-shadow(0 0 6px var(--room-card-retry-glow));
+}
+
+.room-cards-retry-orbit,
+.room-cards-retry-head {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.room-cards-retry-star {
+  fill: currentColor;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-card-button,
+  .room-cards:is([data-step="held"], [data-step="leaving"]) .room-card[data-chosen] {
+    transition: none;
+  }
+  .room-cards[data-step] .room-card,
+  .room-cards[data-step] .room-card-button,
+  #conversation-day-screen[data-room-card-held] .conversation-day-backdrop::after {
+    animation: none;
+  }
+  .room-cards[data-step="chosen"] .room-card:not([data-chosen]),
+  .room-cards[data-step="leaving"] .room-card[data-chosen] {
+    visibility: hidden;
+  }
+  .room-cards[data-step="chosen"] .room-card[data-chosen] .room-card-button {
+    box-shadow: var(--room-card-lit), var(--room-card-shade);
+  }
+}
+

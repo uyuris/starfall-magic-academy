@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { createStorageApi } from './storage.mjs';
 import { assertValidSlotId, resolvePlayRoot } from './playSession.mjs';
+import { ROUTING_PERSONA_CHARACTER_ID } from './routingPersona.mjs';
 import { writeRuntimePathsManifest } from './runtimeSlotBootstrap.mjs';
 
 const CONVERSATION_ID_PATTERN = /^conv_[A-Za-z0-9_-]+$/;
@@ -356,6 +357,20 @@ function normalizePendingFinalizationJob(job) {
     status: 'pending',
     attempts: 0
   };
+}
+
+export function isRecoverableInterruptedRoutingHubConversation({
+  conversation,
+  hasFinalizationMarker
+}) {
+  if (!conversation || typeof conversation !== 'object' || Array.isArray(conversation)) return false;
+  if (!conversation.routing_hub || typeof conversation.routing_hub !== 'object' || Array.isArray(conversation.routing_hub)) return false;
+  if (conversation.character_id !== ROUTING_PERSONA_CHARACTER_ID) return false;
+  if (conversation.discarded_after_work_record_id) return false;
+  if (hasFinalizationMarker) return false;
+  if (conversation.routing_destination_judgment?.decided === true) return false;
+  const messages = Array.isArray(conversation.messages) ? conversation.messages : [];
+  return messages.some((message) => message?.role === 'user');
 }
 
 export async function enqueuePendingFinalization({ root, job }) {

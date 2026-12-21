@@ -1,6 +1,7 @@
 import { resolvePostContentScreen } from '../playMode.mjs';
 import { buildAlchemyBookView, craftAlchemyRecipe } from '../routingAlchemy.mjs';
 import { ROUTING_CONTENT_RESULT_STATE_KEY } from '../routingContentResult.mjs';
+import { isRoutingContentResultOfThisWeek } from '../graduationEnding.mjs';
 import { createStorageApi } from '../storage.mjs';
 
 const ROUTES = new Set([
@@ -64,7 +65,14 @@ export async function handleAlchemyApi({
 
   if (req.method === 'GET' && url.pathname === '/api/alchemy') {
     const bookView = await buildAlchemyBookView({ root });
-    return sendJson(res, { ...bookView, post_content_screen: postContentScreen });
+    // content_entered: this week's alchemy content result is on the save, so the exit spends the week; until then the
+    // exit is the pre-entry return that gives the week back.
+    const state = await createStorageApi({ root }).readJson('game_data/runtime_state.json');
+    return sendJson(res, {
+      ...bookView,
+      content_entered: isRoutingContentResultOfThisWeek(state, 'alchemy'),
+      post_content_screen: postContentScreen
+    });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/alchemy/craft') {

@@ -11,6 +11,8 @@
 // by default (computes the plan, writes nothing); pass --apply to write. It is idempotent (a cleaned save yields
 // an empty plan) and fail-fast (a non-object runtime_state aborts rather than being silently skipped).
 
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createStorageApi } from '../app/src/storage.mjs';
 import { assertValidSlotId, isValidSlot, listValidSlotIds, resolveSlotProjectRoot } from '../app/src/playSession.mjs';
 import { planStaleAuctionBidderStateRemoval } from '../app/src/routingAuction.mjs';
@@ -57,21 +59,28 @@ async function cleanSlot(root, slotId, apply) {
   return { slot_id: slotId, removed_keys: removed };
 }
 
-try {
-  const { apply, slotId } = parseArgs(process.argv.slice(2));
-  const root = process.cwd();
+export async function removeStaleAuctionBidderState({ root, slotId = null, apply = false }) {
   const slotIds = await resolveSlotIds(root, slotId);
   const slots = [];
   for (const id of slotIds) slots.push(await cleanSlot(root, id, apply));
-  const result = { applied: apply, slots };
-  console.log(JSON.stringify(result, null, 2));
-  if (!apply) {
-    const changeCount = slots.reduce((sum, slot) => sum + slot.removed_keys.length, 0);
-    console.error(changeCount > 0
-      ? `dry-run: ${changeCount} change(s) planned across ${slots.length} slot(s). Re-run with --apply to write.`
-      : 'dry-run: nothing to clean.');
+  return { applied: apply, slots };
+}
+
+const isCliEntry = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isCliEntry) {
+  try {
+    const { apply, slotId } = parseArgs(process.argv.slice(2));
+    const result = await removeStaleAuctionBidderState({ root: process.cwd(), slotId, apply });
+    console.log(JSON.stringify(result, null, 2));
+    if (!apply) {
+      const changeCount = result.slots.reduce((sum, slot) => sum + slot.removed_keys.length, 0);
+      console.error(changeCount > 0
+        ? `dry-run: ${changeCount} change(s) planned across ${result.slots.length} slot(s). Re-run with --apply to write.`
+        : 'dry-run: nothing to clean.');
+    }
+  } catch (error) {
+    console.error(`remove-stale-auction-bidder-state failed: ${error.message}`);
+    process.exitCode = 1;
   }
-} catch (error) {
-  console.error(`remove-stale-auction-bidder-state failed: ${error.message}`);
-  process.exitCode = 1;
 }

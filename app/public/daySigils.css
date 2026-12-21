@@ -1,0 +1,130 @@
+/* 昼の標準トークン（閉じる記号・標準アイコンの既定値）。styles/base.css の --day-* 正本を参照し、各画面のトークンで上書きできる。 */
+:root {
+  --cl-day-ink-0: var(--day-bg-0);
+  --cl-day-ivory-strong: var(--day-ink-strong);
+  --cl-day-ivory: var(--day-ink);
+  --cl-day-ivory-dim: var(--day-ink-dim);
+  --cl-day-gold: var(--day-accent);
+  --cl-day-gold-bright: var(--day-accent-bright);
+  --cl-day-line: var(--day-line);
+  --cl-day-line-strong: var(--day-line-strong);
+}
+
+/* 昼の標準アイコンのボタン（.day-sigil-button）。daySigils.js の dressDaySigilButton が着せる: 中身は daySigils.svg の単色の線画の印
+   （.day-sigil・currentColor）だけで、名前は aria-label が持つ。線も地も持たず、象牙の線画が触れるとアンティークゴールドに光る。
+   色は昼の会話の層の --cl-day-* を引く（置く場所がその token を持つこと）。大きさは --day-sigil-size（既定 26px）。 */
+.day-sigil-button {
+  --day-sigil-ink: var(--cl-day-ivory);
+  --day-sigil-lit: var(--cl-day-gold-bright);
+  --day-sigil-ground: var(--cl-day-ink-0);
+  --day-sigil-size: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  color: var(--day-sigil-ink);
+  cursor: pointer;
+}
+
+.day-sigil-button .day-sigil {
+  display: block;
+  width: var(--day-sigil-size);
+  height: var(--day-sigil-size);
+  filter: drop-shadow(0 1px 2px var(--day-sigil-ground)) drop-shadow(0 0 6px var(--day-sigil-ground));
+  opacity: 0.86;
+  transition: filter 0.8s ease, opacity 0.8s ease, transform 0.2s ease;
+}
+
+.day-sigil-button:is(:hover, :focus-visible, :active):not(:disabled):not([aria-disabled='true']) {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  color: var(--day-sigil-lit);
+}
+
+.day-sigil-button:is(:hover, :active):not(:disabled):not([aria-disabled='true']) .day-sigil {
+  opacity: 1;
+  filter: drop-shadow(0 1px 2px var(--day-sigil-ground)) drop-shadow(0 0 10px color-mix(in srgb, var(--day-sigil-lit) 76%, transparent));
+}
+
+.day-sigil-button:focus-visible {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+}
+
+.day-sigil-button:focus-visible:not(:disabled):not([aria-disabled='true']) .day-sigil {
+  opacity: 1;
+  filter: drop-shadow(0 1px 2px var(--day-sigil-ground)) drop-shadow(0 0 14px color-mix(in srgb, var(--day-sigil-lit) 92%, transparent));
+  transform: scale(1.06);
+}
+
+.day-sigil-button:is(:disabled, [aria-disabled='true']) {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  cursor: default;
+  opacity: 0.34;
+}
+
+/* 昼のモーダル・ポップアップ閉じる記号ボタン（.day-close-button）: 標準記号「×」と昼の象牙→金の発光。 */
+.day-close-button {
+  --day-close-ink: var(--cl-day-ivory);
+  --day-close-lit: var(--cl-day-gold-bright);
+  --day-close-ground: var(--cl-day-ink-0);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--day-close-ink);
+  font-family: inherit;
+  font-size: var(--fs-close);
+  font-weight: 300;
+  line-height: 1;
+  text-shadow: 0 1px 2px var(--day-close-ground), 0 0 8px var(--day-close-ground);
+  opacity: 0.86;
+  cursor: pointer;
+  transition: color 160ms ease, text-shadow 160ms ease, opacity 160ms ease;
+}
+
+.day-close-button:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--day-close-lit);
+  opacity: 1;
+  text-shadow: 0 1px 2px var(--day-close-ground), 0 0 12px color-mix(in srgb, var(--day-close-lit) 72%, transparent);
+}
+
+.day-close-button:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--day-close-lit) 66%, transparent);
+  outline-offset: 2px;
+}
+
+.day-close-button:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .day-sigil-button .day-sigil,
+  .day-close-button {
+    transition: none;
+  }
+
+  .day-sigil-button:focus-visible:not(:disabled):not([aria-disabled='true']) .day-sigil {
+    transform: none;
+  }
+}

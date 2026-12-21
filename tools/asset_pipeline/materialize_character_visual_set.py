@@ -78,6 +78,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--standee-size", type=int)
     parser.add_argument("--source-path")
     parser.add_argument("--normalized-source-out", type=Path)
+    parser.add_argument(
+        "--identity-notes-out",
+        type=Path,
+        default=None,
+        help="Optional output path for identity notes markdown; omitted when not specified.",
+    )
     parser.add_argument("--role", required=True)
     parser.add_argument("--identity-lock", required=True)
     parser.add_argument("--characteristic-prop", required=True)
@@ -270,7 +276,7 @@ def materialize_full_scene_standee(args: argparse.Namespace, output_dir: Path) -
     return write_standee(standee, args, output_dir)
 
 
-def write_identity_notes(args: argparse.Namespace, output_dir: Path) -> None:
+def write_identity_notes(args: argparse.Namespace, out_path: Path) -> None:
     lines = [
         f"# {args.visual_set_id} Identity Notes",
         "",
@@ -293,7 +299,8 @@ def write_identity_notes(args: argparse.Namespace, output_dir: Path) -> None:
         lines.append(
             "- Consistency requirement: emotion sheet and all standees preserve face structure, hair silhouette/color, costume language, palette, line weight, and rendering density."
         )
-    (output_dir / "identity_notes.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def write_manifest(
@@ -365,7 +372,8 @@ def main() -> None:
     variants, face_mapping = slice_faces(sheet, output_dir)
     standee = None if args.face_only else materialize_full_scene_standee(args, output_dir)
     write_manifest(args, output_dir, variants, face_mapping, standee)
-    write_identity_notes(args, output_dir)
+    if args.identity_notes_out is not None:
+        write_identity_notes(args, args.identity_notes_out)
 
 
 if __name__ == "__main__":

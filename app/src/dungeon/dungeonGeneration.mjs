@@ -10,7 +10,7 @@ export const TILE_WALL = 'wall';
 export const TILE_FLOOR = 'floor';
 export const MILESTONE_FLOORS = [5, 10];
 
-// Elite ("光る個体") enemies: a rare, unexpected "当たり" on a non-milestone floor. One placed normal enemy
+// Elite ("光る個体") enemies: a rare, unexpected bonus encounter on a non-milestone floor. One placed normal enemy
 // may be promoted in-place to an elite — buffed HP/attack, a name prefix, an `elite` flag — with a guaranteed
 // one-tier-up material drop (handled in dungeonMaterials). Tunables:
 // - ELITE_ENEMY_SPAWN_RATE: per-floor probability the promotion fires (≈0.2 → ~1 elite every 5 non-milestone

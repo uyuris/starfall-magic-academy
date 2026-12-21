@@ -1,0 +1,1106 @@
+.conversation-day-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.conversation-day-background {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(180deg, var(--cd-veil-0), var(--cd-veil-1)),
+    url('/canonical/conversation_day/background.jpg');
+  background-size: cover;
+  background-position: center;
+}
+
+.conversation-day-motes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.conversation-day-decor-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.conversation-day-decor {
+  position: absolute;
+  width: 230px;
+  opacity: 0.5;
+  filter: drop-shadow(0 6px 18px var(--cd-shadow));
+  will-change: transform;
+}
+
+/* decor-1 floats in the empty space above the shortened (60%) standee frame — top-right of the standee
+   window, hugging the bottom-right corner of that empty space, mirroring the routing decor placement. */
+.conversation-day-decor-1 { right: 57%; bottom: 58%; }
+.conversation-day-decor-2 { top: 14%; right: 8%; width: 158px; opacity: 0.42; }
+.conversation-day-decor-3 { bottom: 10%; left: 12%; width: 144px; opacity: 0.38; }
+
+.conversation-day-frame {
+  position: relative;
+  z-index: 1;
+  /* border-box so height:100% INCLUDES the padding, keeping the composer + send button within the clipped
+     screen edge (the same box-sizing fit the routing hub frame relies on). */
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: var(--space-5);
+  gap: var(--space-4);
+}
+
+.conversation-day-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex: 0 0 auto;
+  color: var(--cd-ink-dim);
+  letter-spacing: 0.14em;
+  font-size: var(--fs-sm);
+}
+
+.conversation-day-moon-glyph {
+  width: 1.4em;
+  height: 1.4em;
+  border-radius: 50%;
+  border: 1px solid var(--cd-line);
+  background: var(--cd-moon-shadow);
+  box-shadow: 0 0 12px var(--cd-glow);
+  overflow: hidden;
+}
+
+.conversation-day-week {
+  color: var(--cd-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation-day-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 20px;
+}
+
+.conversation-day-category-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 0 0 auto;
+  width: 76px;
+}
+
+.conversation-day-category-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  border: 1px solid var(--cd-line);
+  border-radius: 14px;
+  background: var(--cd-panel);
+  color: var(--cd-ink-dim);
+  cursor: pointer;
+  transition: border-color 160ms ease, color 160ms ease, background 160ms ease;
+}
+
+.conversation-day-category-button:hover {
+  border-color: var(--cd-line-strong);
+  color: var(--cd-ink-strong);
+  background: var(--cd-panel-strong);
+}
+
+/* The category whose drawer is open reads as selected: an amber-lit border + faint glow ties the open drawer
+   back to its rail button. */
+.conversation-day-category-button.is-active {
+  border-color: var(--cd-amber);
+  color: var(--cd-ink-strong);
+  background: var(--cd-panel-strong);
+  box-shadow: 0 0 12px var(--cd-glow);
+}
+
+.conversation-day-category-icon {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 5px var(--cd-shadow));
+}
+
+.conversation-day-category-label {
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.04em;
+}
+
+.conversation-day-stage {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  gap: 20px;
+}
+
+/* The current conversation's STAGE image sits in a decorated obsidian frame (same family as the chat panel).
+   The frame is 60% of the stage height and bottom-aligned (align-self:flex-end) so its lower edge lines up
+   with the full-height chat panel's frame bottom, leaving deliberate empty space above. box-sizing:border-box
+   keeps the frame within the stage height so it never overflows below the viewport. The stage image fills the
+   frame edge-to-edge (no padding gap) — the corner ornaments hug the corners over the image (raised z-index).
+   No overflow:hidden here so the ornaments stay visible past the frame edge; the image clips itself. */
+.conversation-day-standee-frame {
+  position: relative;
+  box-sizing: border-box;
+  align-self: flex-end;
+  flex: 0 1 38%;
+  height: 60%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  border: 1px solid var(--cd-line);
+  border-radius: 18px;
+  background: linear-gradient(180deg, var(--cd-panel-strong), var(--cd-panel));
+  box-shadow: inset 0 0 0 1px var(--cd-inner-ring), 0 18px 40px var(--cd-shadow);
+}
+
+/* Corner ornaments pinned to the frame corners. The standee frame carries the corner_02 (mirror) design
+   system — the horizontal-mirror family of the chat panel's corner_01 — so the two frames read as a matched
+   mirror pair. corner_02 seats naturally at a TOP-RIGHT corner, so a quarter turn re-seats it: ::before is
+   corner_02 rotated -90° (top-left), ::after is corner_02 rotated +90° — the 180° point reflection of
+   ::before (bottom-right). Each ornament is a tile-sized square box pinned at its own corner and rotated
+   about its own centre. Behind the standee, non-interactive. */
+.conversation-day-standee-frame::before,
+.conversation-day-standee-frame::after {
+  content: '';
+  position: absolute;
+  width: 46px;
+  height: 46px;
+  /* Above the stage image (z-index:1) so each ornament hugs its corner OVER the image edge (a little かかる). */
+  z-index: 3;
+  pointer-events: none;
+  background-image: url('/canonical/conversation_day/ui/corner_02.png');
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+  opacity: 0.85;
+}
+
+/* The calibration offset is a screen-pixel translate composed IN FRONT of the decorative rotation, so
+   dragging is natural (right = +dx, down = +dy) and the point reflection is preserved. The -6px corner
+   offset seats each ornament flush against the frame corner. Defaults are 0px (see .conversation-day-screen)
+   so this is pixel-equivalent until the dev calibration tool overrides the properties. */
+.conversation-day-standee-frame::before {
+  top: -6px;
+  left: -6px;
+  transform: translate(var(--cd-standee-corner-tl-dx), var(--cd-standee-corner-tl-dy)) rotate(-90deg);
+}
+
+.conversation-day-standee-frame::after {
+  bottom: -6px;
+  right: -6px;
+  transform: translate(var(--cd-standee-corner-br-dx), var(--cd-standee-corner-br-dy)) rotate(90deg);
+}
+
+/* The stage image is the frame's sole content and its click target (→ stage-detail popup). It fills the frame
+   edge-to-edge (inset:0 = inside the 1px border, no余白), cover-cropped so the landscape stage art fills the
+   frame; its own border-radius tucks the image inside the frame's rounded border (角丸の逃げ only). An amber
+   hover/focus affordance (lamplit inner ring + glow, --cd-* tokens only) signals it is clickable. */
+.conversation-day-stage-image {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 17px;
+  background-color: transparent;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  cursor: pointer;
+  filter: drop-shadow(0 8px 24px var(--cd-shadow));
+  transition: box-shadow 160ms ease, filter 160ms ease;
+}
+
+.conversation-day-stage-image:hover {
+  box-shadow: inset 0 0 0 2px var(--cd-amber), 0 0 18px var(--cd-glow);
+}
+
+.conversation-day-stage-image:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--cd-amber), 0 0 0 2px var(--cd-glow);
+}
+
+.conversation-day-chat-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* flex-basis:0 (not auto): size the panel from the grow factor, not its content's max-content width, so a
+     long unbroken line can never pry the panel wider and steal the standee's column. */
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  gap: 8px;
+  padding: 20px;
+  border: 1px solid var(--cd-line);
+  border-radius: 18px;
+  background: var(--cd-panel-strong);
+  box-shadow: 0 0 0 1px var(--cd-inner-ring), 0 18px 40px var(--cd-shadow);
+}
+
+.conversation-day-corner {
+  position: absolute;
+  width: 43px;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+/* Both chat corners are corner_01. The top-left seats upright; the bottom-right is its 180° point reflection
+   (scale(-1, -1) = 上下左右反転), so the pair reads as a matched point-symmetric set, each hugging its own
+   corner at -6px. The calibration translate (var(--cd-chat-corner-…-dx/-dy)) is composed IN FRONT of the flip
+   — the same ordering as the standee corners — so dragging stays natural (right = +dx, down = +dy); the dev
+   calibration tool overrides these custom properties inline on the img while dragging. */
+.conversation-day-corner-tl { top: -6px; left: -6px; transform: translate(var(--cd-chat-corner-tl-dx), var(--cd-chat-corner-tl-dy)); }
+.conversation-day-corner-br { bottom: -6px; right: -6px; transform: translate(var(--cd-chat-corner-br-dx), var(--cd-chat-corner-br-dy)) scale(-1, -1); }
+
+.conversation-day-message-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 6px;
+}
+
+/* Width lock (daytime-scoped so loop/academy/dungeon/routing chat stay byte-equal): a long unbroken line
+   wraps inside the bubble instead of forcing the bubble's min-content width and prying the whole chat panel
+   wider. min-width:0 lets the flex rows shrink; word-break breaks Japanese at phrase boundaries and
+   overflow-wrap breaks a run longer than the line. */
+.conversation-day-message-stream .chat-message {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.conversation-day-message-stream .message-bubble {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: auto-phrase;
+}
+
+/* Speaker-side alignment (daytime-scoped; shared loop/academy/dungeon/routing chat stays byte-equal): every
+   message type is explicitly assigned to a side — 相手キャラの発話 (character-message) と地の文
+   (narration-message) は左、主人公の発話 (player-message) と地の文 (player-narration-message) は右。全吹き出しの
+   最大幅はアイコン列 (129px 顔 + 12px gap = 141px) を除いた stream 幅の8割で、長文でも反対側・相手の顔アイコン
+   列へ食い込まない。 */
+.conversation-day-message-stream .character-message,
+.conversation-day-message-stream .narration-message {
+  justify-content: flex-start;
+}
+
+.conversation-day-message-stream .player-message,
+.conversation-day-message-stream .player-narration-message {
+  justify-content: flex-end;
+}
+
+.conversation-day-message-stream .chat-message .message-bubble {
+  max-width: calc((100% - 129px - 12px) * 0.8);
+}
+
+/* Player-side bubbles re-skinned to the warm daytime palette (daytime-scoped so the shared navy player bubbles
+   stay byte-equal for the night surfaces). The higher-specificity daytime rule wins over the shared
+   .player-message / .player-narration-message bubble colors. The player's speech keeps the shared --player-word; the
+   player's ground text keeps the inherited --cd-ink. */
+.conversation-day-message-stream .player-message .message-bubble {
+  background: var(--cd-bubble-player);
+  border-color: var(--cd-line-warm);
+}
+
+.conversation-day-message-stream .player-narration-message .message-bubble {
+  background: var(--cd-bubble-player-narration);
+  border-color: var(--cd-line-warm);
+}
+
+/* Face frame: the shared .message-face wears a warm parchment ring (gold border + cream radial backing + deep
+   floating drop) that pops as a bright, thick-looking frame against the obsidian chat chrome. Scoped to the
+   daytime chat it sinks into 黒曜 — a faint cool-slate edge (--cd-face-edge, no warm/gold ring), the
+   deepest obsidian backing (--cd-bg-0), and a tight contact shadow (short offset + small blur + the 黒夜
+   shadow token) — mirroring the routing hub's sunk navy/silver frame so the frame blends and only the face
+   floats. The shared .message-face base (129px, 1px border, radius 18, overflow) stays byte-equal; other
+   screens keep the warm frame. Token-only, no literal color pin. */
+.conversation-day-message-stream .message-face {
+  border-color: var(--cd-face-edge);
+  background: var(--cd-bg-0);
+  box-shadow: 0 3px 8px var(--cd-shadow);
+}
+
+/* Match the academy conversation-session portrait crop: reuse the same center-crop scale token so
+   the daytime companion face shows the same source center crop as the conversation-session icon.
+   The 16-emotion sheet drifts toward its lower-right cells, so a full-cell frame bleeds in the
+   neighboring emotion; the center closeup avoids it. */
+.conversation-day-message-stream .message-face img {
+  object-fit: cover;
+  transform: scale(var(--conversation-face-closeup-scale));
+  transform-origin: center center;
+}
+
+.conversation-day-status {
+  flex: 0 0 auto;
+  min-height: 1.2em;
+  color: var(--cd-ink-dim);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+}
+
+.conversation-day-status[data-tone="error"] {
+  color: var(--text-title-status-error);
+}
+
+.conversation-day-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 auto;
+  color: var(--cd-ink-dim);
+  font-size: var(--fs-xs);
+}
+
+.conversation-day-composer textarea {
+  box-sizing: border-box;
+  height: calc(3em + 22px);
+  min-height: 0;
+  resize: none;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--cd-line);
+  border-radius: 12px;
+  background: var(--cd-input);
+  color: var(--cd-ink-strong);
+  font-family: var(--runtime-reading-font);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+}
+
+.conversation-day-composer textarea:focus {
+  outline: none;
+  border-color: var(--cd-line-strong);
+  box-shadow: 0 0 0 2px var(--cd-glow);
+}
+
+.conversation-day-button-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.conversation-day-action-button {
+  padding: 8px 18px;
+  border: 1px solid var(--cd-line-strong);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--cd-amber-soft), var(--cd-panel-strong));
+  color: var(--cd-ink-strong);
+  cursor: pointer;
+  letter-spacing: 0.06em;
+  transition: box-shadow 160ms ease, border-color 160ms ease;
+}
+
+.conversation-day-action-button:hover {
+  border-color: var(--cd-amber);
+  box-shadow: 0 0 14px var(--cd-glow);
+}
+
+.conversation-day-action-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+  box-shadow: none;
+}
+
+/* The daytime end button ("会話を終える") is the same-class secondary sibling of the hub's "今日はここまで":
+   a flatter obsidian panel fill (vs the amber-tinted gradient of 送信) so it reads as the secondary action, using
+   the --cd-* tokens (no literal color pin). */
+.conversation-day-action-secondary {
+  background: var(--cd-panel-strong);
+}
+
+/* 4 種贈り物・お披露目の入口ボタン（--cd-* 黒夜・琥珀層）と選択パネル。 */
+#conversation-day-screen .conversation-day-showcase-trigger[hidden],
+#conversation-day-screen .conversation-day-showcase-popup[hidden] {
+  display: none;
+}
+
+.conversation-day-showcase-trigger {
+  margin-right: auto;
+  border-color: var(--cd-line);
+  color: var(--cd-ink);
+  font-size: var(--fs-sm);
+  padding: 7px 14px;
+}
+
+.conversation-day-showcase-trigger:hover:not(:disabled) {
+  color: var(--cd-ink-strong);
+}
+
+/* 選択パネルは枠のない小さなポップアップ（quietPopup.css の .quiet-popup・昼の色調）。ここは置き方と中の並びだけを持ち、
+   階層は余白と字の濃淡で見せる。行の操作は昼の標準アイコンのボタン（daySigils.css の .day-sigil-button）。 */
+.conversation-day-showcase-popup {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+}
+
+.conversation-day-showcase-popup-backdrop {
+  position: absolute;
+  inset: 0;
+}
+
+#conversation-day-screen .conversation-day-showcase-popup-card {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 500px;
+  max-height: 78%;
+  padding: 20px 22px 22px;
+}
+
+.conversation-day-showcase-popup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-right: 40px;
+}
+
+.conversation-day-showcase-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+}
+
+.conversation-day-showcase-tab {
+  padding: 6px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--quiet-word-dim);
+  font-size: var(--fs-quiet);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  text-shadow: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 150ms ease, text-shadow 150ms ease;
+}
+
+.conversation-day-showcase-tab:hover {
+  color: var(--quiet-word);
+}
+
+.conversation-day-showcase-tab.is-active {
+  color: var(--quiet-accent);
+  text-shadow: 0 0 2px var(--quiet-deep), 0 0 10px var(--quiet-glow);
+}
+
+.conversation-day-showcase-tab:focus-visible {
+  outline: 1px solid var(--quiet-accent);
+  outline-offset: 2px;
+}
+
+.conversation-day-showcase-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 120px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.conversation-day-showcase-empty {
+  margin: 12px 0;
+  color: var(--quiet-word-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.06em;
+}
+
+.conversation-day-showcase-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 9px 0;
+}
+
+.conversation-day-showcase-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.conversation-day-showcase-item-name {
+  color: var(--quiet-word-strong);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-day-showcase-item-meta {
+  color: var(--quiet-word-dim);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+}
+
+.conversation-day-showcase-item-action {
+  flex: 0 0 auto;
+}
+
+/* Info drawer (category → self/buddy/enemy/inventory/money): the 器 is the shared night band (.night-band in
+   hubTerrace.css); only its stacking order lives here. The 相手 and ホムンクルス windows wear the same band above it. */
+.conversation-day-info-popup {
+  z-index: 5;
+}
+
+#conversation-day-character-popup,
+#conversation-day-homunculus-popup {
+  z-index: 7;
+}
+
+/* Stage-detail popup: a centered 黒夜 modal (the legacy screen's舞台詳細 information — 舞台名 / 舞台画像 /
+   visible_situation — restyled to the --cd-* layer). Same modal流儀 as the info drawer: toggled via the
+   hidden attribute under the id-scoped [hidden] guard, dismissed by its close button + backdrop. Token-only
+   (no literal color pin). */
+.conversation-day-stage-popup {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+}
+
+.conversation-day-stage-popup-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--cd-scrim);
+  backdrop-filter: blur(2px);
+}
+
+.conversation-day-stage-popup-card {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 460px;
+  max-height: 88%;
+  overflow-y: auto;
+  padding: 20px 22px 22px;
+  border: 1px solid var(--cd-line-strong);
+  border-radius: 20px;
+  background: var(--cd-panel-strong);
+  box-shadow: 0 24px 60px var(--cd-shadow);
+}
+
+.conversation-day-stage-popup-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.conversation-day-stage-popup-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.conversation-day-stage-popup-title {
+  margin: 0;
+  color: var(--cd-ink-strong);
+  letter-spacing: 0.06em;
+}
+
+.conversation-day-stage-popup-image {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  border: 1px solid var(--cd-line);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+/* Content-scene detail popup: the 1:1 content stage image (errand/stage.jpg for 依頼, study_circle/stage.jpg
+   for the 研究会 venue, atelier/stage.jpg for the 錬成室). Scoped to the content scene marker (data-scene="errand" /
+   "study-circle" / "atelier", set by openConversationDayStagePopup) so the normal (横長 background_url) academy-map
+   conversation keeps the 16:9 base image byte-equal. The square is capped by both the card width (100% → 幅上限) and
+   the viewport height (60vh → 縦はみ出し防止) so the whole popup card stays on-screen without forcing its internal
+   scroll; margin-inline auto centers it when the height cap makes it narrower than the card. Geometry only, no color. */
+.conversation-day-stage-popup[data-scene="errand"] .conversation-day-stage-popup-image,
+.conversation-day-stage-popup[data-scene="study-circle"] .conversation-day-stage-popup-image,
+.conversation-day-stage-popup[data-scene="atelier"] .conversation-day-stage-popup-image {
+  aspect-ratio: 1 / 1;
+  width: min(100%, 540px);
+  margin-inline: auto;
+}
+
+.conversation-day-stage-popup-text {
+  margin: 0;
+  color: var(--cd-ink);
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+/* Empty-state card (buddy 不在 / enemy 0件 / 持ち物なし) — a card, not a bare line. */
+.conversation-day-info-empty-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 16px;
+  border: 1px dashed var(--cd-line-strong);
+  border-radius: 14px;
+  background: var(--cd-panel);
+  text-align: center;
+}
+
+.conversation-day-info-empty-title {
+  color: var(--cd-ink-strong);
+  letter-spacing: 0.06em;
+}
+
+.conversation-day-info-empty-note {
+  margin: 0;
+  color: var(--cd-ink-dim);
+  font-size: var(--fs-xs);
+}
+
+/* Buddy hero card: larger portrait + name + meta chips. */
+.conversation-day-info-buddy-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--cd-line);
+  border-radius: 14px;
+  background: var(--cd-panel);
+}
+
+.conversation-day-info-portrait {
+  width: 72px;
+  height: 72px;
+  flex: 0 0 auto;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1px solid var(--cd-line-strong);
+  box-shadow: 0 0 12px var(--cd-glow);
+}
+
+.conversation-day-info-buddy-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.conversation-day-info-buddy-name {
+  color: var(--cd-ink-strong);
+  font-size: var(--fs-md);
+  letter-spacing: 0.04em;
+}
+
+.conversation-day-info-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.conversation-day-info-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--cd-line);
+  border-radius: 999px;
+  background: var(--cd-bg-1);
+  color: var(--cd-ink);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+}
+
+/* Enemy compact roster list. */
+.conversation-day-info-roster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conversation-day-info-roster-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--cd-line);
+  border-radius: 12px;
+  background: var(--cd-panel);
+}
+
+.conversation-day-info-roster-face {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid var(--cd-line);
+}
+
+.conversation-day-info-roster-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.conversation-day-info-roster-name {
+  color: var(--cd-ink-strong);
+}
+
+.conversation-day-info-roster-meta {
+  color: var(--cd-ink-dim);
+  font-size: var(--fs-xs);
+}
+
+/* Inventory ledger: grouped by item kind, name + quantity (+ quiet sigil-use icon on stat boosts), with an optional 2-line-clamped description. */
+.conversation-day-info-ledger-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.conversation-day-info-ledger-group-title {
+  margin: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--cd-line);
+  color: var(--cd-ink-dim);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: 0.14em;
+}
+
+.conversation-day-info-ledger {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conversation-day-info-ledger-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--cd-line);
+  border-radius: 12px;
+  background: var(--cd-panel);
+}
+
+.conversation-day-info-ledger-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.conversation-day-info-ledger-head-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.conversation-day-info-ledger-head strong {
+  color: var(--cd-ink-strong);
+  min-width: 0;
+}
+
+.conversation-day-info-ledger-quantity {
+  flex: 0 0 auto;
+  color: var(--cd-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation-day-info-ledger-use-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--cd-line);
+  border-radius: 50%;
+  background: var(--cd-panel);
+  color: var(--cd-ink-strong);
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
+}
+
+.conversation-day-info-ledger-use-icon svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.conversation-day-info-ledger-use-icon:hover:not(:disabled),
+.conversation-day-info-ledger-use-icon:focus-visible {
+  outline: none;
+  border-color: var(--cd-amber);
+  box-shadow: 0 0 10px var(--cd-glow);
+}
+
+.conversation-day-info-ledger-use-icon:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.conversation-day-info-ledger-feedback {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--cd-line);
+  border-radius: 8px;
+  background: var(--cd-panel);
+  color: var(--cd-ink);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+.conversation-day-info-ledger-feedback[data-tone="error"] {
+  border-color: var(--cd-line-strong);
+  color: var(--cd-ink-strong);
+}
+
+.conversation-day-info-ledger-desc {
+  margin: 0;
+  color: var(--cd-ink-dim);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Dungeon-material meta badges (属性 + T<tier>): pill chips toned in the 黒夜 amber token layer. */
+.conversation-day-info-ledger-materia { display: flex; flex-wrap: wrap; gap: 6px; }
+.conversation-day-info-ledger-materia span {
+  padding: 1px 8px;
+  border: 1px solid var(--cd-line);
+  border-radius: 999px;
+  background: var(--cd-panel);
+  color: var(--cd-amber);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 渡す (会話中の贈与): a compact amber CTA on a deliverable item's ledger row (gift / 仲間強化薬), right-aligned
+   under the row's name/description in the 黒夜 amber lamplight token layer, matching the daytime action button. */
+.conversation-day-info-ledger-give {
+  align-self: flex-end;
+  margin-top: 2px;
+  padding: 4px 16px;
+  border: 1px solid var(--cd-line-strong);
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--cd-amber-soft), var(--cd-panel-strong));
+  color: var(--cd-ink-strong);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: box-shadow 160ms ease, border-color 160ms ease;
+}
+.conversation-day-info-ledger-give:hover {
+  border-color: var(--cd-amber);
+  box-shadow: 0 0 12px var(--cd-glow);
+}
+.conversation-day-info-ledger-give:disabled {
+  opacity: 0.5;
+  cursor: default;
+  box-shadow: none;
+}
+
+/* Money: a large numeric tile + a short label. */
+.conversation-day-info-money-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 24px 16px;
+  border: 1px solid var(--cd-line-strong);
+  border-radius: 16px;
+  background: var(--cd-panel);
+}
+
+.conversation-day-info-money-value {
+  color: var(--cd-ink-strong);
+  font-size: var(--fs-xl);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 8px var(--cd-glow);
+}
+
+.conversation-day-info-money-label {
+  color: var(--cd-ink-dim);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.08em;
+}
+
+/* Diary: the current conversation partner's journal (no roster picker). Painted from the daytime token layer
+   only (no literal color pin). */
+.conversation-day-info-diary-loading,
+.conversation-day-info-loading {
+  padding: 18px 16px;
+  border: 1px dashed var(--cd-line-strong);
+  border-radius: 14px;
+  background: var(--cd-panel);
+  color: var(--cd-ink-dim);
+  text-align: center;
+}
+
+.conversation-day-info-diary-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--cd-line);
+}
+
+.conversation-day-info-diary-face {
+  width: 52px;
+  height: 52px;
+  flex: 0 0 auto;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1px solid var(--cd-line-strong);
+  box-shadow: 0 0 12px var(--cd-glow);
+}
+
+.conversation-day-info-diary-head-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.conversation-day-info-diary-title {
+  color: var(--cd-ink-strong);
+  font-size: var(--fs-body);
+  letter-spacing: 0.04em;
+}
+
+.conversation-day-info-diary-count {
+  color: var(--cd-ink-dim);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+}
+
+.conversation-day-info-diary-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.conversation-day-info-diary-entry {
+  padding: 12px 14px;
+  border: 1px solid var(--cd-line);
+  border-left: 3px solid var(--cd-amber);
+  border-radius: 12px;
+  background: var(--cd-panel);
+}
+
+.conversation-day-info-diary-entry-text {
+  margin: 0;
+  color: var(--cd-ink);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+/* Clickable speaker-name affordance: in the daytime stream, the 相手 (roster partner) speaker name opens the
+   character-detail popup. Only the 相手側 bubble carries a .message-speaker, so the 主人公側 is never made
+   clickable, and the shared .message-speaker on the other screens stays byte-equal. */
+.conversation-day-message-stream .message-speaker {
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+
+.conversation-day-message-stream .message-speaker:hover {
+  color: var(--cd-ember);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Ambient (常時・微弱): floating decor drifts and rotates slowly (the daytime motes canvas is driven by the
+   injected ambient strategy in app.js; the decor drift is CSS, mirroring the routing decor). */
+@keyframes conversation-day-drift {
+  0% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-10px) rotate(6deg); }
+  100% { transform: translateY(0) rotate(0deg); }
+}
+
+.conversation-day-decor { animation: conversation-day-drift 20s ease-in-out infinite; }
+.conversation-day-decor-2 { animation: conversation-day-drift 26s ease-in-out infinite reverse; }
+.conversation-day-decor-3 { animation: conversation-day-drift 32s ease-in-out infinite; }
+
+/* ① While the partner streams a reply: the chat panel and standee breathe with an amber glow and the decor
+   drift quickens. */
+@keyframes conversation-day-glow-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px var(--cd-line-strong), 0 18px 40px var(--cd-shadow), 0 0 14px var(--cd-glow); }
+  50% { box-shadow: 0 0 0 1px var(--cd-line-strong), 0 18px 40px var(--cd-shadow), 0 0 28px var(--cd-glow); }
+}
+
+.conversation-day-screen.is-day-responding .conversation-day-chat-panel {
+  animation: conversation-day-glow-pulse 1.6s ease-in-out infinite;
+}
+
+.conversation-day-screen.is-day-responding .conversation-day-decor {
+  animation-duration: 10s;
+}
+
+/* ② The moment the player speaks: a brief ripple flares out from the input. */
+@keyframes conversation-day-player-flare {
+  0% { box-shadow: 0 0 0 0 var(--cd-glow); }
+  100% { box-shadow: 0 0 0 16px transparent; }
+}
+
+.conversation-day-screen.is-day-player-spoke .conversation-day-composer textarea {
+  animation: conversation-day-player-flare 600ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-day-decor,
+  .conversation-day-screen.is-day-responding .conversation-day-chat-panel,
+  .conversation-day-screen.is-day-responding .conversation-day-decor,
+  .conversation-day-screen.is-day-player-spoke .conversation-day-composer textarea,
+  /* 出現アニメーション無効時: the 吹き出し appears immediately (no pop-in fade) while the cooldown-paced
+     間隔規律 is kept by the reveal queue. Daytime-scoped so the shared loop/academy/dungeon/routing pop-in
+     is byte-equal. */
+  .conversation-day-message-stream .chat-message.pop-in {
+    animation: none;
+  }
+}
+

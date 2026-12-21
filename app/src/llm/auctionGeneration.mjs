@@ -1,19 +1,20 @@
 // 競売場 (auction house) LLM generation: the only place the auction session talks to the language model.
 //
-// Five generation surfaces, built from the reviewed 実測 prompt templates in the auction LLM quality
-// investigation (§1 master 口上 / §2 キャラ反応 / §3 NPC 入札ターン / §4 世界整合ガード) plus the auction-being
-// persona (the 錬成室 persona 採用形 with only the origin frame swapped to 競売場で迎えた). 実測 gemma-4-31b:
-//   - Master speech (buildMasterOpeningPrompt / GoadPrompt / HammerPrompt): the errand-appeal 本人 reframe +
-//     外部要約話法の名指し禁止 + 記号/ト書き禁止 + 確定情報の織り込み + 字数, plus the two 散らし levers — the
-//     model-specific 発話禁止規則 block (always, from resolveCharacterSpeechConstraints) and, once one master 口上
-//     has already been spoken this visit, the 反復回避 handoff of the visit's prior 口上 (front-carried). Chat 経路.
-//   - Character reaction (buildReactionPrompt): the conversation prefix (prompt_description + speaking_basis) + the
-//     通常会話コンテクスト同期 block (world_description + model speech-constraints + 会話相手コンテキスト〔好感度 +
-//     系統知識〕, all composed through the shared conversation renderers) + a reaction final instruction; the
-//     数珠つなぎ threads prior reactions in. Chat 経路 (streamed).
+// Six generation surfaces. The master / murmur / bid wording uses the short-form prompt contract (開幕 1〜2文・
+// 40字前後で品札を読み上げない、事前の声は上位関心客1人の構造化呟き、入札は 20〜35字・金額の数字を口にしない).
+// Every instruction line carries zero quoted example lines (指示部に鉤括弧を含めない).
+//   - Master speech (buildMasterOpeningPrompt / GoadPrompt / HammerPrompt): the 本人 reframe + 紹介記事話法の禁止 +
+//     記号/ト書き禁止 + 1〜2文・40字前後, plus the two 散らし levers — the model-specific 発話禁止規則 block (always,
+//     from resolveCharacterSpeechConstraints) and, once one master 口上 has already been spoken this visit, the
+//     反復回避 handoff of the visit's prior 口上 (front-carried). The opening leaves 品名・開始値・最低つり上げ幅・
+//     触れ込み to the 演台の品札 and never says a number. Chat 経路 (streamed).
+//   - Murmur (buildMurmurPrompt): the one most-interested seated 客 (selected by the system, never the LM) says one
+//     20〜35字 line on the lot before bidding opens: persona + 通常会話コンテクスト同期 block (world_description +
+//     model speech-constraints + 会話相手コンテキスト〔好感度 + 系統知識〕, all through the shared conversation
+//     renderers) + the 品披露 + the murmur instruction. Structured `{utterance}`, gated by gateMurmur.
 //   - NPC bid turn (buildNpcBidPrompt): the same 通常会話コンテクスト同期 block after the persona, then the single-call
 //     structured `{utterance, action, amount}` (採用形 B). The system re-validates the amount against [minNext,
-//     budget]; an out-of-range amount resolves to a pass (resolveAuctionBidDecision) — 経済に効く値は system 正本,
+//     budget]; an out-of-range amount resolves to a pass (resolveAuctionBidDecision) — 経済に影響する値は system 正本,
 //     the LLM amount is a proposal only (the thicker context does not touch this economic boundary).
 //   - Being persona (buildAuctionBeingPersonaPrompt): name + temperament_seed -> 紹介文 / 話し方 in ONE call,
 //     the 競売場で迎えた origin frame as the standing premise. Parsed by parseHomunculusPersona (shared gate).
@@ -21,8 +22,8 @@
 //     gated by validateCraftNaming (shared with the workshop). Feeds deriveAuctionEquipmentInstance.
 //
 // Every failure — LM unconfigured/unreachable, empty/unparseable output, a closed-set / parse / quote-gate
-// violation — throws a 503-tagged error with nothing persisted. No authored fallback, no silent retry. The
-// benchmark-confirmed template wording is fixed (any wording change goes back to Lead first).
+// violation — throws a 503-tagged error with nothing persisted. No authored fallback, no silent retry, no
+// truncation. The benchmark-confirmed template wording is fixed (any wording change goes back to Lead first).
 
 import { callLmStudioChat, callLmStudioStructuredJson } from './lmStudioClient.mjs';
 import { renderConversationActorContext } from './conversationActorContext.mjs';
@@ -37,10 +38,14 @@ export const AUCTION_MASTER = Object.freeze({
   basis: '慇懃だが目端の利く宵の競売人。品を立てるときは芝居がかり、値が動く瞬間は声を落とす。'
 });
 
-// A defensive hard cap on a streamed master utterance: the templates target 40〜200字, so a markdown / 紹介記事調
-// runaway (実測 M0 = 1041字 without the 縛りブロック) is unusable output. The 縛りブロック keeps real outputs well
-// under this; the cap only fences a pathological runaway.
+// A defensive hard cap on a streamed master utterance: the templates target 1〜2文・40字前後, so a markdown /
+// 紹介記事調 runaway (実測 M0 = 1041字 without the 縛りブロック) is unusable output. The 縛りブロック keeps real
+// outputs well under this; the cap only fences a pathological runaway.
 export const AUCTION_MASTER_SPEECH_HARD_CAP = 600;
+
+// The murmur's hard cap: the instruction asks for 20〜35字・1文 (構造化 実測 23/24 in band, max 49字). Twice the
+// band's top is the line past which the output is no longer one spoken murmur — a 503, never truncated.
+export const AUCTION_MURMUR_HARD_CAP = 70;
 
 // A generation failure is surfaced as a structured 503 (the errand / study / library / 錬成室 contract). An
 // empty / over-cap / unparseable / gate-violating output is the model producing unusable output, so it shares
@@ -66,18 +71,22 @@ function requirePositiveInteger(value, label) {
 
 // ----- shared prompt fragments (benchmark-confirmed, wording fixed) -----
 
-// The common 書き方の縛り block shared by the three master speeches (§1). The 記号/ト書き禁止 + 話法名指し禁止 lines
-// are load-bearing (実測 M2: removing them brings back 「」囲い + ト書き).
-const AUCTION_WRITING_CONSTRAINTS = [
+// The 記号/ト書き禁止 line shared by the three master speeches (load-bearing — 実測 M2: removing it brings back
+// 「」囲い + ト書き).
+const MASTER_NO_MARKUP_LINE = '- 引用符や鉤括弧で言葉を囲わない。改行せず一続きに。見出し・前置き・ト書き（丸括弧の動作描写）は書かない。';
+
+// The 書き方の縛り for the in-bidding master speeches (煽り / 落札宣言): the 確定情報 here is the live price / winner,
+// which the master does announce (so G stays allowed as the currency word), and the 紹介記事話法 ban.
+const MASTER_LIVE_WRITING_CONSTRAINTS = [
   '書き方の縛り:',
-  '- 品を外から解説・要約する話法にしない。「〜という品である」「〜が特徴だ」「本品は〜」のような紹介記事調で書かない。',
-  '- 客に呼びかけ、品の値打ちを立て場を沸かせる、司会そのものの生の口上として語る。',
+  '- 品を外から解説する紹介記事の話法にしない。客に呼びかけ、品の値打ちを立て場を沸かせる、司会の生の口上として語る。',
   '- 実在の地名・人名・歴史、現代語・外来語、現代の器具や単位を混ぜない（G は通貨単位として可）。',
-  '- 引用符や鉤括弧で言葉を囲わない。改行せず一続きに。見出し・前置き・ト書き（丸括弧の動作描写）は書かない。'
+  MASTER_NO_MARKUP_LINE
 ];
 
-// The 世界整合ガード (§4), attached to every generation surface (実測: removes the 外来通貨語 `ギル` leak).
-export const AUCTION_WORLD_GUARD = '実在の地名・人名・歴史、現代語・外来語、現代の器具や単位を混ぜない。通貨単位は G のみ（ギル等の他通貨名を使わない）。';
+// The 世界整合ガード for the 客 lines (murmur / bid utterance): the shared canon guard + the G-only currency rule
+// (実測: removes the 外来通貨語 `ギル` leak).
+const GUEST_WORLD_GUARD = `実在の地名・人名・歴史、現代語・外来語、現代の器具や単位を混ぜない。${WORLD_CANON_GUARD_CLAUSE}通貨単位は G のみ（ギル等の他通貨名を使わない）。`;
 
 // The 本人 reframe 役割行 (3種共通・`action` is the per-kind その場の動作).
 function masterRoleLines(action) {
@@ -87,7 +96,7 @@ function masterRoleLines(action) {
   ];
 }
 
-// ----- 通常会話コンテクスト同期 blocks (shared between the master 口上 and the reaction / bid prompts) -----
+// ----- 通常会話コンテクスト同期 blocks (shared between the master 口上 and the murmur / bid prompts) -----
 
 // The モデル別発話禁止規則 block. Its LINES are the shared speech-constraints DATA resolved upstream by
 // resolveCharacterSpeechConstraints (the same 陳腐語＋言い換え禁止 profile the conversation prefix injects) — not
@@ -127,7 +136,7 @@ function masterScatterBlockLines({ speechConstraints, priorUtterances }) {
   return lines;
 }
 
-// The 通常会話コンテクスト同期 block inserted right after the persona in the reaction / bid prompts: ワールド設定 +
+// The 通常会話コンテクスト同期 block inserted right after the persona in the murmur / bid prompts: ワールド設定 +
 // モデル別発話禁止規則 + 会話相手コンテキスト. world_description is rendered with the same `ワールド設定: ` label the
 // conversation prefix uses (loadWorldSettings supplies a non-empty default, so the line is always present); the
 // 会話相手コンテキスト〔好感度＋系統知識〕 is rendered VERBATIM through the shared renderConversationActorContext (no
@@ -142,7 +151,7 @@ function conversationContextBlockLines({ worldDescription, speechConstraints, ac
   return lines;
 }
 
-// ----- lot presentation (pure): a catalog item -> the display fields the 口上 / 反応 / 入札 prompts inject -----
+// ----- lot presentation (pure): a catalog item -> the display fields the 口上 / 呟き / 入札 prompts inject -----
 
 const WEAPON_KIND_LABELS = { sword: '剣', staff: '杖', short_rod: '短杖', amulet: '護符' };
 const WEAPON_GRADE_DESCRIPTIONS = { B: '確かな業物', A: '名うての逸品', S: '会場随一の神品' };
@@ -204,41 +213,40 @@ export function auctionLotPresentation(item) {
   throw new Error(`auction lot presentation unknown category: ${item.category}`);
 }
 
-// ----- master speech prompts (§1・pure) -----
+// ----- master speech prompts (pure) -----
 
-// (1a) 開幕口上: presents the lot + tells the 開始値 / 最低つり上げ幅 so the client learns how to bid. 140〜200字.
-// The two 散らし blocks (禁忌 + 反復回避ハンドオフ) follow the 書き方の縛り. A `presentation` override lets a
-// non-catalog lot (a player-consigned asset) supply its display fields directly; `consignment` switches the 口上 to
-// the 出品披露 form (調査 auction-consignment-llm-investigation §1 の A3 採用形・差分3箇所: 役割行 action・確定情報
-// 「出どころ」行・「委託品と伝わるよう口火を切る」最終指示。禁忌ブロック・ハンドオフ機構は会場ロットと共通).
+// (1a) 開幕口上: 1〜2文・40字前後. The 品名・開始値・最低つり上げ幅・触れ込み are on the 演台の品札 (the client reads
+// them), so the 口上 only raises the room and the lot's standing — never re-reading the placard, never a number.
+// A `presentation` override lets a non-catalog lot (a player-consigned asset) supply its display fields directly;
+// `consignment` switches to the 出品披露 form (役割行 action・出どころ行・委託品と伝える最終指示). The two 散らし
+// blocks (禁忌 + 反復回避ハンドオフ) follow the 書き方の縛り.
 export function buildMasterOpeningPrompt({ lot, presentation = null, consignment = false, speechConstraints = [], priorUtterances = [] }) {
   const view = presentation ?? auctionLotPresentation(lot?.item);
-  const startPrice = requirePositiveInteger(lot?.initial_price, 'lot.initial_price');
-  const increment = requirePositiveInteger(lot?.min_increment, 'lot.min_increment');
   const roleAction = consignment
     ? 'いま壇上で、お客から持ち込まれた品を客たちに披露し、競りの口火を切る。'
     : 'いま壇上で、次の品を客たちに披露し、競りの口火を切る。';
   return [
     ...masterRoleLines(roleAction),
     '',
-    'この品の確定情報（すべて口上に自然に織り込む。値は勝手に変えない）:',
+    'この品について知っていること（口上の下敷きにする。品名・開始値・最低つり上げ幅・触れ込みは演台の品札に掲げてあり、客はそれを読める）:',
     `- 品名: ${view.name}`,
     `- 分類: ${view.category_label}`,
     `- 触れ込み: ${view.blurb}`,
     ...(consignment ? ['- 出どころ: この会場の常連客が手放すために持ち込んだ委託の品'] : []),
-    `- 開始値: ${startPrice}G`,
-    `- 最低つり上げ幅: ${increment}G`,
     '',
-    ...AUCTION_WRITING_CONSTRAINTS,
+    '書き方の縛り:',
+    '- 品札に書いてあることを読み上げ直さない。値段やつり上げ幅の数字は口にしない。',
+    '- 品を外から解説する紹介記事の話法にしない。客に呼びかけ、会場の空気と品の格を立ち上げる、司会の生の呼び込みとして語る。',
+    `- 実在の地名・人名・歴史、現代語・外来語、現代の器具や単位を混ぜない。${WORLD_CANON_GUARD_CLAUSE}`,
+    MASTER_NO_MARKUP_LINE,
     ...masterScatterBlockLines({ speechConstraints, priorUtterances }),
     '',
-    '開始値と最低つり上げ幅は、客が入札の仕方を分かるよう口上のなかで自然に告げる。',
-    ...(consignment ? ['この品が客の持ち込んだ委託品であることが伝わるよう口火を切る。'] : []),
-    '長さは140〜200字くらい。'
+    ...(consignment ? ['この品が客の持ち込んだ委託品であることが伝わるようにする。'] : []),
+    '1〜2文、40字前後で、品をひと息に立てて競りの口火を切る。'
   ].join('\n');
 }
 
-// (1b) 競り中の煽り: 40〜80字, the current 最高値 + 入札者 + 最低つり上げ幅 woven in.
+// (1b) 競り中の煽り: 1〜2文・40字前後, the current 最高値 + 入札者 + 最低つり上げ幅 woven in.
 export function buildMasterGoadPrompt({ lot, current, bidderName, presentation = null, speechConstraints = [], priorUtterances = [] }) {
   const view = presentation ?? auctionLotPresentation(lot?.item);
   const currentPrice = requirePositiveInteger(current, 'current');
@@ -252,14 +260,14 @@ export function buildMasterGoadPrompt({ lot, current, bidderName, presentation =
     `- ただいまの最高値: ${currentPrice}G（${bidder}）`,
     `- 最低つり上げ幅: ${increment}G`,
     '',
-    ...AUCTION_WRITING_CONSTRAINTS,
+    ...MASTER_LIVE_WRITING_CONSTRAINTS,
     ...masterScatterBlockLines({ speechConstraints, priorUtterances }),
     '',
-    '短く、ひと呼吸ぶんの煽りだけを語る。長さは40〜80字くらい。'
+    'ひと呼吸ぶんの煽りだけを、1〜2文、40字前後で語る。'
   ].join('\n');
 }
 
-// (1c) 落札宣言: 40〜80字, the 落札額 + 落札者 woven in with the 槌.
+// (1c) 落札宣言: 1〜2文・40字前後, the 落札額 + 落札者 woven in with the 槌.
 export function buildMasterHammerPrompt({ lot, price, winnerName, presentation = null, speechConstraints = [], priorUtterances = [] }) {
   const view = presentation ?? auctionLotPresentation(lot?.item);
   const finalPrice = requirePositiveInteger(price, 'price');
@@ -272,14 +280,14 @@ export function buildMasterHammerPrompt({ lot, price, winnerName, presentation =
     `- 落札額: ${finalPrice}G`,
     `- 落札者: ${winner}`,
     '',
-    ...AUCTION_WRITING_CONSTRAINTS,
+    ...MASTER_LIVE_WRITING_CONSTRAINTS,
     ...masterScatterBlockLines({ speechConstraints, priorUtterances }),
     '',
-    '短く、落札を告げる宣言だけを語る。長さは40〜80字くらい。'
+    '落札を告げる宣言だけを、1〜2文、40字前後で語る。'
   ].join('\n');
 }
 
-// ----- character reaction prompt (§2・pure) -----
+// ----- murmur prompt (事前の声・pure) + structured schema -----
 
 function biddersPersonaLines(bidder, situating) {
   const name = requireNonEmptyString(bidder?.display_name, 'bidder.display_name');
@@ -291,21 +299,26 @@ function biddersPersonaLines(bidder, situating) {
   ];
 }
 
-// The reaction prompt. `priorReactions` (可空) threads the 数珠つなぎ: prior 客 reactions are inserted after the
-// 品披露 and an "軽く反応してよいが丸ごとなぞらない" instruction is added. The 通常会話コンテクスト同期 block
-// (world / speech-constraints / 会話相手コンテキスト) is inserted right after the persona.
-export function buildReactionPrompt({ bidder, lot, presentation = null, priorReactions = [], worldDescription = '', speechConstraints = [], actorContext = null }) {
+// The murmur structured schema: exactly one `utterance` string.
+export const AUCTION_MURMUR_RESPONSE_FORMAT = {
+  type: 'json_schema',
+  json_schema: {
+    name: 'auction_murmur',
+    schema: {
+      type: 'object',
+      properties: { utterance: { type: 'string' } },
+      required: ['utterance'],
+      additionalProperties: false
+    }
+  }
+};
+
+// The murmur prompt: persona -> 通常会話コンテクスト同期 block -> the 品披露 (with the 委託品 line for a consigned
+// lot) -> the murmur instruction. The speaker is the system-selected most-interested 客 (selectAuctionMurmurBidder).
+export function buildMurmurPrompt({ bidder, lot, presentation = null, consignment = false, worldDescription = '', speechConstraints = [], actorContext = null }) {
   const view = presentation ?? auctionLotPresentation(lot?.item);
   const name = requireNonEmptyString(bidder?.display_name, 'bidder.display_name');
   const contextLines = conversationContextBlockLines({ worldDescription, speechConstraints, actorContext });
-  const priorLines = (Array.isArray(priorReactions) ? priorReactions : [])
-    .map((entry) => {
-      const speaker = requireNonEmptyString(entry?.display_name, 'priorReactions.display_name');
-      const utterance = requireNonEmptyString(entry?.utterance, 'priorReactions.utterance');
-      return `- ${speaker}: ${utterance}`;
-    });
-  const chainBlock = priorLines.length > 0 ? ['', '他の客のこれまでの反応:', ...priorLines] : [];
-  const chainInstruction = priorLines.length > 0 ? ['他の客の反応に軽く反応してもよいが、丸ごとなぞらない。'] : [];
   return [
     ...biddersPersonaLines(bidder, '宵の競売会場に客として居合わせている。'),
     ...(contextLines.length > 0 ? ['', ...contextLines] : []),
@@ -313,13 +326,14 @@ export function buildReactionPrompt({ bidder, lot, presentation = null, priorRea
     'いま司会が次の品を披露した:',
     `- 品名: ${view.name}／分類: ${view.category_label}`,
     `- 触れ込み: ${view.blurb}`,
-    ...chainBlock,
+    ...(consignment ? ['- この品は、この会場のお客（主人公）が持ち込んだ委託品である。会場の主催者の品ではない。'] : []),
     '',
-    `${name}として、この品を見た今の反応の発話だけを書く。欲しがる・値踏みする・関心が薄い等、この品への態度が自然に伝わるようにする。`,
-    '自分の話し方の口調を保ち、品の触れ込みを丸ごと言い直さず、気になった一点にだけ触れて反応する。',
-    ...chainInstruction,
-    '発話は一度に1〜2文程度で短く。発言内容に鉤括弧はつけない。振る舞いや仕草には丸括弧をつける。',
-    AUCTION_WORLD_GUARD
+    `競りが始まる直前、客席でこの品にいちばん心を動かされているのは${name}である。`,
+    `${name}として、思わず口からこぼれるひと言だけを書く。この品のどこに惹かれたのかが、自分の人柄と話し方でにじむようにする。`,
+    '品の触れ込みを言い直さない。値段の数字は言わない。',
+    '長さは20〜35字くらいの1文。鉤括弧と、仕草を描く丸括弧は書かない。',
+    GUEST_WORLD_GUARD,
+    '出力は utterance の1キーの JSON オブジェクト1つだけ。utterance にはこのひと言だけを入れる。'
   ].join('\n');
 }
 
@@ -377,7 +391,7 @@ export function buildNpcBidPrompt({ bidder, lot, presentation = null, consignmen
     `- ここまでの競り: ${formatBidHistory(history)}`,
     '',
     `${requireNonEmptyString(bidder?.display_name, 'bidder.display_name')}として、この品に積むか降りるかを決める。出力は utterance, action, amount の3キーの JSON オブジェクト1つだけ。`,
-    `utterance: あなたの性格がにじむ短い発話（1〜2文・鉤括弧なし・振る舞いは丸括弧）。${AUCTION_WORLD_GUARD}`,
+    `utterance: 競りの場で声に出すひと言。積むなら値を張る気持ちを、降りるなら見切りをつけた気持ちを、自分の人柄と話し方で言う。長さは20〜35字くらいの1文。鉤括弧と、仕草を描く丸括弧は書かない。金額の数字は口にしない（値は演台の札に掲げられる）。${GUEST_WORLD_GUARD}`,
     'action: 積むなら "bid"、降りるなら "pass"。あなたの性格に照らし、強気なら大きく上乗せ、慎重なら最小限に。予算を超える額は決して出さない。',
     `amount: bid のとき ${normalizedMinNext} 以上 ${normalizedBudget} 以下の整数。pass のとき 0。`
   ].join('\n');
@@ -462,14 +476,30 @@ export function gateMasterSpeech(text) {
   return trimmed;
 }
 
-// Gates a streamed character reaction: a non-empty string within the hard cap (reactions are 1〜2文・実測最長 122字).
-export function gateReaction(text) {
-  if (typeof text !== 'string' || !text.trim()) {
-    throw auctionGenerationError('auction reaction generation returned empty output');
+// Gates the structured murmur candidate: exactly `{utterance}`, a non-empty single line within the hard cap, with
+// no 鉤括弧 / 引用符 and no 仕草の丸括弧. Each violation is unusable model output — a structured 503 (no truncation,
+// no rewording, no second call). Returns the trimmed utterance.
+const MURMUR_QUOTE_PATTERN = /[「」『』"“”]/u;
+const MURMUR_PAREN_PATTERN = /[()（）]/u;
+
+export function gateMurmur(candidate) {
+  if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    throw auctionGenerationError('auction murmur candidate must be an object');
   }
-  const trimmed = text.trim();
-  if ([...trimmed].length > AUCTION_MASTER_SPEECH_HARD_CAP) {
-    throw auctionGenerationError(`auction reaction exceeded the ${AUCTION_MASTER_SPEECH_HARD_CAP} character cap: got ${[...trimmed].length}`);
+  const keys = Object.keys(candidate);
+  if (keys.length !== 1 || keys[0] !== 'utterance') {
+    throw auctionGenerationError(`auction murmur candidate keys must be exactly {utterance}: got {${keys.sort().join(', ')}}`);
+  }
+  if (typeof candidate.utterance !== 'string' || !candidate.utterance.trim()) {
+    throw auctionGenerationError('auction murmur generation returned an empty utterance');
+  }
+  const trimmed = candidate.utterance.trim();
+  if (/[\r\n]/u.test(trimmed)) throw auctionGenerationError('auction murmur must be a single line');
+  if (MURMUR_QUOTE_PATTERN.test(trimmed)) throw auctionGenerationError(`auction murmur must not carry quotes: ${trimmed}`);
+  if (MURMUR_PAREN_PATTERN.test(trimmed)) throw auctionGenerationError(`auction murmur must not carry gesture parentheses: ${trimmed}`);
+  const length = [...trimmed].length;
+  if (length > AUCTION_MURMUR_HARD_CAP) {
+    throw auctionGenerationError(`auction murmur exceeded the ${AUCTION_MURMUR_HARD_CAP} character cap: got ${length}`);
   }
   return trimmed;
 }
@@ -496,7 +526,7 @@ export function validateAuctionBidCandidate(candidate) {
   return { utterance: candidate.utterance.trim(), action: candidate.action, amount: candidate.amount };
 }
 
-// The system re-validation (§3 必須・fail-soft は不採用): 経済に効く値 (最低増分・予算) は system 正本. A candidate
+// The system re-validation (§3 必須・fail-soft は不採用): 経済に影響する値 (最低増分・予算) は system 正本. A candidate
 // that says "bid" resolves to a real bid ONLY when minNext <= amount <= budget; any out-of-range amount — or an
 // action of pass — resolves to a pass (amount 0). This is the auction's 判定→消費境界 discipline (工房/錬成室と同族),
 // NOT a silent fallback: the resolution rule is the design. Returns { action, amount, utterance }.
@@ -535,11 +565,19 @@ export async function generateAuctionMasterHammer({ config, fetchImpl, onDelta, 
   return gateMasterSpeech(await callLmStudioChat({ config, prompt, fetchImpl, onDelta, title: '競売マスター落札宣言生成' }));
 }
 
-// Streams one character reaction (数珠つなぎ: priorReactions threaded). Returns the gated text.
-export async function generateAuctionReaction({ config, fetchImpl, onDelta, bidder, lot, presentation = null, priorReactions = [], worldDescription = '', speechConstraints = [], actorContext = null } = {}) {
-  if (!config) throw new Error('lmStudioConfig is required for auction reaction');
-  const prompt = buildReactionPrompt({ bidder, lot, presentation, priorReactions, worldDescription, speechConstraints, actorContext });
-  return gateReaction(await callLmStudioChat({ config, prompt, fetchImpl, onDelta, title: '競売キャラ反応生成' }));
+// Generates the one 事前の呟き (structured `{utterance}`) of the system-selected most-interested 客. Returns the
+// gated utterance.
+export async function generateAuctionMurmur({ config, fetchImpl, bidder, lot, presentation = null, consignment = false, worldDescription = '', speechConstraints = [], actorContext = null } = {}) {
+  if (!config) throw new Error('lmStudioConfig is required for auction murmur');
+  const prompt = buildMurmurPrompt({ bidder, lot, presentation, consignment, worldDescription, speechConstraints, actorContext });
+  const candidate = await callLmStudioStructuredJson({
+    config,
+    prompt,
+    fetchImpl,
+    responseFormat: AUCTION_MURMUR_RESPONSE_FORMAT,
+    title: '競売キャラ呟き生成'
+  });
+  return gateMurmur(candidate);
 }
 
 // Runs one NPC bid turn: the single structured call, then the system re-validation (out-of-range -> pass).

@@ -5,12 +5,13 @@
 // order, and the index of the next NPC slot to speak), and a participant lifecycle projection recording each
 // participant's active/exited status and — for an exited participant — the message-count boundary at which they
 // left. The original participants array never shrinks: past speech and terminal finalization scope remain the full
-// three even after a mid-conversation departure. The cursor's speaker_order is always the deterministic
-// (conversation id, round number) shuffle of the original three; inactive suffix positions are skipped by the
+// three even after a mid-conversation departure. The cursor's speaker_order is always loungeRoundSpeakerOrder over
+// the original three — the deterministic (conversation id, round number) shuffle, with the one participant the
+// round's opening player utterance calls by name moved to the front; inactive suffix positions are skipped by the
 // turn transition, not removed from the order. A strict validator runs at the write boundary: it never completes a
-// message speaker from a top-level actor, rejects a speaker outside the participant set, rejects a cursor whose
-// speaker order disagrees with the deterministic shuffle, and rejects a lifecycle projection that disagrees with
-// the participants. Malformed input throws — there is no silent repair.
+// message speaker from a top-level actor, rejects a speaker outside the participant set, rejects a round number that
+// disagrees with the player utterance count, rejects a cursor whose speaker order disagrees with
+// loungeRoundSpeakerOrder, and rejects a lifecycle projection that disagrees with the participants. Malformed input throws — there is no silent repair.
 
 import { faceExpressionSet } from '../faceExpressions.mjs';
 import { LOUNGE_SOURCE_TYPE } from '../routingMetaContext.mjs';
@@ -165,7 +166,17 @@ function validateParticipantLifecycle(value, participantIds, messagesLength) {
   return lifecycle;
 }
 
-function validateCursor(value, { conversationId, participantIds }) {
+// The player utterance that opened the current round: null in round 1, otherwise the last user message. The player
+// speaks exactly once per round, closing it, so a record in round N carries exactly N - 1 user messages.
+function openingPlayerMessageFor(messages, roundNumber) {
+  const playerMessages = messages.filter((message) => message.role === 'user');
+  if (playerMessages.length !== roundNumber - 1) {
+    throw new Error(`lounge record cursor.round_number ${roundNumber} requires ${roundNumber - 1} player messages, got ${playerMessages.length}`);
+  }
+  return roundNumber === 1 ? null : playerMessages[playerMessages.length - 1].content;
+}
+
+function validateCursor(value, { conversationId, participants, messages }) {
   const object = requiredObject(value, 'lounge record cursor');
   assertExactKeys(object, ['round_number', 'speaker_order', 'next_speaker_index'], 'lounge record cursor');
   const roundNumber = object.round_number;
@@ -174,15 +185,16 @@ function validateCursor(value, { conversationId, participantIds }) {
     throw new Error(`lounge record cursor.speaker_order must be exactly ${LOUNGE_PARTICIPANT_COUNT} entries`);
   }
   const speakerOrder = object.speaker_order.map((id, index) => selectableCharacterId(id, `lounge record cursor.speaker_order[${index}]`));
-  const participantSet = new Set(participantIds);
+  const participantSet = new Set(participants.map((participant) => participant.character_id));
   if (new Set(speakerOrder).size !== speakerOrder.length || speakerOrder.some((id) => !participantSet.has(id))) {
     throw new Error('lounge record cursor.speaker_order must be a permutation of the participant ids');
   }
-  // The cursor's speaker order is authoritative and must match the deterministic (conversation id, round number)
-  // shuffle of the ORIGINAL participants — a stored order that disagrees is a corrupted/forged cursor, and an
+  // The cursor's speaker order is authoritative and must match loungeRoundSpeakerOrder over the ORIGINAL participants
+  // and the round's opening player utterance — a stored order that disagrees is a corrupted/forged cursor, and an
   // active-only sub-order is not accepted either (the inactive suffix is skipped by the turn transition, not by
   // rewriting the order).
-  const expectedOrder = loungeRoundSpeakerOrder({ conversationId, roundNumber, participantIds });
+  const openingPlayerMessage = openingPlayerMessageFor(messages, roundNumber);
+  const expectedOrder = loungeRoundSpeakerOrder({ conversationId, roundNumber, participants, openingPlayerMessage });
   if (speakerOrder.some((id, index) => id !== expectedOrder[index])) {
     throw new Error(`lounge record cursor.speaker_order does not match the deterministic order for round ${roundNumber}`);
   }
@@ -217,7 +229,7 @@ export function validateLoungeGroupRecord(record) {
   if (!Array.isArray(object.messages)) throw new Error('lounge record messages must be an array');
   const messages = object.messages.map((entry, index) => validateMessage(entry, index, participantsById));
   const participantLifecycle = validateParticipantLifecycle(object.participant_lifecycle, participantIds, messages.length);
-  const cursor = validateCursor(object.cursor, { conversationId: id, participantIds });
+  const cursor = validateCursor(object.cursor, { conversationId: id, participants, messages });
   return {
     id,
     source_type: LOUNGE_SOURCE_TYPE,
@@ -266,8 +278,12 @@ export function createLoungeGroupRecord({ id, week, participants, conversationAc
   const normalizedId = requiredString(id, 'lounge record id');
   if (!CONVERSATION_ID_PATTERN.test(normalizedId)) throw new Error(`lounge record id must be a valid conversation id: ${normalizedId}`);
   const validatedParticipants = validateParticipants(participants);
-  const participantIds = validatedParticipants.map((participant) => participant.character_id);
-  const speakerOrder = loungeRoundSpeakerOrder({ conversationId: normalizedId, roundNumber: 1, participantIds });
+  const speakerOrder = loungeRoundSpeakerOrder({
+    conversationId: normalizedId,
+    roundNumber: 1,
+    participants: validatedParticipants,
+    openingPlayerMessage: null
+  });
   const participantLifecycle = validatedParticipants.map((participant) => ({
     character_id: participant.character_id,
     status: 'active'
@@ -376,7 +392,7 @@ export function applyLoungeAssistantTurn(record, { characterId, content, emotion
 }
 
 // Appends the player's round-closing utterance and opens the next round: round_number advances, the next round's
-// deterministic NPC order over the ORIGINAL three is computed, and the cursor advances to the first active NPC in
+// NPC order over the ORIGINAL three is computed from that utterance (loungeRoundSpeakerOrder), and the cursor advances to the first active NPC in
 // that new order (fast-forwarding over any inactive prefix). The player may only speak once all active NPCs of the
 // current round have spoken (cursor at the round boundary), so a premature player message throws. When every
 // original participant has already exited, no active NPC opens the next round — the caller must handle terminal
@@ -390,13 +406,50 @@ export function appendLoungePlayerMessage(record, content) {
     throw new Error('lounge player turn is not open — every participant has exited');
   }
   const nextRound = validated.cursor.round_number + 1;
-  const participantIds = validated.participants.map((participant) => participant.character_id);
-  const speakerOrder = loungeRoundSpeakerOrder({ conversationId: validated.id, roundNumber: nextRound, participantIds });
+  const playerMessage = requiredString(content, 'lounge player message content');
+  const speakerOrder = loungeRoundSpeakerOrder({
+    conversationId: validated.id,
+    roundNumber: nextRound,
+    participants: validated.participants,
+    openingPlayerMessage: playerMessage
+  });
   const activeSet = activeSetFrom(validated.participant_lifecycle);
   const openingIndex = fastForwardOverInactive(speakerOrder, 0, activeSet);
   return validateLoungeGroupRecord({
     ...validated,
-    messages: [...validated.messages, { role: 'user', content: requiredString(content, 'lounge player message content') }],
+    messages: [...validated.messages, { role: 'user', content: playerMessage }],
     cursor: { round_number: nextRound, speaker_order: speakerOrder, next_speaker_index: openingIndex }
+  });
+}
+
+// Discards the transcript at terminal finalization while keeping the three coupled record invariants
+// (messages, participant_lifecycle, cursor) valid under validateLoungeGroupRecord:
+//  - messages becomes []
+//  - participant_lifecycle resets every participant to active (exited_after_message_count is only valid in
+//    1..messages.length; departure history remains authoritative in the finalization marker and validator logs)
+//  - cursor resets to round 1 with that round's deterministic speaker order and next_speaker_index at
+//    LOUNGE_PARTICIPANT_COUNT (no remaining NPC turn, consistent with 0 player messages)
+// Malformed input throws via validateLoungeGroupRecord before any transition is built.
+export function discardLoungeGroupRecord(record) {
+  const validated = validateLoungeGroupRecord(record);
+  const discardedLifecycle = validated.participants.map((participant) => ({
+    character_id: participant.character_id,
+    status: 'active'
+  }));
+  const discardedCursor = {
+    round_number: 1,
+    speaker_order: loungeRoundSpeakerOrder({
+      conversationId: validated.id,
+      roundNumber: 1,
+      participants: validated.participants,
+      openingPlayerMessage: null
+    }),
+    next_speaker_index: LOUNGE_PARTICIPANT_COUNT
+  };
+  return validateLoungeGroupRecord({
+    ...validated,
+    messages: [],
+    participant_lifecycle: discardedLifecycle,
+    cursor: discardedCursor
   });
 }

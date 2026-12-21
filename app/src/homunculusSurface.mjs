@@ -88,8 +88,9 @@ function assertFaceId(value, label) {
   throw new Error(`homunculi surface ${label} must match hp_NNN or ab_NNN: ${value}`);
 }
 
-function assertNonNegativeInteger(value, label) {
-  if (!Number.isInteger(value) || value < 0) throw new Error(`homunculi surface ${label} must be a non-negative integer: ${value}`);
+// created_week / farewell_week are the 1-based academy week (第1週＝1) recorded inside that week's action.
+function assertAcademyWeek(value, label) {
+  if (!Number.isInteger(value) || value < 1) throw new Error(`homunculi surface ${label} must be a positive integer academy week: ${value}`);
   return value;
 }
 
@@ -99,7 +100,7 @@ export function validateHomunculiActiveEntry(entry) {
   assertHomunculusId(entry.homunculus_id, 'active entry homunculus_id');
   nonEmptyString(entry.display_name, 'active entry display_name');
   assertFaceId(entry.face_id, 'active entry face_id');
-  assertNonNegativeInteger(entry.created_week, 'active entry created_week');
+  assertAcademyWeek(entry.created_week, 'active entry created_week');
   return entry;
 }
 
@@ -110,7 +111,7 @@ export function validateHomunculiNameplateEntry(entry) {
   nonEmptyString(entry.display_name, 'nameplate entry display_name');
   nonEmptyString(entry.epitaph, 'nameplate entry epitaph');
   assertFaceId(entry.face_id, 'nameplate entry face_id');
-  assertNonNegativeInteger(entry.farewell_week, 'nameplate entry farewell_week');
+  assertAcademyWeek(entry.farewell_week, 'nameplate entry farewell_week');
   return entry;
 }
 
@@ -161,43 +162,83 @@ function assertUnusedId(surface, homunculusId) {
   if (used) throw new Error(`homunculus_id already exists on the surface: ${homunculusId}`);
 }
 
-// Mints a new active homunculus. Fails fast before any write when the active roster is already full
-// (max 3) or the id is already used (active or nameplate) — ids are never reused.
-export async function appendActiveHomunculus({ root, storage, entry } = {}) {
-  const api = storageFor({ root, storage });
-  const surface = await loadHomunculiSurface({ storage: api });
-  validateHomunculiActiveEntry(entry);
-  if (surface.active.length >= MAX_ACTIVE_HOMUNCULI) {
-    throw new Error(`homunculi active roster is full (${MAX_ACTIVE_HOMUNCULI}); farewell one before minting another`);
-  }
-  assertUnusedId(surface, entry.homunculus_id);
-  const next = { version: 1, active: [...surface.active, entry], nameplates: [...surface.nameplates] };
-  await api.writeJson(HOMUNCULI_SURFACE_PATH, next);
-  return next;
+// ----- surface write serialization -----
+//
+// homunculi.json is written with a plain read-modify-write (no storage-level lock, and the HTTP server does not
+// serialize requests). Every write here — an append, a farewell, and the rollback withdraw of an append — reads the
+// surface afresh inside this per-file async mutex, so none of them can interleave with another. The routing
+// finalize's whole-slot copy-back does not take this lock. The lock is not re-entrant: a section never calls
+// another locked function.
+const surfaceLockChains = new Map();
+
+function withHomunculiSurfaceLock(api, fn) {
+  const key = api.resolveWritePath(HOMUNCULI_SURFACE_PATH);
+  const prior = surfaceLockChains.get(key) ?? Promise.resolve();
+  const run = prior.then(fn, fn); // a prior section's failure must not stall the chain
+  surfaceLockChains.set(key, run.then(() => {}, () => {})); // the stored tail never rejects the next waiter
+  return run;
 }
 
-// Farewells an active homunculus: removes it from the active roster and appends its persistent nameplate
-// (the sole way an id enters the nameplate list, keeping every id unique across the surface). The epitaph
-// text is supplied by the caller (the atelier domain generates it); this only performs the shape move.
+// Mints a new active homunculus in one locked read-modify-write. Fails fast before any write when the active
+// roster is already full (max 3) or the id is already used (active or nameplate) — ids are never reused.
+export async function appendActiveHomunculus({ root, storage, entry } = {}) {
+  const api = storageFor({ root, storage });
+  validateHomunculiActiveEntry(entry);
+  return withHomunculiSurfaceLock(api, async () => {
+    const surface = await loadHomunculiSurface({ storage: api });
+    if (surface.active.length >= MAX_ACTIVE_HOMUNCULI) {
+      throw new Error(`homunculi active roster is full (${MAX_ACTIVE_HOMUNCULI}); farewell one before minting another`);
+    }
+    assertUnusedId(surface, entry.homunculus_id);
+    const next = { version: 1, active: [...surface.active, entry], nameplates: [...surface.nameplates] };
+    await api.writeJson(HOMUNCULI_SURFACE_PATH, next);
+    return next;
+  });
+}
+
+// Takes a just-appended active entry back off the surface (the rollback of an append whose wider transaction
+// failed) in one locked read-modify-write, leaving every other entry as the fresh read holds it. The entry must
+// still be active and exactly as appended; otherwise nothing is written and it throws.
+export async function withdrawActiveHomunculus({ root, storage, entry } = {}) {
+  const api = storageFor({ root, storage });
+  const entryJson = JSON.stringify(validateHomunculiActiveEntry(entry));
+  return withHomunculiSurfaceLock(api, async () => {
+    const surface = await loadHomunculiSurface({ storage: api });
+    const index = surface.active.findIndex((candidate) => candidate.homunculus_id === entry.homunculus_id);
+    if (index === -1 || JSON.stringify(surface.active[index]) !== entryJson) {
+      throw new Error(`active homunculus ${entry.homunculus_id} changed before its rollback`);
+    }
+    const next = { version: 1, active: surface.active.toSpliced(index, 1), nameplates: surface.nameplates };
+    await api.writeJson(HOMUNCULI_SURFACE_PATH, next);
+    return next;
+  });
+}
+
+// Farewells an active homunculus in one locked read-modify-write: removes it from the active roster and appends
+// its persistent nameplate (the sole way an id enters the nameplate list, keeping every id unique across the
+// surface). The epitaph text is supplied by the caller (the atelier domain generates it); this only performs the
+// shape move.
 export async function farewellActiveHomunculus({ root, storage, homunculusId, epitaph, farewellWeek } = {}) {
   const api = storageFor({ root, storage });
-  const surface = await loadHomunculiSurface({ storage: api });
   assertHomunculusId(homunculusId, 'farewell homunculus_id');
-  const activeEntry = surface.active.find((entry) => entry.homunculus_id === homunculusId);
-  if (!activeEntry) throw new Error(`homunculus is not active on the surface: ${homunculusId}`);
-  const nameplate = {
-    homunculus_id: activeEntry.homunculus_id,
-    display_name: activeEntry.display_name,
-    epitaph,
-    face_id: activeEntry.face_id,
-    farewell_week: farewellWeek
-  };
-  validateHomunculiNameplateEntry(nameplate);
-  const next = {
-    version: 1,
-    active: surface.active.filter((entry) => entry.homunculus_id !== homunculusId),
-    nameplates: [...surface.nameplates, nameplate]
-  };
-  await api.writeJson(HOMUNCULI_SURFACE_PATH, next);
-  return next;
+  return withHomunculiSurfaceLock(api, async () => {
+    const surface = await loadHomunculiSurface({ storage: api });
+    const activeEntry = surface.active.find((entry) => entry.homunculus_id === homunculusId);
+    if (!activeEntry) throw new Error(`homunculus is not active on the surface: ${homunculusId}`);
+    const nameplate = {
+      homunculus_id: activeEntry.homunculus_id,
+      display_name: activeEntry.display_name,
+      epitaph,
+      face_id: activeEntry.face_id,
+      farewell_week: farewellWeek
+    };
+    validateHomunculiNameplateEntry(nameplate);
+    const next = {
+      version: 1,
+      active: surface.active.filter((entry) => entry.homunculus_id !== homunculusId),
+      nameplates: [...surface.nameplates, nameplate]
+    };
+    await api.writeJson(HOMUNCULI_SURFACE_PATH, next);
+    return next;
+  });
 }

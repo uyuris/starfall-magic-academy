@@ -1,15 +1,21 @@
 {
-  "name": "magic-academy-adventure-next",
+  "name": "starfall-magic-academy",
   "private": true,
   "license": "UNLICENSED",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "type": "module",
   "main": "electron/main.mjs",
-  "description": "Local-first browser and Electron runtime for the STARFALL MAGIC ACADEMY playable development project.",
+  "description": "Local-first browser and Electron runtime for STARFALL MAGIC ACADEMY.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/uyuris/starfall-magic-academy.git"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
-    "test": "npm run test:run -- app/tests/*.test.mjs",
-    "test:run": "node --test --test-concurrency=4",
-    "check": "node --check electron/main.mjs && node --check app/src/*.mjs && node --check app/src/llm/*.mjs && node --check app/src/dungeon/*.mjs && node --check app/src/arena/*.mjs && node --check app/src/electron/*.mjs && node --check app/src/server/*.mjs && node --check app/public/app.js",
+    "test": "node --test app/tests/permanent.test.mjs",
+    "check": "node --experimental-vm-modules --no-warnings scripts/syntax-check.mjs",
     "start": "node app/src/server.mjs",
     "electron": "electron .",
     "electron:dev": "MAGIC_ACADEMY_ELECTRON_DEVTOOLS=1 electron .",
@@ -27,14 +33,17 @@
     "spessasynth_core": "^4.3.22"
   },
   "build": {
-    "appId": "com.uyuris.magic-academy-adventure-next",
+    "appId": "com.uyuris.starfall-magic-academy",
     "productName": "STARFALL MAGIC ACADEMY",
     "asar": true,
     "icon": "assets/app-icons/starfall-emblem.icns",
     "files": [
       "app/**/*",
-      "assets/**/*",
-      "!assets/original/**",
+      "!app/config/*.key",
+      "assets/README.md",
+      "assets/app-icons/**/*",
+      "assets/canonical/**/*",
+      "assets/mapping/**/*",
       "content/**/*",
       "data/definitions/**/*",
       "data/seeds/**/*",

@@ -7,20 +7,18 @@ function normalizeModelId(value) {
 }
 
 function normalizedModelLeaf(value) {
-  const normalized = normalizeModelId(value);
-  const parts = normalized.split('/').filter(Boolean);
-  return parts.at(-1) ?? normalized;
+  const parts = normalizeModelId(value).split('/').filter(Boolean);
+  return parts.at(-1) ?? '';
 }
 
+const modelVariantBoundaries = ['-', '@'];
+
 function modelMatches({ chatModel, matcher }) {
-  const model = normalizeModelId(chatModel);
-  const pattern = normalizeModelId(matcher);
-  if (!model || !pattern) return false;
-  const modelLeaf = normalizedModelLeaf(model);
-  const patternLeaf = normalizedModelLeaf(pattern);
-  if (model === pattern) return true;
+  const modelLeaf = normalizedModelLeaf(chatModel);
+  const patternLeaf = normalizedModelLeaf(matcher);
+  if (!modelLeaf || !patternLeaf) return false;
   if (modelLeaf === patternLeaf) return true;
-  return model.endsWith(`/${patternLeaf}`);
+  return modelVariantBoundaries.some((boundary) => modelLeaf.startsWith(`${patternLeaf}${boundary}`));
 }
 
 function normalizeConstraints(value) {

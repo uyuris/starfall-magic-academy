@@ -1,0 +1,195 @@
+/* ── Alchemy lab screen (#academy-alchemy-screen) ────────────────────────────────────────────────────
+   The routing "alchemy" (調合) destination lands here: a table room (.table-room above) whose table is the full
+   56-recipe standing book — the 分類 sigil filter and the purse over the recipe rows. It is a STAY-and-craft screen
+   (the in-flight crafting overlay and the result popup below float over it). The --alchemy-* token layer below is the
+   daytime academy look (warm ink, ivory, antique gold, sunlight — the values of the day conversation screen written
+   here once): it colors the table (through the --table-room-* slots it fills), the overlay and the popup. The ONLY
+   literal colors of the alchemy lab live in this one block. */
+.academy-alchemy-screen {
+  /* Warm ink ground. */
+  --alchemy-bg-0: var(--day-bg-0);
+  /* Ivory ink; -lack / -lack-quiet sink the rows that cannot be crafted. */
+  --alchemy-ink: var(--day-ink);
+  --alchemy-ink-strong: var(--day-ink-strong);
+  --alchemy-ink-dim: var(--day-ink-dim);
+  --alchemy-ink-lack: rgb(233 222 198 / 0.66);
+  --alchemy-ink-lack-quiet: rgb(233 222 198 / 0.58);
+  /* Antique gold (the craftable line) and its bright tier (accents, pressed rings, the purse). */
+  --alchemy-gold: var(--day-accent);
+  --alchemy-amber: var(--day-accent-bright);
+  --alchemy-amber-soft: rgb(215 180 106 / 0.24);
+  /* A value short of its requirement: a quiet terracotta rose that stays apart from the golds. */
+  --alchemy-short: #eda898;
+  /* Thin gold hairlines (row rule / ring / frame). */
+  --alchemy-line-faint: rgb(215 180 106 / 0.16);
+  --alchemy-line: var(--day-line);
+  --alchemy-line-strong: var(--day-line-strong);
+  /* Translucent warm ink: the pool under the table, the small control grounds, the row hover. */
+  --alchemy-pool: rgb(28 23 18 / 0.78);
+  --alchemy-control: rgb(28 23 18 / 0.35);
+  --alchemy-hover: rgb(215 180 106 / 0.08);
+  /* Warm-ink veils (the crafting overlay / the place-name dusk). */
+  --alchemy-veil-strong: rgb(28 23 18 / 0.8);
+  --alchemy-veil-soft: rgb(28 23 18 / 0.56);
+  /* The thin warm-ink edge that keeps the words legible over the room's art. */
+  --alchemy-halo: rgb(28 23 18);
+  --alchemy-halo-soft: rgb(28 23 18 / 0.85);
+  /* The table room's color slots, filled from the layer above. */
+  --table-room-night: var(--alchemy-bg-0);
+  --table-room-pool: var(--alchemy-pool);
+  --table-room-word: var(--alchemy-ink-strong);
+  --table-room-word-quiet: var(--alchemy-ink-dim);
+  --table-room-word-lack: var(--alchemy-ink-lack);
+  --table-room-word-lack-quiet: var(--alchemy-ink-lack-quiet);
+  --table-room-short: var(--alchemy-short);
+  --table-room-amber: var(--alchemy-amber);
+  --table-room-amber-chip: var(--alchemy-amber-soft);
+  --table-room-gold: var(--alchemy-gold);
+  --table-room-line: var(--alchemy-line-faint);
+  --table-room-ring: var(--alchemy-line-strong);
+  --table-room-control: var(--alchemy-control);
+  --table-room-halo: 0 0 2px var(--alchemy-halo), 0 0 6px var(--alchemy-halo-soft);
+  --place-heading-halo: var(--alchemy-halo);
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--alchemy-ink);
+  background: var(--alchemy-bg-0);
+  font-family: var(--runtime-reading-font);
+}
+
+/* In-flight craft busy state: while POST /api/alchemy/craft consumes materials + grants the item, the board is
+   dimmed + non-interactive under the crafting overlay while the wait sigil (#wait-sigil) turns in the bottom-right
+   corner, in the alchemy token layer (var(--alchemy-*) + shared radius shape tokens only, no literal color). */
+.academy-alchemy-board[data-crafting="true"] .academy-alchemy-recipes {
+  opacity: 0.5;
+  pointer-events: none;
+  filter: blur(1px);
+}
+
+/* The overlay covers the board's VISIBLE frame (its containing block is the non-scrolling .academy-alchemy-board,
+   not the inner scroller), so the whole table is veiled even when a recipe deep in a scrolled list
+   is crafted. z-index above the sticky header so it veils the whole table. */
+.academy-alchemy-crafting {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: var(--space-7);
+  border-radius: var(--radius-card);
+  background: var(--alchemy-veil-soft);
+  box-shadow: inset 0 0 0 1px var(--alchemy-line-faint);
+  text-align: center;
+}
+
+/* Result popup: an on-screen modal floated over the board (an on-screen result, not a screen change). It is the
+   frameless quiet popup (quietPopup.css .quiet-popup, day tone): no box, line, glass or shadow — the words float on a
+   warm-ink veil. The [hidden] guard above hides it until a craft opens it. The alchemy lab does not carry the day
+   conversation layer, so the part's color roles are drawn here from the --alchemy-* layer. */
+#academy-alchemy-result-popup {
+  --quiet-deep: var(--alchemy-bg-0);
+  --quiet-fade: color-mix(in srgb, var(--alchemy-bg-0) 56%, transparent);
+  --quiet-word-strong: var(--alchemy-ink-strong);
+  --quiet-word: var(--alchemy-ink);
+  --quiet-word-dim: var(--alchemy-ink-dim);
+  --quiet-glow: color-mix(in srgb, var(--alchemy-amber) 35%, transparent);
+  --quiet-accent: var(--alchemy-amber);
+  --result-serif: var(--runtime-reading-font);
+  --result-ink-dim: var(--quiet-word-dim);
+  z-index: 6;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The result popups of the two crafting rooms (the alchemy lab and the workshop) share one placement: centred on the
+   screen on one vertical axis, the veil's dense core under the words. Top to bottom: the part's star ornament (its
+   centred default), the crafted item's name (the 主役, the one larger line), the room's own lines, and 「受け取る」 (the
+   part's quiet word button). The hierarchy is spacing and the shade of the words only. Each letter-spaced line
+   cancels its trailing gap with the same padding-left, so the letters themselves sit on the axis. */
+:is(#academy-alchemy-result-popup, #academy-workshop-result-popup) {
+  --quiet-veil-x: 34%;
+  --quiet-veil-y: 42%;
+  --quiet-veil-core: 32%;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 40px;
+}
+
+:is(#academy-alchemy-result-popup, #academy-workshop-result-popup) .quiet-popup-frame {
+  gap: 0;
+  justify-items: center;
+  width: min(440px, 100%);
+  text-align: center;
+}
+
+:is(#academy-alchemy-result-popup, #academy-workshop-result-popup) :is(.academy-alchemy-result-body, .academy-workshop-result-body) {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+
+:is(#academy-alchemy-result-popup, #academy-workshop-result-popup) .quiet-popup-ornament {
+  margin-bottom: 16px;
+}
+
+:is(#academy-alchemy-result-popup, #academy-workshop-result-popup) .quiet-popup-title {
+  margin-bottom: 6px;
+  padding-left: 0.08em;
+  font-size: var(--fs-lg);
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+}
+
+:is(#academy-alchemy-result-popup, #academy-workshop-result-popup) .quiet-popup-actions {
+  justify-content: center;
+  margin-top: 24px;
+}
+
+:is(#academy-alchemy-result-popup, #academy-workshop-result-popup) .quiet-popup-actions button {
+  padding-left: 0.06em;
+}
+
+/* The done line is the quiet one; the 分類 sits dim beside the 効果, which is never cut (it wraps; a boost's gain list
+   wraps only between its pairs). */
+#academy-alchemy-result-popup .academy-alchemy-result-done {
+  color: var(--quiet-word-dim);
+}
+
+#academy-alchemy-result-popup .academy-alchemy-result-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px 14px;
+}
+
+#academy-alchemy-result-popup .academy-alchemy-result-category {
+  color: var(--quiet-word-dim);
+}
+
+#academy-alchemy-result-popup .academy-alchemy-result-effect {
+  color: var(--quiet-word-strong);
+  overflow-wrap: anywhere;
+}
+
+#academy-alchemy-result-popup .academy-alchemy-result-effect.result-gains {
+  justify-content: center;
+}
+
+/* Reduced motion: nothing in the alchemy lab moves (the hover / pressed recolors still land, at once). */
+@media (prefers-reduced-motion: reduce) {
+  #academy-alchemy-screen,
+  #academy-alchemy-screen *,
+  #academy-alchemy-screen *::before,
+  #academy-alchemy-screen *::after {
+    transition: none;
+    animation: none;
+  }
+}
+

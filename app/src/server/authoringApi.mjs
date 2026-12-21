@@ -10,7 +10,7 @@ function characterAuthoringCapability(context) {
     reason: enabled ? null : (context.characterAuthoringDisabledReason ?? 'desktop_runtime_read_only'),
     message: enabled
       ? null
-      : 'デスクトップ版ではキャラクター説明の編集は無効です。ブラウザ実行で編集してください。'
+      : 'デスクトップアプリではキャラクター説明の編集は無効です。ブラウザ実行で編集してください。'
   };
 }
 

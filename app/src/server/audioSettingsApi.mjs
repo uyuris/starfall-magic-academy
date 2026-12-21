@@ -1,19 +1,24 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
-// Audio (BGM) preferences are persisted server-side, the same self-managed fs sidecar way the LM Studio,
+// Audio preferences (BGM and SE) are persisted server-side, the same self-managed fs sidecar way the LM Studio,
 // conversation-popup, and play-mode settings are, so they survive across revisits in both the browser shell and
-// Electron. The frontend bgmController applies them to a master GainNode (on/off + master volume) without
-// restarting the playing source; per-slot save state and the LM Studio config never carry audio settings.
+// Electron. The frontend applies them to its master GainNodes (BGM: on/off + master volume without restarting the
+// playing source; SE: on/off + master volume of the SE bus); per-slot save state and the LM Studio config never
+// carry audio settings.
 
-// The stored shape is exactly these two keys. First-run (file absent) returns this documented initial state — an
+// The stored shape is exactly these four keys. First-run (file absent) returns this documented initial state — an
 // explicit contract, not a silent fallback. A file that exists but disagrees with the shape fails fast on read.
 export const AUDIO_SETTINGS_DEFAULTS = Object.freeze({
   bgm_enabled: true,
-  bgm_volume: 1
+  bgm_volume: 1,
+  se_enabled: true,
+  se_volume: 1
 });
 
-const AUDIO_SETTINGS_KEYS = Object.freeze(['bgm_enabled', 'bgm_volume']);
+const ENABLED_KEYS = Object.freeze(['bgm_enabled', 'se_enabled']);
+const VOLUME_KEYS = Object.freeze(['bgm_volume', 'se_volume']);
+const AUDIO_SETTINGS_KEYS = Object.freeze(Object.keys(AUDIO_SETTINGS_DEFAULTS));
 
 function statusError(message, statusCode) {
   const error = new Error(message);
@@ -21,21 +26,27 @@ function statusError(message, statusCode) {
   return error;
 }
 
-// bgm_enabled is a strict boolean; bgm_volume is a strict finite number within 0..1. No coercion and no clamping:
-// a wrong type or an out-of-range value is a real contract violation, raised at the caller's status code (500 for
-// a corrupt persisted file, 400 for a rejected PATCH body).
-function requireBgmEnabled(value, statusCode) {
+// *_enabled is a strict boolean; *_volume is a strict finite number within 0..1. No coercion and no clamping: a
+// wrong type or an out-of-range value is a real contract violation, raised at the caller's status code (500 for a
+// corrupt persisted file, 400 for a rejected PATCH body).
+function requireEnabled(key, value, statusCode) {
   if (typeof value !== 'boolean') {
-    throw statusError(`bgm_enabled must be a boolean, got ${JSON.stringify(value)}`, statusCode);
+    throw statusError(`${key} must be a boolean, got ${JSON.stringify(value)}`, statusCode);
   }
   return value;
 }
 
-function requireBgmVolume(value, statusCode) {
+function requireVolume(key, value, statusCode) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) {
-    throw statusError(`bgm_volume must be a number within 0..1, got ${JSON.stringify(value)}`, statusCode);
+    throw statusError(`${key} must be a number within 0..1, got ${JSON.stringify(value)}`, statusCode);
   }
   return value;
+}
+
+function requireSettingValue(key, value, statusCode) {
+  if (ENABLED_KEYS.includes(key)) return requireEnabled(key, value, statusCode);
+  if (VOLUME_KEYS.includes(key)) return requireVolume(key, value, statusCode);
+  throw new Error(`audio settings key has no validator: ${key}`);
 }
 
 function requirePlainObject(value, message, statusCode) {
@@ -48,28 +59,27 @@ function unknownKeys(value) {
   return Object.keys(value).filter((key) => !AUDIO_SETTINGS_KEYS.includes(key));
 }
 
-// The persisted file is always the full two-key shape (persist writes the whole object). On read it is validated
-// strictly: exact key set, both keys present, both values valid. Any deviation is corruption → 500, never a silent
-// reset to the defaults.
+// The persisted file is always the full four-key shape (persist writes the whole object). On read it is validated
+// strictly: exact key set, every key present, every value valid. Any deviation is corruption → 500, never a silent
+// reset to (or completion from) the defaults.
 function validateStoredShape(config, settingsPath) {
   requirePlainObject(config, `audio settings file is malformed (not a JSON object): ${settingsPath}`, 500);
   const unknown = unknownKeys(config);
   if (unknown.length) {
     throw statusError(`audio settings file has unknown keys (${unknown.join(', ')}): ${settingsPath}`, 500);
   }
+  const settings = {};
   for (const key of AUDIO_SETTINGS_KEYS) {
     if (!Object.hasOwn(config, key)) {
       throw statusError(`audio settings file is missing ${key}: ${settingsPath}`, 500);
     }
+    settings[key] = requireSettingValue(key, config[key], 500);
   }
-  return {
-    bgm_enabled: requireBgmEnabled(config.bgm_enabled, 500),
-    bgm_volume: requireBgmVolume(config.bgm_volume, 500)
-  };
+  return settings;
 }
 
-// PATCH accepts a partial update (either or both keys). Unknown keys, wrong types, and out-of-range values are
-// rejected with 400 (never clamped or silently dropped); an empty update is rejected too.
+// PATCH accepts a partial update (one or more of the four keys). Unknown keys, wrong types, non-finite and
+// out-of-range values are rejected with 400 (never clamped or silently dropped); an empty update is rejected too.
 function validateAudioUpdate(body) {
   requirePlainObject(body, 'audio settings update must be a JSON object', 400);
   const unknown = unknownKeys(body);
@@ -77,10 +87,11 @@ function validateAudioUpdate(body) {
     throw statusError(`unknown audio settings keys: ${unknown.join(', ')}`, 400);
   }
   const update = {};
-  if (Object.hasOwn(body, 'bgm_enabled')) update.bgm_enabled = requireBgmEnabled(body.bgm_enabled, 400);
-  if (Object.hasOwn(body, 'bgm_volume')) update.bgm_volume = requireBgmVolume(body.bgm_volume, 400);
+  for (const key of AUDIO_SETTINGS_KEYS) {
+    if (Object.hasOwn(body, key)) update[key] = requireSettingValue(key, body[key], 400);
+  }
   if (Object.keys(update).length === 0) {
-    throw statusError('audio settings update must set bgm_enabled and/or bgm_volume', 400);
+    throw statusError(`audio settings update must set at least one of ${AUDIO_SETTINGS_KEYS.join(', ')}`, 400);
   }
   return update;
 }
@@ -137,7 +148,7 @@ export async function handleAudioSettingsApi({ req, res, url, context, sendJson,
     try {
       const update = validateAudioUpdate(body);
       // Merge the partial update onto the current persisted shape, then write the whole object back so the file
-      // stays the full two-key shape. A corrupt current file surfaces as a 500 here rather than being overwritten.
+      // stays the full four-key shape. A corrupt current file surfaces as a 500 here rather than being overwritten.
       const current = await readAudioSettings(settingsPath);
       const saved = await persistAudioSettings(settingsPath, { ...current, ...update });
       sendJson(res, saved);

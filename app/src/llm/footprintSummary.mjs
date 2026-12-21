@@ -1,12 +1,12 @@
 // 足跡のまとめ: 「今日はここまで」（routing の title wrap-up）で門へ戻るときに、その足跡（セーブ）の遊び筋を
 // 1〜2 文にまとめ、道行きの足跡の札と製品のセーブ選択の札の日時の下に出す。
 //
-// - 材料は hub 会話が開始時に持った束（conversation.routing_hub = buildRoutingHubContextSnapshot）の「現在状況」
-//   （直近の行き先会話の記憶・直近の行き先の結果・相棒）に、束に無い好感度の順位・直近の週の行き先・今日の hub
-//   会話の記憶を足したもの。
+// - 材料は hub 会話が開始時に持った文脈（conversation.routing_hub = buildRoutingHubContextSnapshot）の「現在状況」
+//   （直近の行き先会話の記憶・中に入らずに戻った直近の外出・直近の行き先の結果・相棒）に、その文脈に無い好感度の
+//   順位・直近の週の行き先・今日の hub 会話の記憶を足したもの。
 // - 生成は callLmStudioChat 1 本。出力は gate（空・複数行・上限超え・3 文以上は失敗）を通ったものだけを使い、
 //   代わりの文は作らない。
-// - 置き場は slot の runtime_state.json の `footprint_summary`（本文と書いた時刻）。項目が無いのは「まとめを
+// - 保存先は slot の runtime_state.json の `footprint_summary`（本文と書いた時刻）。項目が無いのは「まとめを
 //   持たない」正規の状態で、札は日時だけになる。
 
 import { promises as fs } from 'node:fs';
@@ -14,12 +14,13 @@ import { callLmStudioChat } from './lmStudioClient.mjs';
 import { createStorageApi } from '../storage.mjs';
 import { isSelectableCharacterId, selectableCharacterChoice } from '../characterCatalog.mjs';
 import { characterAffinityPath, normalizeCharacterAffinityFile, CHARACTER_AFFINITY_INITIAL_VALUE } from '../affinityState.mjs';
-import { isRoutingWeekProgressionRecordApplied } from '../graduationEnding.mjs';
+import { academyWeekNumberFromElapsedWeeks, isRoutingWeekProgressionRecordApplied, resolveAcademyWeekNumber } from '../graduationEnding.mjs';
 import { routingDestinations } from '../routingDestinations.mjs';
 import { routingPersonaDisplayName } from '../routingPersona.mjs';
 import {
   normalizeRoutingHubContext,
   renderContentResultContext,
+  renderPreEntryVisitContext,
   renderRecentConversationContext
 } from '../routingMetaContext.mjs';
 
@@ -37,18 +38,29 @@ function footprintSummaryError(message) {
   return error;
 }
 
+// 今の形でない `footprint_summary`（旧形式の文字列など）を持つ足跡は読み替えず、degraded slot
+// （saveLoad.mjs DEGRADED_SLOT_ERROR_CODES）として一覧に incompatible で並べ、ロードを拒否し、削除は許可する。
+export const FOOTPRINT_SUMMARY_INCOMPATIBLE_ERROR_CODE = 'slot_footprint_summary_incompatible';
+
+function incompatibleFootprintSummaryError(message) {
+  const error = new Error(message);
+  error.statusCode = 400;
+  error.errorCode = FOOTPRINT_SUMMARY_INCOMPATIBLE_ERROR_CODE;
+  return error;
+}
+
 // runtime_state の `footprint_summary` を読む。無ければ null（まとめを持たない足跡）。在るなら形を検査する。
 export function readFootprintSummary(state) {
   if (!Object.prototype.hasOwnProperty.call(state, FOOTPRINT_SUMMARY_STATE_KEY)) return null;
   const record = state[FOOTPRINT_SUMMARY_STATE_KEY];
   if (!record || typeof record !== 'object' || Array.isArray(record)) {
-    throw new Error(`runtime_state.${FOOTPRINT_SUMMARY_STATE_KEY} must be an object`);
+    throw incompatibleFootprintSummaryError(`runtime_state.${FOOTPRINT_SUMMARY_STATE_KEY} must be an object`);
   }
   if (typeof record.text !== 'string' || !record.text.trim()) {
-    throw new Error(`runtime_state.${FOOTPRINT_SUMMARY_STATE_KEY}.text must be a non-empty string`);
+    throw incompatibleFootprintSummaryError(`runtime_state.${FOOTPRINT_SUMMARY_STATE_KEY}.text must be a non-empty string`);
   }
   if (typeof record.written_at !== 'string' || Number.isNaN(Date.parse(record.written_at))) {
-    throw new Error(`runtime_state.${FOOTPRINT_SUMMARY_STATE_KEY}.written_at must be an ISO timestamp`);
+    throw incompatibleFootprintSummaryError(`runtime_state.${FOOTPRINT_SUMMARY_STATE_KEY}.written_at must be an ISO timestamp`);
   }
   return { text: record.text, written_at: record.written_at };
 }
@@ -63,7 +75,7 @@ export function withoutFootprintSummary(state) {
 }
 
 // 相棒がいれば相棒。いなければ好感度が最も高いキャラ（同点は id の若い方）。誰も初期値を超えていなければ null。
-// 名簿は学院キャラの content（characterContentRoot）から数え、好感度は全員分を 1 回ずつ読む（無い file は初期値）。
+// 名簿は学院キャラの content（characterContentRoot）から集計し、好感度は全員分を 1 回ずつ読む（無い file は初期値）。
 async function resolveClosestCharacter({ root, authoringRoot, relationshipContext }) {
   if (relationshipContext.buddy) {
     return { display_name: relationshipContext.buddy.display_name, reason: 'buddy' };
@@ -97,8 +109,8 @@ function recentWeekDestinationLabels(state) {
     .map((record) => {
       const label = labelById.get(record.destination_id);
       if (!label) throw new Error(`unknown routing destination in week progression: ${record.destination_id}`);
-      // 週の記録の elapsed_weeks は行き先を決めて進んだ後の値で、その行き先を過ごした週は第 elapsed_weeks+1 週。
-      return { week: record.elapsed_weeks + 1, label };
+      // 週の記録の elapsed_weeks は行き先を決めて進んだ後の値で、その行き先を過ごした行動の週そのもの。
+      return { week: academyWeekNumberFromElapsedWeeks(record.elapsed_weeks, { context: 'active_action' }), label };
     });
 }
 
@@ -116,18 +128,17 @@ async function readHubConversationMemory({ root, conversationId }) {
 // まとめの材料を組む。hubConversation は wrap-up した hub 会話の記録（routing_hub を持つ）で、state は drain 後の
 // runtime_state。hub 会話の記憶は drain が書いた validator log から読む。
 export async function buildFootprintSummaryMaterial({ root, authoringRoot, state, hubConversation }) {
-  if (!Number.isInteger(state.elapsed_weeks) || state.elapsed_weeks < 0) {
-    throw new Error('runtime_state.elapsed_weeks must be a non-negative integer');
-  }
+  const weekNumber = resolveAcademyWeekNumber(state, { context: 'pre_action' });
   const hubContext = normalizeRoutingHubContext(hubConversation.routing_hub);
   if (hubContext === undefined) throw new Error(`hub conversation is missing routing_hub: ${hubConversation.id}`);
   const personaName = routingPersonaDisplayName(hubContext.persona_variant);
   return {
-    week_number: state.elapsed_weeks + 1,
+    week_number: weekNumber,
     closest: await resolveClosestCharacter({ root, authoringRoot, relationshipContext: hubContext.relationship_context }),
     recent_weeks: recentWeekDestinationLabels(state),
     current_context_lines: [
       ...renderRecentConversationContext(hubContext.recent_conversation_context, personaName),
+      ...renderPreEntryVisitContext(hubContext.pre_entry_visit_context),
       ...renderContentResultContext(hubContext.content_result_context)
     ],
     persona_name: personaName,

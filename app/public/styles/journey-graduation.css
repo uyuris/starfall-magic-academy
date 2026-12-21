@@ -1,0 +1,241 @@
+/* ── 卒業の終わり（metaJourney.js の walkGraduationRoad）──────────────────────────────────────────────
+   一言が残る（data-graduation-road='last-line'）: 卒業の会話の画面（昼の会話・ハブ）で、相手の顔・名・最後の一言だけを場所の絵の
+   上に残し、ほかは薄れて退く。一言の中の仕草の行は畳む（台詞だけが続いて読める）。製品の要素は動かさない。
+   暮れ（'dusk'）: 退いたまま、場所の絵に .graduation-dusk の色と暗さが時間で重なる（重ね方は walkGraduationRoad が animate する）。 */
+#conversation-day-screen[data-graduation-road] .conversation-day-topbar,
+#conversation-day-screen[data-graduation-road] .conversation-day-category-rail,
+#conversation-day-screen[data-graduation-road] .conversation-day-composer,
+#conversation-day-screen[data-graduation-road] .conversation-day-button-row,
+#conversation-day-screen[data-graduation-road] .conversation-day-status,
+#conversation-day-screen[data-graduation-road] .conversation-day-corner,
+#conversation-day-screen[data-graduation-road] .conversation-day-decor-layer,
+#conversation-day-screen[data-graduation-road] #conversation-day-message-stream > .chat-message:has(~ .player-message),
+#conversation-day-screen[data-graduation-road] #conversation-day-message-stream > .player-message,
+#routing-hub-screen[data-graduation-road] .routing-hub-topbar,
+#routing-hub-screen[data-graduation-road] .routing-hub-cradle-globe,
+#routing-hub-screen[data-graduation-road] .routing-hub-category-rail,
+#routing-hub-screen[data-graduation-road] .routing-hub-composer,
+#routing-hub-screen[data-graduation-road] .routing-hub-button-row,
+#routing-hub-screen[data-graduation-road] .routing-hub-status,
+#routing-hub-screen[data-graduation-road] .terrace-hush,
+#routing-hub-screen[data-graduation-road] #routing-hub-message-stream > .chat-message:has(~ .player-message),
+#routing-hub-screen[data-graduation-road] #routing-hub-message-stream > .player-message,
+#routing-hub-screen[data-graduation-road] #routing-hub-message-stream .message-face,
+#routing-hub-screen[data-graduation-road] #routing-hub-message-stream > .player-message:not(:has(~ .player-message)) ~ .character-message ~ .character-message .message-speaker {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 1200ms ease !important;
+}
+
+#conversation-day-screen[data-graduation-road] #conversation-day-message-stream > .player-message:not(:has(~ .player-message)) ~ .narration-message,
+#routing-hub-screen[data-graduation-road] #routing-hub-message-stream > .player-message:not(:has(~ .player-message)) ~ .narration-message {
+  display: none !important;
+}
+
+/* 一言の下に、読めるだけの薄い暗がり（場所の絵の上に字を置くため）。 */
+#conversation-day-screen[data-graduation-road] .graduation-dusk::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 52%, color-mix(in srgb, var(--night-bg-0) 42%, transparent) 78%, color-mix(in srgb, var(--night-bg-0) 58%, transparent));
+  animation: graduation-fade-in 1200ms ease both;
+}
+
+@keyframes graduation-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.graduation-dusk {
+  --graduation-dusk-sunset-bg: linear-gradient(180deg, rgb(28 30 82 / 0.8) 0%, rgb(110 62 120 / 0.55) 30%, rgb(232 118 92 / 0.5) 56%, rgb(250 176 96 / 0.4) 70%, rgb(16 14 34 / 0.55) 100%);
+  --graduation-dusk-night-bg: linear-gradient(180deg, rgb(52 62 140 / 0.9) 0%, rgb(72 78 152 / 0.8) 50%, rgb(40 42 96 / 0.85) 100%);
+  --graduation-dusk-lamp-bg: radial-gradient(ellipse 22% 14% at 50% 64%, rgb(255 184 110 / 0.2), transparent 70%), radial-gradient(circle at 16% 18%, rgb(255 196 120 / 0.42), transparent 4%), radial-gradient(circle at 84% 18%, rgb(255 196 120 / 0.42), transparent 4%);
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.graduation-dusk > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+
+/* 暮れの重ね: 上の藍から地平の茜・琥珀へ移る掛け（sunset）、夜の藍の掛け（night）、門の明かり（lamp）、輝き始める星（stars）。 */
+.graduation-dusk-sunset {
+  mix-blend-mode: multiply;
+  background: var(--graduation-dusk-sunset-bg);
+}
+
+.graduation-dusk-night {
+  mix-blend-mode: multiply;
+  background: var(--graduation-dusk-night-bg);
+}
+
+.graduation-dusk-lamp {
+  mix-blend-mode: screen;
+  background: var(--graduation-dusk-lamp-bg);
+}
+
+/* 星の道の場面: 1440×900 の舞台を窓いっぱいに覆う大きさで置く（場所の絵の background-size: cover と同じ寄せ方。--graduation-scale
+   は walkGraduationRoad が画面の大きさから決める）。星・顔・名・一言はこの舞台の座標に置く。 */
+.journey-graduation-stage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1440px;
+  height: 900px;
+  transform: translate(-50%, -50%) scale(var(--graduation-scale, 1));
+}
+
+.journey-graduation-sky {
+  position: absolute;
+  inset: 0;
+  width: 1440px;
+  height: 900px;
+  overflow: visible;
+}
+
+.journey-graduation-line {
+  fill: none;
+  stroke: color-mix(in srgb, var(--night-accent) 55%, transparent);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+
+.journey-graduation-star-core { fill: var(--night-ink-strong); }
+.journey-graduation-star-ray { fill: var(--night-ink-strong); }
+.journey-graduation-companion-ray { fill: var(--night-gold); }
+
+/* 輝いた人: 星のそばに顔（丸く抜く）と名が浮かぶ。名は星の道の字と同じ銀・字間・光。 */
+.journey-graduation-person {
+  position: absolute;
+  margin: 0;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+}
+
+.journey-graduation-person img,
+.journey-graduation-partner-face {
+  display: block;
+  border-radius: 50%;
+  object-fit: cover;
+  -webkit-mask-image: radial-gradient(circle at 50% 46%, #000 54%, transparent 70%);
+  mask-image: radial-gradient(circle at 50% 46%, #000 54%, transparent 70%);
+}
+
+.journey-graduation-person img {
+  width: 150px;
+  height: 150px;
+  filter: drop-shadow(0 0 18px var(--night-glow));
+}
+
+.journey-graduation-person figcaption,
+.journey-graduation-partner-name {
+  margin: 0;
+  white-space: nowrap;
+  color: var(--night-ink-strong);
+  letter-spacing: 0.2em;
+  text-shadow: 0 0 14px var(--night-glow), 0 1px 8px color-mix(in srgb, var(--night-bg-0) 95%, transparent);
+}
+
+.journey-graduation-person figcaption {
+  font-size: var(--fs-place);
+}
+
+.journey-graduation-person-bookmark {
+  margin: 4px 0 0;
+  max-width: 360px;
+  color: var(--routing-silver-strong);
+  font-size: var(--fs-sm);
+  line-height: 1.75;
+  letter-spacing: 0.06em;
+  text-align: center;
+  opacity: 0.88;
+  text-shadow: 0 1px 10px var(--routing-shadow), 0 0 14px var(--routing-glow);
+}
+
+/* 旅路の終わりで待つ相手: 顔は画面でいちばん大きい物、名と一言はそのすぐ下に画面でいちばん大きい字。 */
+.journey-graduation-partner {
+  position: absolute;
+  left: 1000px;
+  top: 220px;
+  width: 620px;
+  margin: 0;
+  display: grid;
+  justify-items: center;
+  transform: translateX(-50%);
+  opacity: 0;
+}
+
+.journey-graduation-partner-face {
+  width: 248px;
+  height: 248px;
+  -webkit-mask-image: radial-gradient(circle at 50% 46%, #000 58%, transparent 71%);
+  mask-image: radial-gradient(circle at 50% 46%, #000 58%, transparent 71%);
+  filter: drop-shadow(0 0 30px color-mix(in srgb, var(--night-accent-bright) 55%, transparent));
+}
+
+.journey-graduation-partner-name {
+  margin-top: 6px;
+  font-size: var(--fs-lg);
+  text-shadow: 0 0 16px color-mix(in srgb, var(--night-accent) 50%, transparent), 0 1px 8px color-mix(in srgb, var(--night-bg-0) 95%, transparent);
+}
+
+.journey-graduation-partner-line {
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 18px;
+  padding: 18px 30px 20px;
+  color: var(--night-ink-strong);
+  font-size: var(--fs-lg);
+  line-height: 1.85;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-shadow: 0 1px 10px color-mix(in srgb, var(--night-bg-0) 95%, transparent), 0 0 2px color-mix(in srgb, var(--night-bg-0) 90%, transparent);
+}
+
+.journey-graduation-partner-line::before {
+  content: '';
+  position: absolute;
+  inset: -6px -10px;
+  z-index: -1;
+  border-radius: 48px;
+  background: color-mix(in srgb, var(--night-bg-0) 50%, transparent);
+  filter: blur(26px);
+}
+
+.journey-graduation-partner-line p {
+  margin: 0;
+}
+
+.journey-graduation-partner-line p + p {
+  margin-top: 0.55em;
+}
+
+/* 旅路の終わりの背の光（顔の後ろ）。 */
+.journey-graduation-partner::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 124px;
+  width: 400px;
+  height: 400px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--night-ink-strong) 55%, transparent), transparent 70%);
+  z-index: -1;
+}
+
+.journey[data-scene='graduation'] .journey-constellation {
+  visibility: hidden;
+}
+

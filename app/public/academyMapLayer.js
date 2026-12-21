@@ -1,13 +1,13 @@
-// 学院マップの見せ方の層。見せ方だけを持ち、仕組みは製品のものを押して通す:
-// - 舞台・そこにいる人・ピンの座標・舞台の様子の一文は、app.js が startAcademyMapLayer に渡す読み口から読む。
-// - ピンの並びは製品の #academy-map-stage-layer のボタンの並びと1対1（読み口の nodes() と同じ順）。数が合わなければ落ちる。
-// - 舞台を覗くときは製品のピンを押して選ばれた舞台を製品に持たせ（製品の舞台の窓はこの層の CSS で見えない）、窓はすぐ閉じる。
-//   「ここに行く」は製品の #academy-map-go-button を、閉じるは製品の #academy-map-close-button を押す。
+// 学院マップの見せ方の層。見せ方だけを持ち、仕組みは製品のものを操作して委譲する:
+// - 舞台・そこにいる人・ピンの座標は、app.js が startAcademyMapLayer に渡す読み口から読む。
+// - ピンの順序は製品の #academy-map-stage-layer のボタン列と1対1（読み口の nodes() と同じ順）。数が合わなければ落ちる。
+// - ピンを押すと製品がそのまま目的画面（会話舞台は相手選び、購買・採取はそれぞれの画面）へ進む。右の顔の列から押したときは、
+//   話したい人の印を持ち越して読み口の goToStage で対象舞台へ直接進む。
 // - 着いた後の相手選びは、製品が開く #academy-map-companion-popup（この層の CSS で見えない）の候補のカードを読み、押すと製品の
 //   カードを押す。閉じると製品の閉じるを押して、地図に留まる。
-// - 左の印・学院と山林の札・週・印から開く画面は製品の要素そのもので、この層は CSS で置き場と見た目だけを変える。
-// - 舞台の覗きと相手選びは、舞台の絵を画面そのものにして、顔と字をその上の夜に直に置く。覗きの「ここに行く」は字を出さない印
-//   （露台の送るボタンのアイコンの写し）で、名は製品のボタンの字を aria-label に持たせる。
+// - 左の印・学院と山林の札・週・印から開く画面は製品の要素そのもので、この層は CSS で配置と見た目だけを変える。
+// - 相手選びは、舞台の絵を画面そのものにして、顔と字をその上の温墨に直に置く。閉じるは昼の標準アイコン（day-close-button）で、
+//   名は aria-label に持たせる。
 // - 顔の下の名は「・」の所でだけ折れる（「・」で切った語ごとに折れない一続きにする）。
 // - 右の顔の列は、学院では名の頭の音の行（ア〜ワ）で絞れる。地図の絵はピンが印の列と顔の列の間に収まるいちばん大きい大きさに
 //   し、絵の外は同じ絵をぼかした地で埋める。
@@ -16,18 +16,15 @@
 document.documentElement.classList.add('ap-page');
 
 const layer = document.querySelector('#ap');
-const peek = document.querySelector('#ap-peek');
 const pick = document.querySelector('#ap-pick');
 const peopleFlow = layer.querySelector('.ap-people-flow');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-// 開く・閉じるは透明度とぼかしの移ろいだけ。閉じた窓を hidden に戻すのは移ろいが済んでから（動きを減らす設定ではすぐ）。
+// 開く・閉じるは透明度とぼかしの移ろいだけ。閉じたパネルを hidden に戻すのは移ろいが済んでから（動きを減らす設定ではすぐ）。
 const POPUP_FADE_MS = 420;
 
 let product = null;
 let nodes = [];
 let chosenCharacterId = null;
-let peekNodeIndex = null;
-let pressingProductPin = false;
 
 function requireNode(selector) {
   const node = document.querySelector(selector);
@@ -44,7 +41,9 @@ function productPins() {
 }
 
 // ── 人から選ぶ道 ───────────────────────────────────────────────────────────────────────────────────────────
-// 名の頭の音の行。学院の人の名は片仮名で始まり、頭の字（濁音・半濁音・小書きを含む）がどの行にも無い名は落ちる。
+// 先頭の「縁」印（面識・親しい人）と、名の頭の音の行。学院の人の名は片仮名で始まり、頭の字（濁音・半濁音・小書きを含む）がどの行にも無い名は落ちる。
+const ACQUAINTANCE_ROW = '縁';
+const INITIAL_AFFINITY = 25;
 const KANA_ROWS = [
   ['ア', 'アイウエオヴァィゥェォ'],
   ['カ', 'カキクケコガギグゲゴ'],
@@ -60,34 +59,77 @@ const KANA_ROWS = [
 const peopleIndex = layer.querySelector('.ap-people-index');
 let indexRow = null;
 
+function isAcquaintance(person) {
+  return person.isBuddy === true || person.has_conversation_history === true || person.affinity !== INITIAL_AFFINITY;
+}
+
 function kanaRowOf(displayName) {
   const row = KANA_ROWS.find(([, heads]) => heads.includes(displayName[0]));
   if (!row) throw new Error(`academy map layer: the name ${JSON.stringify(displayName)} does not start with a kana of the index rows`);
   return row[0];
 }
 
-// 舞台はピンの上から下（同じ高さなら左から）の順に並べ、舞台ごとの顔をひとまとまりにする。収まらない分は列の中で流す。
-// 頭の音の行を選んでいる間は、その行の人だけを名の順に一列に並べ、顔の脇に名（「・」の前の語）を添える。
-// 頭の音の行は学院だけ（山林の列はいま居る舞台の生き物だけで、名は漢字）。
+function matchesIndexRow(person, row) {
+  return row === ACQUAINTANCE_ROW ? isAcquaintance(person) : kanaRowOf(person.displayName) === row;
+}
+
+// 舞台ピンの状態を同期する:
+// - 学院で「縁」または「ア〜ワ」を絞り込み中のときは、該当生徒が 1 人以上いる舞台ピンだけを強調し他を減光する。
+// - 通常表示（絞り込み解除中・学院）では、バディー（isBuddy === true）がいる舞台ピンだけに淡い光輪を添える。
+// - 山林・解除時・再描画時には stale な強調・減光・バディー光輪を残さない。
+function syncPinStates(indexed) {
+  const stageLayer = requireNode('#academy-map-stage-layer');
+  const pins = productPins();
+  const filtering = indexed && indexRow !== null;
+  stageLayer.classList.toggle('ap-pins-filtered', filtering);
+  if (filtering) stageLayer.dataset.apFilterRow = indexRow;
+  else delete stageLayer.dataset.apFilterRow;
+  pins.forEach((pin, index) => {
+    const occupants = nodes[index].occupants;
+    const matched = filtering && occupants.some((person) => matchesIndexRow(person, indexRow));
+    const hasBuddy = indexed && occupants.some((person) => person.isBuddy === true);
+    pin.classList.toggle('ap-pin-matched', matched);
+    pin.classList.toggle('ap-pin-buddy', hasBuddy);
+  });
+}
+
+// 舞台はピンの上から下（同じ高さなら左から）の順に並べ、舞台ごとの顔をひとまとまりにする。収まらない分は列の中でスクロールする。
+// 縁または頭の音の行を選んでいる間は、該当する人だけを（縁はバディー優先→好感度降順→名昇順、行は名昇順）一列に並べ、顔の脇に名（「・」の前の語）を添える。
+// 縁・頭の音の行は学院だけ（山林の列はいま居る舞台の生き物だけで、名は漢字）。
 function renderPeople() {
   const indexed = product.region() === 'academy';
   const occupants = nodes.flatMap((node, index) => node.occupants.map((person) => ({ person, node, index })));
-  const rowCounts = new Map(KANA_ROWS.map(([row]) => [row, 0]));
+  const rowCounts = new Map([
+    [ACQUAINTANCE_ROW, 0],
+    ...KANA_ROWS.map(([row]) => [row, 0])
+  ]);
   if (indexed) {
     for (const { person } of occupants) {
+      if (isAcquaintance(person)) {
+        rowCounts.set(ACQUAINTANCE_ROW, rowCounts.get(ACQUAINTANCE_ROW) + 1);
+      }
       const row = kanaRowOf(person.displayName);
       rowCounts.set(row, rowCounts.get(row) + 1);
     }
   }
-  if (!indexed || rowCounts.get(indexRow) === 0) indexRow = null;
+  if (!indexed || (indexRow !== null && rowCounts.get(indexRow) === 0)) indexRow = null;
+  syncPinStates(indexed);
   renderIndex(indexed, rowCounts);
   peopleFlow.classList.toggle('is-indexed', indexRow !== null);
   layer.classList.toggle('has-people', occupants.length > 0);
   if (indexRow !== null) {
     const collator = new Intl.Collator('ja');
-    const row = occupants
-      .filter(({ person }) => kanaRowOf(person.displayName) === indexRow)
-      .sort((a, b) => collator.compare(a.person.displayName, b.person.displayName));
+    const row = indexRow === ACQUAINTANCE_ROW
+      ? occupants
+          .filter(({ person }) => isAcquaintance(person))
+          .sort((a, b) => (
+            Number(b.person.isBuddy) - Number(a.person.isBuddy)
+            || b.person.affinity - a.person.affinity
+            || collator.compare(a.person.displayName, b.person.displayName)
+          ))
+      : occupants
+          .filter(({ person }) => kanaRowOf(person.displayName) === indexRow)
+          .sort((a, b) => collator.compare(a.person.displayName, b.person.displayName));
     peopleFlow.replaceChildren(...row.map(({ person, node, index }) => {
       const button = personButton(person, node, index, indexed);
       const name = document.createElement('span');
@@ -119,15 +161,17 @@ function personButton(person, node, index, indexed) {
   return button;
 }
 
-// 頭の音の行の印: 字だけのボタンを縦に並べ、いま居る人のいない行は押せない。選んでいる行をもう一度押すと全員の列に戻る。
+// 縁と頭の音の行の印: 字だけのボタンを縦に並べ、対象が 0 人の印は押せない。選んでいる印をもう一度押すと全員の列に戻る。
 function renderIndex(indexed, rowCounts) {
   peopleIndex.hidden = !indexed;
-  peopleIndex.replaceChildren(...(indexed ? KANA_ROWS : []).map(([row]) => {
+  const rows = indexed ? [ACQUAINTANCE_ROW, ...KANA_ROWS.map(([row]) => row)] : [];
+  peopleIndex.replaceChildren(...rows.map((row) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'ap-people-index-row';
     button.dataset.row = row;
     button.textContent = row;
+    if (row === ACQUAINTANCE_ROW) button.setAttribute('aria-label', '面識・親しい人');
     button.disabled = rowCounts.get(row) === 0;
     button.setAttribute('aria-pressed', String(row === indexRow));
     return button;
@@ -173,12 +217,12 @@ function faceButton(person, className) {
   return button;
 }
 
-// 顔に指を乗せると、その人のいる舞台のピンが灯り、ほかのピンは沈む。ピンに指を乗せると、そこにいる人の顔が灯る。
+// 顔に指を乗せると、その人のいる舞台のピンが光り、ほかのピンは沈む。ピンに指を乗せると、そこにいる人の顔が強調表示される。
 function lightNode(index) {
   const pins = productPins();
   requireNode('#academy-map-stage-layer').classList.toggle('ap-pins-quiet', index !== null);
   pins.forEach((pin, pinIndex) => pin.classList.toggle('ap-pin-lit', pinIndex === index));
-  // 列の子（舞台のまとまり、または頭の音で並べた一人ずつ）のうち、その舞台のものが灯る。
+  // 列の子（舞台のまとまり、または頭の音で並べた一人ずつ）のうち、その舞台のものが強調表示される。
   for (const entry of peopleFlow.children) entry.classList.toggle('is-lit', entry.dataset.nodeIndex === String(index));
 }
 
@@ -195,19 +239,21 @@ peopleFlow.addEventListener('focusout', () => lightNode(null));
 peopleFlow.addEventListener('click', (event) => {
   const person = event.target.closest('.ap-person');
   if (!person) return;
-  openPeek(Number(person.dataset.nodeIndex), person.dataset.characterId);
+  const node = nodes[Number(person.dataset.nodeIndex)];
+  if (!node) throw new Error(`academy map layer: no map node at index ${person.dataset.nodeIndex}`);
+  chosenCharacterId = person.dataset.characterId;
+  lightNode(null);
+  product.goToStage(node.id);
 });
 
 // ── 場所から選ぶ道（製品のピン） ─────────────────────────────────────────────────────────────────────────────
 function bindPins() {
   const stageLayer = requireNode('#academy-map-stage-layer');
-  // 人の押下は捕捉の段で止めて覗きを開き、製品のピンの押下は覗きの中からこの層が押すときだけ通す。
   stageLayer.addEventListener('click', (event) => {
-    if (pressingProductPin) return;
     const pin = event.target.closest('.academy-map-node');
     if (!pin) return;
-    event.stopPropagation();
-    openPeek(productPins().indexOf(pin), null);
+    chosenCharacterId = null;
+    lightNode(null);
   }, true);
   stageLayer.addEventListener('pointerover', (event) => {
     const pin = event.target.closest('.academy-map-node');
@@ -224,6 +270,7 @@ function syncFromProduct() {
   document.documentElement.dataset.apRegion = product.region();
   fitMap();
   renderPeople();
+  lightNode(null);
 }
 
 // 地図を画面そのものに近づける: 地図の絵の大きさは、ピンの左右の端（地図の中の割合）が左の印の列と右の顔の列の間に収まる
@@ -240,7 +287,7 @@ function fitMap() {
   root.setProperty('--ap-map-art', art);
 }
 
-// ── 窓の開け閉め ───────────────────────────────────────────────────────────────────────────────────────────
+// ── パネルの開閉 ───────────────────────────────────────────────────────────────────────────────────────────
 const closeTimers = new WeakMap();
 
 function showPopup(popup) {
@@ -253,7 +300,7 @@ function showPopup(popup) {
 
 function hidePopup(popup) {
   popup.classList.remove('is-open');
-  if (!peek.classList.contains('is-open') && !pick.classList.contains('is-open')) {
+  if (!pick.classList.contains('is-open')) {
     document.documentElement.classList.remove('ap-popup-open');
   }
   const delay = reducedMotion.matches ? 0 : POPUP_FADE_MS;
@@ -264,110 +311,15 @@ function setArt(popup, node) {
   popup.querySelector('.ap-popup-art').style.backgroundImage = `url('${node.backgroundUrl}')`;
 }
 
-// ── 舞台の覗き ─────────────────────────────────────────────────────────────────────────────────────────────
-function openPeek(index, characterId) {
-  const node = nodes[index];
-  if (!node) throw new Error(`academy map layer: no map node at index ${index}`);
-  const pin = productPins()[index];
-  // 製品のピンを押して、選ばれた舞台を製品に持たせる。製品の舞台の窓はこの層では見えないので、開いたらすぐ閉じる
-  // （閉じるのボタンは押さない — 製品の閉じるのボタンは選ばれた舞台を手放す）。
-  pressingProductPin = true;
-  try {
-    pin.click();
-  } finally {
-    pressingProductPin = false;
-  }
-  const dialog = requireNode('#academy-map-location-dialog');
-  if (dialog.open) dialog.close();
-  peekNodeIndex = index;
-  chosenCharacterId = characterId;
-  setArt(peek, node);
-  peek.dataset.kind = node.kind;
-  peek.querySelector('.ap-popup-name').textContent = node.displayName;
-  const situation = peek.querySelector('.ap-peek-situation');
-  situation.textContent = node.situation;
-  situation.hidden = node.situation === '';
-  const faces = peek.querySelector('.ap-peek-faces');
-  faces.replaceChildren(...node.occupants.map((person) => {
-    const button = faceButton(person, 'ap-peek-face');
-    button.setAttribute('aria-label', person.displayName);
-    button.setAttribute('aria-pressed', String(person.characterId === characterId));
-    button.append(faceName(person.displayName));
-    return button;
-  }));
-  faces.hidden = node.occupants.length === 0;
-  syncChosen(faces);
-  lightNode(index);
-  showPopup(peek);
-}
-
 function syncChosen(container) {
   container.classList.toggle('has-chosen', chosenCharacterId !== null);
   for (const button of container.children) {
     const chosen = button.dataset.characterId === chosenCharacterId;
     button.classList.toggle('is-chosen', chosen);
-    if (button.hasAttribute('aria-pressed')) button.setAttribute('aria-pressed', String(chosen));
   }
 }
 
-// 覗きの中の顔は、話したい人の印（押すと灯り、もう一度押すと外れる）。印は着いた後の相手選びへ持ち越す。
-peek.querySelector('.ap-peek-faces').addEventListener('click', (event) => {
-  const face = event.target.closest('.ap-peek-face');
-  if (!face) return;
-  chosenCharacterId = chosenCharacterId === face.dataset.characterId ? null : face.dataset.characterId;
-  syncChosen(event.currentTarget);
-});
-
-function closePeek() {
-  // 購買への沈みの最中は閉じない（製品の閉じるは選ばれた舞台を手放し、沈みの後の「ここに行く」が空振りする）。
-  if (peek.hidden || peek.classList.contains('is-sinking')) return;
-  requireNode('#academy-map-close-button').click();
-  peekNodeIndex = null;
-  chosenCharacterId = null;
-  lightNode(null);
-  hidePopup(peek);
-}
-
-// 購買へ行くときは、覗きの絵を購買の画面の地と同じ深夜へ沈めてから（字・顔・印は先に薄れる）製品の「ここに行く」を押す。沈めの層は
-// 購買の画面の地と同じ部品（.shop-night-grade・.shop-night-tint）なので、沈みきった覗きの絵がそのまま購買の画面の地になる。
-const SHOP_NIGHT_SINK_MS = 900;
-
-function sinkPeekIntoShopNight() {
-  const sink = document.createElement('div');
-  sink.className = 'ap-night-sink';
-  const grade = document.createElement('div');
-  grade.className = 'shop-night-grade';
-  const tint = document.createElement('div');
-  tint.className = 'shop-night-tint';
-  sink.append(grade, tint);
-  peek.querySelector('.ap-popup-art').append(sink);
-  void sink.offsetWidth;
-  peek.classList.add('is-sinking');
-  return new Promise((resolve) => setTimeout(resolve, SHOP_NIGHT_SINK_MS));
-}
-
-function liftPeekSink() {
-  peek.classList.remove('is-sinking');
-  peek.querySelector('.ap-night-sink')?.remove();
-}
-
-peek.querySelector('[data-ap-action="go"]').addEventListener('click', async () => {
-  if (peek.classList.contains('is-sinking')) return;
-  if (peekNodeIndex === null) throw new Error('academy map layer: go pressed without a peeked stage');
-  // 製品の「ここに行く」。購買・採取はそれぞれの画面へ、舞台は移動を確定して地図に着き、製品が相手選びを開く。
-  peek.classList.add('is-leaving');
-  if (nodes[peekNodeIndex].kind === 'shop' && !reducedMotion.matches) await sinkPeekIntoShopNight();
-  requireNode('#academy-map-go-button').click();
-  peekNodeIndex = null;
-  lightNode(null);
-  hidePopup(peek);
-  setTimeout(() => {
-    peek.classList.remove('is-leaving');
-    liftPeekSink();
-  }, reducedMotion.matches ? 0 : POPUP_FADE_MS);
-});
-
-// ── 相手選び（製品の相手選びの窓が開いたら、その候補で開く） ───────────────────────────────────────────────
+// ── 相手選び（製品の相手選択パネルが開いたら、その候補で開く） ───────────────────────────────────────────────
 function productCompanionPopup() {
   return requireNode('#academy-map-companion-popup');
 }
@@ -418,13 +370,12 @@ function closePick() {
 }
 
 for (const closer of layer.querySelectorAll('[data-ap-close]')) {
-  closer.addEventListener('click', () => (closer.dataset.apClose === 'peek' ? closePeek() : closePick()));
+  closer.addEventListener('click', () => closePick());
 }
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
   if (!pick.hidden) closePick();
-  else if (!peek.hidden) closePeek();
 });
 
 function bindCompanionPopup() {
@@ -438,17 +389,6 @@ function bindCompanionPopup() {
       hidePopup(pick);
     }
   }).observe(popup, { attributes: true, attributeFilter: ['hidden'] });
-}
-
-// ── 覗きの「ここに行く」の印: 露台の送るボタンのアイコンを写し、名は製品の「ここに行く」の字を読み上げの名に持たせる ──────────
-function dressGoWay() {
-  const way = peek.querySelector('[data-ap-action="go"]');
-  const label = requireNode('#academy-map-go-button').textContent.trim();
-  if (!label) throw new Error('academy map layer: product #academy-map-go-button has no name');
-  const mark = requireNode('#routing-hub-send svg').cloneNode(true);
-  mark.setAttribute('class', 'ap-sigil-mark');
-  way.setAttribute('aria-label', label);
-  way.replaceChildren(mark);
 }
 
 // ── 左の印の名（製品の札の字は CSS で消すので、読み上げの名をボタンに持たせる） ─────────────────────────────────
@@ -491,7 +431,6 @@ async function start(reading) {
   await waitForProductBoot();
   product = reading;
   nameRailButtons();
-  dressGoWay();
   bindPins();
   bindCompanionPopup();
   await waitForMapArrival();
@@ -499,7 +438,7 @@ async function start(reading) {
   layer.dataset.apReady = 'true';
 }
 
-// reading: app.js の読み口（region・currentLocationId・nodes）。
+// reading: app.js の読み口（region・currentLocationId・nodes・goToStage）。
 export function startAcademyMapLayer(reading) {
   start(reading).catch((error) => {
     layer.dataset.apReady = 'failed';

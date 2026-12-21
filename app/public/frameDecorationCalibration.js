@@ -6,7 +6,7 @@
 // Model: each corner ornament's position offset is a translate in SCREEN pixels driven by a pair of CSS
 // custom properties (varX / varY). The offset composes IN FRONT of the ornament's decorative transform
 // (rotate(180deg) / scaleY(-1) / none), so dragging is natural (right = +x, down = +y) regardless of
-// how the ornament is flipped. The defaults are defined as real declarations in style.css (0px each =
+// how the ornament is flipped. The defaults are defined as real declarations in styles/academy-map.css and styles/conversation-stage-frame.css (0px each =
 // pixel-equivalent to the baked positions); consumers read `var(--x)` with NO fallback, so this adds no
 // default-value fallback — a genuinely undefined property surfaces as a broken transform, not a silent 0.
 

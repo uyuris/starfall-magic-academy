@@ -1,0 +1,106 @@
+/* Debug/testing topbar: the metaphysical-moonlight meta chrome over the tab screens — deep-night silver
+   ground with a starlight hairline, same family as the routing hub (var(--meta-*) only). */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 28px;
+  background: var(--meta-panel-strong);
+  border-bottom: 1px solid var(--meta-line);
+  backdrop-filter: blur(18px);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.topbar h1 {
+  color: var(--meta-silver-strong);
+}
+
+.topbar .eyebrow {
+  color: var(--meta-silver-dim);
+}
+
+.eyebrow {
+  margin: 0 0 4px;
+  color: var(--eyebrow);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-size: 12px;
+}
+
+h1, h2, h3 { margin: 0 0 12px; }
+
+button,
+input,
+textarea,
+select {
+  font-family: var(--runtime-reading-font);
+  border: 1px solid rgba(211, 180, 105, 0.5);
+  background: #23314d;
+  color: #efe6cf;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+
+/* Debug topbar tab buttons: moonlit silver filigree chips with a starlight hover/active flare. Same
+   layout as the generic control (reading font, 8px chip), recolored to var(--meta-*) only. */
+.screen-tabs button {
+  font-family: var(--runtime-reading-font);
+  border: 1px solid var(--meta-line);
+  background: var(--meta-panel);
+  color: var(--meta-silver);
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+
+.screen-tabs button:hover:not(:disabled),
+.screen-tabs button:focus-visible {
+  border-color: var(--meta-starlight);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver-strong);
+  box-shadow: 0 0 14px var(--meta-glow);
+}
+
+button { cursor: pointer; }
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+button.locked {
+  border-color: rgba(182, 200, 145, 0.36);
+  background: rgba(35, 49, 77, 0.62);
+}
+
+.screen-tabs button.active {
+  border-color: var(--meta-starlight);
+  background: var(--meta-night-2);
+  color: var(--meta-silver-strong);
+  box-shadow: 0 0 14px var(--meta-glow);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  padding: 20px;
+  max-width: 1480px;
+  margin: 0 auto;
+}
+
+.layout:has(#academy-map-screen.active) {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body.title-screen-active .topbar { display: none; }
+body.slot-load-screen-active .topbar { display: none; }
+body.star-journey-screen-active .topbar { display: none; }
+body.settings-screen-active .topbar { display: none; }
+body.academy-loading-screen-active .topbar { display: none; }
+body.play-mode .topbar { display: none; }
+

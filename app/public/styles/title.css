@@ -1,0 +1,126 @@
+#title-screen.active {
+  position: relative;
+  isolation: isolate;
+  height: 100%;
+  min-height: 100%;
+  display: grid;
+  place-items: end center;
+  overflow: hidden;
+}
+
+/* 地の絵の置き方（ビューポート座標・区切りをつける送り出しの幕が読む）: 画面を覆う大きさで、真ん中。 */
+#title-screen {
+  --place-art-size: cover;
+  --place-art-position: center;
+}
+
+.title-hero-screen {
+  background:
+    var(--meta-title-scrim),
+    url('/canonical/title/title_night.jpg');
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+.title-hero-screen.active {
+  place-items: end center;
+}
+
+.title-hero-screen::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--meta-title-glow);
+  pointer-events: none;
+}
+
+.title-screen-shell {
+  position: relative;
+  z-index: 1;
+  width: fit-content;
+  max-width: calc(100% - 48px);
+  margin: 0 0 42px 0;
+  padding: 17px;
+  border: 1px solid var(--meta-line-strong);
+  border-radius: var(--radius-frame);
+  text-align: left;
+  background: var(--meta-panel-strong);
+  box-shadow: 0 0 0 1px var(--meta-line), 0 18px 44px var(--meta-shadow), 0 0 22px var(--meta-glow);
+  backdrop-filter: blur(10px);
+}
+
+.title-screen-shell h2 {
+  margin: 0;
+  font-size: var(--fs-xl);
+  line-height: 1.05;
+  letter-spacing: 0.11em;
+  color: var(--meta-silver-strong);
+  text-shadow: var(--shadow-title-heading);
+}
+
+.title-action-layout {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 14px 0 0;
+}
+
+.title-primary-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.title-settings-action {
+  margin-left: auto;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Moonlight menu buttons: the shared academy action button provides layout/sizing; the title scope recolors
+   the chrome to a silver filigree frame with a starlight hover/focus-visible flare (var(--meta-*) only). */
+.title-screen-shell .title-action-button {
+  min-width: 124px;
+  justify-content: center;
+  font-size: var(--fs-sm);
+  border: 1px solid var(--meta-line-strong);
+  background: var(--meta-panel);
+  color: var(--meta-silver-strong);
+}
+
+.title-screen-shell .title-action-button:hover:not(:disabled),
+.title-screen-shell .title-action-button:focus-visible {
+  border-color: var(--meta-starlight);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver-strong);
+  box-shadow: 0 0 14px var(--meta-glow);
+}
+
+.title-status {
+  margin: 12px 0 0;
+  min-height: 1.4em;
+  font-size: var(--fs-quiet);
+  line-height: 1.45;
+  color: var(--meta-silver);
+}
+
+.title-status[data-tone="error"] {
+  color: var(--text-title-status-error);
+}
+
+.title-status[data-tone="info"] {
+  color: var(--text-title-status-info);
+}
+
+.title-screen-shell .title-action-button:disabled {
+  opacity: 0.72;
+  cursor: progress;
+}
+
+.title-status[hidden] {
+  display: none;
+}
+

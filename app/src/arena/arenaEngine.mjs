@@ -32,6 +32,8 @@ import { arenaSpawnPositions, createArenaBoard } from './arenaBoard.mjs';
 // team HP ratio (deterministic coin on an exact tie). Scaled with the HP multiplier so a
 // tripled HP pool still resolves by an actual KO rather than hitting the cap. Tunable.
 export const ARENA_MAX_ROUNDS = 300;
+// Player spell range cap in Manhattan tiles — unified with the shared AI spell max range (combatAi.mjs SPELL_MAX_RANGE).
+export const ARENA_PLAYER_SPELL_MAX_RANGE = 4;
 const ARENA_LOG_LIMIT = 40;
 const ARENA_ACTOR_KINDS = ['protagonist', 'character', 'homunculus'];
 const ARENA_CONTROLLERS = ['player', 'ai'];
@@ -250,13 +252,51 @@ function livingEnemyAt(match, self, x, y) {
 }
 
 // Nearest opposing living actor with a clear line of sight (the board is all-visible, so
-// vision is bounded only by walls) — the player's cast / attack_single auto-target.
+// vision is bounded only by walls) — used by the attack_single consumable auto-target.
 function nearestVisibleEnemy(match, self) {
   let best = null;
   let bestDist = Infinity;
   for (const actor of match.actors) {
     if (actor.team === self.team || !isOnBoard(actor)) continue;
     if (!hasLineOfSight(match.board, self, actor)) continue;
+    const dist = manhattan(self.x, self.y, actor.x, actor.y);
+    if (dist < bestDist) {
+      best = actor;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+function isWithinArenaPlayerSpellRange(board, self, target) {
+  return manhattan(self.x, self.y, target.x, target.y) <= ARENA_PLAYER_SPELL_MAX_RANGE
+    && hasLineOfSight(board, self, target);
+}
+
+// Validates the optional target_actor_id on a player cast action (fail-fast 400 on invalid type/empty string).
+function assertArenaCastTargetActorId(targetActorId) {
+  if (targetActorId === undefined) return;
+  if (typeof targetActorId !== 'string' || targetActorId.length === 0) {
+    const error = new Error(`arena cast action.target_actor_id must be a non-empty string: ${JSON.stringify(targetActorId)}`);
+    error.statusCode = 400;
+    error.errorCode = 'invalid_target_actor_id';
+    throw error;
+  }
+}
+
+// Resolves a player cast target: when targetActorId is supplied, verifies it is a living opposing actor within
+// ARENA_PLAYER_SPELL_MAX_RANGE with clear wall LoS; when omitted, picks the nearest such opposing actor.
+function arenaPlayerSpellTarget(match, self, targetActorId) {
+  if (targetActorId !== undefined) {
+    const candidate = match.actors.find((actor) => actor.actor_id === targetActorId);
+    if (!candidate || candidate.team === self.team || !isOnBoard(candidate)) return null;
+    return isWithinArenaPlayerSpellRange(match.board, self, candidate) ? candidate : null;
+  }
+  let best = null;
+  let bestDist = Infinity;
+  for (const actor of match.actors) {
+    if (actor.team === self.team || !isOnBoard(actor)) continue;
+    if (!isWithinArenaPlayerSpellRange(match.board, self, actor)) continue;
     const dist = manhattan(self.x, self.y, actor.x, actor.y);
     if (dist < bestDist) {
       best = actor;
@@ -437,6 +477,8 @@ function arenaAiField(match, actor, rng) {
     canStand: (self, x, y) => isWalkable(match.board, x, y) && !occupiedByOtherLiving(match, self, x, y),
     spellManaCost: (self, element) => equippedSpellManaCost(element, self.parameters, self.equipment),
     healingSpellState: (self) => equippedHealingSpellState(self, self.parameters, self.equipment),
+    // Single-match arena fights restore full vitals between matches, so AI never holds attack MP below its reserve line.
+    enforceMpReserve: false,
     // The shared AI writes a sentence beside every event it makes (cast, melee hit, self-heal); the arena records its log
     // from the event instead (arenaRecordEvent), so the sentence is not kept.
     pushLog: () => {},
@@ -455,8 +497,12 @@ function arenaPlayerMove(match, actor, rng, direction) {
   const enemy = livingEnemyAt(match, actor, nx, ny);
   if (enemy) {
     const payment = spendMeleeMana(actor, actor.parameters, 'arena player');
-    if (!payment.paid) return { acted: false, error: 'insufficient_mp' };
-    const outcome = meleeOutcome(rng, { ...actor.stats, attack: actor.stats.melee_attack, element: null }, combatDefender(enemy));
+    const outcome = meleeOutcome(
+      rng,
+      { ...actor.stats, attack: actor.stats.melee_attack, element: null },
+      combatDefender(enemy),
+      { damageMultiplier: payment.damageMultiplier }
+    );
     arenaRecordEvent(match, { kind: 'melee', from: { x: actor.x, y: actor.y }, to: { x: enemy.x, y: enemy.y }, element: null, hit: outcome.hit, damage: outcome.damage, crit: outcome.crit, whiff: false });
     if (outcome.hit) {
       enemy.hp = Math.max(0, enemy.hp - outcome.damage);
@@ -470,11 +516,12 @@ function arenaPlayerMove(match, actor, rng, direction) {
   return { acted: true };
 }
 
-function arenaPlayerCast(match, actor, rng, element) {
+function arenaPlayerCast(match, actor, rng, element, targetActorId) {
+  assertArenaCastTargetActorId(targetActorId);
   if (!magicParameterDefinitions.some((definition) => definition.key === element)) return { acted: false, error: 'unknown_element' };
   const cost = equippedSpellManaCost(element, actor.parameters, actor.equipment);
   if (actor.mp < cost) return { acted: false, error: 'insufficient_mp' };
-  const target = nearestVisibleEnemy(match, actor);
+  const target = arenaPlayerSpellTarget(match, actor, targetActorId);
   if (!target) return { acted: false, error: 'no_target' };
   actor.mp -= cost;
   const outcome = spellOutcome(rng, actor.stats.spell_power[element], element, combatDefender(target));
@@ -611,7 +658,7 @@ async function resolvePlayerAction({ root, match, actor, rng, action }) {
   if (!action || typeof action.type !== 'string') throw new Error('arena action.type is required');
   const type = action.type;
   if (type === 'move') return arenaPlayerMove(match, actor, rng, action.direction);
-  if (type === 'cast') return arenaPlayerCast(match, actor, rng, action.element);
+  if (type === 'cast') return arenaPlayerCast(match, actor, rng, action.element, action.target_actor_id);
   if (type === 'heal_spell') return arenaPlayerHeal(match, actor);
   if (type === 'use_consumable') return arenaPlayerUseConsumable({ root, match, actor, action });
   if (type === 'wait') return { acted: true };
@@ -704,6 +751,7 @@ export function arenaMatchView(match, { consumables = null } = {}) {
   };
   if (player) {
     view.player_actor_id = player.actor_id;
+    view.spell_max_range = ARENA_PLAYER_SPELL_MAX_RANGE;
     view.castable_elements = magicParameterDefinitions.map((definition) => ({
       element: definition.key,
       label: definition.label,

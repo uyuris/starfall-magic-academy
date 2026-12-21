@@ -104,8 +104,10 @@ function categoryLabel(category) {
 
 // The appeal is the client speaking in their OWN voice, so the persona block is the
 // heart of the prompt: without the speaking_basis the model collapses every client into
-// the same neutral register (measured), so all four fields are required. This is prompt
-// input, not model output — a missing field is a caller/skeleton bug, a plain Error.
+// the same neutral register (measured); the character description carries the age and
+// gender the standing line lacks; first_person / second_person are how the client refers
+// to themself and to the player. Every field is required. This is prompt input, not model
+// output — a missing field is a caller/skeleton bug, a plain Error.
 function errandPersonaBlock(persona) {
   if (persona === null || typeof persona !== 'object' || Array.isArray(persona)) {
     throw new Error('errand offer persona must be an object');
@@ -116,9 +118,15 @@ function errandPersonaBlock(persona) {
   if (!schoolYear) throw new Error('errand offer persona school_year is required');
   const identity = String(persona.identity ?? '').trim();
   if (!identity) throw new Error('errand offer persona identity is required');
+  const promptDescription = String(persona.prompt_description ?? '').trim();
+  if (!promptDescription) throw new Error('errand offer persona prompt_description is required');
   const speakingBasis = String(persona.speaking_basis ?? '').trim();
   if (!speakingBasis) throw new Error('errand offer persona speaking_basis is required');
-  return { displayName, schoolYear, identity, speakingBasis };
+  const firstPerson = String(persona.first_person ?? '').trim();
+  if (!firstPerson) throw new Error('errand offer persona first_person is required');
+  const secondPerson = String(persona.second_person ?? '').trim();
+  if (!secondPerson) throw new Error('errand offer persona second_person is required');
+  return { displayName, schoolYear, identity, promptDescription, speakingBasis, firstPerson, secondPerson };
 }
 
 // The memory materials are attached verbatim as raw context, with no usage hint: the
@@ -198,7 +206,7 @@ export function buildErrandOfferPrompt({ type, clientDisplayName, memories, pers
     '',
     '出力は title と situation と motivation だけを持つ JSON オブジェクトを1つだけ返す。',
     `title はこの依頼の短い見出し。最大${ERRAND_OFFER_TITLE_MAX_LENGTH}文字。`,
-    `situation は依頼の現場の純情景文。最大${ERRAND_OFFER_SITUATION_MAX_LENGTH}文字。`,
+    `situation は依頼の場面の純情景文。最大${ERRAND_OFFER_SITUATION_MAX_LENGTH}文字。`,
     `motivation は依頼主がこの依頼を持ちかける動機・事情の地の文。最大${ERRAND_OFFER_MOTIVATION_MAX_LENGTH}文字。`,
     '引用符・鉤括弧・各種括弧・改行などの記号は使わず、地の文で書く。',
     'title と situation と motivation 以外のキーは出力しない。'
@@ -223,12 +231,12 @@ function errandAppealKosshiBlock(kosshi) {
   return { title, situation, motivation };
 }
 
-// Builds the appeal prompt: the client persona (name / standing / speaking basis), the
-// errand type, the same memory materials, and the CONFIRMED skeleton (title / situation /
-// motivation), framed so the model writes AS the client pitching the SAME errand to the
+// Builds the appeal prompt: the client persona (name / standing / character description /
+// speaking basis / first person / second person), the errand type, the same memory
+// materials, and the CONFIRMED skeleton (title / situation / motivation), framed so the model writes AS the client pitching the SAME errand to the
 // player in their own voice. Pure: same inputs, same prompt. The reward / achievement
-// condition are intentionally absent (not the model's to decide), and the second-person /
-// no-name-symbol / single-paragraph clauses are what keep the command-register clients from
+// condition are intentionally absent (not the model's to decide), and the no-name /
+// no-placeholder-symbol / single-paragraph clauses are what keep the command-register clients from
 // emitting the placeholder brackets + newline the offer gate forbids (measured). The
 // 200〜300字 length line is the sweet-spot band from the study.
 export function buildErrandAppealPrompt({ type, persona, memories, kosshi }) {
@@ -236,7 +244,7 @@ export function buildErrandAppealPrompt({ type, persona, memories, kosshi }) {
   const name = String(type.name ?? '').trim();
   if (!name) throw new Error('errand offer type name is required');
   const label = categoryLabel(type.category);
-  const { displayName, schoolYear, identity, speakingBasis } = errandPersonaBlock(persona);
+  const { displayName, schoolYear, identity, promptDescription, speakingBasis, firstPerson, secondPerson } = errandPersonaBlock(persona);
   const { title, situation, motivation } = errandAppealKosshiBlock(kosshi);
   const memoryBlock = memoryLines(memories);
   return [
@@ -245,25 +253,28 @@ export function buildErrandAppealPrompt({ type, persona, memories, kosshi }) {
     'あなたの人物像:',
     `- 名前: ${displayName}`,
     `- 立場: ${schoolYear}・${identity}`,
+    `- 人物像: ${promptDescription}`,
     `- 話し方: ${speakingBasis}`,
+    `- 一人称: ${firstPerson}`,
+    `- 相手の呼び方: ${secondPerson}`,
     '',
-    `頼みたいこと（種別）: ${name}`,
+    `依頼内容（種別）: ${name}`,
     `分類: ${label}`,
     '',
     'この依頼はすでに内容が確定している。あなたはこの確定した依頼を、別の依頼に変えず、あなた自身の口調で主人公に持ちかける:',
     `- 依頼の見出し: ${title}`,
-    `- 依頼の現場の様子: ${situation}`,
+    `- 依頼の場面の様子: ${situation}`,
     `- あなたがこの依頼を持ちかける動機・事情: ${motivation}`,
     '',
     ...(memoryBlock.length > 0
       ? ['あなたが覚えている主人公とのこと（材料。使う・使わないは自由）:', ...memoryBlock, '']
       : []),
     '書き方:',
-    '- 上の「確定した依頼」の内容（何に困っていて何をしてほしいか）をそのまま持ちかける。上の内容と違う別の困りごと・別の頼みごとを新しく作り出さない。',
+    '- 上の「確定した依頼」の内容（何に困っていて何をしてほしいか）をそのまま持ちかける。上の内容と違う別の困りごと・別の依頼を新しく作り出さない。',
     '- その場で主人公に直接語りかけるように、呼びかけの口調で書く。ただし引用符や鉤括弧で自分の言葉を囲わず、語り全体をそのまま地の文として書く。',
-    '- 一人称で、あなた自身の話し方（上の「話し方」）そのままの口調で語る。別人の声にならないようにする。',
-    '- 何に困っていて、主人公に何をしてほしいのか、なぜ主人公に頼むのかが、あなた自身の言葉で自然に伝わるようにする。',
-    '- 主人公の名前は分からない。名前では呼ばず、あなたの口調に合う二人称（あなた・きみ・お前・そちら等）で呼ぶ。名前の空欄・伏字・記号（〇〇や（名前）など）は入れない。',
+    '- 自分の口から、あなた自身の話し方（上の「話し方」）そのままの口調で語る。自分のことは上の「一人称」、主人公のことは上の「相手の呼び方」で指す。別人の声にならないようにする。',
+    '- 何に困っていて、主人公に何をしてほしいのか、なぜ主人公に依頼するのかが、あなた自身の言葉で自然に伝わるようにする。',
+    '- 主人公の名前は分からないので、名前では呼ばない。名前の空欄・伏字・記号（〇〇や（名前）など）は入れない。',
     '- 報酬や達成条件、点数のことは書かない（それは別に決まる）。',
     '- 第三者は話題・想定相手としてのみ出す。その場に居させず、第三者本人の台詞は作らない。',
     '- 改行はせず、ひとつながりの文章として書く。',

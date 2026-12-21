@@ -1,0 +1,178 @@
+.debug-control-field {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+
+.debug-control-field select {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.debug-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  min-height: 0;
+  align-content: start;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+}
+
+/* 深夜銀パネル: each debug panel is a deep-night silver panel with a starlight hairline sitting directly on the
+   night ground (no shell / app-card wrapper). The dense monospace dev readouts keep their own inner scroll. */
+.debug-panel {
+  max-height: 648px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  border: 1px solid var(--meta-line);
+  border-radius: var(--radius-card);
+  padding: 18px;
+  background: var(--meta-panel);
+  box-shadow: 0 0 0 1px var(--meta-line), 0 12px 30px var(--meta-shadow);
+  backdrop-filter: blur(10px);
+}
+
+.primary-action {
+  background: linear-gradient(135deg, #8a6a2c, #b18639);
+  color: #fff8e6;
+  font-weight: 700;
+}
+
+.danger-action {
+  border-color: rgba(255, 122, 122, 0.44);
+  background: linear-gradient(135deg, rgba(126, 42, 52, 0.86), rgba(188, 76, 76, 0.78));
+  color: #ffe8e8;
+  font-weight: 700;
+}
+
+.relationship-button-row {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.debug-state-readout {
+  min-height: 94px;
+  border: 1px solid var(--meta-line);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver);
+}
+
+/* ── デバッグ画面（#debug-screen）＝形而上の月夜（メタ層） ─────────────────────────────────────────────
+   タイトル/ロード/セーブ選択/設定と同族の meta-moonlight 層。開発ツールなので topbar（タブ）は残したまま、
+   画面全体が深夜銀の地になり、その上に密度の高いデバッグパネルが直接載る（背景の上に大ウィンドウを置く
+   shell 外殻は無い・全画面直接）。#debug-screen スコープの CSS は var(--meta-*) のみ消費（literal 色 pin なし・
+   test-by-token）。--meta-* は #debug-screen 自身のスコープで宣言済み（共有トークンブロック）。recolor は
+   #debug-screen スコープに限定し、共有 .app-card / .primary-action / .danger-action には波及しない。 */
+.layout:has(#debug-screen.active) {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Full-screen night ground: the heading + panel grid sit directly on the moonlight ground (no shell window
+   wrapper). The screen owns its padding and delegates scroll to the panel grid. */
+#debug-screen.active {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 16px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 48px 56px;
+  background:
+    radial-gradient(circle at 50% -8%, var(--meta-glow), transparent 52%),
+    linear-gradient(180deg, var(--meta-night-2), var(--meta-night-0) 68%);
+}
+
+/* Heading over the night ground reads in the moonlight silver family (the shared warm defaults are recolored
+   only inside this screen scope; the grid gap owns the heading-to-body spacing). */
+#debug-screen .screen-heading {
+  margin-bottom: 0;
+}
+
+#debug-screen .screen-heading .eyebrow {
+  color: var(--meta-silver-dim);
+}
+
+#debug-screen .screen-heading h2 {
+  color: var(--meta-silver-strong);
+  text-shadow: var(--shadow-title-heading);
+}
+
+#debug-screen .screen-heading p:last-child {
+  color: var(--meta-silver);
+}
+
+#debug-screen .debug-panel h3 {
+  color: var(--meta-silver-strong);
+}
+
+#debug-screen .panel-help {
+  color: var(--meta-silver-dim);
+}
+
+#debug-screen .debug-control-field {
+  color: var(--meta-silver);
+}
+
+/* Form controls + generic buttons recolor to the moonlight silver family so they read over the night panels. */
+#debug-screen button,
+#debug-screen input,
+#debug-screen select {
+  border: 1px solid var(--meta-line);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver-strong);
+}
+
+#debug-screen button:hover:not(:disabled),
+#debug-screen button:focus-visible {
+  border-color: var(--meta-starlight);
+  color: var(--meta-silver-strong);
+  box-shadow: 0 0 12px var(--meta-glow);
+}
+
+#debug-screen input:focus,
+#debug-screen select:focus {
+  border-color: var(--meta-starlight);
+  outline: none;
+  box-shadow: 0 0 12px var(--meta-glow);
+}
+
+/* Primary "すべてオン / バディーにする" actions hold emphasis with a starlight frame + bright moonlight fill;
+   the enemy/danger actions keep a stronger hairline so they stay distinguishable without a red literal pin. */
+#debug-screen .primary-action {
+  border: 1px solid var(--meta-starlight);
+  background: var(--meta-night-2);
+  color: var(--meta-silver-strong);
+}
+
+#debug-screen .danger-action {
+  border: 1px solid var(--meta-line-strong);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver-strong);
+}
+
+/* Clickable flag / LLM-request title rows read as quiet moonlight rows that flare a starlight edge on hover. */
+#debug-screen .flag-title-button,
+#debug-screen .llm-request-title-button {
+  border: 1px solid var(--meta-line);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver);
+}
+
+#debug-screen .flag-title-button:hover:not(:disabled),
+#debug-screen .flag-title-button:focus-visible,
+#debug-screen .llm-request-title-button:hover:not(:disabled),
+#debug-screen .llm-request-title-button:focus-visible {
+  border-color: var(--meta-starlight);
+  color: var(--meta-silver-strong);
+  box-shadow: 0 0 12px var(--meta-glow);
+}
+

@@ -1,0 +1,197 @@
+/* ── 作りたい印（craft pins）全画面共通・各トークン層連動 ── */
+.academy-workshop-row,
+.academy-alchemy-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  align-items: center;
+  column-gap: 4px;
+}
+
+.academy-workshop-row[hidden],
+.academy-alchemy-row[hidden] {
+  display: none;
+}
+
+.craft-pin-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  opacity: 1;
+  transition: opacity 180ms ease, color 180ms ease, filter 180ms ease;
+}
+
+.craft-pin-toggle .craft-pin-star {
+  display: block;
+  width: 17px;
+  height: 17px;
+}
+
+#academy-workshop-screen .craft-pin-toggle[data-pin-state="unpinned"] {
+  color: var(--workshop-ink-dim);
+  opacity: 0.72;
+}
+
+#academy-alchemy-screen .craft-pin-toggle[data-pin-state="unpinned"] {
+  color: var(--alchemy-ink-dim);
+  opacity: 0.72;
+}
+
+#academy-workshop-screen .craft-pin-toggle:hover:not(:disabled),
+#academy-workshop-screen .craft-pin-toggle:focus-visible {
+  opacity: 1;
+  color: var(--workshop-ink-strong);
+  outline: none;
+}
+
+#academy-alchemy-screen .craft-pin-toggle:hover:not(:disabled),
+#academy-alchemy-screen .craft-pin-toggle:focus-visible {
+  opacity: 1;
+  color: var(--alchemy-ink-strong);
+  outline: none;
+}
+
+#academy-workshop-screen .craft-pin-toggle[data-pin-state="starlight"],
+#academy-alchemy-screen .craft-pin-toggle[data-pin-state="starlight"] {
+  color: var(--routing-starlight);
+  opacity: 1;
+  filter: drop-shadow(0 0 6px var(--routing-glow));
+}
+
+#academy-workshop-screen .craft-pin-toggle[data-pin-state="gold"] {
+  color: var(--workshop-amber);
+  opacity: 1;
+  filter: drop-shadow(0 0 8px var(--workshop-amber-soft));
+}
+
+#academy-alchemy-screen .craft-pin-toggle[data-pin-state="gold"] {
+  color: var(--alchemy-amber);
+  opacity: 1;
+  filter: drop-shadow(0 0 8px var(--alchemy-amber-soft));
+}
+
+.craft-pin-toggle:disabled {
+  opacity: 0.24;
+  cursor: default;
+  filter: none;
+}
+
+.craft-pin-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: opacity 180ms ease, color 180ms ease;
+}
+
+.craft-pin-badge .craft-pin-star {
+  display: block;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+}
+
+/* 採取画面: .gathering-label の 4 行目（星明かり／淡い金色＋所持/必要） */
+#gathering-screen .gathering-pin-badge {
+  margin-top: 2px;
+  font-size: var(--fs-quiet);
+}
+
+#gathering-screen .gathering-pin-badge[data-pin-state="starlight"] {
+  color: var(--routing-starlight);
+  text-shadow: 0 0 8px var(--routing-glow), var(--shelf-ellipse-shadow);
+}
+
+#gathering-screen .gathering-pin-badge[data-pin-state="gold"] {
+  color: var(--terrace-place-glow);
+  text-shadow: 0 0 8px var(--shelf-glow), var(--shelf-ellipse-shadow);
+}
+
+/* 購買画面: 棚・手もとのラベル直下（星明かり／淡い金色＋所持/必要） */
+#shop-screen .shop-ware-pin-badge,
+#shop-screen .shop-owned-pin-badge {
+  margin-top: 3px;
+  font-size: var(--fs-quiet);
+}
+
+#shop-screen .shop-ware-pin-badge[data-pin-state="starlight"],
+#shop-screen .shop-owned-pin-badge[data-pin-state="starlight"] {
+  color: var(--shelf-star);
+  text-shadow: 0 0 8px var(--shelf-lit), var(--shelf-ellipse-shadow);
+}
+
+#shop-screen .shop-ware-pin-badge[data-pin-state="gold"],
+#shop-screen .shop-owned-pin-badge[data-pin-state="gold"] {
+  color: var(--terrace-place-glow);
+  text-shadow: 0 0 8px var(--routing-gold-glow), var(--shelf-ellipse-shadow);
+}
+
+/* 持ち物ドロワー（学院マップ・昼会話） */
+.craft-pin-ledger-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+#academy-map-screen .academy-map-info-ledger-pin-badge,
+#conversation-day-screen .conversation-day-info-ledger-pin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+}
+
+#academy-map-screen .academy-map-info-ledger-pin-badge .craft-pin-badge-count,
+#conversation-day-screen .conversation-day-info-ledger-pin-badge .craft-pin-badge-count {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+}
+
+#academy-map-screen .academy-map-info-ledger-materia .academy-map-info-ledger-pin-badge[data-pin-state="starlight"],
+#academy-map-screen .academy-map-info-ledger-pin-badge[data-pin-state="starlight"] {
+  color: var(--routing-starlight);
+  text-shadow: 0 0 8px var(--routing-glow);
+}
+
+#academy-map-screen .academy-map-info-ledger-materia .academy-map-info-ledger-pin-badge[data-pin-state="gold"],
+#academy-map-screen .academy-map-info-ledger-pin-badge[data-pin-state="gold"] {
+  color: var(--am-night-moon);
+  text-shadow: 0 0 8px var(--am-night-glow);
+}
+
+#conversation-day-screen .conversation-day-info-ledger-materia .conversation-day-info-ledger-pin-badge[data-pin-state="starlight"],
+#conversation-day-screen .conversation-day-info-ledger-pin-badge[data-pin-state="starlight"] {
+  color: var(--routing-starlight);
+  text-shadow: 0 0 8px var(--routing-glow);
+}
+
+#conversation-day-screen .conversation-day-info-ledger-materia .conversation-day-info-ledger-pin-badge[data-pin-state="gold"],
+#conversation-day-screen .conversation-day-info-ledger-pin-badge[data-pin-state="gold"] {
+  color: var(--cd-amber);
+  text-shadow: 0 0 8px var(--cd-glow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .craft-pin-toggle,
+  .craft-pin-badge {
+    transition: opacity 80ms ease;
+  }
+}
+

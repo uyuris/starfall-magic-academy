@@ -1,0 +1,135 @@
+/* Full-screen-direct meta screen (no shell window): the night ground fills the whole screen and the copy floats
+   directly over it, the same いきなり背景 standard as the slot-load / settings meta screens. */
+#academy-loading-screen.active {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.academy-loading-shell {
+  position: relative;
+  display: grid;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Single metaphysical-moonlight backdrop: one static night background (no image rotation) with a silver starfield
+   twinkle over it (JS-driven canvas) and, over that, the progress-driven constellation overlay. Full-bleed so the
+   night art reaches every edge, leaving a quiet mid-tone the copy reads over. */
+.academy-loading-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.academy-loading-background {
+  position: absolute;
+  inset: 0;
+  background:
+    var(--meta-load-scrim),
+    url('/canonical/load/loading_night.jpg');
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+.academy-loading-starfield {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Progress-driven constellation overlay: sits over the ambient starfield in the same backdrop, tracing silver
+   star-to-star lines one segment per observed progress event (JS-driven canvas). Full-bleed + inert like the
+   starfield; the moonlight silver line/node colors live in the JS drawing (test-by-token has no literal here).
+   Every wait on the box shows the wait sigil (#wait-sigil) instead, and the constellation keeps counting unseen
+   for the star road (metaJourney.js) to copy. */
+.academy-loading-constellation {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+/* 読み込みの字は、夜の道行きの星の道（.journey-road-copy）に写る字と同じ姿: 枠も地も持たず、画面の下から 13% の高さの中ほどに、
+   題と一行を中央揃えで夜の上に直に置く。 */
+.academy-loading-copy {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 13%;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 0 24px;
+  text-align: center;
+}
+
+/* Slide-up entrance, then once the copy lands (after the 720ms entrance) it holds
+   for ~3s and gently fades out so the key visual is no longer obscured. The
+   autohide delay is the entrance duration plus the ~3s hold, so the fade begins
+   ~3s after the copy reaches its resting position — not when the loading screen
+   first opens. */
+#academy-loading-screen.active .academy-loading-copy {
+  animation:
+    academy-loading-copy-rise 720ms ease both,
+    academy-loading-copy-autohide 640ms ease calc(720ms + 3000ms) forwards;
+}
+
+.academy-loading-copy h2 {
+  margin: 0;
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-lg);
+  font-weight: 400;
+  letter-spacing: 0.2em;
+  text-shadow: 0 0 14px var(--meta-glow), 0 1px 8px var(--meta-night-0);
+}
+
+.academy-loading-copy p {
+  margin: 0;
+  color: var(--meta-silver);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.1em;
+  text-shadow: 0 1px 8px var(--meta-night-0);
+}
+
+@keyframes academy-loading-copy-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes academy-loading-copy-autohide {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* No slide-up under reduced motion, but the window still fades away after the
+     same ~3s hold so the key visual is revealed (opacity fade only, no motion).
+     The starfield canvas draws a single static field via the shared ambient part. */
+  #academy-loading-screen.active .academy-loading-copy {
+    animation: academy-loading-copy-autohide 640ms ease 3000ms forwards;
+  }
+}
+

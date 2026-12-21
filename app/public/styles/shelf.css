@@ -1,0 +1,229 @@
+.training-legacy-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(340px, 0.9fr);
+  gap: 16px;
+  align-items: start;
+}
+
+/* ── 棚の画面（購買・採取・鍛錬） ──────────────────────────────────────────────────────────────────────────
+   三つの画面は一つの層の組み方を分け合う: 地（入るときの待機幕と同じ絵を画面いっぱいに敷く・src は app.js が一か所から入れる）と
+   上下の縁だけの沈め、左上の場所の名（placeHeading.css の .place-heading）、右上の値と戻るアイコン、選ぶもの（円か板＋その下の名と値）、菱形の数の印、字の下の温墨の
+   楕円。色は三画面で一組の昼のトークン（琥珀と象牙）。 */
+:root {
+  /* 購買の地の縦位置（学院マップの覗きから購買へ沈むときも、覗きの絵がこの位置へ寄る・academyMapLayer.css）。 */
+  --shop-ground-position: 50% 62%;
+}
+
+.shelf-screen {
+  position: relative;
+  overflow: hidden;
+  color: var(--shelf-ink);
+  background: var(--shelf-ground-bg);
+  font-family: var(--runtime-reading-font);
+}
+
+.gathering-screen,
+.academy-training-screen {
+  --shelf-ground-bg: var(--day-bg-0);
+  --shelf-ellipse-bg: radial-gradient(ellipse 50% 50% at 50% 50%, rgb(28 22 16 / 0.66), rgb(28 22 16 / 0.40) 58%, transparent 100%);
+  --shelf-ellipse-shadow: 0 1px 4px rgb(24 18 12 / 0.90);
+  --shelf-ink: var(--day-ink-strong);
+  --shelf-ink-dim: var(--day-ink);
+  --shelf-star: var(--day-accent-warm);
+  --shelf-line: var(--day-line-strong);
+  --shelf-well: rgb(28 22 16 / 0.78);
+  --shelf-glow: rgb(240 178 74 / 0.7);
+  --shelf-lit: rgb(255 241 207 / 0.5);
+  --shelf-sigil-shadow: 0 4px 16px rgb(0 0 0 / 0.45);
+  --shelf-grade-gathering: linear-gradient(180deg, rgb(10 9 5 / 0.6), rgb(10 9 5 / 0.08) 20%, transparent 50%, rgb(10 9 5 / 0.42));
+  --shelf-grade-training: linear-gradient(180deg, rgb(12 9 4 / 0.66), rgb(12 9 4 / 0.12) 24%, transparent 46%, rgb(12 9 4 / 0.18) 70%, rgb(12 9 4 / 0.5));
+  --place-heading-ink: var(--shelf-ink);
+  --place-heading-halo: rgb(24 18 12);
+}
+
+/* 深夜の購買: 黒夜〜黒曜の地（--shop-bg-0 / --shop-bg-1）に温金（--shop-accent / --shop-accent-soft）の光と昼棚シジルを調和させる。 */
+.shop-screen {
+  --shelf-ground-bg: var(--shop-bg-0);
+  --shelf-ellipse-bg: radial-gradient(ellipse 50% 50% at 50% 50%, rgb(5 6 15 / 0.74), rgb(12 14 19 / 0.46) 58%, transparent 100%);
+  --shelf-ellipse-shadow: var(--shop-halo);
+  --shelf-ink: var(--shop-ink-strong);
+  --shelf-ink-dim: var(--shop-ink);
+  --shelf-star: var(--shop-accent);
+  --shelf-line: var(--shop-line-strong);
+  --shelf-well: var(--shop-bg-2);
+  --shelf-glow: var(--shop-glow);
+  --shelf-lit: rgb(255 241 207 / 0.5);
+  --shelf-sigil-shadow: 0 4px 16px rgb(5 6 15 / 0.64);
+  --shelf-grade-shop:
+    radial-gradient(ellipse 16% 28% at 87% 28%, rgb(12 14 19 / 0.62), rgb(12 14 19 / 0.34) 55%, transparent 100%),
+    linear-gradient(180deg, rgb(5 6 15 / 0.72), rgb(12 14 19 / 0.18) 22%, transparent 50%, rgb(5 6 15 / 0.56));
+  --place-heading-ink: var(--shelf-ink);
+  --place-heading-halo: rgb(5 6 15);
+}
+
+.shelf-screen button {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.shelf-screen button:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+/* 地と沈め */
+.shelf-ground {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.shelf-grade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gathering-screen .shelf-grade {
+  background: var(--shelf-grade-gathering);
+}
+
+/* 購買の沈め: 黒夜〜黒曜の地になじむ上下の縁に、右上の窓辺の明るさが棚の上の段の右端（掘り出し物と右端の品）に重なる範囲だけを穏やかに沈める楕円を重ねる。 */
+.shop-grade {
+  background: var(--shelf-grade-shop);
+}
+
+.academy-training-screen {
+  /* 地の絵の置き方（単一舞台 1440×900 基準・#place-veil も読む）: 絵（1672x941）が舞台全体を覆う大きさで、左右は真ん中・
+     上下は 40% で切る。地の img はこの配置先に置く。 */
+  --training-art-box-h: var(--stage-h);
+  --training-art-w: max(var(--stage-w), calc(var(--training-art-box-h) * 1672 / 941));
+  --training-art-h: max(calc(var(--stage-w) * 941 / 1672), var(--training-art-box-h));
+  --training-art-top: calc((var(--training-art-box-h) - var(--training-art-h)) * 0.4);
+  --place-art-size: var(--training-art-w) var(--training-art-h);
+  --place-art-position: calc((var(--stage-w) - var(--training-art-w)) / 2) var(--training-art-top);
+}
+
+.academy-training-screen .shelf-ground {
+  inset: auto;
+  top: var(--training-art-top);
+  left: calc((var(--stage-w) - var(--training-art-w)) / 2);
+  width: var(--training-art-w);
+  height: var(--training-art-h);
+}
+.academy-training-screen .shelf-grade {
+  background: var(--shelf-grade-training);
+}
+
+/* 購買の地の縦位置。購買の沈め（.shop-grade）は、学院マップの覗きから購買へ移るあいだに覗きの絵の上で
+   同じ沈めが満ちる（academyMapLayer.js）ので、沈みきった覗きの絵がそのまま購買の地になる。 */
+.shop-screen .shelf-ground { object-position: var(--shop-ground-position); }
+
+/* 字の下の楕円（棚の画面のトークンの温墨） */
+.shelf-ellipse {
+  border-image: var(--shelf-ellipse-bg) 0 fill / 0 / 13px 29px;
+  text-shadow: var(--shelf-ellipse-shadow);
+}
+
+/* 右上の値と戻るアイコン（左上の場所の名は placeHeading.css の .place-heading） */
+.shelf-cluster {
+  position: absolute;
+  right: 30px;
+  top: 22px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.shelf-screen .shelf-sigil {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border: 1px solid var(--shelf-line);
+  border-radius: 50%;
+  background: var(--shelf-well);
+  box-shadow: var(--shelf-sigil-shadow);
+  cursor: pointer;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.shelf-screen .shelf-sigil svg {
+  width: 34px;
+  height: 34px;
+}
+
+.shelf-screen .shelf-sigil:is(:hover, :focus-visible) {
+  outline: none;
+  border-color: var(--shelf-star);
+  box-shadow: 0 0 0 1px var(--shelf-star), 0 0 18px var(--shelf-glow);
+}
+
+/* 選ぶものの下の名と値 */
+.shelf-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-top: 10px;
+  white-space: nowrap;
+}
+
+.shelf-label-name {
+  font-size: var(--fs-popup);
+  letter-spacing: 0.04em;
+}
+
+.shelf-label-value {
+  color: var(--shelf-ink-dim);
+  font-size: var(--fs-quiet);
+}
+
+.shelf-item-image {
+  object-fit: contain;
+}
+
+/* 菱形の数の印（鍛錬の残りの回数・採取の在庫） */
+.shelf-diamonds {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.shelf-diamond {
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--shelf-star);
+  transform: rotate(45deg);
+  transition: background 320ms ease, box-shadow 320ms ease, opacity 320ms ease;
+}
+
+.shelf-diamond[data-state="left"] {
+  background: var(--shelf-star);
+  box-shadow: 0 0 8px var(--shelf-glow);
+}
+
+.shelf-diamond[data-state="spent"] { opacity: 0.45; }
+
+/* 着いたら、地の上の名・値・選ぶものが静かに表示される（地は入るときの待機幕の絵のまま動かない）。 */
+.shelf-screen.active > :is(.place-heading, .shelf-cluster, .shop-shelves, .shop-satchel, .gathering-spots, .academy-training-params, .academy-training-drills) {
+  animation: shelf-arrive 520ms ease both;
+}
+
+@keyframes shelf-arrive {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf-screen.active > :is(.place-heading, .shelf-cluster, .shop-shelves, .shop-satchel, .gathering-spots, .academy-training-params, .academy-training-drills) { animation: none; }
+}
+

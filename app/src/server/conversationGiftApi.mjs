@@ -131,6 +131,7 @@ export async function handleConversationGiftApi({
     result: {
       item: { item_id: item.item_id, name: item.name, category: item.category },
       reaction_text: reaction.reaction_text,
+      handover_narration: reaction.handover_narration,
       effect: applied.effect,
       inventory: applied.inventory
     },

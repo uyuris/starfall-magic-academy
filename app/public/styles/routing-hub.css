@@ -1,0 +1,76 @@
+/* ── Routing hub screen ─────────────────────────────────────────────────────
+   The hub itself (the terrace, its left-rail screens and the star cradle) is drawn by hubTerrace.css. What stays
+   here is what the hub shares with the rest of the shell: the viewport fill, the failure-notice grammar the errand /
+   study circle arrival status lines share, and the guide's character popup. */
+
+/* Fill the viewport for the routing hub (a full-screen play surface, topbar hidden in
+   play mode) so its internal flex layout resolves — the same height-aware pattern the
+   academy map / room use. */
+.layout:has(#routing-hub-screen.active) {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* 失敗の通知: the error color of the routing token family (a pale moon-rose on the deep night), declared once for the
+   status lines that carry the failure notice — the hub, the card rooms (errand / study circle) and the 錬成室 arrival a
+   hub dispatch lands on — so every notice reads in the same routing color and no academy-side token is borrowed. */
+.routing-hub-screen,
+.room-cards-status,
+.academy-atelier-status {
+  --routing-error: #f3c2cc;
+}
+
+/* The notice itself: the mark — 途切れた星の道 (two star points and a path that breaks off midway), then the destination
+   name — and, on a row of its own, the landing's one line when it has one. The glyph takes the mark's color; the line
+   is the hub's own state, in the hub's status silver, so the name above never reads as its subject. */
+.routing-hub-status:has(.routing-failure-glyph),
+.room-cards-status:has(.routing-failure-glyph),
+.academy-atelier-status:has(.routing-failure-glyph) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45em;
+}
+
+.routing-failure-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6em;
+}
+
+.routing-failure-line {
+  color: var(--routing-silver-dim);
+}
+
+.routing-failure-glyph {
+  flex: 0 0 auto;
+  width: 3.2em;
+  height: 1.6em;
+  overflow: visible;
+  filter: drop-shadow(0 0 4px var(--routing-error));
+}
+
+.routing-failure-glyph-star {
+  fill: currentColor;
+}
+
+.routing-failure-glyph-path,
+.routing-failure-glyph-break {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.routing-failure-glyph-break {
+  opacity: 0.7;
+}
+
+.routing-failure-destination {
+  letter-spacing: 0.12em;
+}
+

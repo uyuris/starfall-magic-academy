@@ -1,0 +1,192 @@
+/* 枠のない小さなポップアップ（.quiet-popup）。確認・小さな選択パネル・詳しい表示を、箱に入れずに暗い幕の上へ静かに浮かべる共通の部品。
+   - 根: .quiet-popup に色調 data-tone="day|night" を立てる。<dialog> でも、画面の中に重ねる要素でもよい。
+   - 幕: <dialog> は ::backdrop、要素は .quiet-popup-veil。中ほどの濃い色から外へ薄れる楕円に blur(4px)。楕円の大きさ・中心・濃い芯の幅は
+     根に --quiet-veil-x / --quiet-veil-y / --quiet-veil-at / --quiet-veil-core を置いて、ポップアップの大きさと配置先に合わせる。
+   - 枠: .quiet-popup-frame。線・地・影・角丸を持たず、見出し（.quiet-popup-title）と本文（.quiet-popup-text）を左揃えで置く。階層は余白と字の濃淡だけ。
+   - 操作: .quiet-popup-actions に、確認の二択を同じ書体・同じ重さの静かな字のボタン（<button> に名の字だけ）で、左にやめる側・右に決める側の
+     順に並べる。ボタンは線・地・枠・横の余白を持たないので、頭の字の左端は見出し・本文の左端と揃う。hover と :focus-visible で光る。
+   - 確認の二択（中央揃えの構図）: 操作の行に .quiet-popup-pair を重ねると、行を枠いっぱいに広げ、二つのボタンと間を一つのかたまりにして
+     行の中央に置く。字数がどう違っても、かたまり（左のボタンの左端〜右のボタンの右端）の中央が行の中心＝枠の中心＝星の真下に来る。間は 28px
+     （置く場所が column-gap で変えてよい）。左揃えの構図のパネルと、ボタンが一つの行には付けない。
+   - 飾り: .quiet-popup-ornament（字を持たない空の要素・aria-hidden）。確認の見出しの上に置く小さな四芒の星と、星の左右へ伸びて消える極細の罫。
+     左右対称で、星が要素の中央に立ち、星のまわりに淡い光がにじむ。置く枠は中央揃えにして、星の真下に見出し・本文・二択のかたまりの中央を並べる
+     （枠の揃え方と余白は置く場所の規則が持つ）。開くときに一度だけ、星が光り罫が星の側から伸びる。
+   色は色調の token だけ: 夜は --meta-*、昼は --cl-day-*。置く場所がその token を持つこと（持たない場所は、その場所の規則で渡す）。 */
+.quiet-popup[data-tone='night'] {
+  --quiet-deep: var(--meta-night-0);
+  --quiet-fade: var(--meta-shadow);
+  --quiet-word-strong: var(--meta-silver-strong);
+  --quiet-word: var(--meta-silver);
+  --quiet-word-dim: var(--meta-silver-dim);
+  --quiet-glow: var(--meta-glow);
+  --quiet-accent: var(--meta-starlight);
+}
+
+.quiet-popup[data-tone='day'] {
+  --quiet-deep: var(--cl-day-ink-0);
+  --quiet-fade: color-mix(in srgb, var(--cl-day-ink-0) 56%, transparent);
+  --quiet-word-strong: var(--cl-day-ivory-strong);
+  --quiet-word: var(--cl-day-ivory);
+  --quiet-word-dim: var(--cl-day-ivory-dim);
+  --quiet-glow: color-mix(in srgb, var(--cl-day-gold-bright) 35%, transparent);
+  --quiet-accent: var(--cl-day-gold-bright);
+}
+
+.quiet-popup {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--quiet-word);
+}
+
+dialog.quiet-popup {
+  padding: 0;
+}
+
+.quiet-popup::backdrop,
+.quiet-popup-veil {
+  background: radial-gradient(
+    ellipse var(--quiet-veil-x, 46%) var(--quiet-veil-y, 40%) at var(--quiet-veil-at, 50% 50%),
+    var(--quiet-deep) var(--quiet-veil-core, 0%),
+    var(--quiet-fade)
+  );
+  backdrop-filter: blur(4px);
+}
+
+.quiet-popup .quiet-popup-frame {
+  display: grid;
+  gap: 14px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  color: var(--quiet-word);
+  text-align: left;
+  text-shadow: 0 0 2px var(--quiet-deep), 0 0 7px var(--quiet-fade);
+}
+
+.quiet-popup .quiet-popup-title {
+  margin: 0;
+  color: var(--quiet-word-strong);
+  font-size: var(--fs-popup);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+
+.quiet-popup .quiet-popup-text {
+  margin: 0;
+  color: var(--quiet-word);
+  font-size: var(--fs-quiet);
+  line-height: 1.7;
+}
+
+.quiet-popup .quiet-popup-actions {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 28px;
+}
+
+.quiet-popup .quiet-popup-pair {
+  justify-content: center;
+  justify-self: stretch;
+}
+
+.quiet-popup .quiet-popup-actions button {
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--quiet-word-dim);
+  font-family: inherit;
+  font-size: var(--fs-quiet);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-shadow: inherit;
+  cursor: pointer;
+  transition: color 150ms ease, text-shadow 150ms ease;
+}
+
+.quiet-popup .quiet-popup-actions button:is(:hover, :focus-visible):not(:disabled) {
+  outline: none;
+  color: var(--quiet-word-strong);
+  text-shadow: 0 0 2px var(--quiet-deep), 0 0 12px var(--quiet-glow);
+}
+
+.quiet-popup .quiet-popup-actions button:active:not(:disabled) {
+  color: var(--quiet-accent);
+}
+
+.quiet-popup .quiet-popup-ornament {
+  position: relative;
+  display: block;
+  width: 248px;
+  height: 13px;
+  background: radial-gradient(closest-side, var(--quiet-glow), transparent) center / 57px 100% no-repeat;
+  filter: drop-shadow(0 0 4px var(--quiet-glow));
+}
+
+.quiet-popup .quiet-popup-ornament::before,
+.quiet-popup .quiet-popup-ornament::after {
+  content: '';
+  position: absolute;
+  animation: quiet-popup-ornament-light 520ms ease-out both;
+}
+
+.quiet-popup .quiet-popup-ornament::before {
+  top: 6px;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--quiet-word-dim) 30%,
+    var(--quiet-word-dim) calc(50% - 16px),
+    transparent calc(50% - 16px),
+    transparent calc(50% + 16px),
+    var(--quiet-word-dim) calc(50% + 16px),
+    var(--quiet-word-dim) 70%,
+    transparent
+  );
+  transform-origin: center;
+  animation-name: quiet-popup-ornament-draw;
+}
+
+.quiet-popup .quiet-popup-ornament::after {
+  top: 0;
+  left: calc(50% - 6.5px);
+  width: 13px;
+  height: 13px;
+  background: var(--quiet-word-strong);
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+}
+
+@keyframes quiet-popup-ornament-light {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes quiet-popup-ornament-draw {
+  from {
+    opacity: 0;
+    transform: scaleX(0.35);
+  }
+}
+
+/* 動きを減らす設定では、ポップアップの中の動きを全部止める（開く動き・光る動きとも、切り替えるだけにする）。 */
+@media (prefers-reduced-motion: reduce) {
+  .quiet-popup,
+  .quiet-popup *,
+  .quiet-popup .quiet-popup-ornament::before,
+  .quiet-popup .quiet-popup-ornament::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

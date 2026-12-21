@@ -6,7 +6,7 @@ import {
 import { resolveCharacterSpeechConstraints } from '../llm/characterSpeechConstraints.mjs';
 import { appendWeeklyActivityFacts } from '../weeklyActivityFacts.mjs';
 import { buildContinuityPromptContext, mergeWorkRecordsById } from '../llm/continuityPromptContext.mjs';
-import { getContinuityRecordStatus, pendingRecalledWorkRecordIds, resetContinuityRecords, selectRelevantWorkRecords, startInteractionSession } from '../llm/conversationPipeline.mjs';
+import { getContinuityRecordStatus, pendingRecalledWorkRecordIds, resetContinuityRecords, resolveEventContextForPrompt, selectRelevantWorkRecords, startInteractionSession } from '../llm/conversationPipeline.mjs';
 import { ensureSelectableCharacterStorage } from '../characterCatalog.mjs';
 import { ensureCreatureStorage, isCreatureId } from '../creatureCatalog.mjs';
 import {
@@ -48,19 +48,6 @@ async function readDialogueActor(root, actorId) {
     readJsonIfExists(root, `${actor.basePath}/skills.json`)
   ]);
   return { profile, flags, skills: normalizeDialogueActorSkillsFile(skills, actor.id) };
-}
-
-function enrichEventContextWithSourceWorkRecord(eventContext, workRecords) {
-  if (!eventContext || typeof eventContext !== 'object') return null;
-  const sourceConversationId = String(eventContext.source_conversation_id ?? '').trim();
-  const sourceWorkRecordId = sourceConversationId ? `wr_${sourceConversationId}` : '';
-  const sourceWorkRecord = workRecords.find((record) => record.id === sourceWorkRecordId);
-  if (!sourceWorkRecord?.body) return { ...eventContext };
-  return {
-    ...eventContext,
-    source_work_record_id: sourceWorkRecord.id,
-    source_work_record_body: sourceWorkRecord.body
-  };
 }
 
 function conversationActorContextFromActiveConversation(conversation) {
@@ -203,7 +190,11 @@ export async function handleInteractionContinuityApi({
       skills: character.skills.skills,
       workRecords: continuityPromptContext.workRecordsForPrompt,
       eventContext: state.current_interaction_character_id === normalizedCharacterId
-        ? enrichEventContextWithSourceWorkRecord(state.pending_interaction_context, workRecords)
+        ? resolveEventContextForPrompt({
+          eventContext: state.pending_interaction_context ?? null,
+          allWorkRecords: workRecords,
+          displayName: previewProfile.display_name
+        })
         : null,
       currentConversation,
       characterSpeechConstraints,

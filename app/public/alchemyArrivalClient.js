@@ -186,9 +186,10 @@ export function validateAlchemyRecipe(recipe) {
   };
 }
 
-// Validate the whole GET /api/alchemy book payload and return the validated week + normalized recipes + the
-// server-authoritative exit. Fail-fast on a non-object response, a missing/invalid week (a non-negative integer
-// elapsed_weeks — the header source), a set that is not exactly 56 recipes, any malformed recipe, or a
+// Validate the whole GET /api/alchemy book payload and return the validated week + normalized recipes + whether this
+// week's brew is already made (content_entered — the exit then spends the week) + the server-authoritative exit.
+// Fail-fast on a non-object response, a missing/invalid week (a non-negative integer elapsed_weeks — the header
+// source), a set that is not exactly 56 recipes, any malformed recipe, a non-boolean content_entered, or a
 // missing/empty post_content_screen (the exit the stay-and-craft screen leaves through — alchemy has NO
 // affordability guarantee, so the exit MUST be present rather than depending on an affordable recipe). There is
 // deliberately NO "at least one affordable" invariant (every recipe may be unaffordable — a valid, if unlucky,
@@ -202,9 +203,12 @@ export function validateAlchemyBookPayload(payload) {
   if (!Array.isArray(recipes) || recipes.length !== ALCHEMY_RECIPE_COUNT) {
     throw new Error(`alchemy book: expected exactly ${ALCHEMY_RECIPE_COUNT} recipes, got ${Array.isArray(recipes) ? recipes.length : JSON.stringify(recipes)}`);
   }
+  if (typeof payload.content_entered !== 'boolean') {
+    throw new Error(`alchemy book: content_entered must be a boolean (got ${JSON.stringify(payload.content_entered)})`);
+  }
   const postContentScreen = assertAlchemyString(payload.post_content_screen, 'post_content_screen');
   const normalized = recipes.map((recipe) => validateAlchemyRecipe(recipe));
-  return { week: payload.week, recipes: normalized, postContentScreen };
+  return { week: payload.week, recipes: normalized, contentEntered: payload.content_entered, postContentScreen };
 }
 
 // A stable sort of validated recipes into 分類 (category) order, preserving the authored order within a category
@@ -213,6 +217,27 @@ export function validateAlchemyBookPayload(payload) {
 export function sortAlchemyRecipes(recipes) {
   const categoryRank = (recipe) => ALCHEMY_CATEGORY_ORDER.indexOf(recipe.category);
   return [...recipes].sort((a, b) => categoryRank(a) - categoryRank(b));
+}
+
+// The board's client-side filter is an AND composition (分類 × craftableOnly) over the ALREADY-VALIDATED normalized
+// recipes. ALCHEMY_FILTER_ALL on category drops that constraint; craftableOnly: true narrows to affordable recipes only.
+export const ALCHEMY_FILTER_ALL = 'all';
+
+function assertAlchemyFilter(filter) {
+  if (!filter || typeof filter !== 'object' || typeof filter.craftableOnly !== 'boolean') {
+    throw new Error(`alchemy filter: craftableOnly must be a boolean (got ${JSON.stringify(filter?.craftableOnly)})`);
+  }
+}
+
+export function alchemyRecipeMatchesFilter(recipe, filter) {
+  assertAlchemyFilter(filter);
+  return (filter.category === ALCHEMY_FILTER_ALL || recipe.category === filter.category)
+    && (!filter.craftableOnly || recipe.affordable === true);
+}
+
+export function alchemyVisibleRecipes(recipes, filter) {
+  assertAlchemyFilter(filter);
+  return recipes.filter((recipe) => alchemyRecipeMatchesFilter(recipe, filter));
 }
 
 // The `materials` payload for a choice craft: the player picks one element option, and the backend expects
@@ -224,10 +249,33 @@ export function buildAlchemyChoiceMaterials(itemId, quantity) {
   return [{ item_id: itemId, quantity }];
 }
 
+// The crafted item's effect gains: the boost categories (self_boost / ally_boost) carry a non-empty [{ name, amount }]
+// (a parameter label and its positive integer amount) the popup lays out as a gain list; every other category carries
+// null. A missing / malformed list, or a list on a non-boost category, is malformed → throw.
+const ALCHEMY_GAIN_CATEGORIES = Object.freeze(['self_boost', 'ally_boost']);
+function validateCraftedEffectGains(gains, category) {
+  if (!ALCHEMY_GAIN_CATEGORIES.includes(category)) {
+    if (gains !== null) throw new Error(`alchemy craft: crafted_item.effect_gains must be null for ${category} (got ${JSON.stringify(gains)})`);
+    return null;
+  }
+  if (!Array.isArray(gains) || gains.length === 0) {
+    throw new Error(`alchemy craft: crafted_item.effect_gains must be a non-empty array for ${category} (got ${JSON.stringify(gains)})`);
+  }
+  return gains.map((gain, index) => {
+    if (!gain || typeof gain !== 'object' || Array.isArray(gain)) {
+      throw new Error(`alchemy craft: crafted_item.effect_gains[${index}] must be an object (got ${JSON.stringify(gain)})`);
+    }
+    return {
+      name: assertAlchemyString(gain.name, `crafted_item.effect_gains[${index}].name`),
+      amount: assertAlchemyInteger(gain.amount, `crafted_item.effect_gains[${index}].amount`, { min: 1 })
+    };
+  });
+}
+
 // Validate + normalize the crafted item from a POST /api/alchemy/craft response → the result popup's display.
 // The item's IDENTITY (item_id / category) is cross-checked against the selected recipe by resolveAlchemyCraft so
-// the popup reflects the selection; the display fields (name / description / effect_summary / quantity) are read
-// from the response (what the server actually crafted, not a blindly-trusted stale row).
+// the popup reflects the selection; the display fields (name / description / effect_summary / effect_gains / quantity) are
+// read from the response (what the server actually crafted, not a blindly-trusted stale row).
 function validateCraftedItem(item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) {
     throw new Error(`alchemy craft: crafted_item must be an object (got ${JSON.stringify(item)})`);
@@ -242,6 +290,7 @@ function validateCraftedItem(item) {
     description: assertAlchemyString(item.description, 'crafted_item.description'),
     category,
     effect_summary: assertAlchemyString(item.effect_summary, 'crafted_item.effect_summary'),
+    effect_gains: validateCraftedEffectGains(item.effect_gains, category),
     quantity: assertAlchemyInteger(item.quantity, 'crafted_item.quantity', { min: 1 })
   };
 }
@@ -252,7 +301,7 @@ function validateCraftedItem(item) {
 // never present a divergent item:
 //   - `result.recipe_id` must equal the clicked recipe's id (the server crafted the recipe the player selected);
 //   - the crafted item's item_id / category must match the selected recipe's result.
-// The display fields (name / description / effect_summary / quantity) come from the validated response. Alchemy is
+// The display fields (name / description / effect_summary / effect_gains / quantity) come from the validated response. Alchemy is
 // a STAY screen, so the returned state is adopted and the popup keeps the player in the lab; `post_content_screen`
 // is carried only for the eventual explicit exit (validated non-empty). Any missing field or ANY identity
 // divergence (recipe id / item id / category) is a contract violation → throw (no silent fallback to a stale
@@ -283,6 +332,7 @@ export function resolveAlchemyCraft(response, recipe) {
       description: item.description,
       category: item.category,
       effect_summary: item.effect_summary,
+      effect_gains: item.effect_gains,
       quantity: item.quantity
     }
   };

@@ -45,10 +45,10 @@ const ARENA_WEEK_SEED_BASE = 0x51ac_e5ee | 0;
 // tier/quantity lines whose element is rolled deterministically from the week seed at grant time.
 export const ARENA_REWARD_TABLE = Object.freeze({
   0: Object.freeze({ money: 0, materials: Object.freeze([]) }),
-  1: Object.freeze({ money: 100, materials: Object.freeze([Object.freeze({ tier: 1, quantity: 2 })]) }),
-  2: Object.freeze({ money: 300, materials: Object.freeze([Object.freeze({ tier: 1, quantity: 4 })]) }),
-  3: Object.freeze({ money: 700, materials: Object.freeze([Object.freeze({ tier: 1, quantity: 4 }), Object.freeze({ tier: 2, quantity: 2 })]) }),
-  4: Object.freeze({ money: 1600, materials: Object.freeze([Object.freeze({ tier: 1, quantity: 4 }), Object.freeze({ tier: 2, quantity: 4 })]) })
+  1: Object.freeze({ money: 250, materials: Object.freeze([Object.freeze({ tier: 1, quantity: 2 })]) }),
+  2: Object.freeze({ money: 600, materials: Object.freeze([Object.freeze({ tier: 1, quantity: 4 })]) }),
+  3: Object.freeze({ money: 1300, materials: Object.freeze([Object.freeze({ tier: 1, quantity: 4 }), Object.freeze({ tier: 2, quantity: 2 })]) }),
+  4: Object.freeze({ money: 2800, materials: Object.freeze([Object.freeze({ tier: 1, quantity: 4 }), Object.freeze({ tier: 2, quantity: 4 })]) })
 });
 
 // ----- small helpers -----

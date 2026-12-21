@@ -1,78 +1,163 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { createStorageApi } from './storage.mjs';
+
+// The places the 学院マップ holds, built once per process from the product definitions (locations.json の
+// field 舞台, gathering_points.json の採取の地点, shop_catalog.json の購買の名). The map shows two regions; a
+// location of any other region, a gathering point on a location the map does not show, or a missing shop name
+// is a broken definition and fails fast at load. Event-screen locations are 出来事の舞台, not map places.
+const ACADEMY_MAP_REGION_LABELS = Object.freeze({ academy: '学院', sanrin: '山林' });
+
+function readDefinitionJson(definitionsRoot, filename) {
+  return JSON.parse(readFileSync(path.join(definitionsRoot, filename), 'utf8'));
+}
+
+function requiredDefinitionString(value, label) {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`${label} must be a non-empty string`);
+  return value.trim();
+}
+
+function buildAcademyMapPlaces(definitionsRoot) {
+  const locations = readDefinitionJson(definitionsRoot, 'locations.json');
+  const gathering = readDefinitionJson(definitionsRoot, 'gathering_points.json');
+  const shop = readDefinitionJson(definitionsRoot, 'shop_catalog.json');
+  if (!Array.isArray(locations)) throw new Error('locations.json must be an array');
+  if (!Array.isArray(gathering?.points)) throw new Error('gathering_points.json points must be an array');
+  const regions = Object.entries(ACADEMY_MAP_REGION_LABELS).map(([id, label]) => ({ id, label, locations: [] }));
+  const regionById = new Map(regions.map((region) => [region.id, region]));
+  const locationById = new Map();
+  for (const location of locations) {
+    const id = requiredDefinitionString(location?.id, 'location id');
+    if (location.screen !== 'field') continue;
+    const region = regionById.get(location.region);
+    if (!region) throw new Error(`academy map location ${id} has a region the map does not show: ${location.region}`);
+    const place = {
+      id,
+      display_name: requiredDefinitionString(location.display_name, `location ${id} display_name`),
+      region_label: region.label,
+      gathering_point_names: []
+    };
+    region.locations.push(place);
+    locationById.set(id, place);
+  }
+  for (const point of gathering.points) {
+    const pointId = requiredDefinitionString(point?.point_id, 'gathering point_id');
+    const place = locationById.get(point.location_id);
+    if (!place) throw new Error(`gathering point ${pointId} stands on a location the academy map does not show: ${point.location_id}`);
+    place.gathering_point_names.push(requiredDefinitionString(point.display_name, `gathering point ${pointId} display_name`));
+  }
+  return {
+    regions,
+    locationById,
+    shop_name: requiredDefinitionString(shop?.shop_name, 'shop_catalog.json shop_name')
+  };
+}
+
+const academyMapPlaces = buildAcademyMapPlaces(createStorageApi().paths.definitionsRoot);
+
+// The map place of a field location id, as its region label and display name. An id the map does not show throws.
+export function academyMapPlaceOfLocation(locationId) {
+  const place = academyMapPlaces.locationById.get(locationId);
+  if (!place) throw new Error(`location is not an academy map place: ${locationId}`);
+  return { region_label: place.region_label, display_name: place.display_name };
+}
+
+// Every place the academy map holds, flattened in definition order (for collation against the definitions).
+export function academyMapPlaceList() {
+  return academyMapPlaces.regions.flatMap((region) => region.locations.map((place) => ({
+    region_label: region.label,
+    location_id: place.id,
+    display_name: place.display_name,
+    gathering_point_names: [...place.gathering_point_names]
+  })));
+}
+
+function renderAcademyMapDescription(places) {
+  const regionLines = places.regions.map((region) => (
+    `${region.label}（${region.locations.map((place) => place.display_name).join('、')}）`
+  ));
+  const gatheringLines = places.regions.flatMap((region) => region.locations
+    .filter((place) => place.gathering_point_names.length > 0)
+    .map((place) => `${region.label}の${place.display_name}（${place.gathering_point_names.join('、')}）`));
+  return [
+    '学院内と山林の場所を選んで、そこにいるキャラクターと会って話したり、採取の地点で素材を採ったり、購買で品を売り買いしたりする。',
+    '特定のキャラクターと話すには、学院マップでその人のいる場所を選ぶ。',
+    `学院マップにある場所: ${regionLines.join('。')}。`,
+    `採取の地点: ${gatheringLines.join('、')}。`,
+    `購買: ${places.shop_name}。`
+  ].join('');
+}
+
 export const routingDestinations = Object.freeze([
   Object.freeze({
     id: 'academy-map',
     label: '学院マップ',
-    description: '学院内の場所を選び、従来どおり特定キャラクターとの会話やフィールド探索へ入る。特定キャラクターとの会話はルーティングから直接ではなく学院マップ経由で入る。'
+    description: renderAcademyMapDescription(academyMapPlaces)
   }),
   Object.freeze({
     id: 'training',
     label: '鍛錬',
-    description: '六つの行動で一週間の鍛錬を進め、魔法習熟度と基礎能力のパラメーターを増減させる。'
+    description: '六つの行動で一週間の鍛錬を進めて、魔法習熟度と基礎能力のパラメーターを増減させる。'
   }),
   Object.freeze({
     id: 'dungeon',
     label: 'ダンジョン',
-    description: '自動生成ダンジョンで探索と戦闘を行い、実践を通じてパラメーターを鍛え、持ち帰り報酬を得る。'
+    description: '自動生成ダンジョンで探索と戦闘に臨み、パラメーターを鍛えて持ち帰りの報酬を得る。'
   }),
   Object.freeze({
     id: 'errand',
     label: '依頼',
-    description: '学外・学内の小さな依頼を1件引き受けて一週間を使い、依頼主との会話を経て所持金の報酬を得る。'
+    description: '学外・学内の小さな依頼を1件引き受けて一週間を費やす。依頼主との会話を経て、所持金の報酬を得る。'
   }),
   Object.freeze({
     id: 'alchemy',
     label: '調合',
-    description: '錬金術実習室で週替わりの小調合を1件行い、素材と所持金を使ってパラメーター上昇・霊薬・売却用調合品のいずれかを得る。'
+    description: '調合室にこもって、常設のレシピブックから素材と所持金をまかなえるものを滞在中に何度でも調合する。できあがる品は贈り物・仲間強化・自分用強化・消耗品・換金品のいずれかで、そのまま所持品に加わる。'
   }),
   Object.freeze({
     id: 'study_circle',
     label: '研究会',
-    description: '週替わりの研究テーマを1件選び、主催キャラクターとの会話を経て、対応する鍛錬単位のパラメーター上昇を得る。'
+    description: '週替わりの研究テーマから1件を選ぶ。主催キャラクターとの会話を経て、対応する鍛錬単位のパラメーター上昇を得る。'
   }),
   Object.freeze({
     id: 'workshop',
     label: '工房',
-    description: '学院の工房で、ダンジョンで集めた属性素材と所持金を使って武器や護符をクラフトする。腕前と素材の階級に応じた出来栄えの装備が仕上がり、実践の戦闘値に反映される。'
+    description: '学院の工房で、ダンジョンで集めた属性素材と所持金を使って武器や護符を作成する。腕前と素材の階級に応じた出来栄えで仕上がった装備は、ダンジョンの戦闘値に反映される。手持ちの一点物を一段上の階級へ打ち直すこともできる。打ち直しで出来栄えが下がることはない。'
   }),
   Object.freeze({
     id: 'library',
     label: '大書庫',
-    description: '学院の大書庫にこもり、読みたいテーマの本を探して読む。世界のロアに触れて断片を収蔵庫に残すだけの一週間で、パラメーターや習熟度は動かない。'
+    description: '学院の大書庫にこもって、読みたいテーマの本を探して読む。世界のロアに触れて断片を収蔵庫に残すだけの一週間で、パラメーターや習熟度は動かない。'
   }),
   Object.freeze({
     id: 'arena',
     label: '闘技会',
-    description: '学院公認の武闘催事に出場する。週替わりの16枠トーナメントに一人・二人・バディー観戦のいずれかで臨み、実戦の戦闘で勝ち抜いて賞金と素材を得る。'
+    description: '学院公認の武闘催事に出場する。週替わりの16枠トーナメントに一人・二人・バディー観戦のいずれかで臨む。実戦の戦闘で勝ち抜いて、賞金と素材を得る。'
   }),
   Object.freeze({
     id: 'auction',
     label: '競売場',
-    description: '宵に開かれる競売の夜会に足を運ぶ。週替わりの三つの品を、オークションマスターの司会のもとで居合わせた客と競り合い、上乗せ額を積んで武器・護符・貴重品・愛玩の品やホムンクルス候補を落札する。'
+    description: '宵に開かれる競売の夜会に足を運ぶ。週替わりの三つの品を、オークションマスターの司会のもとで居合わせた客と競り合う。上乗せ額を積んで、武器・護符・貴重品・愛玩の品や生き物を落札する。来場ごとに手持ちの品を一つ出品して、客たちの競りに委ねることもできる。'
   }),
   Object.freeze({
     id: 'lounge',
     label: '談話室',
-    description: '寮の談話室に立ち寄り、居合わせた学友三人と車座になって他愛のない語らいに加わる。相手一人と向き合う会話ではなく、複数人での掛け合いを楽しむ一週間。'
+    description: '寮の談話室に立ち寄って、居合わせた学友三人と車座になって他愛のない語らいに加わる。相手一人と向き合う会話ではなく、複数人での掛け合いを楽しむ一週間。'
   }),
   Object.freeze({
     id: 'concert_hall',
     label: '奏楽堂',
-    description: '学院の奏楽堂に常駐する楽師を訪ね、いまの気分や思い浮かぶ景色を言葉で伝えて一曲を作ってもらう。出来上がった曲はその場で演奏され収蔵棚に残り、いつでも再演できる。曲を聴いて過ごす一週間で、パラメーターや習熟度は動かない。'
-  }),
-  Object.freeze({
-    id: 'overlook',
-    label: '星見の窓',
-    description: '星見の窓から学院全体を見下ろし、生徒たちがそれぞれのしたいことを抱えて歩き、出会って言葉を交わすさまを眺める。場所に一行の書き込みを残して誰かの足を向けさせることもできる。見守って過ごす一週間で、パラメーターや習熟度は動かない。'
+    description: '学院の奏楽堂に常駐する楽師を訪ねて、いまの気分や思い浮かぶ景色を言葉で伝えて一曲を作ってもらう。出来上がった曲はその場で演奏されたあと収蔵棚に残って、いつでも再演できる。曲を聴いて過ごす一週間で、パラメーターや習熟度は動かない。'
   }),
   Object.freeze({
     id: 'homunculus',
     label: '錬成室',
-    description: '学院の建前の外にある錬成室にこもり、重い素材と大金を注いで自分だけのホムンクルスを錬成する。生まれた子は錬成室に住み、会いに行って言葉を交わせる。'
+    description: '学院の建前の外にある錬成室にこもって、重い素材と大金を注いで自分だけのホムンクルスを錬成する。生まれた子は錬成室に住んで、会いに行けば言葉を交わせる。'
   }),
   Object.freeze({
     id: 'title',
     label: '区切りをつける',
-    description: '今日はここまでにして一区切りをつけ、タイトル画面へ戻る。プレイヤーが「区切りをつけたい」「今日はここまで」と切り上げる意図を見せたときに選ぶ。この行き先だけは一週間を進めない中立な退出で、次の再開は同じ週から続く。'
+    description: '今日はここまでにして一区切りをつけて、タイトル画面へ戻る。主人公が「区切りをつけたい」「今日はここまで」と切り上げる意図を見せたときに選ぶ。この行き先だけは一週間を進めない中立な退出で、次の再開は同じ週から続く。'
   })
 ]);
 

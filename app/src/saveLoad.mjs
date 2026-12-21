@@ -4,6 +4,7 @@ import { createStorageApi, writeJsonFileAtomic } from './storage.mjs';
 import { runtimePathsManifestFilename } from './runtimePaths.mjs';
 import { validateRoutingPersonaVariant } from './playMode.mjs';
 import { isInFlightGraduationPhase2 } from './graduationEnding.mjs';
+import { readArenaTournamentSlot } from './arena/arenaTournament.mjs';
 import { ensureCharacterMutableSurface, resetSlotGameDataRoot, writeRuntimePathsManifest } from './runtimeSlotBootstrap.mjs';
 import {
   assertValidSlotId,
@@ -15,6 +16,7 @@ import {
   readActiveSlot,
   readValidActiveSlotId,
   readSlotMeta,
+  readSlotPlayedAt,
   refreshSlotMetaFromRuntime,
   resolvePlayRoot,
   resolveSlotProjectRoot,
@@ -22,8 +24,10 @@ import {
   writeSlotMeta
 } from './playSession.mjs';
 import { resolveSlotFinalizeStagingRoot } from './routingFinalizeQueue.mjs';
-import { readFootprintSummary } from './llm/footprintSummary.mjs';
+import { FOOTPRINT_SUMMARY_INCOMPATIBLE_ERROR_CODE, readFootprintSummary } from './llm/footprintSummary.mjs';
+import { CONCERT_HALL_PIECES_INCOMPATIBLE_ERROR_CODE, CONCERT_HALL_PIECES_PATH, validateConcertHallPieces } from './concertHallPieces.mjs';
 import { ROUTING_CONVERSATION_POINTER_MISSING_ERROR_CODE, assertUnconsumedRoutingConversationPointerPresent } from './routingMetaContext.mjs';
+import { withSlotMutationLock } from './slotMutationLock.mjs';
 
 async function readJson(fullPath) {
   return JSON.parse(await fs.readFile(fullPath, 'utf8'));
@@ -88,7 +92,7 @@ async function cloneCanonicalCharacterDataToSlotRoot(root, targetRoot) {
     const targetCharacterDir = path.join(targetRoot, 'game_data/characters', entry.name);
     await ensureCharacterMutableSurface({ root: targetRoot, characterId: entry.name });
 
-    for (const filename of ['skills.json', 'flags.json', 'affinity.json']) {
+    for (const filename of ['parameters.json', 'skills.json', 'flags.json', 'affinity.json']) {
       const sourcePath = path.join(mutableCharacterDir, filename);
       if (await pathExists(sourcePath)) {
         await fs.cp(sourcePath, path.join(targetCharacterDir, filename), { force: true, verbatimSymlinks: true });
@@ -110,7 +114,7 @@ async function cloneCanonicalGameDataToSlotRoot(root, targetRoot) {
   await resetSlotGameDataRoot(targetRoot);
   await writeRuntimePathsManifest({ root: targetRoot, sourceRoot: root, mutableRoot: targetGameDataRoot });
 
-  for (const relativePath of ['game_data/runtime_state.json', 'game_data/player_inventory.json', 'game_data/player_equipment.json', 'game_data/library_collection.json', 'game_data/concert_hall_pieces.json', 'game_data/homunculi.json', 'game_data/star_cradle.json', 'game_data/star_cradle_creatures.json', 'game_data/gathering_stock.json', 'game_data/mp_reserve.json', 'game_data/runtime/player_parameters.json']) {
+  for (const relativePath of ['game_data/runtime_state.json', 'game_data/player_inventory.json', 'game_data/player_equipment.json', 'game_data/library_collection.json', 'game_data/quote_bookmarks.json', 'game_data/craft_pins.json', 'game_data/concert_hall_pieces.json', 'game_data/homunculi.json', 'game_data/star_cradle.json', 'game_data/star_cradle_creatures.json', 'game_data/gathering_stock.json', 'game_data/mp_reserve.json', 'game_data/companion_equipment.json', 'game_data/runtime/player_parameters.json']) {
     const value = await storage.readJsonIfExists(relativePath);
     if (value != null) await writeJsonFileAtomic(path.join(targetRoot, relativePath), value);
   }
@@ -127,17 +131,36 @@ async function readRuntimeStateForSlot(root, slotId) {
   return await readJson(path.join(resolveSlotProjectRoot(root, slotId), 'game_data/runtime_state.json'));
 }
 
+// The slot's 奏楽堂 shelf, when the slot holds one, must meet the current schema; a shelf in an older shape
+// throws the degraded slot_concert_hall_pieces_incompatible error (never read forward). An absent shelf is the
+// honest empty state.
+async function assertSlotConcertHallPiecesCompatible(root, slotId) {
+  const surfacePath = path.join(resolveSlotProjectRoot(root, slotId), CONCERT_HALL_PIECES_PATH);
+  if (!(await pathExists(surfacePath))) return;
+  validateConcertHallPieces(await readJson(surfacePath));
+}
+
+// The stored-surface compatibility checks shared by listing, load and the active-slot routing read: the
+// routing conversation pointer, the footprint summary shape and the 奏楽堂 shelf schema. Each failure is one of
+// the closed degraded codes.
+async function assertSlotStoredSurfacesCompatible(root, slotId, state) {
+  assertUnconsumedRoutingConversationPointerPresent(state);
+  readFootprintSummary(state);
+  await assertSlotConcertHallPiecesCompatible(root, slotId);
+}
+
 // Read a slot's runtime_state for entry-contract resolution (the load/slots screen routing reads it to decide
 // whether the slot is mid graduation phase 2). Validates the slot id and existence with the same fail-fast the
-// other slot-scoped reads use; never returns a default state. A state without the routing conversation pointer
-// throws the degraded pointer-missing error, so load rejects the slot and an active one resolves incompatible.
+// other slot-scoped reads use; never returns a default state. A slot whose stored surfaces fail the
+// compatibility checks throws the degraded error, so load rejects the slot and an active one resolves
+// incompatible.
 export async function readSaveSlotRuntimeState({ root, slotId }) {
   if (!root) throw new Error('root is required');
   if (!slotId) throw new Error('slotId is required');
   const normalizedSlotId = assertValidSlotId(slotId);
   if (!(await isValidSlot(root, normalizedSlotId))) throw invalidSlotError(normalizedSlotId);
   const state = await readRuntimeStateForSlot(root, normalizedSlotId);
-  assertUnconsumedRoutingConversationPointerPresent(state);
+  await assertSlotStoredSurfacesCompatible(root, normalizedSlotId, state);
   return state;
 }
 
@@ -151,14 +174,17 @@ async function updateRuntimeStateForSlot(root, slotId, updater) {
 
 // The closed set of compatibility errors that make a slot degraded (listable-but-not-loadable) instead of
 // bricking the whole listing: the read-normalizer errors for a slot whose persisted play_mode / routing variant
-// does not meet the current write contract, and a runtime_state that predates the routing conversation pointer.
+// does not meet the current write contract, a runtime_state that predates the routing conversation pointer or
+// holds a footprint summary in another shape, and a 奏楽堂 shelf that does not meet the current schema.
 // Every other throw — I/O errors, JSON parse errors, unknown invariants — propagates unchanged (no catch-all,
 // fail-fast preserved).
 const DEGRADED_SLOT_ERROR_CODES = Object.freeze([
   'slot_play_mode_missing',
   'slot_play_mode_invalid',
   'slot_routing_persona_variant_missing',
-  ROUTING_CONVERSATION_POINTER_MISSING_ERROR_CODE
+  ROUTING_CONVERSATION_POINTER_MISSING_ERROR_CODE,
+  FOOTPRINT_SUMMARY_INCOMPATIBLE_ERROR_CODE,
+  CONCERT_HALL_PIECES_INCOMPATIBLE_ERROR_CODE
 ]);
 
 export function isDegradedSlotError(error) {
@@ -168,17 +194,18 @@ export function isDegradedSlotError(error) {
 // A degraded slot entry: load-incompatible but deletable. Carries only display metadata read directly from
 // meta.json (never a play_mode-dependent derivation) plus the machine-readable compatibility reason. The
 // "load impossible / delete possible" contract is fixed by the entry's presence in incompatible_slots; it is
-// not duplicated as flags on the entry.
-function degradedSlotEntry(slotId, meta, error) {
+// not duplicated as flags on the entry. updated_at is the slot's 最後に遊んだ時刻 (readSlotPlayedAt).
+function degradedSlotEntry(slotId, meta, error, playedAt) {
   return {
     slot_id: slotId,
     compatibility: { error_code: error.errorCode, message: error.message },
     note: meta.player_note ?? '',
-    updated_at: meta.updated_at ?? null
+    updated_at: playedAt
   };
 }
 
-function slotSummary(meta) {
+// updated_at is the slot's 最後に遊んだ時刻 (readSlotPlayedAt), the time the load screen shows and orders by.
+function slotSummary(meta, playedAt) {
   const slotId = meta.slot_id;
   // Slot listing is a pure read: a stale out-of-closed-set variant is surfaced raw (read-tolerant), so
   // an existing save with a pre-replacement persona still lists rather than 400-ing the whole list.
@@ -190,7 +217,7 @@ function slotSummary(meta) {
     slot_id: slotId,
     label: meta.label,
     created_at: meta.created_at,
-    updated_at: meta.updated_at,
+    updated_at: playedAt,
     player_note: meta.player_note ?? '',
     current_location_id: meta.current_location_id ?? null,
     current_screen: meta.current_screen ?? null,
@@ -213,15 +240,29 @@ function invalidSlotError(slotId) {
   return error;
 }
 
+// An in-flight weekly arena tournament in routing mode preserves `current_screen: 'academy-arena'` across
+// slot load so the player resumes the bracket or live match instead of losing the tournament to the hub.
+// Graduation phase 2 re-entry always takes precedence over this predicate.
+export function isInFlightArenaTournament(state, playMode) {
+  if (playMode !== 'routing') return false;
+  if (state?.current_screen !== 'academy-arena') return false;
+  const arenaSlot = readArenaTournamentSlot(state);
+  return arenaSlot !== null
+    && arenaSlot.status === 'active'
+    && arenaSlot.week === state.elapsed_weeks;
+}
+
 async function assertSlotCanBeLoaded(root, slotId) {
   const normalizedSlotId = assertValidSlotId(slotId);
   if (!(await isValidSlot(root, normalizedSlotId))) throw invalidSlotError(normalizedSlotId);
-  await readSaveSlotPlayMode({ root, slotId: normalizedSlotId });
+  const playMode = await readSaveSlotPlayMode({ root, slotId: normalizedSlotId });
+  await assertSlotStoredSurfacesCompatible(root, normalizedSlotId, await readRuntimeStateForSlot(root, normalizedSlotId));
   if (await readGraduationCompletedForSlot(root, normalizedSlotId)) {
     const error = new Error('graduation_completed: slot is already graduated');
     error.code = 'GRADUATION_COMPLETED';
     throw error;
   }
+  return playMode;
 }
 
 export async function readSaveSlotActivePlayMode({ root, slotId }) {
@@ -254,98 +295,107 @@ export async function readSaveSlotPlayMode({ root, slotId }) {
 // Returns { slot_id, routing_persona_variant }.
 export async function updateActiveRoutingSlotPersonaVariant({ root, routingPersonaVariant }) {
   if (!root) throw new Error('root is required');
-  const variant = validateRoutingPersonaVariant(routingPersonaVariant);
-  const slotId = await readValidActiveSlotId(root);
-  if (!slotId) {
-    const error = new Error('no active save slot to update the routing persona for');
-    error.statusCode = 409;
-    error.errorCode = 'no_active_slot';
-    throw error;
-  }
-  const meta = await readSlotMeta(root, slotId);
-  if (!meta || meta.play_mode !== 'routing') {
-    const error = new Error('the active save slot is not in routing mode');
-    error.statusCode = 409;
-    error.errorCode = 'active_slot_not_routing';
-    throw error;
-  }
-  if (meta.routing_persona_variant !== variant) {
-    await writeSlotMeta(root, slotId, {
-      ...meta,
-      routing_persona_variant: variant,
-      updated_at: new Date().toISOString()
-    });
-  }
-  return { slot_id: slotId, routing_persona_variant: variant };
+  return await withSlotMutationLock(root, async () => {
+    const variant = validateRoutingPersonaVariant(routingPersonaVariant);
+    const slotId = await readValidActiveSlotId(root);
+    if (!slotId) {
+      const error = new Error('no active save slot to update the routing persona for');
+      error.statusCode = 409;
+      error.errorCode = 'no_active_slot';
+      throw error;
+    }
+    const meta = await readSlotMeta(root, slotId);
+    if (!meta || meta.play_mode !== 'routing') {
+      const error = new Error('the active save slot is not in routing mode');
+      error.statusCode = 409;
+      error.errorCode = 'active_slot_not_routing';
+      throw error;
+    }
+    if (meta.routing_persona_variant !== variant) {
+      await writeSlotMeta(root, slotId, { ...meta, routing_persona_variant: variant });
+    }
+    return { slot_id: slotId, routing_persona_variant: variant };
+  });
 }
 
 export async function createSaveSlot({ root, slotId, label, playMode, routingPersonaVariant, now = new Date().toISOString() }) {
   if (!root) throw new Error('root is required');
   if (!slotId) throw new Error('slotId is required');
-  const normalizedSlotId = assertValidSlotId(slotId);
-  const activePlayMode = assertValidSlotActivePlayMode({ playMode, routingPersonaVariant }, normalizedSlotId);
+  return await withSlotMutationLock(root, async () => {
+    const normalizedSlotId = assertValidSlotId(slotId);
+    const activePlayMode = assertValidSlotActivePlayMode({ playMode, routingPersonaVariant }, normalizedSlotId);
 
-  const sourceRoot = await activeSlotRoot(root);
+    const sourceRoot = await activeSlotRoot(root);
 
-  const targetRoot = resolveSlotProjectRoot(root, normalizedSlotId);
-  if (await pathExists(targetRoot)) throw new Error(`slot already exists: ${normalizedSlotId}`);
-  if (sourceRoot) {
-    await cloneDirectory(sourceRoot, targetRoot);
-    await writeRuntimePathsManifest({ root: targetRoot, sourceRoot: root, mutableRoot: path.join(targetRoot, 'game_data') });
-  } else await cloneCanonicalGameDataToSlotRoot(root, targetRoot);
-  const state = await readJson(path.join(targetRoot, 'game_data/runtime_state.json'));
-  const meta = {
-    slot_id: normalizedSlotId,
-    label: label ?? slotLabelFor(normalizedSlotId),
-    created_at: now,
-    updated_at: now,
-    player_note: '',
-    current_location_id: state.current_location_id ?? null,
-    current_screen: state.current_screen ?? null,
-    play_mode: activePlayMode.mode,
-    ...(activePlayMode.routing_persona_variant ? { routing_persona_variant: activePlayMode.routing_persona_variant } : {})
-  };
-  await writeSlotMeta(root, normalizedSlotId, meta);
-  return {
-    slot_id: normalizedSlotId,
-    label: meta.label,
-    created_at: meta.created_at,
-    snapshot: {
-      runtime_state: state,
-      logs_embedded: false
-    },
-    slot: meta,
-    state
-  };
+    const targetRoot = resolveSlotProjectRoot(root, normalizedSlotId);
+    if (await pathExists(targetRoot)) {
+      const error = new Error(`slot already exists: ${normalizedSlotId}`);
+      error.code = 'SLOT_ALREADY_EXISTS';
+      error.errorCode = 'slot_already_exists';
+      error.statusCode = 409;
+      throw error;
+    }
+    if (sourceRoot) {
+      await cloneDirectory(sourceRoot, targetRoot);
+      await writeRuntimePathsManifest({ root: targetRoot, sourceRoot: root, mutableRoot: path.join(targetRoot, 'game_data') });
+    } else await cloneCanonicalGameDataToSlotRoot(root, targetRoot);
+    const state = await readJson(path.join(targetRoot, 'game_data/runtime_state.json'));
+    const meta = {
+      slot_id: normalizedSlotId,
+      label: label ?? slotLabelFor(normalizedSlotId),
+      created_at: now,
+      player_note: '',
+      current_location_id: state.current_location_id ?? null,
+      current_screen: state.current_screen ?? null,
+      play_mode: activePlayMode.mode,
+      ...(activePlayMode.routing_persona_variant ? { routing_persona_variant: activePlayMode.routing_persona_variant } : {})
+    };
+    await writeSlotMeta(root, normalizedSlotId, meta);
+    return {
+      slot_id: normalizedSlotId,
+      label: meta.label,
+      created_at: meta.created_at,
+      snapshot: {
+        runtime_state: state,
+        logs_embedded: false
+      },
+      slot: meta,
+      state
+    };
+  });
 }
 
 export async function loadSaveSlot({ root, slotId, postLoadScreen = 'academy-room' }) {
   if (!root) throw new Error('root is required');
   if (!slotId) throw new Error('slotId is required');
-  await assertSlotCanBeLoaded(root, slotId);
+  return await withSlotMutationLock(root, async () => {
+    const playMode = await assertSlotCanBeLoaded(root, slotId);
 
-  const state = await updateRuntimeStateForSlot(root, slotId, (current) => {
-    // An in-flight graduation phase 2 (ending) conversation is re-entered live from a slot load: its
-    // conversation entry state (actor / pending event context / active conversation / persisted screen) is
-    // preserved instead of wiped to the post-content landing, so the ending resumes in place rather than
-    // restarting the graduation flow after the following action. Every other load lands on the resolved
-    // post-content screen with the interaction context cleared (byte-equivalent to the prior behavior).
-    if (isInFlightGraduationPhase2(current)) return current;
+    const state = await updateRuntimeStateForSlot(root, slotId, (current) => {
+      // An in-flight graduation phase 2 (ending) conversation is re-entered live from a slot load: its
+      // conversation entry state (actor / pending event context / active conversation / persisted screen) is
+      // preserved instead of wiped to the post-content landing, so the ending resumes in place rather than
+      // restarting the graduation flow after the following action. An in-flight weekly arena tournament in
+      // routing mode preserves `academy-arena` so the bracket or live match resumes in place on reload.
+      // Every other load lands on the resolved post-content screen with the interaction context cleared.
+      if (isInFlightGraduationPhase2(current)) return current;
+      const nextScreen = isInFlightArenaTournament(current, playMode) ? 'academy-arena' : postLoadScreen;
+      return {
+        ...current,
+        current_screen: nextScreen,
+        current_interaction_character_id: null,
+        pending_interaction_context: null
+      };
+    });
+    await setActiveSlot(root, slotId);
+    const meta = await refreshSlotMetaFromRuntime(root, slotId);
     return {
-      ...current,
-      current_screen: postLoadScreen,
-      current_interaction_character_id: null,
-      pending_interaction_context: null
+      slot: meta,
+      state,
+      runtime_state: state,
+      root: resolvePlayRoot(root)
     };
   });
-  await setActiveSlot(root, slotId);
-  const meta = await refreshSlotMetaFromRuntime(root, slotId);
-  return {
-    slot: meta,
-    state,
-    runtime_state: state,
-    root: resolvePlayRoot(root)
-  };
 }
 
 // Per-slot listing that keeps a degraded (compatibility-error) slot as a degraded entry instead of throwing
@@ -359,10 +409,12 @@ export async function listSaveSlots({ root }) {
   for (const slotId of await listValidSlotIds(root)) {
     const meta = await readSlotMeta(root, slotId);
     if (!meta) continue;
+    const playedAt = await readSlotPlayedAt(root, slotId);
     try {
-      const summary = slotSummary(meta);
+      const summary = slotSummary(meta, playedAt);
       const state = await readRuntimeStateForSlot(root, slotId).catch(() => null);
       if (state) assertUnconsumedRoutingConversationPointerPresent(state);
+      await assertSlotConcertHallPiecesCompatible(root, slotId);
       slots.push({
         ...summary,
         graduation_completed: state?.ending_completed === true,
@@ -370,7 +422,7 @@ export async function listSaveSlots({ root }) {
       });
     } catch (error) {
       if (!isDegradedSlotError(error)) throw error;
-      incompatibleSlots.push(degradedSlotEntry(slotId, meta, error));
+      incompatibleSlots.push(degradedSlotEntry(slotId, meta, error, playedAt));
     }
   }
   const bySlotSortKey = (list) => list.sort((a, b) => {
@@ -396,43 +448,46 @@ export async function describeSaveSlots({ root }) {
 export async function updateSaveSlotNote({ root, slotId, playerNote, now = new Date().toISOString() }) {
   if (!root) throw new Error('root is required');
   if (!slotId) throw new Error('slotId is required');
-  if (!(await isValidSlot(root, slotId))) throw invalidSlotError(slotId);
-  const existingMeta = await readSlotMeta(root, slotId) ?? await refreshSlotMetaFromRuntime(root, slotId);
-  const nextMeta = {
-    ...existingMeta,
-    slot_id: slotId,
-    label: existingMeta?.label ?? slotLabelFor(slotId),
-    created_at: existingMeta?.created_at ?? now,
-    updated_at: now,
-    player_note: normalizeSaveSlotPlayerNote(playerNote)
-  };
-  await writeSlotMeta(root, slotId, nextMeta);
-  return slotSummary(nextMeta);
+  return await withSlotMutationLock(root, async () => {
+    if (!(await isValidSlot(root, slotId))) throw invalidSlotError(slotId);
+    const existingMeta = await readSlotMeta(root, slotId) ?? await refreshSlotMetaFromRuntime(root, slotId);
+    const nextMeta = {
+      ...existingMeta,
+      slot_id: slotId,
+      label: existingMeta?.label ?? slotLabelFor(slotId),
+      created_at: existingMeta?.created_at ?? now,
+      player_note: normalizeSaveSlotPlayerNote(playerNote)
+    };
+    await writeSlotMeta(root, slotId, nextMeta);
+    return slotSummary(nextMeta, await readSlotPlayedAt(root, slotId));
+  });
 }
 
 export async function deleteSaveSlot({ root, slotId }) {
   if (!root) throw new Error('root is required');
   if (!slotId) throw new Error('slotId is required');
-  if (!(await isValidSlot(root, slotId))) throw invalidSlotError(slotId);
-  const slotRoot = resolveSlotProjectRoot(root, slotId);
-  const activeId = await readValidActiveSlotId(root);
-  await fs.rm(slotRoot, { recursive: true, force: true });
-  await fs.rm(resolveSlotFinalizeStagingRoot(root, slotId), { recursive: true, force: true });
+  return await withSlotMutationLock(root, async () => {
+    if (!(await isValidSlot(root, slotId))) throw invalidSlotError(slotId);
+    const slotRoot = resolveSlotProjectRoot(root, slotId);
+    const activeId = await readValidActiveSlotId(root);
+    await fs.rm(slotRoot, { recursive: true, force: true });
+    await fs.rm(resolveSlotFinalizeStagingRoot(root, slotId), { recursive: true, force: true });
 
-  if (activeId === slotId) {
-    await fs.rm(activeGameDataLink(root), { recursive: true, force: true });
-    await fs.rm(path.join(resolvePlayRoot(root), runtimePathsManifestFilename), { force: true });
-    await fs.rm(activeSlotFile(root), { force: true });
-  }
+    if (activeId === slotId) {
+      await fs.rm(activeGameDataLink(root), { recursive: true, force: true });
+      await fs.rm(path.join(resolvePlayRoot(root), runtimePathsManifestFilename), { force: true });
+      await fs.rm(activeSlotFile(root), { force: true });
+    }
 
-  // The post-delete listing is built with the same degraded-aware helper, so a delete completes (2xx +
-  // real removal) even when another incompatible slot remains — the strict listing would otherwise 400 the
-  // response after the target was already removed on disk.
-  const { slots, incompatible_slots: incompatibleSlots } = await listSaveSlots({ root });
-  return {
-    deleted_slot_id: slotId,
-    active_slot_id: activeId === slotId ? null : activeId,
-    slots,
-    incompatible_slots: incompatibleSlots
-  };
+    // The post-delete listing is built with the same degraded-aware helper, so a delete completes (2xx +
+    // real removal) even when another incompatible slot remains — the strict listing would otherwise 400 the
+    // response after the target was already removed on disk.
+    const { slots, incompatible_slots: incompatibleSlots } = await listSaveSlots({ root });
+    return {
+      deleted_slot_id: slotId,
+      active_slot_id: activeId === slotId ? null : activeId,
+      slots,
+      incompatible_slots: incompatibleSlots
+    };
+  });
 }

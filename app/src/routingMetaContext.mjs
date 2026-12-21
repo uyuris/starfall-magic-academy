@@ -1,4 +1,4 @@
-import { GRADUATION_ENDING_WEEK } from './graduationEnding.mjs';
+import { GRADUATION_ENDING_WEEK, validateRoutingPreEntryVisit } from './graduationEnding.mjs';
 import { normalizeRoutingGraduationGuideContext } from './routingGraduationGuide.mjs';
 import {
   abilityParameterDefinitions,
@@ -7,15 +7,21 @@ import {
 } from './parameters.mjs';
 import { PLAY_MODES, validateRoutingPersonaVariant } from './playMode.mjs';
 import { routingPersonaDisplayName } from './routingPersona.mjs';
-import { GATED_ROUTING_DESTINATION_IDS, validateRoutingDestinations } from './routingDestinations.mjs';
+import {
+  GATED_ROUTING_DESTINATION_IDS,
+  academyMapPlaceOfLocation,
+  routingDestinations,
+  validateRoutingDestinations
+} from './routingDestinations.mjs';
 import { routingDestinationsForState } from './routingDestinationSelection.mjs';
 import { validateRoutingContentResult } from './routingContentResult.mjs';
+import { AUCTION_WEEKLY_LOT_COUNT } from './routingAuction.mjs';
 import { TRAINING_ACTION_LIMIT, trainingDefinitions } from './training.mjs';
 import { MAX_FLOORS } from './dungeon/dungeonEngine.mjs';
 import { EQUIPMENT_KINDS, WEAPON_TYPES, EQUIPMENT_QUALITIES } from './equipment.mjs';
 
-export const ROUTING_HUB_LOCATION_NAME = 'ルーティングハブ';
-export const ROUTING_HUB_VISIBLE_SITUATION = '新しい一週間の始まりを告げ、プレイヤーと次の行き先を話して決める場所。';
+export const ROUTING_HUB_LOCATION_NAME = '案内人の部屋';
+export const ROUTING_HUB_VISIBLE_SITUATION = '新しい一週間の始まりを告げ、主人公と次の行き先を話して決める場所。';
 // The source_type stamped on every routing hub conversation record (迎え / 週次会話). The hub is a
 // metaphysical meta-surface, not a field session, so its records declare this instead of reusing 'field'.
 export const ROUTING_HUB_SOURCE_TYPE = 'routing_hub';
@@ -36,7 +42,7 @@ export const STUDY_CIRCLE_SOURCE_TYPE = 'study_circle';
 // injected-scene sessions — the record carries location_name / visible_situation instead of location_id /
 // time_slot.
 export const HOMUNCULUS_SOURCE_TYPE = 'homunculus';
-// The source_type stamped on every 談話室 group conversation record (3 NPC + プレイヤー のラウンド談話). Like the
+// The source_type stamped on every 談話室 group conversation record (3 NPC + 主人公 のラウンド談話). Like the
 // other injected-scene sessions the lounge is not a field location; its 舞台 is a per-conversation authored scene
 // (location_name「寮の談話室」＋ week-seed 抽選の visible_situation), so — unlike the routing hub's fixed constant
 // scene — the record carries location_name / visible_situation instead of location_id / time_slot.
@@ -524,6 +530,17 @@ function normalizeContentResultContext(value) {
   return { record, companion };
 }
 
+// The visit the player came back from without entering (graduationEnding.mjs routing_pre_entry_visit), handed to
+// the guide as the latest outing. Only a returned visit stands here; a visit still in progress is not an outing yet.
+function normalizePreEntryVisitContext(value) {
+  if (value === null) return null;
+  const visit = validateRoutingPreEntryVisit(value);
+  if (!visit.returned_before_entry) {
+    throw new Error('routingHubContext.pre_entry_visit_context must be a visit returned before entry');
+  }
+  return visit;
+}
+
 function normalizeAlchemyContext(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('routingHubContext.alchemy_context must be an object');
@@ -693,6 +710,11 @@ export function normalizeRoutingHubContext(routingHubContext) {
   if (hasOwn(routingHubContext, 'star_cradle_context')) {
     normalized.star_cradle_context = normalizeStarCradleContext(routingHubContext.star_cradle_context);
   }
+  // Optional passthrough: present in the output only when the caller supplied it (the real hub snapshot always
+  // does). Absent renders no 直近の外出 line.
+  if (hasOwn(routingHubContext, 'pre_entry_visit_context')) {
+    normalized.pre_entry_visit_context = normalizePreEntryVisitContext(routingHubContext.pre_entry_visit_context);
+  }
   for (const key of ['recent_conversation_context', 'relationship_context', 'alchemy_context', 'study_circle_context', 'content_result_context']) {
     if (!hasOwn(routingHubContext, key)) throw new Error(`routingHubContext.${key} is required`);
   }
@@ -701,6 +723,11 @@ export function normalizeRoutingHubContext(routingHubContext) {
   normalized.alchemy_context = normalizeAlchemyContext(routingHubContext.alchemy_context);
   normalized.study_circle_context = normalizeStudyCircleContext(routingHubContext.study_circle_context);
   normalized.content_result_context = normalizeContentResultContext(routingHubContext.content_result_context);
+  // A returned visit is the latest outing, so the content result before it was already handed over by the hub
+  // that sent the player out; both standing as the latest outing is a desync of the snapshot.
+  if (normalized.pre_entry_visit_context != null && normalized.content_result_context !== null) {
+    throw new Error('routingHubContext holds both a returned pre-entry visit and a content result as the latest outing');
+  }
   return normalized;
 }
 
@@ -819,7 +846,7 @@ export function renderContentResultContext(context) {
   if (record.kind === 'study_circle') {
     const host = `${record.detail.theme_name}・${record.detail.host_display_name}`;
     return record.detail.achieved
-      ? [`- 直近コンテンツ結果: 研究会（${host}）を達成。成果: ${renderParameterDeltaMap(record.detail.parameter_deltas)}。`]
+      ? [`- 直近コンテンツ結果: 研究会（${host}）を達成。成果: ${renderParameterDeltaMap(record.detail.parameter_deltas)}。活動助成金: ${record.detail.reward_money}。`]
       : [`- 直近コンテンツ結果: 研究会（${host}）を達成できずに終了。成果なし。`];
   }
   if (record.kind === 'workshop') {
@@ -863,6 +890,13 @@ export function renderContentResultContext(context) {
     const wonSummary = won.length
       ? `自分の落札品: ${won.map((lot) => `「${lot.item_name}」`).join('、')}`
       : '自分の落札品: なし';
+    if (record.detail.outcome === 'left_early') {
+      // 途中退席: only the resolved lots are listed; the unheld lots were never put up, so they are not named.
+      const heading = lotLines.length
+        ? `競売場（全${AUCTION_WEEKLY_LOT_COUNT}ロット中${lotLines.length}ロットが決着したところで途中退席）。${lotLines.join('。')}。`
+        : `競売場（全${AUCTION_WEEKLY_LOT_COUNT}ロットのうち一つも決着しないうちに途中退席）。`;
+      return [`- 直近コンテンツ結果: ${heading}${wonSummary}。`];
+    }
     return [
       `- 直近コンテンツ結果: 競売場（全${record.detail.lots.length}ロット）。${lotLines.join('。')}。${wonSummary}。`
     ];
@@ -879,17 +913,6 @@ export function renderContentResultContext(context) {
       `- 直近コンテンツ結果: 先週は奏楽堂で楽師に曲を作ってもらい、${titles}を奏でた。`
     ];
   }
-  if (record.kind === 'overlook') {
-    const watched = record.detail.watched_conversations.length
-      ? record.detail.watched_conversations.map((entry) => `${entry.initiator.character_name}と${entry.partner.character_name}（${entry.initiator.character_name}の「${entry.wish_line}」は${entry.outcome}）`).join('、')
-      : 'なし';
-    const movers = record.detail.writing_movers.length
-      ? record.detail.writing_movers.map((mover) => `${mover.character_name}（書き込み「${mover.writing_text}」を見て「${mover.wish_line}」）`).join('、')
-      : 'なし';
-    return [
-      `- 直近コンテンツ結果: 先週は星見の窓から学院の生徒たちを眺めた。見届けた会話: ${watched}。書き込みで動いた子: ${movers}。`
-    ];
-  }
   if (record.kind === 'dungeon') {
     const outcomeLabels = {
       cleared: '踏破',
@@ -898,7 +921,7 @@ export function renderContentResultContext(context) {
     };
     const companionName = context.companion ? context.companion.display_name : 'なし';
     return [
-      `- 直近コンテンツ結果: ダンジョン（${outcomeLabels[record.detail.outcome] ?? record.detail.outcome}）。到達階: ${record.detail.floor_reached}/${record.detail.max_floors}。確定獲得: ${renderParameterDeltaMap(record.detail.applied_gains)}。同行者: ${companionName}。`
+      `- 直近コンテンツ結果: ダンジョン（${outcomeLabels[record.detail.outcome] ?? record.detail.outcome}）。到達階: ${record.detail.floor_reached}/${record.detail.max_floors}。確定獲得: ${renderParameterDeltaMap(record.detail.applied_gains)}。同行者: ${companionName}。倒した敵: ${renderDungeonDefeatedEnemies(record.detail.defeated_enemies, context.companion)}。`
     ];
   }
   // The record is already validated against the closed content-result vocabulary
@@ -907,6 +930,44 @@ export function renderContentResultContext(context) {
   // (e.g. a content result that should have been gated out of the hub context but
   // was not), so fail fast instead of silently mis-rendering it as another kind.
   throw new Error(`routing content result render has no branch for kind: ${record.kind}`);
+}
+
+// The enemies one dungeon run defeated, each with its count and who defeated it (主人公 or the companion's name);
+// 0体 when the run defeated none.
+function renderDungeonDefeatedEnemies(defeatedEnemies, companion) {
+  if (defeatedEnemies.length === 0) return '0体';
+  return defeatedEnemies.map((entry) => {
+    if (entry.by === 'companion' && !companion) throw new Error('a dungeon defeat by the companion requires the companion summary');
+    const defeater = entry.by === 'player' ? '主人公' : companion.display_name;
+    return `${entry.name}×${entry.count}（${defeater}が倒した）`;
+  }).join('、');
+}
+
+function routingDestinationLabel(destinationId) {
+  const destination = routingDestinations.find((entry) => entry.id === destinationId);
+  if (!destination) throw new Error(`pre-entry visit destination has no routing destination: ${destinationId}`);
+  return destination.label;
+}
+
+// The latest outing when the player came back without entering: where they went, that the week was given back,
+// and on the academy map what they gathered where and what they bought or sold at the shop. One line.
+export function renderPreEntryVisitContext(visit) {
+  if (!visit) return [];
+  const label = routingDestinationLabel(visit.destination_id);
+  if (visit.destination_id !== 'academy-map') {
+    return [`- 直近の外出: ${label}へ向かったが、中身には入らずにこの部屋へ戻ってきた（この外出で週は使っていない）。`];
+  }
+  const gathered = visit.gathered.length
+    ? visit.gathered.map((entry) => {
+      const place = academyMapPlaceOfLocation(entry.location_id);
+      return `${place.region_label}の${place.display_name}（${entry.point_name}）で${entry.item_name}×${entry.quantity}`;
+    }).join('、')
+    : 'なし';
+  const bought = visit.trades.filter((entry) => entry.action === 'buy').map((entry) => `${entry.item_name}×${entry.quantity}`);
+  const sold = visit.trades.filter((entry) => entry.action === 'sell').map((entry) => `${entry.item_name}×${entry.quantity}`);
+  return [
+    `- 直近の外出: ${label}へ出かけ、人と会話を始めずにこの部屋へ戻ってきた（この外出で週は使っていない）。採取: ${gathered}。購買で買った品: ${bought.length ? bought.join('、') : 'なし'}。購買で売った品: ${sold.length ? sold.join('、') : 'なし'}。`
+  ];
 }
 
 const ALCHEMY_CATEGORY_LABELS = Object.freeze({
@@ -970,6 +1031,12 @@ function contentResultTopicText(context) {
   return lines[0].replace(/^- /, '');
 }
 
+function preEntryVisitTopicText(visit) {
+  const lines = renderPreEntryVisitContext(visit);
+  if (lines.length !== 1) throw new Error('routing opening smalltalk pre-entry visit context is required');
+  return lines[0].replace(/^- /, '');
+}
+
 export function buildRoutingOpeningSmalltalkGuidance(routingHubContext) {
   const normalizedRoutingHubContext = normalizeRoutingHubContext(routingHubContext);
   if (normalizedRoutingHubContext === undefined) {
@@ -988,6 +1055,8 @@ export function buildRoutingOpeningSmalltalkGuidance(routingHubContext) {
       return `${memory.character_name}（${memory.character_id}）に残った記憶「${memoryText}」`;
     }).join('、');
     topicGuidance = `直近に${roster}との談話室での複数人談話があり、参加者それぞれに新しい記憶が残っている（${memoryClauses}）。この3人分の記憶を並列に話題の起点として、その場の様子を伺う世間話から自然に切り出す。特定の一人分の記憶に偏らず、また記憶本文を捏造しない。`;
+  } else if (recent.kind === 'no_new_conversation' && normalizedRoutingHubContext.pre_entry_visit_context != null) {
+    topicGuidance = `${preEntryVisitTopicText(normalizedRoutingHubContext.pre_entry_visit_context)}を話題の起点として、自然に世間話を切り出す。`;
   } else if (recent.kind === 'no_new_conversation' && normalizedRoutingHubContext.content_result_context !== null) {
     topicGuidance = `${contentResultTopicText(normalizedRoutingHubContext.content_result_context)}を話題の起点として、自然に世間話を切り出す。`;
   } else if (recent.kind === 'no_new_conversation') {
@@ -996,7 +1065,7 @@ export function buildRoutingOpeningSmalltalkGuidance(routingHubContext) {
     throw new Error(`routingHubContext.recent_conversation_context.kind must be one of: ${RECENT_CONVERSATION_CONTEXT_KINDS.join(', ')}`);
   }
   return [
-    'ルーティングハブopening誘導:',
+    '出迎えの話題:',
     `- 話題の起点: ${topicGuidance}`,
     `- 共通方針: ${ROUTING_OPENING_SMALLTALK_COMMON_GUIDANCE}`
   ].join('\n');
@@ -1019,7 +1088,7 @@ function renderRoutingGraduationGuideContext(normalizedGuideContext, personaName
     '  - 締めくくりの相手候補（この名前を会話の中で必ず挙げる）:',
     ...normalizedGuideContext.candidates.map((candidate) => `    - ${candidate.display_name}`),
     `    - ${personaName}（案内人自身。主人公が望めば案内人と締めくくることもできる）`,
-    '  - この局面であることをはっきり伝え、上の候補を名前を挙げて示し、「誰と締めくくりたいか」を主人公に問いかけて選択を促す。主人公がまだ決めかねているうちは急かさず会話を続けるが、通常の行き先の話には戻さない。'
+    '  - この局面であることをはっきり伝え、上の候補を名前を挙げて示し、「誰と締めくくりたいか」を主人公に問いかけて選択を促す。主人公がまだ迷っているうちは急かさず会話を続けるが、通常の行き先の話には戻さない。'
   ];
 }
 
@@ -1048,6 +1117,7 @@ export function buildRoutingMetaContext({ state, routingHubContext, routingGradu
     : null;
   const currentContextLines = [
     ...renderRecentConversationContext(normalizedRoutingHubContext?.recent_conversation_context, personaName),
+    ...renderPreEntryVisitContext(normalizedRoutingHubContext?.pre_entry_visit_context),
     ...renderContentResultContext(normalizedRoutingHubContext?.content_result_context),
     ...renderRelationshipContext(normalizedRoutingHubContext?.relationship_context),
     ...renderStarCradleContext(normalizedRoutingHubContext?.star_cradle_context)
@@ -1072,9 +1142,9 @@ export function buildRoutingMetaContext({ state, routingHubContext, routingGradu
     '- 行き先:',
     ...normalizedDestinations.map((destination) => `  - ${destination.label}: ${destination.description}`),
     '- 行き先の仕組み:',
-    `  - 鍛錬: ${trainingDefinitions.length}種の鍛錬から選び、週${TRAINING_ACTION_LIMIT}回の行動で一週間の鍛錬を進める。`,
+    `  - 鍛錬: ${trainingDefinitions.length}種の鍛錬から選び、週あたり${TRAINING_ACTION_LIMIT}行動で一週間の鍛錬を進める。`,
     `  - ダンジョン: 最大${MAX_FLOORS}層の探索と戦闘を行い、終了時に確定した獲得分だけを持ち帰る。`,
-    '  - 依頼: 学院内外の小さな頼まれごとを1件引き受け、依頼主との会話を経て、終了時に固定の所持金報酬を受け取る。',
+    '  - 依頼: 学院内外の小さな依頼を1件引き受け、依頼主との会話を経て、終了時に固定の所持金報酬を受け取る。',
     ...(alchemyContext ? [
       `  - 調合: 常設の全${alchemyContext.recipe_count}種のレシピブックから、素材と所持金を支払えるものを滞在中に何度でも調合し、贈り物・仲間強化薬・自分用強化薬・ダンジョン消耗品・換金品のいずれかのアイテムを得る。`
     ] : []),
@@ -1085,13 +1155,19 @@ export function buildRoutingMetaContext({ state, routingHubContext, routingGradu
       `  - 闘技会: 週替わりの${arenaContext.bracket_size}枠シングルエリミネーショントーナメントに、一人・二人（主人公＋バディー）・バディー観戦のいずれかで出場する。実戦の戦闘で勝ち抜いた数に応じて賞金とダンジョン素材を得る。`
     ] : []),
     ...(atelierUnlocked ? [
-      '  - 錬成室: 重い素材と大金を注いで自分だけのホムンクルスを錬成する。同時に持てるのは3体まで。生まれた子は錬成室に住み、会いに行って言葉を交わせる。'
+      '  - 錬成室: 重い素材と大金を注いで自分だけのホムンクルスを錬成する。同時に持てるのは3体まで。生まれた子は錬成室に住み、会いに行って言葉を交わせる。',
+      '  - ホムンクルスの入手: 錬成室での錬成のほか、競売場で生き物の品を落札して迎えることもできる。落札した生き物も錬成室に住み、錬成した子と合わせて同時に持てるのは3体まで。'
     ] : []),
-    '  - 学院マップ: 学院内の場所を選び、キャラクターとの会話やフィールド探索に入る。'
+    '  - 学院マップ: この部屋には地図を開く手段が無い。この部屋での会話で行き先が学院マップに決まると地図が開き、週が1つ進む。地図で人と会話を始めずにこの部屋へ戻ると、進んだ週は戻る。',
+    // Until the 錬成室 is unlocked its existence and threshold stay hidden (the gate is fail-closed), so the guide
+    // carries only the world/knowledge-state fact that no such facility is open and she does not know the details.
+    ...(atelierUnlocked ? [] : [
+      '- 現在利用できる学院施設は提示されている行き先一覧がすべてであり、ホムンクルスの製法やそのための特別な施設については現段階では開かれておらず案内人も詳細を知らない。'
+    ])
   ];
 
   return [
-    'ルーティング会話メタ情報:',
+    '案内人の部屋での会話の前提:',
     `- モード: ${PLAY_MODES.join('/')}。loop は現行の固定サイクルをそのまま回し、routing はこの会話ハブで次の行き先を決める。`,
     `- 週進行: 現在は第${weekNumber}週。routing では行き先が確定した時点で即1週進む（各行き先の説明で週を進めないと明記されたものを除く）。`,
     `- 卒業: ${GRADUATION_ENDING_WEEK}週で卒業エンディングが発火する。現在の経過週は${elapsedWeeks}週。`,

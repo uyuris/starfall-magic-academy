@@ -14,12 +14,16 @@
 //   - An instance currently worn by any owner (the hero or a companion) cannot be sold: it
 //     is rejected before any write. There is no silent auto-unequip. An unknown instance id
 //     is likewise rejected before any write.
+//   - The surface removal and its rollback each read the surface afresh inside the equipment
+//     surface lock and touch only the sold piece; a piece that changed or left since it was
+//     priced (`equipment_instance_changed`) stops the sale before anything is written.
 
 import { createStorageApi } from './storage.mjs';
 import {
   EQUIPMENT_SLOTS,
   loadEquipmentSurface,
   findEquipmentInstance,
+  withEquipmentSurfaceLock,
   writeEquipmentSurface,
   readAllEquipmentSlots,
   equipmentInstanceSummary
@@ -33,8 +37,8 @@ const RUNTIME_STATE_PATH = 'game_data/runtime_state.json';
 
 // Sell price = the tier's craft money base (MONEY_COST_BY_TIER) times a per-quality
 // coefficient, ceiled to a positive integer. Coefficients are held as exact fractions so
-// the ceil is integer-exact regardless of how the tier bases are later tuned (a float 0.9
-// makes e.g. 150 * 0.9 = 135.0000…2, whose naive ceil would wrongly be 136).
+// the ceil is integer-exact regardless of how the tier bases are tuned (a float 1.4 makes
+// e.g. 1400 * 1.4 = 1959.99…98, whose naive floor would wrongly be 1959).
 // Decimal coefficients: common 0.4, fine 0.6, excellent 0.9, masterwork 1.4.
 const SELL_QUALITY_COEFFICIENT = {
   common: { numerator: 2, denominator: 5 },
@@ -80,15 +84,43 @@ function requiredInstanceId(value) {
   return value;
 }
 
+// ----- locked removal / restore of one piece -----
+
+// Takes one piece off the surface in one locked surface read-compare-write. The saved piece is looked up afresh and
+// must still be exactly `source` (the piece as the caller read it, compared as JSON); a missing or changed piece
+// throws `equipment_instance_changed` and nothing is written. Returns the index the piece held, which
+// restoreEquipmentInstance takes to put it back.
+export async function withdrawEquipmentInstance({ storage, source }) {
+  const sourceJson = JSON.stringify(source);
+  return withEquipmentSurfaceLock({ storage }, async () => {
+    const surface = await loadEquipmentSurface({ storage });
+    const index = surface.instances.findIndex((candidate) => candidate.instance_id === source.instance_id);
+    if (index === -1 || JSON.stringify(surface.instances[index]) !== sourceJson) throw new Error('equipment_instance_changed');
+    await writeEquipmentSurface({ storage, surface: { version: 1, instances: surface.instances.toSpliced(index, 1) } });
+    return index;
+  });
+}
+
+// Puts a withdrawn piece back at `index` in one locked surface read-modify-write, leaving every other piece as the
+// fresh read holds it. A piece already back on the surface throws before any write.
+export async function restoreEquipmentInstance({ storage, instance, index }) {
+  return withEquipmentSurfaceLock({ storage }, async () => {
+    const surface = await loadEquipmentSurface({ storage });
+    if (findEquipmentInstance(surface, instance.instance_id)) throw new Error(`equipment instance ${instance.instance_id} is already on the surface`);
+    await writeEquipmentSurface({ storage, surface: { version: 1, instances: surface.instances.toSpliced(index, 0, instance) } });
+  });
+}
+
 // ----- public atomic sale -----
 
 // Sells one unequipped equipment instance: removes it from the surface and credits the
 // deterministic sell price to the wallet in one atomic transaction. An unknown instance id
 // (`unknown_equipment_instance`) or one currently worn by any owner
 // (`equipment_instance_equipped`) is rejected before any write, so a rejected sale leaves
-// the surface and the wallet untouched. The surface removal and the money credit are never
-// partially applied: if the wallet write fails after the surface write, the surface is
-// restored.
+// the surface and the wallet untouched, and so is a piece that changed or left between that
+// check and the locked removal (`equipment_instance_changed`). The surface removal and the
+// money credit are never partially applied: if the wallet write fails after the surface
+// write, the sold piece is put back.
 export async function sellEquipmentInstance({ root, storage, instance_id } = {}) {
   const api = storage ?? createStorageApi({ root });
   const instanceId = requiredInstanceId(instance_id);
@@ -102,21 +134,14 @@ export async function sellEquipmentInstance({ root, storage, instance_id } = {})
 
   const sellPrice = equipmentSellPrice(instance);
 
-  let priorSurface = null;
   const transaction = await consumeInventoryItems({
     root: api.paths.projectRoot,
     itemCosts: [],
     moneyCost: 0,
     moneyReward: sellPrice,
     rewards: [],
-    beforeWrite: async () => {
-      priorSurface = surface;
-      const next = { version: 1, instances: surface.instances.filter((candidate) => candidate.instance_id !== instanceId) };
-      return await writeEquipmentSurface({ storage: api, surface: next });
-    },
-    rollbackBeforeWrite: async () => {
-      await writeEquipmentSurface({ storage: api, surface: priorSurface });
-    }
+    beforeWrite: () => withdrawEquipmentInstance({ storage: api, source: instance }),
+    rollbackBeforeWrite: ({ beforeWriteResult }) => restoreEquipmentInstance({ storage: api, instance, index: beforeWriteResult })
   });
 
   return {

@@ -11,6 +11,7 @@ import { abilityParameterDefinitions, magicParameterDefinitions, normalizeParame
 import { loadWorldSettings, updatePlayerParameters } from './worldSettings.mjs';
 import { trainingDefinitions } from './training.mjs';
 import { STUDY_CIRCLE_SOURCE_TYPE } from './routingMetaContext.mjs';
+import { routingRewardStage, validateRoutingRewardStages } from './routingErrands.mjs';
 
 // The authored themes are the training definitions' ids: the study circle grows the same
 // parameters a week of that training would. Derived here (single source of truth) so the
@@ -30,9 +31,10 @@ const STUDY_CIRCLE_TYPE_ID_PATTERN = /^[a-z0-9_-]+$/;
 // the errand offer situation): no "someone was here / a presence / a sigh" narration.
 const BANNED_SITUATION_PATTERN = /誰|持ち主|気配|らしい|溜め息|温もり|温み|余韻|余熱|名残|見当たらない|立ち去|席を外|願かけ/u;
 
-// The catalog's closed reward-band vocabulary. Study circle rewards are parameter deltas
-// (not money): the band fixes the per-parameter growth amount rolled for an offer. Pinned
-// here so a stray band slug in the data fails the loader fast.
+// The catalog's closed reward-band vocabulary. The band fixes the per-parameter growth amount
+// rolled for an offer. Pinned here so a stray band slug in the data fails the loader fast. The
+// activity grant (活動助成金・money) is separate: one band per academy reward stage
+// (reward_money_bands, keyed by the stages routingErrands pins), independent of the parameter band.
 export const STUDY_CIRCLE_REWARD_BAND_KEYS = Object.freeze(['small', 'medium', 'large']);
 export const STUDY_CIRCLE_TYPE_COUNT = 140;
 export const STUDY_CIRCLE_TYPES_PER_THEME = 7;
@@ -137,6 +139,10 @@ function validateStudyCircleRewardBands(value) {
   return bands;
 }
 
+function validateStudyCircleRewardMoneyBands(value) {
+  return validateRoutingRewardStages(value, 'study circle reward_money_bands', validateStudyCircleRewardBand);
+}
+
 function validateStudyCircleType(entry, index, { bands, themeIds }) {
   requiredObject(entry, `study circle type[${index}]`);
   const themeId = requiredString(entry.theme_id, `study circle type[${index}].theme_id`);
@@ -160,6 +166,7 @@ function validateStudyCircleType(entry, index, { bands, themeIds }) {
 export function validateStudyCircleTypeCatalog(value) {
   requiredObject(value, 'study circle type catalog');
   const bands = validateStudyCircleRewardBands(value.reward_bands);
+  const moneyBands = validateStudyCircleRewardMoneyBands(value.reward_money_bands);
   if (!Array.isArray(value.types)) throw new Error('study circle type catalog types must be an array');
   if (value.types.length !== STUDY_CIRCLE_TYPE_COUNT) {
     throw new Error(`study circle type catalog must contain exactly ${STUDY_CIRCLE_TYPE_COUNT} types: got ${value.types.length}`);
@@ -179,7 +186,7 @@ export function validateStudyCircleTypeCatalog(value) {
       throw new Error(`study circle theme ${themeId} must have exactly ${STUDY_CIRCLE_TYPES_PER_THEME} types: got ${count}`);
     }
   }
-  return { reward_bands: bands, types };
+  return { reward_bands: bands, reward_money_bands: moneyBands, types };
 }
 
 export async function loadStudyCircleTypeCatalog({ root } = {}) {
@@ -227,6 +234,16 @@ export function studyCircleRewardAmount({ band, week, typeId }) {
   if (min > max) throw new Error('study circle reward band.min must not exceed band.max');
   const span = max - min + 1;
   return min + (stableHash(`routing-study-circle-reward:${requiredString(typeId, 'typeId')}:${nonNegativeInteger(week, 'week')}`) % span);
+}
+
+// Deterministic activity grant (活動助成金) for a type this week: an integer inside the week's stage
+// money band, seeded by (type id, week) on its own namespace (independent of the parameter roll).
+export function studyCircleRewardMoney({ band, week, typeId }) {
+  const min = positiveInteger(band?.min, 'study circle reward money band.min');
+  const max = positiveInteger(band?.max, 'study circle reward money band.max');
+  if (min > max) throw new Error('study circle reward money band.min must not exceed band.max');
+  const span = max - min + 1;
+  return min + (stableHash(`routing-study-circle-reward-money:${requiredString(typeId, 'typeId')}:${nonNegativeInteger(week, 'week')}`) % span);
 }
 
 // ----- loaded definitions (theme skeleton: venue + resolved hosts) -----
@@ -300,11 +317,12 @@ function weekFromState(state) {
 
 // Draws the deterministic skeleton for the week: three distinct themes, a type drawn from
 // each theme's authored catalog, a unique host per theme (host selection unchanged), and a
-// band-rolled per-parameter reward. No LLM, no prose — this is the parameter-economy part
-// the design keeps out of the model's hands. Returns { week, skeletons: [...] }.
+// band-rolled per-parameter reward plus the stage-banded activity grant. No LLM, no prose — this
+// is the economy part the design keeps out of the model's hands. Returns { week, skeletons: [...] }.
 export function drawWeeklyStudyCircleSkeletons({ state, catalog, definitions }) {
   const week = weekFromState(state);
-  const { reward_bands: bands, types } = validateStudyCircleTypeCatalog(catalog);
+  const { reward_bands: bands, reward_money_bands: moneyBands, types } = validateStudyCircleTypeCatalog(catalog);
+  const moneyBand = moneyBands[routingRewardStage(week)];
   const normalizedDefinitions = validateLoadedStudyCircleDefinitions(definitions);
   if (normalizedDefinitions.length < STUDY_CIRCLE_WEEKLY_OFFER_COUNT) {
     throw new Error('validated study circle definitions are required');
@@ -346,6 +364,7 @@ export function drawWeeklyStudyCircleSkeletons({ state, catalog, definitions }) 
       condition_text: chosenType.condition_text,
       reward_band: chosenType.reward_band,
       reward_params: rewardParamsForTheme({ themeId: definition.theme_id, amount }),
+      reward_money: studyCircleRewardMoney({ band: moneyBand, week, typeId: chosenType.id }),
       venue: definition.venue,
       host_character_id: hosts[index].character_id,
       host_display_name: hosts[index].display_name
@@ -391,6 +410,7 @@ function validatePersistedStudyCircleOffer(value, index) {
     appeal: requiredString(value.appeal, `weekly study circle offer[${index}].appeal`),
     condition_text: requiredString(value.condition_text, `weekly study circle offer[${index}].condition_text`),
     reward_params: validateRewardParams(value.reward_params, `weekly study circle offer[${index}].reward_params`),
+    reward_money: positiveInteger(value.reward_money, `weekly study circle offer[${index}].reward_money`),
     venue: requiredString(value.venue, `weekly study circle offer[${index}].venue`),
     host_character_id: requiredString(value.host_character_id, `weekly study circle offer[${index}].host_character_id`),
     host_display_name: requiredString(value.host_display_name, `weekly study circle offer[${index}].host_display_name`)
@@ -458,6 +478,7 @@ export function toPublicStudyCircleOffer(offer) {
     situation: normalized.situation,
     appeal: normalized.appeal,
     reward_params: normalized.reward_params,
+    reward_money: normalized.reward_money,
     host_character_id: normalized.host_character_id,
     host_display_name: normalized.host_display_name
   };
@@ -493,7 +514,8 @@ export function buildActiveRoutingStudyCircle({ offer, conversationId, week, sta
     situation: normalizedOffer.situation,
     prompt_tail_context: normalizedOffer.motivation,
     condition_text: normalizedOffer.condition_text,
-    reward_params: normalizedOffer.reward_params
+    reward_params: normalizedOffer.reward_params,
+    reward_money: normalizedOffer.reward_money
   });
 }
 
@@ -514,7 +536,8 @@ export function validateActiveRoutingStudyCircle(record) {
     'situation',
     'prompt_tail_context',
     'condition_text',
-    'reward_params'
+    'reward_params',
+    'reward_money'
   ], 'active routing study circle');
   return {
     conversation_id: requiredConversationId(record.conversation_id),
@@ -531,7 +554,8 @@ export function validateActiveRoutingStudyCircle(record) {
     situation: validateSituation(record.situation, 'active routing study circle situation'),
     prompt_tail_context: requiredString(record.prompt_tail_context, 'active routing study circle prompt_tail_context'),
     condition_text: requiredString(record.condition_text, 'active routing study circle condition_text'),
-    reward_params: validateRewardParams(record.reward_params, 'active routing study circle reward_params')
+    reward_params: validateRewardParams(record.reward_params, 'active routing study circle reward_params'),
+    reward_money: positiveInteger(record.reward_money, 'active routing study circle reward_money')
   };
 }
 
@@ -633,7 +657,7 @@ export function validateStudyCircleContentResult(record) {
   if (record.destination_id !== 'study_circle') throw new Error("study circle content result destination_id must be 'study_circle'");
   if (record.trigger !== STUDY_CIRCLE_TRIGGER) throw new Error(`study circle content result trigger must be '${STUDY_CIRCLE_TRIGGER}'`);
   const detail = requiredObject(record.detail, 'study circle content result detail');
-  assertExactKeys(detail, ['outcome', 'achieved', 'theme_id', 'theme_name', 'host_character_id', 'host_display_name', 'parameter_deltas'], 'study circle content result detail');
+  assertExactKeys(detail, ['outcome', 'achieved', 'theme_id', 'theme_name', 'host_character_id', 'host_display_name', 'parameter_deltas', 'reward_money'], 'study circle content result detail');
   if (detail.outcome !== 'completed') throw new Error("study circle content result outcome must be 'completed'");
   if (typeof detail.achieved !== 'boolean') throw new Error('study circle content result requires a boolean achieved');
   requiredString(detail.theme_id, 'study circle content result theme_id');
@@ -647,7 +671,22 @@ export function validateStudyCircleContentResult(record) {
   const hasDeltas = parameterDeltaMapHasEntries(detail.parameter_deltas);
   if (detail.achieved && !hasDeltas) throw new Error('study circle content result achieved requires non-empty parameter_deltas');
   if (!detail.achieved && hasDeltas) throw new Error('study circle content result unachieved requires empty parameter_deltas');
+  // reward_money is the activity grant actually paid: positive when achieved, exactly 0 when unachieved.
+  if (!Number.isInteger(detail.reward_money) || detail.reward_money < 0) {
+    throw new Error('study circle content result requires a non-negative integer reward_money');
+  }
+  if (detail.achieved && detail.reward_money <= 0) throw new Error('study circle content result achieved requires a positive reward_money');
+  if (!detail.achieved && detail.reward_money !== 0) throw new Error('study circle content result unachieved requires reward_money 0');
   return record;
+}
+
+// The activity grant a finished study circle pays: the persisted offer's reward_money when achieved,
+// exactly 0 when left unachieved. The conversation-end path pays this amount through the economy's
+// conversation-id-idempotent money delta; the content result records the same amount.
+export function studyCirclePaidRewardMoney(activeStudyCircle, achieved) {
+  if (typeof achieved !== 'boolean') throw new Error('studyCirclePaidRewardMoney requires a boolean achieved');
+  const active = validateActiveRoutingStudyCircle(activeStudyCircle);
+  return achieved ? active.reward_money : 0;
 }
 
 export function buildStudyCircleContentResult({ activeStudyCircle, achieved, parameterDeltas }) {
@@ -664,7 +703,8 @@ export function buildStudyCircleContentResult({ activeStudyCircle, achieved, par
       theme_name: active.theme_name,
       host_character_id: active.host_character_id,
       host_display_name: active.host_display_name,
-      parameter_deltas: parameterDeltas
+      parameter_deltas: parameterDeltas,
+      reward_money: studyCirclePaidRewardMoney(active, achieved)
     }
   });
 }
@@ -674,7 +714,8 @@ export function buildStudyCircleContentResult({ activeStudyCircle, achieved, par
 // — the single source of truth carried since the offer was generated, never re-derived or re-rolled, so the
 // player gets exactly the reward the offer showed. An unachieved manual exit applies nothing: no parameter
 // write, empty deltas, and the record is stamped achieved:false. The week is consumed by the end path
-// regardless; only the reward is gated.
+// regardless; only the reward is gated. The activity grant is recorded here (reward_money) but paid by the
+// conversation-end path through the conversation-id-idempotent money delta (studyCirclePaidRewardMoney).
 export async function applyStudyCircleCompletion({ root, activeStudyCircle, achieved, now = new Date().toISOString() } = {}) {
   if (!root) throw new Error('root is required');
   if (typeof achieved !== 'boolean') throw new Error('applyStudyCircleCompletion requires a boolean achieved');

@@ -1,4 +1,5 @@
 import { resolvePostContentScreen } from '../playMode.mjs';
+import { isRoutingContentResultOfThisWeek } from '../graduationEnding.mjs';
 import { requireRoutingContentWeek } from '../routingContentResult.mjs';
 import { createStorageApi } from '../storage.mjs';
 import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
@@ -20,7 +21,8 @@ import {
   buildLibrarySearch,
   commitLibraryRead,
   readLibraryCatalogBook,
-  readLibraryGeneratedBook
+  readLibraryGeneratedBook,
+  readLibraryReadVisit
 } from '../routingLibrary.mjs';
 import {
   LIBRARY_STYLE_IDS,
@@ -237,10 +239,17 @@ export async function handleLibraryApi({
     // server-authoritative exit destination, so the frontend never hardcodes where 「書庫を出る」 goes
     // (the workshop/alchemy grammar). LM is not touched — the library is a routing-only stay screen and
     // the exit resolves identically to the other content screens (routing → the routing hub).
+    // content_entered: this week's library content result is on the save (a book was read this week), so the exit
+    // spends the week; until then the exit gives the week back (POST /api/routing/pre-entry/return). Searching and
+    // footnotes write no content result.
     const state = await storage.readJson('game_data/runtime_state.json');
     const week = requireRoutingContentWeek(state);
     const postContentScreen = resolvePostContentScreen({ mode: activePlayMode.mode, loopScreen: 'academy-map' });
-    return sendJson(res, { week, post_content_screen: postContentScreen });
+    return sendJson(res, {
+      week,
+      content_entered: isRoutingContentResultOfThisWeek(state, 'library'),
+      post_content_screen: postContentScreen
+    });
   }
 
   if (req.method === 'GET' && url.pathname === '/api/library/collection') {
@@ -327,6 +336,10 @@ export async function handleLibraryApi({
     if (!bookId && !generatedTitle) {
       throw statusError('book_id or generated_title is required', 400, { errorCode: 'LIBRARY_READ_TARGET_REQUIRED' });
     }
+    // The visit this read is asked in (the 大書庫 or the hub's 収蔵庫 drawer; any other screen is refused here, before a
+    // body is generated): the commit keeps the read only if the save still stands on it once the body is resolved (a
+    // week given back while the body is generated ends the visit).
+    const visit = await readLibraryReadVisit({ storage });
     const catalog = await loadLibraryCatalog({ root });
     const index = libraryCatalogIndex(catalog);
     const catalogBookIds = new Set(index.byId.keys());
@@ -363,7 +376,9 @@ export async function handleLibraryApi({
       storage,
       readResult,
       catalogBookIds,
-      now: new Date().toISOString()
+      visit,
+      now: new Date().toISOString(),
+      playMode: activePlayMode.mode
     });
     return sendJson(res, {
       title: readResult.title,

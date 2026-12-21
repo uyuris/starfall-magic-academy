@@ -13,6 +13,8 @@
 //   - Naming is out of scope: name/flavor are supplied by the caller. completeCraft
 //     binds material spend and the surface append into one atomic transaction so a
 //     failure (bad name, short materials, duplicate) leaves nothing consumed.
+//   - Reforging (打ち直し) lifts an owned tier 1..3 instance one tier in place, keeping
+//     its identity and equip state; see the reforge section at the end of this module.
 //
 // Nothing here draws from Math.random or the clock. Missing player parameters, an
 // unknown recipe, malformed week state, short costs, and empty name/flavor all fail
@@ -23,8 +25,9 @@ import path from 'node:path';
 import { createStorageApi } from './storage.mjs';
 import { magicParameterDefinitions } from './parameters.mjs';
 import { MATERIAL_ELEMENTS, MATERIAL_TIERS, materialItemId } from './dungeonMaterialCatalog.mjs';
-import { EQUIPMENT_QUALITIES, WEAPON_TYPES, addEquipmentInstance, loadEquipmentSurface, writeEquipmentSurface } from './equipment.mjs';
+import { EQUIPMENT_QUALITIES, WEAPON_TYPES, addEquipmentInstance, findEquipmentInstance, loadEquipmentSurface, withEquipmentSurfaceLock, writeEquipmentSurface } from './equipment.mjs';
 import { consumeInventoryItems } from './economy.mjs';
+import { academyWeekNumberFromElapsedWeeks } from './graduationEnding.mjs';
 
 const INVENTORY_PATH = 'game_data/player_inventory.json';
 const PLAYER_PARAMETERS_PATH = 'game_data/runtime/player_parameters.json';
@@ -40,7 +43,7 @@ const MATERIAL_COST_BY_TIER = { 1: 3, 2: 4, 3: 5, 4: 6 };
 // The tier money base is the single source for both the craft cost and the equipment
 // sale price (equipmentSale.mjs derives the sell price from it), so it is exported to
 // keep that base defined exactly once.
-export const MONEY_COST_BY_TIER = { 1: 20, 2: 60, 3: 150, 4: 320 };
+export const MONEY_COST_BY_TIER = { 1: 80, 2: 250, 3: 600, 4: 1400 };
 
 // Skill score weights: primary ability (academics for weapons, charisma for amulets)
 // and the recipe element's magic mastery. S is their weighted average, 0..100.
@@ -77,9 +80,13 @@ function baseEffectsFor(kind, weaponType, tier) {
   throw new Error(`unknown weapon_type for base effects: ${weaponType}`);
 }
 
+function recipeIdFor({ kind, weaponType, element, tier }) {
+  return kind === 'weapon' ? `craft_weapon_${weaponType}_${element}_t${tier}` : `craft_amulet_${element}_t${tier}`;
+}
+
 function buildRecipe({ kind, weaponType, element, tier }) {
   return Object.freeze({
-    recipe_id: kind === 'weapon' ? `craft_weapon_${weaponType}_${element}_t${tier}` : `craft_amulet_${element}_t${tier}`,
+    recipe_id: recipeIdFor({ kind, weaponType, element, tier }),
     kind,
     ...(kind === 'weapon' ? { weapon_type: weaponType } : {}),
     element,
@@ -257,6 +264,26 @@ function craftedInstanceFields(resolved) {
 
 // ----- public read-only preview -----
 
+// A real save always materializes player_inventory.json, so an absent or malformed
+// one is a hard error, not a silently-empty wallet. (A material simply absent from
+// the ledger genuinely means zero owned — that is the ledger's meaning, not a mask.)
+async function readRequiredInventory(storage, label) {
+  const inventory = await storage.readJsonIfExists(INVENTORY_PATH);
+  if (inventory === null || typeof inventory !== 'object' || Array.isArray(inventory) || !Array.isArray(inventory.items) || !Number.isFinite(Number(inventory.money))) {
+    throw new Error(`player inventory is required and must be a { money, items } object for ${label}`);
+  }
+  return inventory;
+}
+
+// Prices a recipe's material + money cost against the held inventory.
+function pricedRecipeCost(recipe, inventory) {
+  const ownedOf = (itemId) => inventory.items.find((item) => item.item_id === itemId)?.quantity ?? 0;
+  const costs = recipe.material_costs.map((cost) => ({ item_id: cost.item_id, quantity: cost.quantity, owned: ownedOf(cost.item_id) }));
+  const moneyOwned = Number(inventory.money);
+  const affordable = moneyOwned >= recipe.money_cost && costs.every((cost) => cost.owned >= cost.quantity);
+  return { costs, moneyOwned, affordable };
+}
+
 function nonEmptyString(value, label) {
   if (typeof value !== 'string' || value.length === 0) throw new Error(`craft ${label} must be a non-empty string`);
   return value;
@@ -268,17 +295,7 @@ function nonEmptyString(value, label) {
 export async function previewCraft({ root, storage, recipe_id } = {}) {
   const api = storage ?? createStorageApi({ root });
   const resolved = await resolveCraftRoll({ storage: api, recipeId: recipe_id });
-  // A real save always materializes player_inventory.json, so an absent or malformed
-  // one is a hard error, not a silently-empty wallet. (A material simply absent from
-  // the ledger genuinely means zero owned — that is the ledger's meaning, not a mask.)
-  const inventory = await api.readJsonIfExists(INVENTORY_PATH);
-  if (inventory === null || typeof inventory !== 'object' || Array.isArray(inventory) || !Array.isArray(inventory.items) || !Number.isFinite(Number(inventory.money))) {
-    throw new Error('player inventory is required and must be a { money, items } object for craft preview');
-  }
-  const ownedOf = (itemId) => inventory.items.find((item) => item.item_id === itemId)?.quantity ?? 0;
-  const costs = resolved.recipe.material_costs.map((cost) => ({ item_id: cost.item_id, quantity: cost.quantity, owned: ownedOf(cost.item_id) }));
-  const moneyOwned = Number(inventory.money);
-  const affordable = moneyOwned >= resolved.recipe.money_cost && costs.every((cost) => cost.owned >= cost.quantity);
+  const { costs, moneyOwned, affordable } = pricedRecipeCost(resolved.recipe, await readRequiredInventory(api, 'craft preview'));
   return {
     recipe_id: resolved.recipe.recipe_id,
     kind: resolved.recipe.kind,
@@ -304,7 +321,9 @@ export async function previewCraft({ root, storage, recipe_id } = {}) {
 // appends the finished instance to the equipment surface in one transaction. Any
 // failure (empty name/flavor, unknown recipe, short cost, or a same-week/same-recipe
 // duplicate id) throws before materials are consumed, so a naming retry is always
-// possible. The append and the material spend are never partially applied.
+// possible. The append and the material spend are never partially applied. The append
+// and its rollback (taking the appended piece back off) each read the surface afresh
+// inside the equipment surface lock.
 export async function completeCraft({ root, storage, recipe_id, name, flavor } = {}) {
   const api = storage ?? createStorageApi({ root });
   const craftedName = nonEmptyString(name, 'name');
@@ -312,19 +331,21 @@ export async function completeCraft({ root, storage, recipe_id, name, flavor } =
   const resolved = await resolveCraftRoll({ storage: api, recipeId: recipe_id });
   const instance = { ...craftedInstanceFields(resolved), name: craftedName, flavor: craftedFlavor };
 
-  let priorSurface = null;
+  const instanceJson = JSON.stringify(instance);
   const transaction = await consumeInventoryItems({
     root: api.paths.projectRoot,
     itemCosts: resolved.recipe.material_costs,
     moneyCost: resolved.recipe.money_cost,
     rewards: [],
-    beforeWrite: async () => {
-      priorSurface = await loadEquipmentSurface({ storage: api });
-      return await addEquipmentInstance({ storage: api, instance });
-    },
-    rollbackBeforeWrite: async () => {
-      await writeEquipmentSurface({ storage: api, surface: priorSurface });
-    }
+    beforeWrite: () => addEquipmentInstance({ storage: api, instance }),
+    rollbackBeforeWrite: () => withEquipmentSurfaceLock({ storage: api }, async () => {
+      const surface = await loadEquipmentSurface({ storage: api });
+      const index = surface.instances.findIndex((candidate) => candidate.instance_id === instance.instance_id);
+      if (index === -1 || JSON.stringify(surface.instances[index]) !== instanceJson) {
+        throw new Error(`crafted equipment instance ${instance.instance_id} changed before its rollback`);
+      }
+      await writeEquipmentSurface({ storage: api, surface: { version: 1, instances: surface.instances.toSpliced(index, 1) } });
+    })
   });
 
   return {
@@ -332,6 +353,171 @@ export async function completeCraft({ root, storage, recipe_id, name, flavor } =
     week: resolved.week,
     quality: resolved.quality,
     instance,
+    consumed_costs: { item_costs: transaction.item_costs, money_cost: transaction.money_cost },
+    inventory: transaction.inventory
+  };
+}
+
+// ----- reforge (打ち直し) -----
+//
+// Reforging lifts an existing one-off instance one tier (tier 1..3 → tier+1) while it
+// keeps its identity: instance_id, name, kind, weapon_type and element never change, so
+// a hero-equipped or companion-lent instance stays in its slot without being taken off
+// (the slots reference the instance_id only). The cost is exactly the craft cost of the
+// target-tier recipe for the same kind/weapon_type/element — the recipe catalog stays
+// the single source of material/money cost and of the base_effects template, which the
+// reforged instance takes over. Quality is re-rolled with the craft roll at the current
+// skill score, seeded by (slot, week, instance_id, target tier); the rolled quality and
+// its bonus_effects replace the old ones only when strictly higher, so a reforge never
+// lowers craftsmanship. A provenance sentence naming the reforge week is appended to the
+// flavor on its own line, so repeated reforges read as a history.
+
+const TOP_TIER = TIERS[TIERS.length - 1];
+const QUALITY_RANK = new Map(EQUIPMENT_QUALITIES.map((quality, index) => [quality, index]));
+
+// week is the elapsed_weeks of the reforge, made inside the week's action at the workshop.
+function reforgeFlavorLine(week) {
+  return `第${academyWeekNumberFromElapsedWeeks(week, { context: 'active_action' })}週、工房にて一段上の段階へ打ち直された。`;
+}
+
+function reforgeSeedString({ slotIdentity, week, instanceId, targetTier }) {
+  return `${slotIdentity}|${week}|${instanceId}|t${targetTier}`;
+}
+
+function reforgeTargetRecipe(instance) {
+  if (!(instance.tier < TOP_TIER)) {
+    throw new Error(`equipment instance ${instance.instance_id} is already at the top tier ${TOP_TIER} and cannot be reforged`);
+  }
+  return getCraftRecipe(recipeIdFor({ kind: instance.kind, weaponType: instance.weapon_type, element: instance.element, tier: instance.tier + 1 }));
+}
+
+// Reads the per-save inputs a reforge resolution needs, once per call.
+async function readReforgeInputs(storage) {
+  const [surface, playerParameters, state] = await Promise.all([
+    loadEquipmentSurface({ storage }),
+    storage.readJsonIfExists(PLAYER_PARAMETERS_PATH),
+    storage.readJsonIfExists(RUNTIME_STATE_PATH)
+  ]);
+  if (playerParameters === null) throw new Error('player parameters are required for reforge');
+  return {
+    surface,
+    playerParameters,
+    week: assertElapsedWeeks(state?.elapsed_weeks),
+    slotIdentity: slotSeedIdentity(storage)
+  };
+}
+
+// Pure resolution of one instance's reforge from already-read inputs: the target recipe,
+// the skill score, the deterministic roll, and the resulting instance.
+function resolveReforgeFor(instance, { playerParameters, week, slotIdentity }) {
+  const recipe = reforgeTargetRecipe(instance);
+  const skillScore = craftSkillScore(recipe, playerParameters);
+  const roll = rollCraft({
+    recipe,
+    skillScore,
+    seedString: reforgeSeedString({ slotIdentity, week, instanceId: instance.instance_id, targetTier: recipe.tier })
+  });
+  const improved = QUALITY_RANK.get(roll.quality) > QUALITY_RANK.get(instance.quality);
+  const reforged = {
+    ...instance,
+    tier: recipe.tier,
+    quality: improved ? roll.quality : instance.quality,
+    base_effects: { ...recipe.base_effects },
+    bonus_effects: improved ? { ...roll.bonus_effects } : { ...instance.bonus_effects },
+    flavor: `${instance.flavor}\n${reforgeFlavorLine(week)}`
+  };
+  return { recipe, week, skillScore, improved, source: instance, reforged };
+}
+
+function requireReforgeSource(surface, instanceId) {
+  const id = nonEmptyString(instanceId, 'reforge instance_id');
+  const instance = findEquipmentInstance(surface, id);
+  if (!instance) throw new Error(`unknown equipment instance for reforge: ${id}`);
+  return instance;
+}
+
+function reforgePreviewOf(resolved, inventory) {
+  const { costs, moneyOwned, affordable } = pricedRecipeCost(resolved.recipe, inventory);
+  return {
+    instance_id: resolved.source.instance_id,
+    source: { ...resolved.source },
+    target_recipe_id: resolved.recipe.recipe_id,
+    target_tier: resolved.recipe.tier,
+    week: resolved.week,
+    skill_score: resolved.skillScore,
+    quality_improved: resolved.improved,
+    reforged: resolved.reforged,
+    material_costs: costs,
+    money_cost: resolved.recipe.money_cost,
+    money_owned: moneyOwned,
+    affordable
+  };
+}
+
+// Read-only preview of one reforge: the source instance, the priced target-tier cost,
+// the skill score and the deterministic resulting instance (matches completeReforge
+// exactly). Unknown instance_id or a top-tier instance throws.
+export async function previewReforge({ root, storage, instance_id } = {}) {
+  const api = storage ?? createStorageApi({ root });
+  const inputs = await readReforgeInputs(api);
+  const resolved = resolveReforgeFor(requireReforgeSource(inputs.surface, instance_id), inputs);
+  return reforgePreviewOf(resolved, await readRequiredInventory(api, 'reforge preview'));
+}
+
+// Read-only previews of every reforgeable instance (tier below the top), in surface
+// order. Reads the surface, parameters, week and inventory once for all instances.
+export async function previewReforgeTargets({ root, storage } = {}) {
+  const api = storage ?? createStorageApi({ root });
+  const inputs = await readReforgeInputs(api);
+  const inventory = await readRequiredInventory(api, 'reforge preview');
+  return inputs.surface.instances
+    .filter((instance) => instance.tier < TOP_TIER)
+    .map((instance) => reforgePreviewOf(resolveReforgeFor(instance, inputs), inventory));
+}
+
+// Completes a reforge: spends the target-tier cost and replaces the instance in place
+// (same position, same instance_id) in one transaction. Unknown instance_id, top tier,
+// and short cost throw before anything is written; a surface write failure or a later
+// inventory write failure puts the source instance back. The surface compare-and-replace
+// and its rollback (putting the source back over the reforged piece) each read the
+// surface afresh inside the equipment surface lock.
+export async function completeReforge({ root, storage, instance_id } = {}) {
+  const api = storage ?? createStorageApi({ root });
+  const inputs = await readReforgeInputs(api);
+  const resolved = resolveReforgeFor(requireReforgeSource(inputs.surface, instance_id), inputs);
+  const sourceJson = JSON.stringify(resolved.source);
+
+  const reforgedJson = JSON.stringify(resolved.reforged);
+  const transaction = await consumeInventoryItems({
+    root: api.paths.projectRoot,
+    itemCosts: resolved.recipe.material_costs,
+    moneyCost: resolved.recipe.money_cost,
+    rewards: [],
+    beforeWrite: () => withEquipmentSurfaceLock({ storage: api }, async () => {
+      const surface = await loadEquipmentSurface({ storage: api });
+      const index = surface.instances.findIndex((instance) => instance.instance_id === resolved.source.instance_id);
+      if (index === -1 || JSON.stringify(surface.instances[index]) !== sourceJson) {
+        throw new Error(`equipment instance ${resolved.source.instance_id} changed during reforge`);
+      }
+      return await writeEquipmentSurface({ storage: api, surface: { version: 1, instances: surface.instances.with(index, resolved.reforged) } });
+    }),
+    rollbackBeforeWrite: () => withEquipmentSurfaceLock({ storage: api }, async () => {
+      const surface = await loadEquipmentSurface({ storage: api });
+      const index = surface.instances.findIndex((instance) => instance.instance_id === resolved.source.instance_id);
+      if (index === -1 || JSON.stringify(surface.instances[index]) !== reforgedJson) {
+        throw new Error(`reforged equipment instance ${resolved.source.instance_id} changed before its rollback`);
+      }
+      await writeEquipmentSurface({ storage: api, surface: { version: 1, instances: surface.instances.with(index, resolved.source) } });
+    })
+  });
+
+  return {
+    instance_id: resolved.source.instance_id,
+    target_recipe_id: resolved.recipe.recipe_id,
+    week: resolved.week,
+    previous: resolved.source,
+    instance: resolved.reforged,
+    quality_improved: resolved.improved,
     consumed_costs: { item_costs: transaction.item_costs, money_cost: transaction.money_cost },
     inventory: transaction.inventory
   };

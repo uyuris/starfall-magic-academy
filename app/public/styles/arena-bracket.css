@@ -1,0 +1,506 @@
+/* --- 勝ち上がりの表の段（と結果の段） --- */
+.arena-bracket {
+  position: absolute;
+  inset: 76px 40px 96px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* 表の下の中ほど（手元）に、試合を始めるアイコン。 */
+.arena-bracket-actions {
+  position: absolute;
+  left: 50%;
+  bottom: -66px;
+  transform: translateX(-50%);
+}
+
+.arena-spectate-skip .venue-sigil-mark {
+  width: 44px;
+  height: 44px;
+  filter: drop-shadow(0 0 3px var(--venue-night)) drop-shadow(0 0 14px var(--arena-glow-strong));
+}
+
+/* 試合開始: 交わる黒曜の剣と星芒の描き込みの絵。 */
+.arena-fight .venue-sigil-mark {
+  width: 58px;
+  height: 58px;
+  filter: drop-shadow(0 3px 10px var(--venue-night)) drop-shadow(0 0 14px var(--arena-glow-strong));
+}
+
+/* 円の表: 一回戦の名を円の左右に段で一度だけ置き、名の端から線が回戦ごとの同心の輪を一つずつ渡って、中心の輪の真上（頂）で決勝に
+   なる。部品の配置先（名の札・線の点列・節・頂・目）は app.js がウィンドウの寸法から決める（layoutArenaRing）。表は画面いっぱいの層で、
+   押せるのは見返しの目と出場者名。 */
+.arena-bracket-ring {
+  position: absolute;
+  inset: -76px -40px -96px;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.arena-ring {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.arena-ring-guide {
+  stroke: var(--arena-ring-guide);
+  stroke-width: 0.75;
+}
+
+.arena-ring-line {
+  stroke: var(--arena-ring-line);
+  stroke-width: 1.25;
+}
+
+.arena-ring-route {
+  display: none;
+  stroke: var(--arena-ring-route);
+  stroke-width: 1;
+  stroke-dasharray: 2 5;
+}
+
+.arena-ring-route--on { display: inline; }
+
+/* 光った線: 勝って進んだ組は白、自分の経路は金と光、自分が負けた後の自分の経路は半分の濃さの金、優勝者の経路は強い金。 */
+.arena-ring-lit { display: none; }
+.arena-ring-lit--on { display: inline; }
+
+.arena-ring-lit--won {
+  stroke: var(--arena-ink-dim);
+  stroke-width: 1.3;
+}
+
+.arena-ring-lit--hero {
+  stroke: var(--arena-gold);
+  stroke-width: 2;
+  filter: drop-shadow(0 0 3px var(--arena-ring-glow-hero));
+}
+
+.arena-ring--hero-out .arena-ring-lit--hero {
+  stroke: var(--arena-ring-hero-out);
+  stroke-width: 1.5;
+  filter: none;
+}
+
+.arena-ring-lit--champion {
+  stroke: var(--arena-gold);
+  stroke-width: 2.2;
+  filter: drop-shadow(0 0 5px var(--arena-ring-glow-champion));
+}
+
+/* 明かしの線は節から次の節へ step（--arena-reveal-ms）で伸びる（線は pathLength 1 なので、伸びる長さは割合で持つ）。 */
+.arena-ring-lit--growing {
+  stroke-dasharray: 1 1;
+  animation: arena-ring-grow var(--arena-reveal-ms) linear both;
+}
+
+@keyframes arena-ring-grow {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+.arena-ring-head {
+  fill: var(--arena-ring-head);
+  filter: drop-shadow(0 0 4px var(--arena-gold)) drop-shadow(0 0 9px var(--arena-ring-glow-star));
+}
+
+/* 節: まだの組は小さな点、自分の次の組は深紅の輪、明かした組は灯（自分が勝った組は金）。目になる組は点を置かない。 */
+.arena-ring-node {
+  r: 2.2;
+  fill: var(--arena-ring-node-open);
+}
+
+.arena-ring-node[data-state="next"] {
+  r: 6;
+  fill: none;
+  stroke: var(--arena-crimson);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 0 4px var(--arena-glow-strong));
+}
+
+.arena-ring-node[data-state="won"] {
+  r: 3.2;
+  fill: var(--arena-ring-node-lit);
+}
+
+.arena-ring-node[data-state="hero"] {
+  r: 3.2;
+  fill: var(--arena-gold);
+  filter: drop-shadow(0 0 3px var(--arena-ring-glow-node));
+}
+
+.arena-ring-node:is([data-state="eye"], [data-state="entry"]) { display: none; }
+
+/* 頂（決勝の節）: まだは細い輪、決勝が自分の次の組なら深紅の輪、明かしたら金の輪と星。 */
+.arena-ring-crown {
+  fill: var(--arena-ring-crown-ground);
+  stroke: var(--arena-line);
+  stroke-width: 1;
+}
+
+.arena-ring-crown[data-state="next"] {
+  stroke: var(--arena-crimson);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 0 5px var(--arena-glow-strong));
+}
+
+.arena-ring-crown--lit,
+.arena-ring-crown--lit[data-state] {
+  stroke: var(--arena-gold);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 0 8px var(--arena-ring-glow-crown));
+}
+
+.arena-ring-crown-star {
+  position: absolute;
+  display: none;
+  width: 22px;
+  height: 22px;
+  fill: var(--arena-gold);
+  stroke: var(--arena-gold);
+  color: var(--arena-gold);
+  filter: drop-shadow(0 0 6px var(--arena-ring-glow-star));
+}
+
+.arena-ring-crown-star--lit { display: block; }
+.arena-ring-crown-star--lighting { animation: arena-reveal-fade calc(var(--arena-reveal-ms) / 2) ease-out backwards; }
+
+/* 名の札: 一人一行（二人の組は二行）、横書きのまま円の外側へ揃える。自分は強い字、勝ち上がった名は少し強い字、負けが明かされた
+   名は半分の濃さ（明かしでは step の半分で沈む）、優勝者は強い字と星一つ。各行は押せるボタンで、静止時は静かな佇まいを保ち、
+   ホバー・フォーカス時のみ淡く反応する。 */
+.arena-ring-name {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: max-content;
+  white-space: nowrap;
+  font-size: var(--fs-quiet);
+  line-height: 1.45;
+  color: var(--arena-ink-dim);
+  text-shadow: var(--venue-halo);
+  transition: opacity calc(var(--arena-reveal-ms, 0ms) / 2) linear;
+}
+
+.arena-ring-name--left {
+  align-items: flex-end;
+  text-align: right;
+}
+.arena-ring-name--advanced { color: var(--arena-ink); }
+.arena-ring-name--hero,
+.arena-ring-name--champion { color: var(--arena-ink-strong); }
+.arena-ring-name--lost { opacity: 0.5; }
+
+.arena-ring-name-line {
+  display: block;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-shadow: inherit;
+  white-space: nowrap;
+  text-align: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  text-decoration: underline transparent;
+  text-underline-offset: 3px;
+  transition: color 140ms ease, text-decoration-color 140ms ease, text-shadow 140ms ease;
+}
+
+.arena-ring-name-line:hover,
+.arena-ring-name-line:focus-visible {
+  color: var(--arena-ink-strong);
+  text-decoration-color: var(--arena-ring-route);
+  text-shadow: var(--venue-halo), 0 0 10px var(--arena-ring-glow-hero);
+}
+
+.arena-ring-name-line:focus-visible {
+  outline: 1px solid var(--arena-gold);
+  outline-offset: 2px;
+}
+
+.arena-ring-name-star {
+  position: absolute;
+  top: 50%;
+  right: -18px;
+  width: 12px;
+  height: 12px;
+  transform: translateY(-50%);
+  fill: var(--arena-crimson);
+  color: var(--arena-crimson);
+  filter: drop-shadow(0 0 4px var(--arena-glow));
+}
+
+.arena-ring-name--left .arena-ring-name-star {
+  right: auto;
+  left: -18px;
+}
+
+/* 金の楕円の板: 名の後ろ（線の下）に、名の札より左右 30px・上下 6px 広く置く。明かしで進む自分の名と優勝者の名に、step の長さで
+   光って消える（半ばでいちばん強い）。 */
+.arena-ring-plate {
+  position: absolute;
+  inset: -6px -30px;
+  z-index: -1;
+  background: radial-gradient(ellipse 50% 50% at 50% 50%, var(--arena-gold-plate), transparent 75%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.arena-ring-plate--glowing { animation: arena-reveal-plate var(--arena-reveal-ms) ease-in-out both; }
+
+@keyframes arena-reveal-plate {
+  from { opacity: 0; }
+  50% { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* 見返しの目: 明かした自動の組の節の上（決勝は頂の星の下）。明かしでは step の半分で開く。 */
+.arena-ring-eye {
+  position: absolute;
+  pointer-events: auto;
+}
+
+.arena-ring-eye .venue-sigil-mark {
+  width: 22px;
+  height: 22px;
+}
+
+.arena-ring-eye--lit { animation: arena-reveal-fade calc(var(--arena-reveal-ms) / 2) ease-out backwards; }
+
+@keyframes arena-reveal-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* --- 観戦: バディーの次の組の目は、結果を出さないまま金の輪で光り、ゆっくり脈打つ（見返しの入口）。 --- */
+.arena-ring-eye--entry::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid var(--arena-gold);
+  border-radius: 50%;
+  box-shadow: 0 0 8px var(--arena-glow-strong), inset 0 0 6px var(--arena-glow);
+  pointer-events: none;
+  animation: arena-entry-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes arena-entry-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+/* 観戦の入り: バディーの名の後ろに明かしと同じ金の楕円の板が光り（0.3 秒から 0.4 秒）、目が金の輪で開き（0.7 秒から 0.3 秒）、
+   見ずに先へ進むアイコンは落ち着いてから出る（落ち着くと板は退く）。 */
+.arena-bracket--entering .arena-bracket-actions { visibility: hidden; }
+.arena-bracket--entering .arena-ring-eye--entry { animation: arena-entry-open 0.3s ease-out 0.7s both; }
+.arena-bracket--entering .arena-ring-name--hero .arena-ring-plate { transition: opacity 0.4s ease-out; }
+.arena-bracket--hero-lit .arena-ring-name--hero .arena-ring-plate { opacity: 1; }
+
+@keyframes arena-entry-open {
+  from { opacity: 0; transform: scale(0.4); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* --- 結果の段: 表の上、画面の中ほどに結果が乗る --- */
+.arena-result {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  width: min(680px, 86%);
+  transform: translate(-50%, -50%);
+  text-align: center;
+  text-shadow: var(--venue-halo);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 結果の段の表: 沈み、優勝者の名と星一つだけが残る。勝ち上がった線も金の線も白く沈め、結果の板の下の円は溶かして消し、板に重なる
+   目は隠す（app.js の fitArenaRingResultMask）。 */
+#academy-arena-screen[data-stage="result"] .arena-ring-layer--skeleton { opacity: 0.15; }
+#academy-arena-screen[data-stage="result"] :is(.arena-ring-layer--route, .arena-ring-layer--lit) { opacity: 0.22; }
+#academy-arena-screen[data-stage="result"] :is(.arena-ring-layer--nodes, .arena-ring-crown-star) { opacity: 0.5; }
+#academy-arena-screen[data-stage="result"] :is(.arena-ring-lit--hero, .arena-ring-lit--champion) {
+  stroke: var(--arena-ink-dim);
+  stroke-width: 1.3;
+  filter: none;
+}
+#academy-arena-screen[data-stage="result"] .arena-ring-node[data-state="hero"] {
+  fill: var(--arena-ring-node-lit);
+  filter: none;
+}
+#academy-arena-screen[data-stage="result"] :is(.arena-ring-name, .arena-ring-eye) { opacity: 0.22; }
+#academy-arena-screen[data-stage="result"] .arena-ring-name--champion { opacity: 0.9; }
+#academy-arena-screen[data-stage="result"] .arena-ring-eye--under-result {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 観戦の後: 表が沈み（0.3 秒）、結果の段が立つ。 */
+.arena-bracket--sinking :is(.arena-ring-layer, .arena-ring-crown-star, .arena-ring-name, .arena-ring-eye) { transition: opacity 0.3s ease-out; }
+.arena-bracket--sinking .arena-result { animation: arena-result-rise 0.3s ease-out both; }
+
+@keyframes arena-result-rise {
+  from { opacity: 0; transform: translate(-50%, calc(-50% + 10px)); }
+  to { opacity: 1; transform: translate(-50%, -50%); }
+}
+
+.arena-result-title {
+  margin: 0;
+  color: var(--arena-ink-strong);
+  font-size: var(--fs-xl);
+  font-weight: normal;
+  letter-spacing: 0.24em;
+}
+
+.arena-result-title[data-outcome="champion"],
+.arena-result-title[data-outcome="spectated_champion"] {
+  color: var(--arena-crimson-word);
+  text-shadow: var(--venue-halo), 0 0 22px var(--arena-glow);
+}
+
+/* 見出しの下の一列: 左が自分（組なら二人）、中ほどが回戦の名と交わる二本の杖、右が最後の相手。負けた側は灰に沈み、勝った側は金の縁。 */
+.arena-result-bout {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+  margin: 8px 0 2px;
+}
+.arena-result-side { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.arena-result-side--self { flex-direction: row-reverse; justify-content: flex-start; }
+.arena-result-side--self .arena-result-names { text-align: right; }
+.arena-result-side--other .arena-result-names { text-align: left; }
+.arena-result-faces { display: flex; gap: 6px; flex: 0 0 auto; }
+.arena-result-face {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  border: 2px solid var(--arena-ink-dim);
+  background: var(--arena-face-ground) center / cover no-repeat;
+  box-shadow: 0 0 10px var(--arena-face-shadow);
+  display: grid;
+  place-items: center;
+}
+.arena-result-face--emblem .dm-crest { width: 92%; height: 92%; filter: drop-shadow(0 2px 6px var(--venue-night)); }
+.arena-result-names {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--fs-body);
+  letter-spacing: 0.04em;
+  /* 列の幅より長い名は列の中で折り返す（省略も字の縮めもしない）。 */
+  word-break: auto-phrase;
+}
+.arena-result-side[data-won="true"] .arena-result-face { border-color: var(--arena-gold); box-shadow: 0 0 14px var(--arena-mark-glow); }
+.arena-result-side[data-won="true"] .arena-result-names { color: var(--arena-ink-strong); }
+.arena-result-side[data-won="false"] .arena-result-face { filter: grayscale(1) brightness(0.6); }
+.arena-result-side[data-won="false"] .arena-result-names { color: var(--arena-ink-dim); }
+.arena-result-round { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.arena-result-round-name {
+  font-family: var(--arena-mark-serif);
+  font-size: var(--fs-md);
+  letter-spacing: 0.18em;
+  color: var(--arena-ink-strong);
+  white-space: nowrap;
+}
+.arena-result-staves { width: 30px; height: 30px; }
+.arena-result-staves-shaft { fill: none; stroke: var(--arena-ink-strong); stroke-width: 1.8; stroke-linecap: round; }
+.arena-result-staves-tip { fill: var(--arena-crimson); }
+.arena-result-crown-star {
+  position: absolute;
+  top: -13px;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 0 6px var(--arena-mark-glow));
+}
+/* 優勝者が並ぶ側にいないときだけの行: 星・「優勝」・優勝者の顔と名。 */
+.arena-result-champion {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 8px 0 0;
+}
+.arena-result-champion-star { width: 20px; height: 20px; }
+.arena-result-champion-label {
+  font-family: var(--arena-mark-serif);
+  font-size: var(--fs-popup);
+  letter-spacing: 0.2em;
+  color: var(--arena-gold);
+}
+.arena-result-champion .arena-result-face { width: 46px; height: 46px; border-color: var(--arena-gold); box-shadow: 0 0 12px var(--arena-mark-glow); }
+.arena-result-champion .arena-result-names { color: var(--arena-gold); text-align: left; }
+
+.arena-result-summary {
+  margin: 0;
+  color: var(--arena-ink);
+  font-size: var(--fs-md);
+  letter-spacing: 0.1em;
+}
+
+.arena-result-prize {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin: 6px 0 0;
+  color: var(--arena-gold);
+  font-size: var(--fs-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.arena-result-prize-mark { width: 32px; height: 32px; filter: drop-shadow(0 2px 5px var(--venue-night)); }
+
+.arena-result-materials {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+}
+
+.arena-result-materials-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: center;
+}
+
+.arena-result-material-mark { width: 28px; height: 28px; filter: drop-shadow(0 2px 5px var(--venue-night)); }
+.arena-result-materials-name { color: var(--arena-ink); }
+.arena-result-materials-quantity { color: var(--arena-crimson-word); }
+
+/* The LLM 実況一文 line under the result — generated independently, so its own pending / error state. Fixed at two
+   text lines so the pending / body (short or long) / error states never change the result's height; the line runs the
+   full width of the result so a two-line body is read whole, and only a body over two lines scrolls within the slot
+   (overflow-y). */
+.arena-result-flavor {
+  box-sizing: border-box;
+  height: calc(1.7em * 2);
+  overflow-y: auto;
+  margin: 8px 0 0;
+  color: var(--venue-word-warm);
+  line-height: 1.7;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+

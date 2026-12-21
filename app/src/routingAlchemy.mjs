@@ -12,6 +12,7 @@ import { loadAlchemyDefinitions, validateAlchemyDefinitions } from './alchemyDef
 import { loadDungeonMaterialDefinitions } from './dungeonMaterialCatalog.mjs';
 import { magicParameterDefinitions, abilityParameterDefinitions } from './parameters.mjs';
 import { buildAlchemyContentResult, requireRoutingContentWeek } from './routingContentResult.mjs';
+import { removeCraftPinIfPresent } from './craftPins.mjs';
 
 export { loadAlchemyDefinitions, validateAlchemyDefinitions };
 
@@ -43,14 +44,21 @@ function itemQuantity(inventory, itemId) {
   return inventory.items.find((item) => item.item_id === itemId)?.quantity ?? 0;
 }
 
-// A short human-readable effect summary per category, for the book row + the frontend.
+// The boost categories' effect as display gains: [{ name, amount }] per parameter effect (the parameter's label and its
+// positive amount), the material the result popup lays out as a gain list. Every other category has no gains (null).
+function effectGains(item) {
+  if (item.category !== 'self_boost' && item.category !== 'ally_boost') return null;
+  return item.parameter_effects.map((effect) => ({ name: parameterLabel(effect.group, effect.key), amount: effect.amount }));
+}
+
+// A short human-readable effect summary per category, for the book row's 効果 chip.
 function effectSummary(item) {
   if (item.category === 'gift') return `好感度 +${item.affinity_bonus}`;
   if (item.category === 'ally_boost') {
-    return `仲間の${item.parameter_effects.map((effect) => `${parameterLabel(effect.group, effect.key)} +${effect.amount}`).join('、')}`;
+    return `仲間の${effectGains(item).map((gain) => `${gain.name} +${gain.amount}`).join('、')}`;
   }
   if (item.category === 'self_boost') {
-    return item.parameter_effects.map((effect) => `${parameterLabel(effect.group, effect.key)} +${effect.amount}`).join('、');
+    return effectGains(item).map((gain) => `${gain.name} +${gain.amount}`).join('、');
   }
   if (item.category === 'product') return `売値 ${item.sell_price}G`;
   switch (item.effect_kind) {
@@ -213,6 +221,7 @@ export async function craftAlchemyRecipe({ root, storage, recipe_id, materials =
     moneyCost: recipe.money_cost,
     rewards: [{ item_id: item.item_id, quantity: 1 }]
   });
+  await removeCraftPinIfPresent({ root, storage, kind: 'alchemy', recipeId: recipe.recipe_id });
 
   const contentResult = buildAlchemyContentResult({
     week: ctx.week,
@@ -227,7 +236,7 @@ export async function craftAlchemyRecipe({ root, storage, recipe_id, materials =
   return {
     week: ctx.week,
     recipe_id: recipe.recipe_id,
-    crafted_item: { ...item, effect_summary: effectSummary(item), quantity: 1 },
+    crafted_item: { ...item, effect_summary: effectSummary(item), effect_gains: effectGains(item), quantity: 1 },
     consumed_costs: { item_costs: transaction.item_costs, money_cost: transaction.money_cost },
     content_result: contentResult,
     inventory: transaction.inventory

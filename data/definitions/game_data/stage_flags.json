@@ -27,9 +27,7 @@
       "homage_note": "禁書庫でお茶会をしていると、いつの間にか妖精さんの人形が鞄に紛れ込む小さな迷い込み譚。",
       "reward_on_inventory_open": {
         "item_id": "fairy_doll",
-        "quantity": 1,
-        "name": "妖精さんの人形",
-        "description": "禁書庫の静かなティータイムのあと、いつの間にか鞄に紛れ込んでいた小さな妖精さんの人形。淡い茶葉の香りがする。"
+        "quantity": 1
       }
     },
     {
@@ -150,14 +148,14 @@
       "location_id": "courtyard_fountain",
       "motif_key": "courtyard_fountain_moonless_reflection",
       "motif_family": "courtyard_fountain::月なし反射の確認::鏡像怪談の反転",
-      "condition": "月が出ていないのに噴水へ映る月影を確かめる。",
-      "question": "月が出ていないのに噴水へ映る月影を確かめたか",
+      "condition": "月が出ていないのに噴水へ映る月影を確認する。",
+      "question": "月が出ていないのに噴水へ映る月影を確認したか",
       "homage_note": "鏡像怪談の反転",
       "reward_on_inventory_open": {
         "item_id": "moonless_reflection",
         "quantity": 1,
         "name": "月なし反射の雫",
-        "description": "ありえない月影を確かめたあと、水面から落ちた雫が鞄で光り、見たものが幻だけでなかったと示している。"
+        "description": "ありえない月影を確認したあと、水面から落ちた雫が鞄で光り、見たものが幻だけでなかったと示している。"
       }
     },
     {
@@ -269,7 +267,7 @@
         "item_id": "dew_seal_envelope",
         "quantity": 1,
         "name": "朝露封筒",
-        "description": "差出人を確かめると朝露の封が封筒として保たれ、最初の知らせの控えとして鞄に残った。"
+        "description": "差出人を確認すると朝露の封が封筒として保たれ、最初の便りの控えとして鞄に残った。"
       }
     },
     {
@@ -397,7 +395,7 @@
         "item_id": "door_without_room",
         "quantity": 1,
         "name": "空扉の蝶番",
-        "description": "扉を開閉した拍子に蝶番だけが鳴って外れ、存在しない部屋を調べた証として鞄に残った。"
+        "description": "扉を開閉した拍子に蝶番だけが鳴って外れ、存在しない部屋を調査した証として鞄に残った。"
       }
     },
     {
@@ -429,7 +427,7 @@
         "item_id": "rust_key_shadow",
         "quantity": 1,
         "name": "錆鍵影の紙片",
-        "description": "影を調べたあと紙片だけが残り、鍵のありかではなく影の向きを示す手がかりになった。"
+        "description": "影を調査したあと紙片だけが残り、鍵のありかではなく影の向きを示す手がかりになった。"
       }
     },
     {
@@ -454,14 +452,14 @@
       "location_id": "old_corridor",
       "motif_key": "old_corridor_cracked_portrait_eye",
       "motif_family": "old_corridor::ひび肖像の視線::屋敷怪談の肖像画",
-      "condition": "ひび割れた肖像画の視線がどこを追うか確かめる。",
-      "question": "ひび割れた肖像画の視線がどこを追うか確かめたか",
+      "condition": "ひび割れた肖像画の視線がどこを追うか確認する。",
+      "question": "ひび割れた肖像画の視線がどこを追うか確認したか",
       "homage_note": "屋敷怪談の肖像画",
       "reward_on_inventory_open": {
         "item_id": "cracked_portrait_eye",
         "quantity": 1,
         "name": "肖像のひび硝子",
-        "description": "視線の先を確かめたあと硝子片が落ち、肖像画が見ていた方向を示す証拠として鞄に残った。"
+        "description": "視線の先を確認したあと硝子片が落ち、肖像画が見ていた方向を示す証拠として鞄に残った。"
       }
     },
     {
@@ -470,8 +468,8 @@
       "location_id": "old_corridor",
       "motif_key": "old_corridor_dust_line_boundary",
       "motif_family": "old_corridor::埃線の境界::結界の民俗モチーフ",
-      "condition": "埃の線を越えずに廊下の境界を調べる。",
-      "question": "埃の線を越えずに廊下の境界を調べたか",
+      "condition": "埃の線を跨がずに廊下の境界を調査する。",
+      "question": "埃の線を跨がずに廊下の境界を調査したか",
       "homage_note": "結界の民俗モチーフ",
       "reward_on_inventory_open": {
         "item_id": "dust_line_boundary",
@@ -486,14 +484,14 @@
       "location_id": "old_corridor",
       "motif_key": "old_corridor_echo_step_count",
       "motif_family": "old_corridor::反響歩数の数え直し::廊下の空間歪み譚",
-      "condition": "古廊下で響く足音を数え直す。",
-      "question": "古廊下で響く足音を数え直したか",
+      "condition": "古廊下で響く足音を計測し直す。",
+      "question": "古廊下で響く足音を計測し直したか",
       "homage_note": "廊下の空間歪み譚",
       "reward_on_inventory_open": {
         "item_id": "echo_step_count",
         "quantity": 1,
         "name": "反響歩数札",
-        "description": "数え直した歩数が札に刻まれ、廊下が余分に返した足音の記録として鞄に入った。"
+        "description": "計測し直した歩数が札に刻まれ、廊下が余分に返した足音の記録として鞄に入った。"
       }
     },
     {
@@ -525,7 +523,7 @@
         "item_id": "library_reading_room_sealed_recipe_card",
         "quantity": 1,
         "name": "閲覧机の封じレシピ札",
-        "description": "閲覧机で手順を確かめたため、封じレシピ札が控えとして残った。実験や料理を同じ順番で再現するための札。"
+        "description": "閲覧机で手順を確認したため、封じレシピ札が控えとして残った。実験や料理を同じ順番で再現するための札。"
       }
     },
     {
@@ -653,7 +651,7 @@
         "item_id": "library_reading_room_saffron_stamp_mark",
         "quantity": 1,
         "name": "静音札のサフラン印紙",
-        "description": "照合が済むとサフラン印紙が残り、本物だと確かめた印の控えとして鞄に入った。"
+        "description": "照合が済むとサフラン印紙が残り、本物だと確認した印の控えとして鞄に入った。"
       }
     },
     {
@@ -813,7 +811,7 @@
         "item_id": "herbology_garden_sealed_recipe_card",
         "quantity": 1,
         "name": "薬草鉢の封じレシピ札",
-        "description": "薬草鉢で手順を確かめたため、封じレシピ札が控えとして残った。実験や料理を同じ順番で再現するための札。"
+        "description": "薬草鉢で手順を確認したため、封じレシピ札が控えとして残った。実験や料理を同じ順番で再現するための札。"
       }
     },
     {
@@ -941,7 +939,7 @@
         "item_id": "herbology_garden_saffron_stamp_mark",
         "quantity": 1,
         "name": "土温計のサフラン印紙",
-        "description": "照合が済むとサフラン印紙が残り、本物だと確かめた印の控えとして鞄に入った。"
+        "description": "照合が済むとサフラン印紙が残り、本物だと確認した印の控えとして鞄に入った。"
       }
     },
     {
@@ -973,7 +971,7 @@
         "item_id": "infirmary_soft_light_sealed_recipe_card",
         "quantity": 1,
         "name": "白布の封じレシピ札",
-        "description": "白布で手順を確かめたため、封じレシピ札が控えとして残った。実験や料理を同じ順番で再現するための札。"
+        "description": "白布で手順を確認したため、封じレシピ札が控えとして残った。実験や料理を同じ順番で再現するための札。"
       }
     },
     {
@@ -1101,7 +1099,7 @@
         "item_id": "infirmary_soft_light_saffron_stamp_mark",
         "quantity": 1,
         "name": "湿布紙のサフラン印紙",
-        "description": "照合が済むとサフラン印紙が残り、本物だと確かめた印の控えとして鞄に入った。"
+        "description": "照合が済むとサフラン印紙が残り、本物だと確認した印の控えとして鞄に入った。"
       }
     },
     {
@@ -1133,7 +1131,7 @@
         "item_id": "alchemy_lab_sealed_recipe_card",
         "quantity": 1,
         "name": "蒸留器の封じレシピ札",
-        "description": "蒸留器で手順を確かめたため、封じレシピ札が控えとして残った。実験や料理を同じ順番で再現するための札。"
+        "description": "蒸留器で手順を確認したため、封じレシピ札が控えとして残った。実験や料理を同じ順番で再現するための札。"
       }
     },
     {
@@ -1261,7 +1259,7 @@
         "item_id": "alchemy_lab_saffron_stamp_mark",
         "quantity": 1,
         "name": "結晶皿のサフラン印紙",
-        "description": "照合が済むとサフラン印紙が残り、本物だと確かめた印の控えとして鞄に入った。"
+        "description": "照合が済むとサフラン印紙が残り、本物だと確認した印の控えとして鞄に入った。"
       }
     },
     {
@@ -1293,7 +1291,7 @@
         "item_id": "astronomy_tower_observatory_sealed_recipe_card",
         "quantity": 1,
         "name": "望遠筒の封じレシピ札",
-        "description": "望遠筒で手順を確かめたため、封じレシピ札が控えとして残った。実験や料理を同じ順番で再現するための札。"
+        "description": "望遠筒で手順を確認したため、封じレシピ札が控えとして残った。実験や料理を同じ順番で再現するための札。"
       }
     },
     {
@@ -1421,7 +1419,7 @@
         "item_id": "astronomy_tower_observatory_saffron_stamp_mark",
         "quantity": 1,
         "name": "方位床のサフラン印紙",
-        "description": "照合が済むとサフラン印紙が残り、本物だと確かめた印の控えとして鞄に入った。"
+        "description": "照合が済むとサフラン印紙が残り、本物だと確認した印の控えとして鞄に入った。"
       }
     },
     {
@@ -1453,7 +1451,7 @@
         "item_id": "rooftop_wind_bells_sealed_recipe_card",
         "quantity": 1,
         "name": "風鈴の封じレシピ札",
-        "description": "風鈴で手順を確かめたため、封じレシピ札が控えとして残った。実験や料理を同じ順番で再現するための札。"
+        "description": "風鈴で手順を確認したため、封じレシピ札が控えとして残った。実験や料理を同じ順番で再現するための札。"
       }
     },
     {
@@ -1581,7 +1579,7 @@
         "item_id": "rooftop_wind_bells_saffron_stamp_mark",
         "quantity": 1,
         "name": "床白線のサフラン印紙",
-        "description": "照合が済むとサフラン印紙が残り、本物だと確かめた印の控えとして鞄に入った。"
+        "description": "照合が済むとサフラン印紙が残り、本物だと確認した印の控えとして鞄に入った。"
       }
     },
     {
@@ -3041,163 +3039,163 @@
       }
     },
     {
-      "id": "stage.clocktower_staircase.clocktower_staircase_sealed_recipe_card",
-      "label": "時計塔の螺旋階段の歯車・封じレシピ札",
+      "id": "stage.clocktower_staircase.gear_caught_memo_found",
+      "label": "歯車に挟まったメモ",
       "location_id": "clocktower_staircase",
-      "motif_key": "clocktower_staircase_clocktower_staircase_sealed_recipe_card",
-      "motif_family": "clocktower_staircase::時計塔の螺旋階段の歯車・封じレシピ札::料理/実験手順ミステリ",
-      "condition": "時計塔の螺旋階段で歯車の手順を読み解き、封じられた工程をあとで照合する必要が生まれる。",
-      "question": "時計塔の螺旋階段で歯車の手順を読み解き、封じられた工程をあとで照合する必要が生まれたか",
-      "homage_note": "料理/実験手順ミステリ",
+      "motif_key": "clocktower_staircase_gear_caught_memo_found",
+      "motif_family": "clocktower_staircase::歯車に挟まったメモ::書きかけの手紙",
+      "condition": "時計塔の螺旋階段で、大きな歯車の隙間に挟まったメモを取り出し、途中で途切れた書きかけの文を会話相手と話題にする。",
+      "question": "時計塔の螺旋階段で、主人公と会話相手が、大きな歯車の隙間に挟まっていたメモを取り出し、そこに途中まで書かれた文について話したか",
+      "homage_note": "時計の歯車に挟まったまま忘れられた書きかけの手紙が、昔この塔で渡されなかった言葉を今に運んでくる。",
       "reward_on_inventory_open": {
-        "item_id": "clocktower_staircase_sealed_recipe_card",
+        "item_id": "clocktower_staircase_unfinished_memo",
         "quantity": 1,
-        "name": "歯車の封じレシピ札",
-        "description": "歯車の手順を読み解く流れで、封じられた工程をあとで照合する必要が生まれたため、歯車の封じレシピ札が記録として鞄に加わった。"
+        "name": "書きかけの古いメモ",
+        "description": "時計塔の大きな歯車の隙間から取り出した、黄ばんだ古いメモ。丁寧な字で書き出された文が、途中で途切れている。"
       }
     },
     {
-      "id": "stage.clocktower_staircase.clocktower_staircase_blue_glass_token",
-      "label": "時計塔の螺旋階段の螺旋段・青硝子トークン",
+      "id": "stage.clocktower_staircase.skipping_gear_found",
+      "label": "拍子を飛ばす歯車",
       "location_id": "clocktower_staircase",
-      "motif_key": "clocktower_staircase_clocktower_staircase_blue_glass_token",
-      "motif_family": "clocktower_staircase::時計塔の螺旋階段の螺旋段・青硝子トークン::硝子の靴を小道具化",
-      "condition": "時計塔の螺旋階段で青い反射を約束や入退場の合図として会話に組み込む。",
-      "question": "時計塔の螺旋階段で青い反射を約束や入退場の合図として会話に組み込んだか",
-      "homage_note": "硝子の靴を小道具化",
+      "motif_key": "clocktower_staircase_skipping_gear_found",
+      "motif_family": "clocktower_staircase::拍子を飛ばす歯車::狂った時計の謎",
+      "condition": "時計塔の螺旋階段で、大きな歯車が一拍だけ拍子を飛ばすわけを会話相手と調査し、歯の欠けた小さな歯車を見つける。",
+      "question": "時計塔の螺旋階段で、主人公と会話相手が、大きな歯車が拍子を飛ばすわけを調査して、歯の欠けた小さな歯車を見つけたか",
+      "homage_note": "一拍だけ拍子を飛ばす時計の奥に、誰かが仕込んだ小さな仕掛けが隠れている。",
       "reward_on_inventory_open": {
-        "item_id": "clocktower_staircase_blue_glass_token",
+        "item_id": "clocktower_staircase_chipped_gear",
         "quantity": 1,
-        "name": "螺旋段の青硝子トークン",
-        "description": "青い反射が約束や入退場の合図として会話に組み込まれたため、その印を示す螺旋段の青硝子トークンが持ち物に入った。"
+        "name": "歯の欠けた小さな歯車",
+        "description": "時計塔の大きな歯車のそばで見つけた、真鍮の小さな歯車。歯がひとつだけ、きれいに削り取られたように欠けている。"
       }
     },
     {
-      "id": "stage.clocktower_staircase.clocktower_staircase_whispering_label",
-      "label": "時計塔の螺旋階段の振り子・囁くラベル",
+      "id": "stage.clocktower_staircase.single_glove_owner_guessed",
+      "label": "片方だけの手袋",
       "location_id": "clocktower_staircase",
-      "motif_key": "clocktower_staircase_clocktower_staircase_whispering_label",
-      "motif_family": "clocktower_staircase::時計塔の螺旋階段の振り子・囁くラベル::名前当ての昔話",
-      "condition": "時計塔の螺旋階段で名乗らない声を追跡できるよう仮名を決める。",
-      "question": "時計塔の螺旋階段で名乗らない声を追跡できるよう仮名を決めたか",
-      "homage_note": "名前当ての昔話",
+      "motif_key": "clocktower_staircase_single_glove_owner_guessed",
+      "motif_family": "clocktower_staircase::片方だけの手袋::落とし物の持ち主探し",
+      "condition": "時計塔の螺旋階段で、手すりに掛けられた片方だけの手袋の持ち主を会話相手と推し量る。",
+      "question": "時計塔の螺旋階段で、主人公と会話相手が、手すりに掛けられていた片方だけの手袋を手に取り、その持ち主がどんな人かを推し量ったか",
+      "homage_note": "片方だけ残された手袋から、ここを通った誰かの姿を推し量る小さな探偵譚。",
       "reward_on_inventory_open": {
-        "item_id": "clocktower_staircase_whispering_label",
+        "item_id": "clocktower_staircase_old_leather_glove",
         "quantity": 1,
-        "name": "振り子の囁きラベル",
-        "description": "名乗らない声を追跡できるよう仮名を決めたため、その呼び名を書き留める振り子の囁きラベルが鞄に残された。"
+        "name": "古い革の手袋",
+        "description": "時計塔の螺旋階段の手すりに掛けられていた、片方だけの古い革の手袋。指先が油と真鍮の粉で黒ずんでいる。"
       }
     },
     {
-      "id": "stage.clocktower_staircase.clocktower_staircase_folded_map_corner",
-      "label": "時計塔の螺旋階段の時窓・折れ地図角",
+      "id": "stage.clocktower_staircase.fogged_glass_time_solved",
+      "label": "曇った硝子の数字",
       "location_id": "clocktower_staircase",
-      "motif_key": "clocktower_staircase_clocktower_staircase_folded_map_corner",
-      "motif_family": "clocktower_staircase::時計塔の螺旋階段の時窓・折れ地図角::宝島系地図モチーフ",
-      "condition": "時計塔の螺旋階段で経路の角だけが重要な目印だと整理する。",
-      "question": "時計塔の螺旋階段で経路の角だけが重要な目印だと整理したか",
-      "homage_note": "宝島系地図モチーフ",
+      "motif_key": "clocktower_staircase_fogged_glass_time_solved",
+      "motif_family": "clocktower_staircase::曇った硝子の数字::消えかけた暗号",
+      "condition": "時計塔の螺旋階段で、曇った硝子に指でなぞられ、途中で消えた時刻の数字を会話相手と解き明かす。",
+      "question": "時計塔の螺旋階段で、主人公と会話相手が、曇った硝子に指でなぞられて途中で消えていた時刻の数字が何時を指していたかを、話し合って解き明かしたか",
+      "homage_note": "曇った窓に残された時刻の書きかけを、消えた続きから読み解く暗号譚。",
       "reward_on_inventory_open": {
-        "item_id": "clocktower_staircase_folded_map_corner",
+        "item_id": "clocktower_staircase_noted_time_slip",
         "quantity": 1,
-        "name": "時窓の折れ地図角",
-        "description": "会話で経路の角だけが重要な目印だと整理されたため、未完成の地図片として時窓の折れ地図角が鞄に加わった。"
+        "name": "時刻を書き留めた紙片",
+        "description": "時計塔の窓の曇りに途中まで残っていた時刻の数字を、解き明かして書き留めた紙片。"
       }
     },
     {
-      "id": "stage.clocktower_staircase.clocktower_staircase_copper_scale_weight",
-      "label": "時計塔の螺旋階段の鐘紐・銅秤の分銅",
+      "id": "stage.clocktower_staircase.loose_step_hiding_place_found",
+      "label": "浮いた踏み板",
       "location_id": "clocktower_staircase",
-      "motif_key": "clocktower_staircase_clocktower_staircase_copper_scale_weight",
-      "motif_family": "clocktower_staircase::時計塔の螺旋階段の鐘紐・銅秤の分銅::正義の天秤の変奏",
-      "condition": "時計塔の螺旋階段で証言を公平に比べる方針を立てる。",
-      "question": "時計塔の螺旋階段で証言を公平に比べる方針を立てたか",
-      "homage_note": "正義の天秤の変奏",
+      "motif_key": "clocktower_staircase_loose_step_hiding_place_found",
+      "motif_family": "clocktower_staircase::浮いた踏み板::床下の隠し場所",
+      "condition": "時計塔の螺旋階段で、留め具が緩んでわずかに浮いた踏み板を会話相手と持ち上げ、その下に隠されていた小さな包みを見つける。",
+      "question": "時計塔の螺旋階段で、主人公と会話相手が、留め具が緩んで浮いていた踏み板を持ち上げ、その下に隠されていた包みを見つけたか",
+      "homage_note": "浮いた踏み板の下に、誰かがひっそりと大事なものを隠していた。",
       "reward_on_inventory_open": {
-        "item_id": "clocktower_staircase_copper_scale_weight",
+        "item_id": "clocktower_staircase_oilpaper_bundle",
         "quantity": 1,
-        "name": "鐘紐の銅秤の分銅",
-        "description": "証言を公平に比べるという方針が会話で立ったため、その基準を象徴する鐘紐の銅秤の分銅が鞄に入った。"
+        "name": "油紙の小さな包み",
+        "description": "時計塔の螺旋階段の、留め具の緩んだ踏み板の下に隠されていた油紙の包み。磨かれた真鍮のねじが数本、大事そうにくるまれている。"
       }
     },
     {
-      "id": "stage.clocktower_staircase.clocktower_staircase_black_thread_knot",
-      "label": "時計塔の螺旋階段の油壺・黒糸の結び目",
+      "id": "stage.clocktower_staircase.turned_back_footprints_traced",
+      "label": "引き返した足跡",
       "location_id": "clocktower_staircase",
-      "motif_key": "clocktower_staircase_clocktower_staircase_black_thread_knot",
-      "motif_family": "clocktower_staircase::時計塔の螺旋階段の油壺・黒糸の結び目::アリアドネの糸を黒糸に変奏",
-      "condition": "時計塔の螺旋階段で迷わず戻るための合図を結ぶ約束をする。",
-      "question": "時計塔の螺旋階段で迷わず戻るための合図を結ぶ約束をしたか",
-      "homage_note": "アリアドネの糸を黒糸に変奏",
+      "motif_key": "clocktower_staircase_turned_back_footprints_traced",
+      "motif_family": "clocktower_staircase::引き返した足跡::ためらいの足跡",
+      "condition": "時計塔の螺旋階段で、踊り場で踏み込んでから引き返した足跡を会話相手とたどり、足跡の主がそこで何をためらったのかを推し量る。",
+      "question": "時計塔の螺旋階段で、主人公と会話相手が、踊り場で踏み込んでから引き返している足跡をたどり、その足跡の主がそこで何をためらったのかを話したか",
+      "homage_note": "先の段に続かない足跡から、そこで足を止めて引き返した誰かの迷いを読み取る。",
       "reward_on_inventory_open": {
-        "item_id": "clocktower_staircase_black_thread_knot",
+        "item_id": "clocktower_staircase_traced_footprint",
         "quantity": 1,
-        "name": "油壺の黒糸結び",
-        "description": "迷わず戻るための合図を結ぶ約束が成立したため、その目印として油壺の黒糸結びが鞄に収まった。"
+        "name": "足跡を写し取った紙",
+        "description": "時計塔の螺旋階段の踊り場で、踏み込んでから引き返していた足跡の形を写し取った紙。小さな靴の跡で、つま先の向きが途中で反対に変わっている。"
       }
     },
     {
-      "id": "stage.clocktower_staircase.clocktower_staircase_ivory_button_clue",
-      "label": "時計塔の螺旋階段の時刻板・象牙釦の手がかり",
+      "id": "stage.clocktower_staircase.axle_string_knots_counted",
+      "label": "軸に結ばれた紐",
       "location_id": "clocktower_staircase",
-      "motif_key": "clocktower_staircase_clocktower_staircase_ivory_button_clue",
-      "motif_family": "clocktower_staircase::時計塔の螺旋階段の時刻板・象牙釦の手がかり::ホームズ風の小物推理",
-      "condition": "時計塔の螺旋階段で些細な違和感を手がかりとして検討する流れになる。",
-      "question": "時計塔の螺旋階段で些細な違和感を手がかりとして検討する流れになったか",
-      "homage_note": "ホームズ風の小物推理",
+      "motif_key": "clocktower_staircase_axle_string_knots_counted",
+      "motif_family": "clocktower_staircase::軸に結ばれた紐::結び目の数え歌",
+      "condition": "時計塔の螺旋階段で、大きな歯車の軸に印のように結ばれて垂れた細い紐を会話相手と手に取り、並んだ結び目が何を計測した印なのかを話す。",
+      "question": "時計塔の螺旋階段で、主人公と会話相手が、大きな歯車の軸に結ばれて垂れていた細い紐を手に取り、その結び目が何の印なのかを話したか",
+      "homage_note": "軸に結ばれた紐の結び目に、誰かが何かを一つずつ計測して残した跡がある。",
       "reward_on_inventory_open": {
-        "item_id": "clocktower_staircase_ivory_button_clue",
+        "item_id": "clocktower_staircase_knotted_string",
         "quantity": 1,
-        "name": "時刻板の象牙釦",
-        "description": "些細な違和感を手がかりとして検討する流れになったため、推理の焦点である時刻板の象牙釦が鞄に追加された。"
+        "name": "結び目の並んだ細い紐",
+        "description": "時計塔の大きな歯車の軸に、印のように結ばれていた細い紐。等しい間をあけて、小さな結び目がいくつも並んでいる。"
       }
     },
     {
-      "id": "stage.clocktower_staircase.clocktower_staircase_tin_bird_message",
-      "label": "時計塔の螺旋階段の階段影・ブリキ鳥の伝言",
+      "id": "stage.clocktower_staircase.single_lamp_lighter_guessed",
+      "label": "ひとつだけ点るランプ",
       "location_id": "clocktower_staircase",
-      "motif_key": "clocktower_staircase_clocktower_staircase_tin_bird_message",
-      "motif_family": "clocktower_staircase::時計塔の螺旋階段の階段影・ブリキ鳥の伝言::オズのブリキ人形への間接オマージュ",
-      "condition": "時計塔の螺旋階段で伝言の内容をあとで確認する必要が生まれる。",
-      "question": "時計塔の螺旋階段で伝言の内容をあとで確認する必要が生まれたか",
-      "homage_note": "オズのブリキ人形への間接オマージュ",
+      "motif_key": "clocktower_staircase_single_lamp_lighter_guessed",
+      "motif_family": "clocktower_staircase::ひとつだけ点るランプ::さっきまでいた誰か",
+      "condition": "時計塔の螺旋階段の途中にひとつだけ点り、芯の油がまだ波打っているランプを会話相手と確認し、ついさっきまでそこにいた誰かを推し量る。",
+      "question": "時計塔の螺旋階段で、主人公と会話相手が、途中にひとつだけ点っていたランプの芯の油がまだ揺れていることに気づき、ついさっきまでそこにいた誰かについて話したか",
+      "homage_note": "消えきらないランプの温もりから、すれ違ったばかりの誰かの気配をたどる。",
       "reward_on_inventory_open": {
-        "item_id": "clocktower_staircase_tin_bird_message",
+        "item_id": "clocktower_staircase_used_matchbox",
         "quantity": 1,
-        "name": "階段影のブリキ鳥の嘴",
-        "description": "伝言の内容をあとで確認する必要があるため、声の出どころを示す階段影のブリキ鳥の嘴が鞄に残った。"
+        "name": "使いかけのマッチ箱",
+        "description": "時計塔の螺旋階段の、ひとつだけ点っていたランプのそばに置かれていた使いかけのマッチ箱。擦った跡がまだ新しい。"
       }
     },
     {
-      "id": "stage.clocktower_staircase.clocktower_staircase_saffron_stamp_mark",
-      "label": "時計塔の螺旋階段の分針箱・サフラン印の照合",
+      "id": "stage.clocktower_staircase.long_bell_echo_traced",
+      "label": "尾を引く鐘の響き",
       "location_id": "clocktower_staircase",
-      "motif_key": "clocktower_staircase_clocktower_staircase_saffron_stamp_mark",
-      "motif_family": "clocktower_staircase::時計塔の螺旋階段の分針箱・サフラン印の照合::探偵ものの照合",
-      "condition": "時計塔の螺旋階段で照合の結果を会話上の根拠にする。",
-      "question": "時計塔の螺旋階段で照合の結果を会話上の根拠にしたか",
-      "homage_note": "探偵ものの照合",
+      "motif_key": "clocktower_staircase_long_bell_echo_traced",
+      "motif_family": "clocktower_staircase::尾を引く鐘の響き::鳴り残る鐘の謎",
+      "condition": "時計塔の螺旋階段で、いつもより一拍長く尾を引いて梁のあいだに残る鐘の響きに会話相手と耳を澄まし、拍を計測して、どこで響きが長く残っているのかを確認する。",
+      "question": "時計塔の螺旋階段で、主人公と会話相手が、いつもより一拍長く梁のあいだに残る鐘の響きに耳を澄まし、拍を計測したり、響きがどこに残っているのかを確認したりしたか",
+      "homage_note": "いつもより長く残る鐘の響きに、数の合わない一拍が紛れ込んでいる。",
       "reward_on_inventory_open": {
-        "item_id": "clocktower_staircase_saffron_stamp_mark",
+        "item_id": "clocktower_staircase_bell_beat_notes",
         "quantity": 1,
-        "name": "分針箱のサフラン印紙",
-        "description": "照合の結果を示す印が会話上の根拠になったため、比較用の証拠として分針箱のサフラン印紙が鞄に加わった。"
+        "name": "鐘の拍を数えた覚え書き",
+        "description": "時計塔の螺旋階段で、いつもより一拍長く尾を引く鐘の響きを聞き分け、拍の数を書き留めた覚え書き。最後の一拍の印だけが二重になっている。"
       }
     },
     {
-      "id": "stage.clocktower_staircase.clocktower_staircase_quiet_mask_request",
-      "label": "時計塔の螺旋階段の遅延札・無言仮面の依頼",
+      "id": "stage.clocktower_staircase.open_window_reason_guessed",
+      "label": "開いたままの窓",
       "location_id": "clocktower_staircase",
-      "motif_key": "clocktower_staircase_clocktower_staircase_quiet_mask_request",
-      "motif_family": "clocktower_staircase::時計塔の螺旋階段の遅延札・無言仮面の依頼::仮面舞踏会の変奏",
-      "condition": "時計塔の螺旋階段で正体を伏せた依頼を引き受けることになる。",
-      "question": "時計塔の螺旋階段で正体を伏せた依頼を引き受けることになったか",
-      "homage_note": "仮面舞踏会の変奏",
+      "motif_key": "clocktower_staircase_open_window_reason_guessed",
+      "motif_family": "clocktower_staircase::開いたままの窓::風の便り",
+      "condition": "時計塔の螺旋階段で、一枚だけ開いたまま冷たい風を呼び込んでいる時を帯びた窓に会話相手と近づき、誰がなぜ開けたままにしたのかを推し量る。",
+      "question": "時計塔の螺旋階段で、主人公と会話相手が、一枚だけ開いたまま冷たい風を呼び込んでいた窓に近づき、誰がなぜその窓を開けたままにしたのかを話したか",
+      "homage_note": "開け放たれた窓から吹き込む風が、外から何かを運び込んでいる。",
       "reward_on_inventory_open": {
-        "item_id": "clocktower_staircase_quiet_mask_request",
+        "item_id": "clocktower_staircase_window_feather",
         "quantity": 1,
-        "name": "遅延札の無言仮面の紐",
-        "description": "正体を伏せた依頼を引き受けることになったため、依頼人との接点を示す遅延札の無言仮面の紐が鞄に入った。"
+        "name": "窓枠に掛かった白い羽根",
+        "description": "時計塔の螺旋階段の、一枚だけ開いていた窓から風に乗って吹き込み、窓枠に引っかかっていた白い羽根。"
       }
     },
     {

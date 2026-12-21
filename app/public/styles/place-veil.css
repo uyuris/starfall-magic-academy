@@ -1,0 +1,124 @@
+/* ── 場所の絵の上の待ち（#place-veil・app.js の raisePlaceVeil）: 読み込みの箱の代わりに、いまの画面の上に全画面で置く層 ──────────
+   地は場所の絵（data-veil-ground="art"・画面いっぱいに cover）か、いまの画面そのまま（"screen"）。data-veil-dim="night" のときだけ、
+   読み込みの夜の絵と同じ暗がり（--meta-load-scrim）を薄く掛けて星々を瞬かせる（"none" は地のまま）。待つあいだの印は右下の
+   待機アイコン（#wait-sigil）。段は data-veil: waiting（待つ）→ leaving（同じ絵の画面へ着く: 暗がりを解きながら 1.2s の ease-out で
+   薄れ、下の行き先が現れる）か parting（違う絵の画面へ着く: 暗がりを掛けたまま層ごと 1.2s の ease-out で薄れ、場所の絵は明るく
+   ならない）、失敗は stopped（明るみが消え、場所が夜へ沈む・1.2s）。待つあいだは下の画面を押させない。送り出しの幕（#terrace-opened）
+   より上に置く。幕が満ちた夜から入る待ち（data-veil-from="night"）は、暗がりと星々を最初から掛けたまま、地の絵だけが夜から 1.2s で
+   落ち着いた姿へ浮かび上がる（絵の不透明度が 0 から上がるだけで、落ち着いた姿より明るくはならない）。data-veil-rise="held" の
+   あいだは絵を夜に留める。夜の無いところから帰る待ち（data-veil-from="screen"）は、層全体（絵・暗がり・星々）がいまの画面の上で
+   1.2s の ease-out で不透明度 0 から浮かぶ（一コマで跳ばない）。 */
+#place-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 2147483100;
+  overflow: hidden;
+  opacity: 1;
+}
+
+#place-veil[hidden] { display: none; }
+
+#place-veil :is(.place-veil-art, .place-veil-scrim, .place-veil-starfield, .place-veil-dusk) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* 地の絵は、相手の画面が宣言した置き方（--place-art-size・--place-art-position・ビューポート座標）で敷き、宣言した縁のぼかし
+   （--place-art-mask・--place-art-mask-composite）を絵と同じ大きさ・位置に掛ける（app.js が読んで写す。縁の宣言の無い画面は
+   ぼかさない）。絵の外は夜で、夜は縁のぼかしの外に置く。 */
+#place-veil[data-veil-ground="art"] { background-color: var(--meta-night-0); }
+
+#place-veil .place-veil-art {
+  background-image: var(--place-veil-art);
+  background-position: var(--place-veil-art-position);
+  background-repeat: no-repeat;
+  background-size: var(--place-veil-art-size);
+  mask-image: var(--place-veil-art-mask);
+  mask-composite: var(--place-veil-art-mask-composite);
+  mask-position: var(--place-veil-art-position);
+  mask-repeat: no-repeat;
+  mask-size: var(--place-veil-art-size);
+}
+
+#place-veil[data-veil-ground="screen"] .place-veil-art { display: none; }
+
+@keyframes place-veil-rise {
+  from { opacity: 0; }
+}
+
+#place-veil[data-veil-from="night"] .place-veil-art {
+  animation: place-veil-rise 1.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes place-veil-rise-over {
+  from { opacity: 0; }
+}
+
+#place-veil[data-veil-from="screen"] {
+  animation: place-veil-rise-over 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 絵を夜に留めた待機（data-veil-rise="held"・学院マップで出来事を確認するあいだ）: 暗がりと星々だけで待ち、留めが解けたところで浮かび上がる。 */
+#place-veil[data-veil-from="night"][data-veil-rise="held"] .place-veil-art {
+  animation: none;
+  opacity: 0;
+}
+
+#place-veil .place-veil-scrim {
+  background: var(--meta-load-scrim);
+  opacity: 0.82;
+}
+
+#place-veil[data-veil-dim="none"] :is(.place-veil-scrim, .place-veil-starfield) { display: none; }
+
+#place-veil .place-veil-dusk {
+  background: var(--meta-night-0);
+  opacity: 0;
+}
+
+#place-veil:is([data-veil="leaving"], [data-veil="parting"]) {
+  opacity: 0;
+  transition: opacity 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* いまの画面の上で浮かんだ待機幕は、層の不透明度を浮かびのアニメーションが持つので、薄れも同じアニメーションの置き換えで持つ
+   （浮かびが終わる区切りで待機が解除されると、transition は浮かびのアニメーションに負けて走らず、層が一コマで消える）。 */
+@keyframes place-veil-part {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+#place-veil[data-veil-from="screen"]:is([data-veil="leaving"], [data-veil="parting"]) {
+  animation: place-veil-part 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+#place-veil[data-veil="leaving"] .place-veil-scrim {
+  opacity: 0;
+  transition: opacity 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#place-veil[data-veil="stopped"] .place-veil-art {
+  filter: brightness(0.3) saturate(0.15);
+  transition: filter 1.2s ease-out;
+}
+
+#place-veil[data-veil="stopped"] .place-veil-dusk {
+  opacity: 0.72;
+  transition: opacity 1.2s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #place-veil,
+  #place-veil * {
+    transition: none !important;
+  }
+
+  #place-veil[data-veil-from="night"] .place-veil-art,
+  #place-veil[data-veil-from="screen"] {
+    animation: none;
+  }
+}
+

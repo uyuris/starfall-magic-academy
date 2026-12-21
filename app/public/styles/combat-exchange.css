@@ -1,0 +1,131 @@
+/* ── 打ち合いの演出（ダンジョンと闘技会で一つ）: 駒の滑り・目盛りの削れ・弾と着弾・浮く数・打たれた縁の赤・空振りの散り・回復の光・
+   蘇生の柱・回避の魔法の輪。同じキャラクターが同じ魔法を使うので、二つの盤は同じ値と同じ仕立てで描く（時間と大きさの値は app.js の
+   COMBAT_FX と対）。升目の大きさは各盤の演出の層が --combat-cell に渡す。 ─────────────────────────────────────────────────── */
+.dungeon-screen,
+.arena-screen {
+  --combat-gauge-lag: rgb(255 226 170 / 0.72);
+  --combat-hurt-edge: rgb(200 30 20 / 0.55);
+  --combat-hurt-glow: rgb(255 80 60 / 0.7);
+  --combat-float-hit: var(--day-ink-strong);
+  --combat-float-hurt: var(--day-danger);
+  --combat-float-stroke: rgb(16 10 4 / 0.92);
+  --combat-float-glow: rgb(240 178 74 / 0.7);
+  --combat-melee: var(--day-ink-strong);
+  --combat-mend-hp: 132 236 156;
+  --combat-mend-mp: 128 190 255;
+  --combat-revive: 255 236 178;
+  --combat-ward: 206 232 255;
+  --combat-serif: var(--stage-font);
+  --combat-sans: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", system-ui, sans-serif;
+}
+.dn-effects { --combat-cell: var(--dn-cell); }
+.an-effects { --combat-cell: var(--an-cell); }
+
+.dn-entity, .an-entity { transition: transform 0.16s ease-out; }
+
+.dn-gauge-lag, .dn-gauge-fill, .an-gauge-lag, .an-gauge-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0;
+}
+.dn-gauge-lag, .an-gauge-lag { background: var(--combat-gauge-lag); transition: width 520ms ease-in 300ms; }
+.dn-gauge-fill, .an-gauge-fill { transition: width 240ms ease-out; }
+
+.dn-bolt, .dn-impact, .an-bolt, .an-impact {
+  position: absolute;
+  width: var(--combat-fx-size);
+  height: var(--combat-fx-size);
+  transform: translate(-50%, -50%);
+  object-fit: contain;
+}
+.dn-bolt--melee, .an-bolt--melee {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--combat-melee);
+  box-shadow: 0 0 10px var(--combat-melee);
+}
+.dn-impact--melee, .an-impact--melee {
+  border-radius: 50%;
+  border: 2px solid var(--combat-melee);
+}
+/* 範囲の空振り: 狙った空きの升で、色の抜けた着弾が広く薄く散る。 */
+.dn-impact--whiff, .an-impact--whiff { filter: grayscale(0.85) brightness(1.5); opacity: 0; }
+
+/* 回復・蘇生・回避の魔法: 升の中心に置き（蘇生の柱は升の下端から上へ）、色は戻したもの（HP は緑・MP は青）・蘇生・回避の色。 */
+.dn-mend, .an-mend, .dn-mend-ring, .an-mend-ring, .dn-mend-mote, .an-mend-mote, .dn-mend-orb, .an-mend-orb, .dn-ward, .an-ward {
+  position: absolute;
+  width: var(--combat-fx-size);
+  height: var(--combat-fx-size);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+}
+.dn-mend--hp, .an-mend--hp { --combat-mend: var(--combat-mend-hp); }
+.dn-mend--mp, .an-mend--mp { --combat-mend: var(--combat-mend-mp); }
+.dn-mend, .an-mend { background: radial-gradient(closest-side, rgb(var(--combat-mend) / 0.55), rgb(var(--combat-mend) / 0.22) 62%, transparent); }
+.dn-mend-ring, .an-mend-ring { border: 2px solid rgb(var(--combat-mend) / 0.95); box-shadow: 0 0 8px rgb(var(--combat-mend) / 0.8); }
+.dn-mend-mote, .an-mend-mote, .dn-mend-orb, .an-mend-orb { background: rgb(var(--combat-mend)); box-shadow: 0 0 8px 2px rgb(var(--combat-mend) / 0.85); }
+.dn-mend-orb, .an-mend-orb { opacity: 1; }
+.dn-revive, .an-revive {
+  position: absolute;
+  width: var(--combat-fx-size);
+  height: calc(var(--combat-fx-size) * 2.2);
+  border-radius: 50% 50% 0 0 / 22% 22% 0 0;
+  background: linear-gradient(to top, rgb(var(--combat-revive) / 0.9), rgb(var(--combat-revive) / 0.35) 55%, transparent);
+  box-shadow: 0 0 14px rgb(var(--combat-revive) / 0.6);
+  transform: translate(-50%, -100%);
+  transform-origin: 50% 100%;
+  opacity: 0;
+}
+.dn-ward, .an-ward { border: 2px dashed rgb(var(--combat-ward) / 0.95); box-shadow: 0 0 10px rgb(var(--combat-ward) / 0.7), inset 0 0 8px rgb(var(--combat-ward) / 0.5); }
+/* 回避の魔法がかかっている間（ダンジョンの主人公だけ）: 駒のまわりに淡い破線の輪が静かに残る（動きは持たない）。 */
+.dn-entity--warded .dn-token::after {
+  content: "";
+  position: absolute;
+  inset: -16%;
+  border-radius: 50%;
+  border: 1.5px dashed rgb(var(--combat-ward) / 0.75);
+  box-shadow: 0 0 6px rgb(var(--combat-ward) / 0.45);
+  pointer-events: none;
+}
+
+.dn-float, .an-float {
+  position: absolute;
+  z-index: 2;
+  transform: translate(-50%, -80%);
+  font-family: var(--combat-serif);
+  font-weight: 700;
+  font-size: var(--fs-lg);
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--combat-float-hit);
+  -webkit-text-stroke: 4px var(--combat-float-stroke);
+  paint-order: stroke fill;
+  text-shadow: 0 0 10px var(--combat-float-glow);
+}
+.dn-float--hurt, .an-float--hurt { color: var(--combat-float-hurt); text-shadow: 0 0 10px var(--combat-hurt-glow); }
+/* 会心（ダンジョンには出ない）: 数を少し大きくし、上に小さく「会心」と添える。 */
+.dn-float--crit, .an-float--crit { font-size: var(--fs-xl); text-align: center; }
+.dn-float-crit, .an-float-crit {
+  display: block;
+  margin-bottom: 0.08em;
+  font-family: var(--combat-sans);
+  font-weight: 700;
+  font-size: var(--fs-sm);
+  -webkit-text-stroke: 3px var(--combat-float-stroke);
+}
+
+.dn-hurt, .an-hurt {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 90px var(--combat-hurt-edge);
+  opacity: 0;
+  transition: opacity 90ms ease-out;
+  z-index: 4;
+}
+.dn-hurt.is-hurt, .an-hurt.is-hurt { opacity: 1; }
+

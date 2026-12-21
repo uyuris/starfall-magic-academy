@@ -1,0 +1,39 @@
+{
+  "items": [
+    {
+      "item_id": "keepsake_broken_off_observation_log",
+      "name": "逆さ星図の星見盤",
+      "description": "手のひらに載る真鍮の円盤に、星座の盤と方位の目盛りを重ねた星見盤。盤面の星図は左右が反転していて、針は北を指さず、ゆっくりと足もとの方へ傾いていく。縁の目盛りには、ダンジョンの深い階の魔力に焼かれた跡が細い煤の線になって残っている。",
+      "icon": "/canonical/keepsake/item-icons/keepsake_broken_off_observation_log.png",
+      "unsellable": true
+    },
+    {
+      "item_id": "keepsake_golden_flower_score_clip",
+      "name": "銀糸の最終楽章",
+      "description": "古びた五線紙を銀の糸で綴じた、薄い楽譜の束。表紙には組曲の終わりを示す古い記号だけが記され、頁を開くと音符のいくつかが淡く明滅する。ダンジョンの深い階の魔力溜まりに長く沈んでいたのか、銀糸はひどく冷たく、紙の端は今も小刻みに震えている。",
+      "icon": "/canonical/keepsake/item-icons/keepsake_golden_flower_score_clip.png",
+      "unsellable": true
+    },
+    {
+      "item_id": "keepsake_unmelting_snow_crystal",
+      "name": "雪紋の親杭",
+      "description": "肘から指先ほどの長さの、白く滑らかな杭。表面には雪の結晶の紋が六つ並んで刻まれ、手に取ると芯の奥で冷たい脈がゆっくり打つ。ダンジョンの深い階の荒い魔力を吸ったのか、紋の溝には青白い光が渦を巻いて溜まり、ときおり細かな霜を吐く。",
+      "icon": "/canonical/keepsake/item-icons/keepsake_unmelting_snow_crystal.png",
+      "unsellable": true
+    },
+    {
+      "item_id": "keepsake_half_mended_dish_shard",
+      "name": "金継ぎの薬壺の破片",
+      "description": "古い薬壺の、胴のあたりの大ぶりな破片。ひびをなぞって走る細い金の筋は途切れずに残っていて、欠け口はどれも筋から外れた素地の側にある。内側には薬草の匂いがかすかに染み、縁にはダンジョンの深い階の土埃がこびりついている。",
+      "icon": "/canonical/keepsake/item-icons/keepsake_half_mended_dish_shard.png",
+      "unsellable": true
+    },
+    {
+      "item_id": "keepsake_stone_piece_doll",
+      "name": "石の駒を抱えた古人形",
+      "description": "両腕で小さな石の駒をひとつ大事そうに抱えた、手のひらほどの古い布の人形。縫い目の目は片方だけ糸がほつれ、胸に抱えた駒には盤の升目と同じ細い刻みが入っている。ダンジョンの深い階の湿った土の匂いが染み、机に置くと、駒の刻みがかすかに光って次の一手を待つように震える。",
+      "icon": "/canonical/keepsake/item-icons/keepsake_stone_piece_doll.png",
+      "unsellable": true
+    }
+  ]
+}

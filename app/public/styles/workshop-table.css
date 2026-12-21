@@ -1,0 +1,73 @@
+/* ── 工房の表 ── */
+.academy-workshop-row-body {
+  grid-template-columns: 36px 30px 30px minmax(0, 1.15fr) minmax(0, 1.25fr) 64px 104px;
+}
+
+.academy-workshop-cell-mark {
+  display: grid;
+  place-items: center;
+}
+
+.academy-workshop-kind-mark,
+.academy-workshop-element-mark {
+  display: block;
+}
+
+.academy-workshop-kind-mark .dm {
+  display: block;
+  width: 32px;
+  height: 32px;
+}
+
+.academy-workshop-element-mark svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+.academy-workshop-filter-chip .academy-workshop-kind-mark .dm {
+  width: 28px;
+  height: 28px;
+}
+
+.academy-workshop-cell-tier {
+  color: var(--table-room-word);
+  font-size: var(--fs-sm);
+}
+
+.academy-workshop-cell-effects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.academy-workshop-cell-money .table-room-cost {
+  justify-content: flex-end;
+}
+
+.academy-workshop-cell-outlook {
+  font-size: var(--fs-quiet);
+  text-align: right;
+}
+
+.academy-workshop-cell-outlook[data-band='0'] { color: var(--workshop-outlook-0); }
+.academy-workshop-cell-outlook[data-band='1'] { color: var(--workshop-outlook-1); }
+.academy-workshop-cell-outlook[data-band='2'] { color: var(--workshop-outlook-2); }
+.academy-workshop-cell-outlook[data-band='3'] { color: var(--workshop-outlook-3); }
+
+.table-room-row[data-lack] .academy-workshop-cell-tier {
+  color: var(--table-room-word-lack-quiet);
+}
+
+.table-room-row[data-lack] :is(.academy-workshop-kind-mark, .academy-workshop-element-mark) {
+  opacity: 0.62;
+}
+
+.academy-alchemy-empty,
+.academy-workshop-empty {
+  margin: 0;
+  padding: 16px 6px;
+  color: var(--table-room-word-quiet);
+  font-size: var(--fs-sm);
+}
+

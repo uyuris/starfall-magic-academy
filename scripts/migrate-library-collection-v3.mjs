@@ -6,7 +6,7 @@
 //   node scripts/migrate-library-collection-v3.mjs --root <absolute-project-root> --mode apply
 //
 // --root と --mode は必須で既定値を持たない。check は完全 read-only、apply は全 file の検査が通った
-// あとにだけ書く。処理本体と引数の綴りは app/src/libraryCollectionMigration.mjs にあり、この file は
+// あとにだけ書く。処理本体と引数の表記は app/src/libraryCollectionMigration.mjs にあり、この file は
 // import されただけでは何も実行しない（実行は下の entrypoint gate の内側だけ）。
 //
 // 変換結果は JSON で stdout に出す。異常は stderr に1行出して exit 1。

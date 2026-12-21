@@ -43,16 +43,17 @@ export function arenaReactionMemory(view) {
 }
 
 // 一つの応答か見返しの一手の出来事から、場が動く出来事ごとの beat を出す（解いた順）。memory（maxHit・edge）は進める。
-// beat: { index（events の中の位置）, ratio（当たりの重さ・当たりでなければ 0）, moments }。当たった打ち合いは必ず beat になり、
+// beat: { index（events の中の位置）, ratio（命中の重さ・命中でなければ 0）, moments }。当たった打ち合いは必ず beat になり、
 // 回復・蘇生は場の様子を変えた時だけ beat になる。
 //   bighit  大技が決まった（team = 当てた側）
 //   fall    一人が倒れた（team = 倒れた側）
-//   edge    追い詰められた（team = 追い詰められた側）
+//   edge    追い詰められた（team = 追い詰められた側・fallen = その時に倒れている者の名。名で呼ばれない主人公は持たない）
 //   ease    追い詰めが解けた（team = 解けた側）
 // 出来事は受けた者の id を持たないので、組の HP は手の主の側から読む: 出来事の from は手の主の升（応答の後の位置か、同じ応答の中で
 // 後から動いたなら前の位置 — 盤の番の受け渡しと同じ読み）で、打ち合いは相手の組の HP を減らし、回復と蘇生は手の主の組の HP を
-// 戻す。受けた者は応答の中で動くので升では決め切れない: 重さ（最大 HP に対する割合）は相手の組のうち to の升に一番近い者の
-// 最大 HP で読み、倒れたかどうかは応答の後の盤（倒れた者は動かない）で読む。
+// 戻す。受けた者は応答の中で動くので升では特定しきれない: 重さ（最大 HP に対する割合）は相手の組のうち to の升に一番近い者の
+// 最大 HP で読み、倒れたかどうかは応答の後の盤（倒れた者は動かない）で読む。倒れている者は応答の前の盤から始め、倒した一撃で
+// 足し、蘇生で外す。
 export function arenaReactionBeats(previous, view, events, memory) {
   const before = new Map(previous.actors.map((actor) => [actor.actor_id, actor]));
   const standing = view.actors.filter((actor) => !before.get(actor.actor_id).down);
@@ -73,12 +74,14 @@ export function arenaReactionBeats(previous, view, events, memory) {
     max[team] = view.actors.filter((actor) => actor.team === team).reduce((sum, actor) => sum + actor.max_hp, 0);
     if (max[team] <= 0) throw new Error(`arena reaction: team ${team} has no HP to read`);
   }
+  const down = new Set(previous.actors.filter((actor) => actor.down).map((actor) => actor.actor_id));
+  const fallenNames = () => view.actors.filter((actor) => down.has(actor.actor_id) && actor.kind !== 'protagonist').map((actor) => actor.name);
   const edges = (moments) => {
     for (const team of TEAMS) {
       const ratio = hp[team] / max[team];
       if (!memory.edge[team] && ratio > 0 && ratio <= ARENA_REACTION.edgeEnter) {
         memory.edge[team] = true;
-        moments.push({ kind: 'edge', team });
+        moments.push({ kind: 'edge', team, fallen: fallenNames() });
       } else if (memory.edge[team] && ratio >= ARENA_REACTION.edgeExit) {
         memory.edge[team] = false;
         moments.push({ kind: 'ease', team });
@@ -98,6 +101,12 @@ export function arenaReactionBeats(previous, view, events, memory) {
       if (event.kind === 'heal' && event.resource !== 'hp') return;
       const { team } = ownerOf(event);
       hp[team] = Math.min(max[team], hp[team] + event.amount);
+      if (event.kind === 'revive') {
+        // 起きたのは手の主の組で倒れている者。倒れて同じ応答のうちに起きた者は倒れている者の集まりに入っていないので、外す者がいない。
+        const revived = view.actors.filter((actor) => actor.team === team && down.has(actor.actor_id));
+        if (revived.length > 1) throw new Error(`arena reaction: revive at ${event.to.x},${event.to.y} matches ${revived.length} fallen fighters of team ${team}`);
+        if (revived.length === 1) down.delete(revived[0].actor_id);
+      }
       const moments = [];
       edges(moments);
       if (moments.length) beats.push({ index, ratio: 0, moments });
@@ -115,7 +124,10 @@ export function arenaReactionBeats(previous, view, events, memory) {
       moments.push({ kind: 'bighit', team: striker, ratio });
     }
     memory.maxHit = Math.max(memory.maxHit, event.damage);
-    if (felling.has(index)) moments.push({ kind: 'fall', team: struck });
+    if (felling.has(index)) {
+      moments.push({ kind: 'fall', team: struck });
+      down.add(felling.get(index).actor_id);
+    }
     edges(moments);
     beats.push({ index, ratio, moments });
   });
@@ -143,9 +155,28 @@ export function dropBriefArenaEdges(turns, span) {
 
 // ── 客席の灯の層 ──
 
-// 会場の絵（assets/canonical/arena/stage.jpg・2000×1125）の上の場所。幅 1200 に縮めた写しで読んだ座標。絵は窓を覆う大きさ・
-// 中央寄せで敷かれている（.venue-ground の background-attachment: fixed）。
+// 会場の絵（assets/canonical/arena/stage.jpg・2000×1125）の上の場所。幅 1200 に縮めた画像で読んだ座標。絵は単一舞台フレーム
+// （#stage-frame・1440×900）を cover・中央寄せで覆う（.venue-ground）。
+const STAGE_FRAME_WIDTH = 1440;
+const STAGE_FRAME_HEIGHT = 900;
 const ART = Object.freeze({ width: 2000, height: 1125, read: 1200 });
+
+function stageLocalRect(node) {
+  const stageFrame = document.querySelector('#stage-frame');
+  if (!stageFrame) throw new Error('arena reaction: #stage-frame element is missing');
+  const zoom = node.currentCSSZoom;
+  if (!(zoom > 0)) throw new Error('arena reaction: currentCSSZoom must be a positive number');
+  const stageRect = stageFrame.getBoundingClientRect();
+  const r = node.getBoundingClientRect();
+  return {
+    left: (r.left - stageRect.left) / zoom,
+    top: (r.top - stageRect.top) / zoom,
+    right: (r.right - stageRect.left) / zoom,
+    bottom: (r.bottom - stageRect.top) / zoom,
+    width: r.width / zoom,
+    height: r.height / zoom
+  };
+}
 const STAND_QUADS = Object.freeze([
   { n: 30, q: [[0, 300], [185, 268], [300, 352], [0, 392]] },
   { n: 20, q: [[300, 290], [505, 288], [505, 328], [345, 338]] },
@@ -154,7 +185,6 @@ const STAND_QUADS = Object.freeze([
   { n: 10, q: [[520, 296], [690, 296], [690, 314], [520, 314]] }
 ]);
 const BRAZIERS = Object.freeze([[45, 385, 90], [205, 440, 100], [990, 440, 100], [1160, 385, 90], [92, 358, 50], [190, 343, 46], [322, 325, 40], [388, 318, 36], [455, 315, 34], [515, 315, 34], [705, 315, 34], [765, 318, 36], [832, 322, 40], [900, 325, 40], [1017, 345, 46], [1115, 360, 50]]);
-const LIGHT_COLORS = Object.freeze(['#ffd9a0', '#ffb98a', '#fff1cf', '#ff9f8a', '#ffe7b0']);
 const LIGHT_SEED = 20261114;
 // 場の様子ごとの灯の濃さの倍率（live = 試合の濃さ・hush = 静まり・rise = 高まり・won／lost = 決着の後）。
 const MOOD_LEVELS = Object.freeze({ live: 1, hush: 0.16, rise: 1.5, won: 2.4, lost: 0.3 });
@@ -165,6 +195,25 @@ const ENDED_MOOD_AFTER_MS = 500; // 決着の弾けから、勝ち負けの濃�
 const ENDED_SETTLE_MS = 1400;    // 勝ち負けの濃さへ移る長さ
 const EDGE_FADE_PX = 48;         // 器の、右の列の側の縁をぼかす幅
 
+// 層の色は闘技会の画面の --arena-* の宣言（arena.css）から、層を起こす時に一度だけ読む。読めない・空のトークンは throw する。
+const LIGHT_COLOR_TOKENS = Object.freeze(['--arena-crowd-light-1', '--arena-crowd-light-2', '--arena-crowd-light-3', '--arena-crowd-light-4', '--arena-crowd-light-5']);
+
+function readArenaColors(screen) {
+  const style = getComputedStyle(screen);
+  const read = (name) => {
+    const value = style.getPropertyValue(name).trim();
+    if (!value) throw new Error(`arena reaction: color token ${name} is not declared on the arena screen`);
+    return value;
+  };
+  return Object.freeze({
+    lights: Object.freeze(LIGHT_COLOR_TOKENS.map(read)),
+    burstWon: read('--arena-burst-won'),
+    burstLost: read('--arena-burst-lost'),
+    ember: read('--arena-ember'),
+    emberPale: read('--arena-ember-pale')
+  });
+}
+
 function seeded(seed) {
   let s = seed >>> 0;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
@@ -173,6 +222,7 @@ function seeded(seed) {
 // root: 層の器（#arena-reaction）。stage: 盤の列（.arena-stage）。side: 右の列（.arena-side）。器は screen（闘技会の画面）の左上から
 // 盤の列の端までで、右の列には掛からない。
 export function createArenaReactionLayer({ root, screen, stage, side }) {
+  const colors = readArenaColors(screen);
   const hush = Object.assign(document.createElement('div'), { className: 'arena-reaction-hush' });
   const rise = Object.assign(document.createElement('div'), { className: 'arena-reaction-rise' });
   const lightsNode = Object.assign(document.createElement('div'), { className: 'arena-reaction-lights' });
@@ -180,7 +230,7 @@ export function createArenaReactionLayer({ root, screen, stage, side }) {
   let lights = [];
   let flares = [];
   let box = null;          // 器の大きさ（px）: 灯と光が描かれる範囲
-  let builtFor = null;     // 灯を置いた時の窓と器の大きさ
+  let builtFor = null;     // 光を置いた時のウィンドウと器の大きさ
   let shown = false;
   let mood = 'live';
   let heat = 0;
@@ -190,10 +240,10 @@ export function createArenaReactionLayer({ root, screen, stage, side }) {
   let endedTimer = null;   // 決着の弾けの後、器の場の様子を勝ち負けへ替える予定
 
   function fit() {
-    const s = screen.getBoundingClientRect();
-    const st = stage.getBoundingClientRect();
-    const sd = side.getBoundingClientRect();
-    // 右の列が盤の列の右にあれば器は盤の列の右の端まで、下に回っていれば（狭い窓）盤の列の下の端まで。
+    const s = stageLocalRect(screen);
+    const st = stageLocalRect(stage);
+    const sd = stageLocalRect(side);
+    // 右の列が盤の列の右にあれば器は盤の列の右の端まで、下に回っていれば盤の列の下の端まで。
     const beside = sd.left >= st.right;
     const below = sd.top >= st.bottom;
     if (!beside && !below) throw new Error('arena reaction: the right rail is neither beside nor below the board column');
@@ -207,20 +257,20 @@ export function createArenaReactionLayer({ root, screen, stage, side }) {
     root.style.setProperty('--arena-reaction-edge', `${EDGE_FADE_PX}px`);
   }
 
-  // 絵の上の点 → 器の中の点。
+  // 絵の上の点 → 器の中の点（1440×900 舞台論理座標基準）。
   function artPoint([x, y]) {
-    const scale = Math.max(window.innerWidth / ART.width, window.innerHeight / ART.height);
+    const scale = Math.max(STAGE_FRAME_WIDTH / ART.width, STAGE_FRAME_HEIGHT / ART.height);
     const k = ART.width / ART.read;
     return {
-      x: (window.innerWidth - ART.width * scale) / 2 + x * k * scale - box.left,
-      y: (window.innerHeight - ART.height * scale) / 2 + y * k * scale - box.top
+      x: (STAGE_FRAME_WIDTH - ART.width * scale) / 2 + x * k * scale - box.left,
+      y: (STAGE_FRAME_HEIGHT - ART.height * scale) / 2 + y * k * scale - box.top
     };
   }
   const inside = (at, margin) => at.x >= margin && at.y >= margin && at.x <= box.reachX - margin && at.y <= box.reachY - margin;
 
   function build() {
     fit();
-    const key = `${window.innerWidth}x${window.innerHeight}:${Math.round(box.width)}x${Math.round(box.height)}`;
+    const key = `${STAGE_FRAME_WIDTH}x${STAGE_FRAME_HEIGHT}:${Math.round(box.width)}x${Math.round(box.height)}`;
     if (builtFor === key) return;
     builtFor = key;
     for (const flare of flares) flare.node.remove();
@@ -235,9 +285,9 @@ export function createArenaReactionLayer({ root, screen, stage, side }) {
         const top = [q[0][0] + (q[1][0] - q[0][0]) * u, q[0][1] + (q[1][1] - q[0][1]) * u];
         const bottom = [q[3][0] + (q[2][0] - q[3][0]) * u, q[3][1] + (q[2][1] - q[3][1]) * u];
         const at = artPoint([top[0] + (bottom[0] - top[0]) * v, top[1] + (bottom[1] - top[1]) * v]);
-        // 乱数は器の外の灯の分も同じだけ進める（窓の大きさが変わっても、残る灯の色と息は同じ）。
+        // 乱数は器の外の光の分も同じだけ進める（ウィンドウの大きさが変わっても、残る光の色と息は同じ）。
         const size = 2.4 + random() * 2.2;
-        const color = LIGHT_COLORS[Math.floor(random() * LIGHT_COLORS.length)];
+        const color = colors.lights[Math.floor(random() * colors.lights.length)];
         const k = 0.6 + random() * 0.8;
         const period = 1.4 + random() * 2.2;
         const delay = -random() * 3;
@@ -314,7 +364,7 @@ export function createArenaReactionLayer({ root, screen, stage, side }) {
     node.animate(frames, { fill: 'forwards', ...options }).finished.then(done, done);
   }
 
-  // 窓の座標の点（盤の上の着弾）→ 器の中の点。
+  // 舞台論理座標の点（盤の上の着弾）→ 器の中の点。
   const local = (point) => ({ x: point.x - box.left, y: point.y - box.top });
 
   // どよめき: 客席の灯が着弾の場所から外へ波のように跳ね、篝火の焔がふくらみ、輪が広がり、火の粉が客席から上がる。前のどよめきが
@@ -325,7 +375,7 @@ export function createArenaReactionLayer({ root, screen, stage, side }) {
     const overlapping = swelling.some((animation) => animation.playState === 'running');
     for (const animation of swelling) animation.cancel();
     swelling = [];
-    const far = Math.hypot(window.innerWidth, window.innerHeight);
+    const far = Math.hypot(STAGE_FRAME_WIDTH, STAGE_FRAME_HEIGHT);
     for (const light of lights) {
       const delay = (Math.hypot(light.at.x - origin.x, light.at.y - origin.y) / far) * 520;
       swelling.push(light.node.animate([
@@ -348,12 +398,12 @@ export function createArenaReactionLayer({ root, screen, stage, side }) {
         { opacity: 0, transform: 'translate(0, 0)' },
         { opacity: 0.95, transform: `translate(${drift * 0.3}px, ${-30 - random() * 30}px)`, offset: 0.25 },
         { opacity: 0, transform: `translate(${drift}px, ${-110 - random() * 90}px)` }
-      ], { duration: 1300 + random() * 700, delay: random() * 260, easing: 'ease-out' }, { '--s': `${(2 + random() * 2).toFixed(1)}px`, '--c': LIGHT_COLORS[Math.floor(random() * LIGHT_COLORS.length)] });
+      ], { duration: 1300 + random() * 700, delay: random() * 260, easing: 'ease-out' }, { '--s': `${(2 + random() * 2).toFixed(1)}px`, '--c': colors.lights[Math.floor(random() * colors.lights.length)] });
     }
   }
 
   return {
-    // 試合の面が出る時: 灯を置き（窓の大きさが同じなら置き直さない）、場の様子と熱を渡された所から始める。
+    // 試合の面が出る時: 光を置き（ウィンドウの大きさが同じなら置き直さない）、場の様子と熱を渡された所から始める。
     show({ mood: startMood, heat: startHeat }) {
       if (!MOODS.includes(startMood)) throw new Error(`arena reaction: unknown mood ${startMood}`);
       root.hidden = false;
@@ -377,7 +427,7 @@ export function createArenaReactionLayer({ root, screen, stage, side }) {
       lightsAnimation = null;
       root.hidden = true;
     },
-    // 窓の大きさが変わった時（見えている間だけ）: 灯を置き直す。
+    // ウィンドウの大きさが変わった時（見えている間だけ）: 光を置き直す。
     refit() {
       if (!shown) return;
       build();
@@ -417,7 +467,7 @@ export function createArenaReactionLayer({ root, screen, stage, side }) {
       }
       endedTimer = window.setTimeout(() => { root.dataset.mood = ended; }, ENDED_MOOD_AFTER_MS);
       const origin = local(point);
-      const color = won ? 'rgb(255 226 160 / 0.75)' : 'rgb(255 150 140 / 0.6)';
+      const color = won ? colors.burstWon : colors.burstLost;
       transient('arena-reaction-rays', origin, [{ opacity: 0, transform: 'scale(0.2) rotate(0deg)' }, { opacity: 0.95, transform: 'scale(0.8) rotate(5deg)', offset: 0.14 }, { opacity: 0.4, transform: 'scale(1) rotate(9deg)', offset: 0.6 }, { opacity: 0, transform: 'scale(1.08) rotate(12deg)' }], { duration: won ? 2100 : 1200, easing: 'ease-out' }, { '--arena-reaction-burst': color });
       for (const [delay, size] of [[0, 0.6], [140, 0.95]]) {
         transient('arena-reaction-ring', origin, [{ opacity: 1, transform: 'scale(0.02)' }, { opacity: 0, transform: `scale(${size})` }], { duration: 1100, delay, easing: 'ease-out' }, { '--arena-reaction-burst': color });
@@ -437,7 +487,7 @@ export function createArenaReactionLayer({ root, screen, stage, side }) {
           { opacity: 0, transform: 'translate(0, 0)' },
           { opacity: 1, transform: `translate(${(random() - 0.5) * 30}px, ${fall * 0.2}px)`, offset: 0.15 },
           { opacity: 0, transform: `translate(${(random() - 0.5) * 2 * sway}px, ${fall}px)` }
-        ], { duration: 1800 + random() * 1400, delay: 120 + random() * span, easing: 'ease-in' }, { '--s': `${(2.4 + random() * 2.6).toFixed(1)}px`, '--c': random() < 0.7 ? '#ffe2a0' : '#fff6dc' });
+        ], { duration: 1800 + random() * 1400, delay: 120 + random() * span, easing: 'ease-in' }, { '--s': `${(2.4 + random() * 2.6).toFixed(1)}px`, '--c': random() < 0.7 ? colors.ember : colors.emberPale });
       }
     }
   };
@@ -445,8 +495,8 @@ export function createArenaReactionLayer({ root, screen, stage, side }) {
 
 // ── 場の音 ──
 // 奏楽堂の単音（/canonical/concert_hall/<楽器>/<midi>.ogg・三半音おきの音源から一番近いものの速さを変えて鳴らす）と、雑音を人の
-// 声の帯に濾した客席のざわめきだけで組む。output() は曲と同じ出口（{ context, destination }。音が出せない間は null）で、曲の
-// on/off と音量に従う。静まりでは曲そのものを沈める（veilTracks / liftTrackVeil）。
+// 声の帯に濾した客席のざわめきだけで組む。output() は効果音専用の出口（{ context, destination }。SE 無効・音量 0 または
+// context 未稼働の間は null）で、効果音の on/off と音量に従う。静まりでは試合 BGM を沈める（veilTracks / liftTrackVeil）。
 
 const SAMPLE_STEP = 3;
 const SAMPLE_BASE = 36;
@@ -521,6 +571,7 @@ export function createArenaReactionSound({ output, veilTracks, liftTrackVeil }) 
   let crowdBuffer = null;
   let bus = null;
   let busContext = null;
+  let busDestination = null;
   let hushed = false;
 
   function load(context, url) {
@@ -537,12 +588,14 @@ export function createArenaReactionSound({ output, veilTracks, liftTrackVeil }) 
   }
 
   function busFor({ context, destination }) {
-    if (busContext !== context) {
+    if (busContext !== context || busDestination !== destination) {
+      if (bus) bus.disconnect();
       bus = context.createGain();
       bus.gain.value = SOUND_BUS_GAIN;
       bus.connect(destination);
+      if (busContext !== context) crowdBuffer = null;
       busContext = context;
-      crowdBuffer = null;
+      busDestination = destination;
     }
     return bus;
   }
@@ -618,10 +671,12 @@ export function createArenaReactionSound({ output, veilTracks, liftTrackVeil }) 
     if ((busyUntil.get(name) ?? 0) > context.currentTime) return;
     busyUntil.set(name, context.currentTime + sound.seconds);
     Promise.all(sound.tones.map((tone) => load(context, sampleUrl(tone.instrument, tone.midi)))).then((loaded) => {
-      const out = busFor(target);
-      const at = context.currentTime + 0.02;
-      if (sound.crowd) playCrowd(context, out, at, sound.seconds, sound.crowd);
-      sound.tones.forEach((tone, index) => playTone(context, out, loaded[index], at + tone.at, tone));
+      const liveTarget = output();
+      if (!liveTarget) return;
+      const out = busFor(liveTarget);
+      const at = liveTarget.context.currentTime + 0.02;
+      if (sound.crowd) playCrowd(liveTarget.context, out, at, sound.seconds, sound.crowd);
+      sound.tones.forEach((tone, index) => playTone(liveTarget.context, out, loaded[index], at + tone.at, tone));
     }).catch((error) => console.error(`arena sound: failed to play ${name}`, error));
   }
 

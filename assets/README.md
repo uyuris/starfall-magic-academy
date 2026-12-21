@@ -1,33 +1,24 @@
 # 素材について
 
-このディレクトリには、ゲームが使う絵と音と、それらの出所と扱いの説明があります。
+このディレクトリには、ゲームが使用する画像・音楽・効果音と、それらの出所および利用条件の説明を収めています。
 
-## 置き場所
+## 配置構成
 
-- `canonical/` — ゲームが実際に使う素材です。タイトル・ロード・各場面の背景、生徒たちの絵、画面の部品、BGM、奏楽堂の楽器の音源などが、場面ごとのディレクトリに分かれています。ゲームのサーバーはここを `/canonical/` の下で配ります。
-- `app-icons/` — デスクトップ版のアプリのアイコンです。
-- `mapping/` — 素材の制作のときの置き場所と、いまの置き場所との対応表です。
+- `canonical/` — ゲームが実行時に使用する素材です。タイトル・ロード・各場面の背景、キャラクターの立ち絵と表情差分、画面部品、BGM（`canonical/bgm/`）、同梱効果音（`canonical/se/`）、奏楽堂の楽器音源（`canonical/concert_hall/`）などが種別ごとのディレクトリに分かれています。サーバーはここを `/canonical/` 配下で配信します。
+- `app-icons/` — デスクトップアプリケーションのアイコンです。
+- `mapping/` — 素材の配置対応表です。
 
 ## 出所
 
-絵は、Codex を通して OpenAI の画像生成で作り、このゲームのために選んで整えたものです。BGM は `stabilityai/stable-audio-3-small-music` で生成しています。
+- **画像素材** — OpenAI 画像生成モデルおよび Google Gemini 画像生成モデルで生成し、このゲーム向けに調整した素材です。
+- **BGM（`canonical/bgm/*.ogg`・全 19 曲）** — Google Lyria 3.5 で生成した素材です。
+- **同梱効果音（`canonical/se/*.ogg`・全 8 音）** — MOSS-SoundEffect v2.0 で生成した素材です。なお、ダンジョン盤面の効果音や闘技会の演出など、音声ファイルを持たずブラウザの Web Audio 合成で鳴らす効果音も併用しています。
+- **奏楽堂の楽器音源（`canonical/concert_hall/`）** — MIT ライセンスで公開されている第三者音源（FluidR3Mono SoundFont）です。利用条件は同ディレクトリの `canonical/concert_hall/LICENSE.txt` および `build/legal/third-party-notices/THIRD_PARTY_NOTICES.md` に従います。
 
-奏楽堂の演奏に使う音源（FluidR3Mono SoundFont）だけは、このプロジェクトが作ったものではなく、MIT ライセンスで公開されている第三者の音源です。この音源の扱いは、同じ場所にある `canonical/concert_hall/LICENSE.txt` に従います。
+## 利用条件
 
-制作を続けるために、リポには素材の元の置き場所の記録や対応表、ハッシュなどを残しています。これらは素材の再利用を認めるものではなく、生成の経緯やプロンプトをすべて公開するという約束でもありません。
+本リポジトリに含まれるプロジェクト独自の素材（キャラクター画像、背景画像、画面部品、タイトル・ロード画像、BGM、同梱効果音など）は、別途書面による許諾がない限り All Rights Reserved です。
 
-素材の扱いを定めた次の節は、権利にかかわる文言なので、英語の原文のまま置いています。
+個人の閲覧、手元への取得（`git clone` やリリースアーカイブの取得）、およびローカル実行（プレイ）の範囲でのみ利用できます。この範囲を超える複製配布、再配布、サブライセンス、改変物の公開、商用利用、およびコードや素材の第三者再利用は許諾していません。
 
-## Reuse boundary
-
-Unless a separate written permission says otherwise, project assets in this repository are not granted for third-party reuse just because the repository is visible.
-
-That includes, at minimum:
-
-- character art
-- UI art
-- background art
-- title/load imagery
-- generated/derived shipping assets produced through the project's Codex/OpenAI image-generation workflows
-
-If a future release needs a broader reuse grant, document it explicitly. Until then, treat the asset surface as project-owned and all-rights-reserved.
+第三者音源（`canonical/concert_hall/`）および第三者依存パッケージは、それぞれのライセンスに従います。全体のライセンス条件はリポジトリ直下の [LICENSE](../LICENSE) を参照してください。

@@ -4,10 +4,63 @@ import { createStorageApi } from './storage.mjs';
 import { startEventFlagInteraction } from './eventFlags.mjs';
 import { ensureSelectableCharacterStorage } from './characterCatalog.mjs';
 import { ROUTING_PERSONA_CHARACTER_ID } from './routingPersona.mjs';
+import { resolveRoutingDestinationDispatch } from './routingDispatch.mjs';
+import { readActiveRoutingLounge, ROUTING_ACTIVE_LOUNGE_STATE_KEY } from './routingLounge.mjs';
+import { readArenaTournamentSlot, ARENA_TOURNAMENT_STATE_KEY } from './arena/arenaTournament.mjs';
+import { readActiveRoutingErrand, ROUTING_ACTIVE_ERRAND_STATE_KEY } from './routingErrands.mjs';
+import { readActiveRoutingStudyCircle, ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY } from './routingStudyCircle.mjs';
+import { readRoutingContentResult, ROUTING_CONTENT_RESULT_STATE_KEY } from './routingContentResult.mjs';
+import {
+  ROUTING_ATELIER_ACTIVE_CONVERSATION_STATE_KEY,
+  ROUTING_ATELIER_CONVERSATION_SPENT_WEEK_STATE_KEY,
+  readActiveAtelierConversation,
+  readAtelierConversationSpentWeek
+} from './homunculusAtelierVisit.mjs';
 
 export const GRADUATION_ENDING_FLAG_ID = 'event.graduation_ending.ready';
 export const GRADUATION_ENDING_COMPLETED_FLAG_ID = 'event.graduation_ending.completed';
 export const GRADUATION_ENDING_WEEK = 50;
+
+// The one 1-based academy week the game shows, records and tells the LLM (第1週の行動＝第1週, the graduation
+// week＝第50週). elapsed_weeks advances when the week's action begins (routing dispatch / loop week start), so the
+// derivation depends on where the reader stands in the week:
+//   'pre_action'    — waiting / choosing before this week's action (routing hub, loop 自室, the routing graduation
+//                     week): elapsed_weeks is a non-negative integer and the week is elapsed_weeks + 1.
+//   'active_action' — inside the week's action after it began (a destination screen / conversation, a value recorded
+//                     during the action, the loop graduation after its week start): elapsed_weeks is a positive
+//                     integer and is itself the week.
+// An unknown context or an out-of-range / non-integer value is broken state and throws.
+export const ACADEMY_WEEK_CONTEXTS = Object.freeze(['pre_action', 'active_action']);
+
+export function academyWeekNumberFromElapsedWeeks(elapsedWeeks, { context }) {
+  if (context === 'pre_action') {
+    if (!Number.isInteger(elapsedWeeks) || elapsedWeeks < 0) {
+      throw new Error(`pre_action academy week requires a non-negative integer elapsed_weeks: ${JSON.stringify(elapsedWeeks)}`);
+    }
+    return elapsedWeeks + 1;
+  }
+  if (context === 'active_action') {
+    if (!Number.isInteger(elapsedWeeks) || elapsedWeeks < 1) {
+      throw new Error(`active_action academy week requires a positive integer elapsed_weeks: ${JSON.stringify(elapsedWeeks)}`);
+    }
+    return elapsedWeeks;
+  }
+  throw new Error(`academy week context must be one of ${ACADEMY_WEEK_CONTEXTS.join(' / ')}: ${JSON.stringify(context)}`);
+}
+
+export function resolveAcademyWeekNumber(state, { context }) {
+  return academyWeekNumberFromElapsedWeeks(state?.elapsed_weeks, { context });
+}
+
+// The week context of a graduation ending conversation. Routing graduation runs inside the guide week without a
+// dispatch (elapsed_weeks held at GRADUATION_ENDING_WEEK - 1, so it is 'pre_action'); loop graduation starts after
+// its week start advanced elapsed_weeks to GRADUATION_ENDING_WEEK ('active_action'). Both read as 第50週. Any other
+// elapsed_weeks under a graduation conversation is broken state.
+export function graduationConversationWeekContext(state) {
+  if (state?.elapsed_weeks === GRADUATION_ENDING_WEEK - 1) return 'pre_action';
+  if (state?.elapsed_weeks === GRADUATION_ENDING_WEEK) return 'active_action';
+  throw new Error(`graduation conversation requires elapsed_weeks ${GRADUATION_ENDING_WEEK - 1} or ${GRADUATION_ENDING_WEEK}: ${JSON.stringify(state?.elapsed_weeks)}`);
+}
 // The runtime_state key that holds the routing graduation guide phase. Its presence is the single source of
 // truth for "the routing graduation guide is active": any routing hub turn while it is present runs the guide
 // selection (top-N partner) instead of routing destination selection, and the manual end stays in the
@@ -208,6 +261,282 @@ function completeRoutingWeekProgression(state, routingWeekProgression, { route, 
   };
 }
 
+// The pre-entry return (ルーティングハブへ週を使わずに戻る): from a routing destination screen whose own content has not
+// started yet, the player goes back to the hub and the week the dispatch spent is given back. Each screen declares the
+// destination whose applied progression it may revert (the academy map's field view is the academy map's) and the content
+// result kind that records this week's content of that destination as played. The errand and study circle card rooms
+// keep this week's three offers on the save, so coming back the same week shows the same cards. The stay destinations
+// (workshop, alchemy lab, library, concert hall, atelier) count as not entered until their content result of this week
+// is written — the first craft / reforge / brew / read book / composed piece / synthesis, farewell or finished
+// conversation; craft pins and the concert hall's custom BGM set or cleared there stay on the save.
+const PRE_ENTRY_RETURN_SCREENS = Object.freeze({
+  'academy-map': Object.freeze({ destinationId: 'academy-map', contentResultKind: null }),
+  field: Object.freeze({ destinationId: 'academy-map', contentResultKind: null }),
+  'academy-dungeon': Object.freeze({ destinationId: 'dungeon', contentResultKind: 'dungeon' }),
+  'academy-lounge': Object.freeze({ destinationId: 'lounge', contentResultKind: 'lounge' }),
+  'academy-arena': Object.freeze({ destinationId: 'arena', contentResultKind: 'arena' }),
+  'academy-errand': Object.freeze({ destinationId: 'errand', contentResultKind: 'errand' }),
+  'academy-study-circle': Object.freeze({ destinationId: 'study_circle', contentResultKind: 'study_circle' }),
+  'academy-workshop': Object.freeze({ destinationId: 'workshop', contentResultKind: 'workshop' }),
+  'academy-alchemy': Object.freeze({ destinationId: 'alchemy', contentResultKind: 'alchemy' }),
+  'academy-library': Object.freeze({ destinationId: 'library', contentResultKind: 'library' }),
+  'academy-concert-hall': Object.freeze({ destinationId: 'concert_hall', contentResultKind: 'concert_hall' }),
+  'academy-atelier': Object.freeze({ destinationId: 'homunculus', contentResultKind: 'homunculus' })
+});
+
+// The visit record of the routing destination the player is in or has just come back from without entering
+// (`routing_pre_entry_visit`). While the academy map is open after its dispatch, every gathering collect and
+// shop trade there is appended to it (returned_before_entry false, week = the dispatched week). The pre-entry
+// return then rewrites it as the returned visit (returned_before_entry true, week = the week given back) — the
+// one fact the next hub hands the guide as the latest outing in place of the earlier content result, which
+// the hub that sent the player out already handed over. Absent or null = no visit recorded.
+export const ROUTING_PRE_ENTRY_VISIT_STATE_KEY = 'routing_pre_entry_visit';
+const PRE_ENTRY_VISIT_TRADE_ACTIONS = Object.freeze(['buy', 'sell']);
+const ACADEMY_MAP_VISIT_SCREENS = Object.freeze(new Set(['academy-map', 'field']));
+const ACADEMY_MAP_DESTINATION_ID = 'academy-map';
+
+function preEntryVisitError(message) {
+  return new Error(`runtime_state.${ROUTING_PRE_ENTRY_VISIT_STATE_KEY} ${message}`);
+}
+
+function assertVisitExactKeys(value, keys, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw preEntryVisitError(`${label} must be an object`);
+  for (const key of Object.keys(value)) {
+    if (!keys.includes(key)) throw preEntryVisitError(`${label} has an unexpected key: ${key}`);
+  }
+  for (const key of keys) {
+    if (!Object.hasOwn(value, key)) throw preEntryVisitError(`${label}.${key} is required`);
+  }
+}
+
+function requireVisitString(value, label) {
+  if (typeof value !== 'string' || !value.trim()) throw preEntryVisitError(`${label} must be a non-empty string`);
+  return value;
+}
+
+function requireVisitPositiveInteger(value, label) {
+  if (!Number.isInteger(value) || value <= 0) throw preEntryVisitError(`${label} must be a positive integer`);
+  return value;
+}
+
+function validatePreEntryVisitGathered(entry, label) {
+  assertVisitExactKeys(entry, ['item_name', 'quantity', 'point_name', 'location_id'], label);
+  return {
+    item_name: requireVisitString(entry.item_name, `${label}.item_name`),
+    quantity: requireVisitPositiveInteger(entry.quantity, `${label}.quantity`),
+    point_name: requireVisitString(entry.point_name, `${label}.point_name`),
+    location_id: requireVisitString(entry.location_id, `${label}.location_id`)
+  };
+}
+
+function validatePreEntryVisitTrade(entry, label) {
+  assertVisitExactKeys(entry, ['action', 'item_name', 'quantity'], label);
+  if (!PRE_ENTRY_VISIT_TRADE_ACTIONS.includes(entry.action)) {
+    throw preEntryVisitError(`${label}.action must be one of: ${PRE_ENTRY_VISIT_TRADE_ACTIONS.join(', ')}`);
+  }
+  return {
+    action: entry.action,
+    item_name: requireVisitString(entry.item_name, `${label}.item_name`),
+    quantity: requireVisitPositiveInteger(entry.quantity, `${label}.quantity`)
+  };
+}
+
+export function validateRoutingPreEntryVisit(value) {
+  assertVisitExactKeys(value, ['week', 'destination_id', 'returned_before_entry', 'gathered', 'trades'], 'value');
+  if (!Number.isInteger(value.week) || value.week < 0) throw preEntryVisitError('.week must be a non-negative integer');
+  const destinationId = requireVisitString(value.destination_id, '.destination_id');
+  if (!Object.values(PRE_ENTRY_RETURN_SCREENS).some((entry) => entry.destinationId === destinationId)) {
+    throw preEntryVisitError(`.destination_id is not a destination with a pre-entry return: ${destinationId}`);
+  }
+  if (typeof value.returned_before_entry !== 'boolean') throw preEntryVisitError('.returned_before_entry must be a boolean');
+  if (!Array.isArray(value.gathered)) throw preEntryVisitError('.gathered must be an array');
+  if (!Array.isArray(value.trades)) throw preEntryVisitError('.trades must be an array');
+  if (destinationId !== ACADEMY_MAP_DESTINATION_ID && (value.gathered.length > 0 || value.trades.length > 0)) {
+    throw preEntryVisitError(`holds gathering or trades for a destination other than the academy map: ${destinationId}`);
+  }
+  return {
+    week: value.week,
+    destination_id: destinationId,
+    returned_before_entry: value.returned_before_entry,
+    gathered: value.gathered.map((entry, index) => validatePreEntryVisitGathered(entry, `.gathered[${index}]`)),
+    trades: value.trades.map((entry, index) => validatePreEntryVisitTrade(entry, `.trades[${index}]`))
+  };
+}
+
+export function readRoutingPreEntryVisit(state) {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('runtime state is required to read the pre-entry visit');
+  if (!Object.hasOwn(state, ROUTING_PRE_ENTRY_VISIT_STATE_KEY)) return null;
+  const value = state[ROUTING_PRE_ENTRY_VISIT_STATE_KEY];
+  return value === null ? null : validateRoutingPreEntryVisit(value);
+}
+
+// The visit the player came back from without entering, when it is the latest outing: it was returned to the
+// week the save stands on now. A later dispatch moves the week on, so the returned visit stops being the latest.
+export function readReturnedPreEntryVisitOfThisWeek(state) {
+  const visit = readRoutingPreEntryVisit(state);
+  if (!visit || !visit.returned_before_entry || visit.week !== state.elapsed_weeks) return null;
+  return visit;
+}
+
+// Whether the save is on an open academy map of its routing dispatch: the latest applied week progression is the
+// academy map's at this week and the map (or its field view) is the current screen.
+function isAcademyMapVisitOpen(state) {
+  if (!ACADEMY_MAP_VISIT_SCREENS.has(state.current_screen)) return false;
+  const latest = latestAppliedRoutingWeekProgression(state);
+  return latest?.destination_id === ACADEMY_MAP_DESTINATION_ID && latest.elapsed_weeks === state.elapsed_weeks;
+}
+
+// Appends one gathering collect or shop trade to the open academy map visit. A collect or trade made anywhere
+// else (no routing academy map visit open) is not part of a visit, so nothing is written.
+export async function recordAcademyMapVisitFact({ root, gathered = null, trade = null }) {
+  if (!root) throw new Error('root is required');
+  if ((gathered === null) === (trade === null)) throw new Error('recordAcademyMapVisitFact requires exactly one of gathered / trade');
+  const state = await readRuntimeState(root);
+  if (!isAcademyMapVisitOpen(state)) return false;
+  const current = readRoutingPreEntryVisit(state);
+  const visit = current && !current.returned_before_entry && current.week === state.elapsed_weeks
+    && current.destination_id === ACADEMY_MAP_DESTINATION_ID
+    ? current
+    : { week: state.elapsed_weeks, destination_id: ACADEMY_MAP_DESTINATION_ID, returned_before_entry: false, gathered: [], trades: [] };
+  const nextVisit = validateRoutingPreEntryVisit({
+    ...visit,
+    gathered: gathered === null ? visit.gathered : [...visit.gathered, gathered],
+    trades: trade === null ? visit.trades : [...visit.trades, trade]
+  });
+  await writeRuntimeState(root, { ...state, [ROUTING_PRE_ENTRY_VISIT_STATE_KEY]: nextVisit });
+  return true;
+}
+
+// Whether this week's content result is of `kind` — the server's record that the destination's content was played
+// this week. A content result of an earlier week is the record of a past visit.
+export function isRoutingContentResultOfThisWeek(state, kind) {
+  const contentResult = readRoutingContentResult(state);
+  return contentResult?.week === state.elapsed_weeks && contentResult.kind === kind;
+}
+
+function preEntryReturnError(message, errorCode, statusCode = 409) {
+  const error = new Error(message);
+  error.code = errorCode;
+  error.errorCode = errorCode;
+  error.statusCode = statusCode;
+  return error;
+}
+
+// The destination content held on the save, whichever screen is showing: a dungeon run, this week's lounge talk, this
+// week's arena tournament, an errand or study circle card taken or an atelier conversation started (each holds its
+// conversation on the save), or this week's atelier conversation already finished. A lounge pointer, arena slot or
+// atelier spent week of an earlier week is the record of a past visit, not an entry.
+function heldPreEntryContent(state, elapsedWeeks) {
+  if (state.dungeon_run != null) return 'dungeon_run';
+  if (readActiveRoutingLounge(state)?.week === elapsedWeeks) return ROUTING_ACTIVE_LOUNGE_STATE_KEY;
+  if (readArenaTournamentSlot(state)?.week === elapsedWeeks) return ARENA_TOURNAMENT_STATE_KEY;
+  if (readActiveRoutingErrand(state) !== null) return ROUTING_ACTIVE_ERRAND_STATE_KEY;
+  if (readActiveRoutingStudyCircle(state) !== null) return ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY;
+  if (readActiveAtelierConversation(state) !== null) return ROUTING_ATELIER_ACTIVE_CONVERSATION_STATE_KEY;
+  if (readAtelierConversationSpentWeek(state) === elapsedWeeks) return ROUTING_ATELIER_CONVERSATION_SPENT_WEEK_STATE_KEY;
+  return null;
+}
+
+export async function revertPreEntryRoutingWeek({ root }) {
+  if (!root) throw new Error('root is required');
+  const state = await readRuntimeState(root);
+  if (isInFlightGraduationPhase2(state)) {
+    throw preEntryReturnError(
+      'pre-entry return is not allowed during an in-flight graduation phase 2 conversation',
+      'GRADUATION_PHASE2_IN_FLIGHT'
+    );
+  }
+  const elapsedWeeks = Number(state.elapsed_weeks);
+  if (!Number.isInteger(elapsedWeeks) || elapsedWeeks < 1) {
+    throw preEntryReturnError(
+      `pre-entry return requires elapsed_weeks >= 1, got ${JSON.stringify(state.elapsed_weeks ?? null)}`,
+      'PRE_ENTRY_RETURN_INVALID_WEEK'
+    );
+  }
+  // Held content is named before the screen: taking an errand or study circle card (or starting an atelier
+  // conversation) moves the save onto its conversation, so the refusal says the content was entered rather than that
+  // the screen is wrong.
+  const held = heldPreEntryContent(state, elapsedWeeks);
+  if (held !== null) {
+    throw preEntryReturnError(
+      `pre-entry return is not allowed after the destination content was entered (${held})`,
+      'PRE_ENTRY_RETURN_CONTENT_ENTERED'
+    );
+  }
+  const screen = state?.current_screen;
+  if (!Object.hasOwn(PRE_ENTRY_RETURN_SCREENS, screen ?? '')) {
+    throw preEntryReturnError(
+      `pre-entry return requires current_screen to be one of ${Object.keys(PRE_ENTRY_RETURN_SCREENS).join('/')}, got ${JSON.stringify(screen ?? null)}`,
+      'PRE_ENTRY_RETURN_INVALID_SCREEN'
+    );
+  }
+  const { destinationId, contentResultKind } = PRE_ENTRY_RETURN_SCREENS[screen];
+  // This week's content result belongs to the destination the screen stands for: its kind means the content was
+  // played this week. A content result of this week of any other kind cannot stand beside this screen — the save
+  // contradicts itself, and giving the week back would leave that result on a week the player has not reached.
+  const contentResult = readRoutingContentResult(state);
+  if (contentResult?.week === elapsedWeeks) {
+    if (contentResult.kind === contentResultKind) {
+      throw preEntryReturnError(
+        `pre-entry return is not allowed after the destination content was entered (${ROUTING_CONTENT_RESULT_STATE_KEY}: ${contentResult.kind})`,
+        'PRE_ENTRY_RETURN_CONTENT_ENTERED'
+      );
+    }
+    throw preEntryReturnError(
+      `pre-entry return from ${screen} found this week's content result of another destination: ${contentResult.kind}`,
+      'PRE_ENTRY_RETURN_CONTENT_RESULT_MISMATCH'
+    );
+  }
+  if (state.current_interaction_character_id != null || state.pending_interaction_context != null) {
+    throw preEntryReturnError(
+      'pre-entry return is not allowed while a conversation or event is in progress',
+      'PRE_ENTRY_RETURN_INTERACTION_ACTIVE'
+    );
+  }
+  const route = resolveRoutingDestinationDispatch(destinationId).next_screen;
+  const records = normalizeRoutingWeekProgressionRecords(state);
+  const latest = records.at(-1) ?? null;
+  if (
+    !latest
+    || latest.phase !== ROUTING_WEEK_PROGRESSION_PHASE_APPLIED
+    || latest.destination_id !== destinationId
+    || latest.route !== route
+    || latest.elapsed_weeks !== elapsedWeeks
+  ) {
+    throw preEntryReturnError(
+      `pre-entry return requires the latest applied routing_week_progressions entry for ${destinationId} at elapsed_weeks ${elapsedWeeks}`,
+      'PRE_ENTRY_RETURN_PROGRESSION_MISMATCH'
+    );
+  }
+  const nextElapsedWeeks = elapsedWeeks - 1;
+  // The facts of this visit (the academy map's collects and trades) carry over into the returned visit record.
+  const visitInProgress = readRoutingPreEntryVisit(state);
+  const visitFacts = visitInProgress && !visitInProgress.returned_before_entry
+    && visitInProgress.week === elapsedWeeks && visitInProgress.destination_id === destinationId
+    ? visitInProgress
+    : { gathered: [], trades: [] };
+  const nextState = {
+    ...state,
+    elapsed_weeks: nextElapsedWeeks,
+    current_screen: 'interaction',
+    routing_week_progressions: records.slice(0, -1),
+    [ROUTING_PRE_ENTRY_VISIT_STATE_KEY]: validateRoutingPreEntryVisit({
+      week: nextElapsedWeeks,
+      destination_id: destinationId,
+      returned_before_entry: true,
+      gathered: visitFacts.gathered,
+      trades: visitFacts.trades
+    })
+  };
+  await writeRuntimeState(root, nextState);
+  return {
+    state: nextState,
+    elapsed_weeks: nextElapsedWeeks,
+    reverted_progression: latest,
+    transition: { next_screen: 'interaction' }
+  };
+}
+
 async function characterIdsWithProfiles(root) {
   const storage = createStorageApi({ root });
   const charactersDir = storage.paths.characterContentRoot;
@@ -224,19 +553,27 @@ async function characterIdsWithProfiles(root) {
   return characterIds.sort();
 }
 
-async function summarizeCharacterMemory(root, characterId) {
-  const storage = createStorageApi({ root });
+export function compareCharacterMemoryPriority(left, right) {
+  return (
+    right.count - left.count
+    || right.latestMtimeMs - left.latestMtimeMs
+    || left.characterId.localeCompare(right.characterId)
+  );
+}
+
+export async function summarizeCharacterMemory(rootOrStorage, characterId) {
+  const storage = storageApiFor(rootOrStorage);
   const memoryDir = await storage.resolveReadPath(`game_data/characters/${characterId}/memory`);
   try {
-    const names = (await fs.readdir(memoryDir)).filter((name) => name.endsWith('.json')).sort();
+    const fileNames = (await fs.readdir(memoryDir)).filter((name) => name.endsWith('.json')).sort();
     let latestMtimeMs = 0;
-    for (const name of names) {
+    for (const name of fileNames) {
       const stat = await fs.stat(path.join(memoryDir, name));
       latestMtimeMs = Math.max(latestMtimeMs, stat.mtimeMs);
     }
-    return { characterId, count: names.length, latestMtimeMs };
+    return { characterId, count: fileNames.length, latestMtimeMs, fileNames };
   } catch (error) {
-    if (error?.code === 'ENOENT') return { characterId, count: 0, latestMtimeMs: 0 };
+    if (error?.code === 'ENOENT') return { characterId, count: 0, latestMtimeMs: 0, fileNames: [] };
     throw error;
   }
 }
@@ -245,11 +582,7 @@ async function sortedCharacterMemorySummaries(root) {
   const characterIds = await characterIdsWithProfiles(root);
   if (characterIds.length === 0) return [];
   const summaries = await Promise.all(characterIds.map((characterId) => summarizeCharacterMemory(root, characterId)));
-  summaries.sort((left, right) => (
-    right.count - left.count
-    || right.latestMtimeMs - left.latestMtimeMs
-    || left.characterId.localeCompare(right.characterId)
-  ));
+  summaries.sort(compareCharacterMemoryPriority);
   return summaries;
 }
 

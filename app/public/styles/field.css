@@ -1,0 +1,231 @@
+/* ── フィールド画面（#field-screen）＝形而上の月夜（メタ層） ───────────────────────────────────────────
+   タイトル/ロード/セーブ選択/設定/デバッグ/ワールドと同族の meta-moonlight 層。フィールドはデバッグ用サーフェス
+   なので topbar（タブ）は残したまま、画面全体が深夜銀の地になり、その上に移動・キャラ/クリーチャー選択の各パネル
+   が直接載る（背景の上に大ウィンドウを置く shell 外殻＝旧 .field-card app-card は無い・全画面直接）。#field-screen
+   スコープの CSS は var(--meta-*) のみ消費（literal 色 pin なし・test-by-token）。--meta-* は共有トークンブロックで
+   宣言済み。recolor は #field-screen スコープに限定し、共有 .interaction-* / .character-* / コントロール base（会話
+   画面・会話相手選択と共有）には波及しない。 */
+.layout:has(#field-screen.active) {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Full-screen night ground: the heading + two-column board sit directly on the moonlight ground (no shell window
+   wrapper). The screen owns its padding and delegates scroll to the board. */
+#field-screen.active {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 16px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 48px 56px;
+  background:
+    radial-gradient(circle at 50% -8%, var(--meta-glow), transparent 52%),
+    linear-gradient(180deg, var(--meta-night-2), var(--meta-night-0) 68%);
+}
+
+/* The former shell wrapper (旧 .field-card app-card) is gone; .field-card is now a bare two-column grid on the
+   night ground that owns the screen's scroll. */
+#field-screen .field-card {
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+}
+
+#field-screen .screen-heading {
+  margin-bottom: 0;
+}
+
+#field-screen .screen-heading h2 {
+  color: var(--meta-silver-strong);
+  text-shadow: var(--shadow-title-heading);
+}
+
+#field-screen .eyebrow {
+  color: var(--meta-silver-dim);
+}
+
+#field-screen h3,
+#field-screen h4 {
+  color: var(--meta-silver-strong);
+}
+
+#field-screen .screen-heading p:last-child,
+#field-screen .panel-help {
+  color: var(--meta-silver);
+}
+
+/* 深夜銀パネル: the movement panel and the character / creature selection panels are deep-night silver panels that
+   sit directly on the night ground (no shell / app-card wrapper). */
+.field-route-panel,
+.character-select-panel {
+  margin-top: 0;
+  color: var(--meta-silver);
+  border: 1px solid var(--meta-line);
+  border-radius: var(--radius-card);
+  padding: 18px;
+  background: var(--meta-panel);
+  box-shadow: 0 0 0 1px var(--meta-line), 0 12px 30px var(--meta-shadow);
+  backdrop-filter: blur(10px);
+}
+
+/* Clickable name buttons (current location / selected character) read in the moonlight silver family instead of the
+   warm gold underline, while staying transparent underlined links (not chips). */
+#field-screen .interaction-name-button {
+  border: 0;
+  background: transparent;
+  color: var(--meta-silver-strong);
+  text-decoration-color: var(--meta-line-strong);
+}
+
+#field-screen .interaction-name-button:hover,
+#field-screen .interaction-name-button:focus-visible {
+  color: var(--meta-silver-strong);
+  text-decoration-color: var(--meta-starlight);
+}
+
+#field-screen .selected-character-name {
+  color: var(--meta-silver-strong);
+}
+
+/* Movement destination cards read as quiet moonlight panels that flare a starlight edge on hover; the current
+   location keeps a starlight outline marker and the corner drop recolors to a silver/starlight bead. */
+#field-screen .location-card {
+  border: 1px solid var(--meta-line);
+  background: var(--meta-panel-strong);
+}
+
+#field-screen .location-card:hover:not(:disabled) {
+  border-color: var(--meta-starlight);
+}
+
+#field-screen .location-card.current {
+  outline: 2px solid var(--meta-starlight);
+}
+
+#field-screen .location-card strong {
+  color: var(--meta-silver-strong);
+}
+
+#field-screen .location-card .route_label {
+  color: var(--meta-silver-dim);
+}
+
+#field-screen .location-card small {
+  color: var(--meta-silver);
+}
+
+#field-screen .location-card::after {
+  background:
+    radial-gradient(circle at 38% 38%, var(--meta-silver-strong) 0 14%, var(--meta-silver) 15% 42%, var(--meta-starlight) 43% 100%);
+  box-shadow:
+    0 0 0 1px var(--meta-line) inset,
+    0 8px 18px var(--meta-shadow);
+}
+
+/* Character / creature option cells: the selected state and the icon backing read in the night family. */
+#field-screen .character-option.selected {
+  background: var(--meta-night-2);
+  box-shadow: 0 0 0 2px var(--meta-line-strong);
+}
+
+#field-screen .character-option img {
+  background: var(--meta-panel-strong);
+}
+
+#field-screen .character-option small {
+  color: var(--meta-silver-dim);
+}
+
+/* The primary "このキャラと話す / 会話する" actions hold emphasis with a starlight frame + bright moonlight fill. */
+#field-screen .primary-action {
+  border: 1px solid var(--meta-starlight);
+  background: var(--meta-night-2);
+  color: var(--meta-silver-strong);
+}
+
+/* Generic form controls recolor to the moonlight silver family so they read over the night panels. */
+#field-screen button,
+#field-screen input,
+#field-screen select,
+#field-screen textarea {
+  border: 1px solid var(--meta-line);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver-strong);
+}
+
+#field-screen button:hover:not(:disabled),
+#field-screen button:focus-visible {
+  border-color: var(--meta-starlight);
+  color: var(--meta-silver-strong);
+  box-shadow: 0 0 12px var(--meta-glow);
+}
+
+#field-screen input:focus,
+#field-screen select:focus,
+#field-screen textarea:focus {
+  border-color: var(--meta-starlight);
+  outline: none;
+  box-shadow: 0 0 12px var(--meta-glow);
+}
+
+/* Detail popups (location / character) recolor to the deep-night moonlight panel while keeping the shared dialog
+   layout. The dialogs are DOM children of #field-screen, so the id scope reaches them even in showModal(). */
+#field-screen .interaction-detail-dialog {
+  border: 1px solid var(--meta-line-strong);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver-strong);
+  box-shadow: 0 24px 60px var(--meta-shadow);
+}
+
+#field-screen .interaction-detail-dialog::backdrop {
+  background: var(--meta-shadow);
+}
+
+#field-screen .interaction-detail-text {
+  color: var(--meta-silver);
+}
+
+#field-screen .field-location-detail-image {
+  border-color: var(--meta-line);
+}
+
+#field-screen .character-description-editor {
+  color: var(--meta-silver);
+}
+
+#field-screen .character-continuity-panel {
+  border-top-color: var(--meta-line);
+}
+
+#field-screen .continuity-record-grid article {
+  border-color: var(--meta-line);
+  background: var(--meta-panel);
+}
+
+#field-screen .continuity-record-item p {
+  color: var(--meta-silver);
+}
+
+#field-screen .continuity-record-item small,
+#field-screen .continuity-empty {
+  color: var(--meta-silver-dim);
+}
+
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 10px;
+  padding: 10px;
+  max-height: 360px;
+  overflow: auto;
+}
+

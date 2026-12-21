@@ -1,0 +1,113 @@
+/* ── 関連する本 (library footnotes) — the strip that ends the ハブ収蔵庫 re-read ──────────────────────────────
+   Every rule here consumes --library-footnote-* and pins no color of its own; the host scope below hands those tokens
+   over from the host's OWN layer (routing silver in the night drawer). It is a thin rule + heading + title lines at
+   the END of the body's own scroll area, never a card stacked beside it. */
+#routing-hub-info-popup-body .library-footnotes {
+  --library-footnote-ink: var(--routing-silver);
+  --library-footnote-ink-dim: var(--routing-silver-dim);
+  --library-footnote-rule: var(--routing-line);
+  --library-footnote-rule-strong: var(--routing-line-strong);
+  --library-footnote-wash: var(--routing-night-2);
+}
+
+.library-footnotes {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--library-footnote-rule);
+  display: grid;
+  gap: 6px;
+}
+
+.library-footnotes-heading {
+  margin: 0;
+  color: var(--library-footnote-ink-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.1em;
+}
+
+.library-footnotes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.library-footnotes-item {
+  min-width: 0;
+}
+
+/* A readable 関連 title is an underlined link that reads the book; a long title wraps in place. */
+.library-footnotes-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--library-footnote-ink);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  line-height: 1.8;
+  text-align: left;
+  white-space: normal;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--library-footnote-rule-strong);
+  cursor: pointer;
+}
+
+.library-footnotes-link:hover,
+.library-footnotes-link:focus-visible {
+  outline: none;
+  text-decoration-color: var(--library-footnote-ink);
+}
+
+/* 禁書: the title and 今は開けない, dimmed and NOT a link. */
+.library-footnotes-unreadable-title {
+  color: var(--library-footnote-ink-dim);
+  font-size: var(--fs-body);
+  line-height: 1.8;
+}
+
+.library-footnotes-unreadable-note {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--library-footnote-rule-strong);
+  border-radius: var(--radius-pill);
+  color: var(--library-footnote-ink-dim);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+/* 待機 / 失敗: one line in the footnote's place, so the body above it stays readable and closable throughout. */
+.library-footnotes-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  flex-wrap: wrap;
+  color: var(--library-footnote-ink-dim);
+  font-size: var(--fs-popup);
+}
+
+.library-footnotes[data-state='failed'] .library-footnotes-status {
+  color: var(--library-footnote-ink);
+}
+
+.library-footnotes-retry {
+  padding: 3px 14px;
+  border: 1px solid var(--library-footnote-rule-strong);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--library-footnote-ink);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.library-footnotes-retry:hover,
+.library-footnotes-retry:focus-visible {
+  outline: none;
+  background: var(--library-footnote-wash);
+}
+

@@ -1,0 +1,38 @@
+/* ── 左上の場所の名（.place-heading）─────────────────────────────────────────────────────────────────────────
+   施設の着地の画面（会場・表の部屋・札の部屋・棚の画面・談話室・ダンジョンの入口）と昼の会話の左上に出す場所の名の、ただ一つの形。
+   字の大きさ・太さ・字間・書体・座標・暈の重ね方はこの file だけが持ち、画面の CSS は .place-heading の寸法も座標も上書きしない。
+   楕円の地は敷かない。
+   部品は色を持たない。置く画面が二つのトークンを渡す: --place-heading-ink（字の色）・--place-heading-halo（暈の色。四層の暈を
+   この色の濃さ違いで組む）。組んだ暈は --place-heading-shadow として読めるので、押せる名が指を乗せたときの光を足すときは
+   この暈の後ろに重ねる。
+   置き方は二つ: 単独で左上 (26, 23) に置く既定と、週の行（札の部屋・昼の会話）や表の部屋の見出しの箱の中に並べる
+   .place-heading-inline（行や箱のほうが (26, 23) に在る）。 */
+.place-heading {
+  position: absolute;
+  top: 23px;
+  left: 26px;
+  z-index: 3;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--place-heading-ink);
+  font-family: var(--runtime-reading-font);
+  font-size: var(--fs-body);
+  font-style: normal;
+  font-weight: 400;
+  line-height: normal;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  --place-heading-shadow:
+    0 0 2px color-mix(in srgb, var(--place-heading-halo) 100%, transparent),
+    0 0 5px color-mix(in srgb, var(--place-heading-halo) 95%, transparent),
+    0 0 12px color-mix(in srgb, var(--place-heading-halo) 85%, transparent),
+    0 0 24px color-mix(in srgb, var(--place-heading-halo) 60%, transparent);
+  text-shadow: var(--place-heading-shadow);
+  cursor: default;
+}
+
+.place-heading-inline {
+  position: static;
+}

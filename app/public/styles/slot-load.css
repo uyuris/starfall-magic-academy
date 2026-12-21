@@ -1,0 +1,218 @@
+/* ── セーブデータ選択画面（#slot-load-screen）＝形而上の月夜（メタ層） ─────────────────────────────────
+   タイトル/ロードと同族の meta-moonlight 層。画面全体が月夜地（背景アート＋scrim）で、その上に控えめな銀の
+   見出しと「記憶のカード」（スロット）が直接載る（背景の上に大ウィンドウを置く shell 外殻は無い）。CSS は
+   var(--meta-*) のみ消費（literal 色 pin なし・test-by-token）。--meta-* トークンは #slot-load-screen 自身の
+   スコープで宣言済み。ボタン recolor は .slot-load-content スコープに限定し、共有削除ダイアログには波及しない。 */
+#slot-load-screen.active {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.slot-load-content {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 22px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 48px 56px;
+}
+
+.slot-load-screen-heading {
+  margin-bottom: 0;
+}
+
+#slot-load-screen .slot-load-screen-heading h2 {
+  margin: 0 0 8px;
+  letter-spacing: 0.08em;
+  color: var(--meta-silver-strong);
+  text-shadow: var(--shadow-title-heading);
+}
+
+#slot-load-screen .slot-load-screen-heading p:last-child {
+  margin: 0;
+  color: var(--meta-silver);
+  line-height: 1.7;
+}
+
+.slot-load-board {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 14px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.slot-load-board-header {
+  margin-top: 0;
+  align-items: center;
+}
+
+#slot-load-screen .slot-load-board-header h3 {
+  margin: 0;
+  color: var(--meta-silver-strong);
+  letter-spacing: 0.04em;
+}
+
+.slot-load-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* Moonlight action buttons (both the header resume/back and the per-card load/delete): the shared academy
+   button keeps its layout/sizing while the slot-load content scope recolors the chrome to a silver filigree
+   frame with a starlight hover/focus-visible flare (var(--meta-*) only). Scoped to .slot-load-content so the
+   shared delete-confirm dialog (a sibling of the content layer) keeps its own chrome. */
+#slot-load-screen .slot-load-content .academy-map-action-button {
+  border: 1px solid var(--meta-line-strong);
+  background: var(--meta-panel);
+  color: var(--meta-silver-strong);
+}
+
+#slot-load-screen .slot-load-content .academy-map-action-button:hover:not(:disabled),
+#slot-load-screen .slot-load-content .academy-map-action-button:focus-visible {
+  border-color: var(--meta-starlight);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver-strong);
+  box-shadow: 0 0 14px var(--meta-glow);
+}
+
+/* 記憶のカード: each slot is a deep-night silver panel with a starlight hairline; hover / focus-within (a child
+   button or the note field taking focus) lifts a soft starlight glow. */
+.slot-load-item {
+  display: grid;
+  width: 100%;
+  padding: 22px;
+  box-sizing: border-box;
+  border: 1px solid var(--meta-line);
+  border-radius: var(--radius-card);
+  background: var(--meta-panel);
+  box-shadow: 0 0 0 1px var(--meta-line), 0 12px 30px var(--meta-shadow);
+  backdrop-filter: blur(10px);
+  transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.slot-load-item:hover,
+.slot-load-item:focus-within {
+  border-color: var(--meta-starlight);
+  box-shadow: 0 0 0 1px var(--meta-line-strong), 0 16px 40px var(--meta-shadow), 0 0 22px var(--meta-glow);
+}
+
+.slot-load-item-body {
+  display: grid;
+  grid-template-columns: minmax(280px, 3fr) minmax(0, 7fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.slot-load-item-summary {
+  min-width: 0;
+}
+
+#slot-load-screen .slot-load-item-summary strong {
+  color: var(--meta-silver-strong);
+}
+
+#slot-load-screen .slot-load-item-summary p {
+  color: var(--meta-silver);
+}
+
+/* 足跡のまとめ（遊び筋の 1〜2 文）。日時の行のすぐ下に置く。 */
+.slot-load-item-footprint-summary {
+  margin-top: 4px;
+  font-size: var(--fs-quiet);
+  line-height: 1.6;
+}
+
+.slot-load-item-status {
+  margin-top: 5px;
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+}
+
+#slot-load-screen .slot-load-item-summary p.slot-load-item-status {
+  color: var(--meta-silver-dim);
+}
+
+.slot-load-item-summary .dialog-action-row {
+  margin-top: 14px;
+}
+
+/* 非互換（degraded）スロットのカード＝旧バージョンのため読み込めず、削除だけできる。通常カードより沈めた地に、
+   星明かりの hover flare を出さない（読み込めないので「選べる」印象を与えない）。理由行だけ薄い警句色で強調する。 */
+.slot-load-item.slot-load-item-degraded {
+  background: var(--meta-night-1);
+  box-shadow: 0 0 0 1px var(--meta-line), 0 12px 30px var(--meta-shadow);
+}
+
+.slot-load-item.slot-load-item-degraded:hover,
+.slot-load-item.slot-load-item-degraded:focus-within {
+  border-color: var(--meta-line);
+  box-shadow: 0 0 0 1px var(--meta-line), 0 12px 30px var(--meta-shadow);
+}
+
+#slot-load-screen .slot-load-item-summary p.slot-load-item-degraded-reason {
+  color: var(--meta-silver);
+  font-weight: 600;
+}
+
+/* Empty state: a quiet sunken-silver panel when there is no save data to load. */
+.slot-load-list .continuity-empty {
+  padding: 28px;
+  border: 1px solid var(--meta-line);
+  border-radius: var(--radius-card);
+  background: var(--meta-panel);
+  color: var(--meta-silver-dim);
+  text-align: center;
+}
+
+.slot-load-note-editor {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-left: 24px;
+  border-left: 1px solid var(--meta-line);
+}
+
+.slot-load-note-label {
+  display: grid;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--meta-silver);
+}
+
+.slot-load-note-label span {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.slot-load-note-editor textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 96px;
+  box-sizing: border-box;
+  border: 1px solid var(--meta-line);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver-strong);
+}
+
+.slot-load-note-editor textarea:focus {
+  border-color: var(--meta-starlight);
+  outline: none;
+  box-shadow: 0 0 12px var(--meta-glow);
+}
+
+.slot-load-note-status {
+  font-size: var(--fs-xs);
+  color: var(--meta-silver-dim);
+}
+

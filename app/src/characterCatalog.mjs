@@ -5,6 +5,7 @@ import { ensureCharacterMutableSurface, writeRuntimePathsManifest } from './runt
 import { runtimePathsManifestFilename } from './runtimePaths.mjs';
 import { normalizeParameters } from './parameters.mjs';
 import { faceExpressions } from './faceExpressions.mjs';
+import { characterAffinityPath, normalizeCharacterAffinityFile } from './affinityState.mjs';
 
 const characterCount = 172;
 const visualRebuildVersion = 'visual-set-mbti-diverse-prompt-review-2026-05-07-v3';
@@ -124,6 +125,17 @@ function normalizedCharacterParameters(characterId, parameters) {
   return normalizeParameters(parameters);
 }
 
+// first_person / second_person are the character's own self-reference and the way they address the person in
+// front of them — authored facts every selectable profile carries. A missing, empty, or non-string value is an
+// authoring bug and fails fast; there is no default pronoun.
+function requiredPronounField(characterId, profile, fieldName) {
+  const value = profile[fieldName];
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`invalid ${fieldName} for ${characterId}: ${value === undefined ? '(missing)' : JSON.stringify(value)}`);
+  }
+  return value.trim();
+}
+
 function normalizedSelectableCharacterProfile({ existingProfile, index }) {
   const characterId = characterIdForIndex(index);
   const visualSetId = visualSetIdForIndex(index);
@@ -141,6 +153,8 @@ function normalizedSelectableCharacterProfile({ existingProfile, index }) {
     }),
     prompt_description: sanitizePromptDescription(existingProfile.prompt_description, promptFallback),
     speaking_basis: speakingBasis,
+    first_person: requiredPronounField(characterId, existingProfile, 'first_person'),
+    second_person: requiredPronounField(characterId, existingProfile, 'second_person'),
     parameter_attitude_type: validatedParameterAttitudeType(characterId, existingProfile.parameter_attitude_type),
     parameters: normalizedCharacterParameters(characterId, existingProfile.parameters)
   };
@@ -171,7 +185,8 @@ async function ensureCharacterStorage({ root, authoringRoot = root, index }) {
   const authoringStorage = path.resolve(authoringRoot) === path.resolve(root)
     ? runtimeStorage
     : createStorageApi({ root: authoringRoot });
-  const existingProfile = await authoringStorage.readJsonIfExists(`game_data/characters/${characterId}/profile.json`);
+  const existingProfile = await runtimeStorage.readJsonIfExists(`game_data/characters/${characterId}/profile.json`)
+    ?? await authoringStorage.readJsonIfExists(`game_data/characters/${characterId}/profile.json`);
   const profile = normalizedSelectableCharacterProfile({ existingProfile, index });
 
   const { flags, skills } = await ensureCharacterMutableSurface({ root, characterId });
@@ -197,7 +212,7 @@ function currentEnemyCharacterIdsFromState(state) {
     .filter(Boolean));
 }
 
-function characterSummary({ profile, currentBuddyCharacterId, currentEnemyCharacterIds, index, sceneStandeeFilename }) {
+function characterSummary({ profile, currentBuddyCharacterId, currentEnemyCharacterIds, index, sceneStandeeFilename, affinityState }) {
   const visualSetId = profile.visual_set_id ?? visualSetIdForIndex(index);
   const isBuddy = profile.character_id === currentBuddyCharacterId;
   const isEnemy = currentEnemyCharacterIds.has(profile.character_id);
@@ -210,6 +225,8 @@ function characterSummary({ profile, currentBuddyCharacterId, currentEnemyCharac
     club: profile.club,
     identity: profile.identity,
     speaking_basis: profile.speaking_basis,
+    first_person: profile.first_person,
+    second_person: profile.second_person,
     prompt_description: sanitizePromptDescription(profile.prompt_description, profile.identity ?? ''),
     parameter_attitude_type: validatedParameterAttitudeType(profile.character_id, profile.parameter_attitude_type),
     parameters: normalizedCharacterParameters(profile.character_id, profile.parameters),
@@ -219,6 +236,8 @@ function characterSummary({ profile, currentBuddyCharacterId, currentEnemyCharac
     buddy_flags: buddyFlags,
     is_enemy: enemyFlags.length > 0,
     enemy_flags: enemyFlags,
+    affinity: affinityState.affinity,
+    has_conversation_history: affinityState.applied_affinity_conversation_ids.length > 0,
     available_expressions: Array.isArray(profile.available_expressions) ? profile.available_expressions : faceExpressions,
     asset_pack: 'assets_v5',
     source_image_url: publicCanonicalFaceUrl(visualSetId, 'neutral'),
@@ -238,7 +257,9 @@ export async function listSelectableCharacters({ root, authoringRoot = root } = 
     const visualSetId = visualSetIdForIndex(index);
     const profile = await loadSelectableCharacterProfile({ root, authoringRoot, index });
     const sceneStandeeFilename = await sceneStandeeFilenameFromManifest({ root, visualSetId });
-    characters.push(characterSummary({ profile, currentBuddyCharacterId, currentEnemyCharacterIds, index, sceneStandeeFilename }));
+    const rawAffinity = await runtimeStorage.readJsonIfExists(characterAffinityPath(profile.character_id));
+    const affinityState = normalizeCharacterAffinityFile(rawAffinity, profile.character_id);
+    characters.push(characterSummary({ profile, currentBuddyCharacterId, currentEnemyCharacterIds, index, sceneStandeeFilename, affinityState }));
   }
   return characters;
 }
@@ -268,7 +289,7 @@ export async function ensureSelectableCharacterStorage({ root, authoringRoot = r
 }
 
 // The full normalized conversation profile for one selectable character — the SAME shape listSelectableCharacters
-// resolves (display_name / school_year / club / prompt_description / speaking_basis / parameter_attitude_type /
+// resolves (display_name / school_year / club / prompt_description / speaking_basis / first_person / second_person / parameter_attitude_type /
 // normalized parameters / character_id), WITHOUT the visual-set/standee manifest read. A caller that assembles a
 // selectable character into a 昼会話 full prompt (the 談話室 group turn) uses this so buildCharacterPrompt receives a
 // profile identical to the 1:1 path's. Runtime overlay is read first then the authoring source, the same order
@@ -294,7 +315,7 @@ export async function selectableCharacterDisplaySummary({ root, authoringRoot = 
 }
 
 // The conversation-persona fields for one selectable character — display_name / school_year / identity /
-// prompt_description / speaking_basis — WITHOUT the visual-set/standee/parameter resolution the full roster does.
+// prompt_description / speaking_basis / first_person / second_person — WITHOUT the visual-set/standee/parameter resolution the full roster does.
 // A caller that only injects a character into a prompt (the auction reaction / bid turns) uses this so it never
 // drags in the visual-set manifest read. Fail-fast on any id that is not a selectable character.
 export async function selectableCharacterPersona({ root, authoringRoot = root, characterId }) {
@@ -306,13 +327,19 @@ export async function selectableCharacterPersona({ root, authoringRoot = root, c
     school_year: profile.school_year,
     identity: profile.identity,
     prompt_description: profile.prompt_description,
-    speaking_basis: profile.speaking_basis
+    speaking_basis: profile.speaking_basis,
+    first_person: profile.first_person,
+    second_person: profile.second_person
   };
 }
 
 export async function updateCharacterProfileText({ root, characterId, promptDescription, speakingBasis }) {
-  const { profile } = await ensureSelectableCharacterStorage({ root, characterId });
+  await ensureSelectableCharacterStorage({ root, characterId });
   const storage = createStorageApi({ root });
+  const profile = normalizedSelectableCharacterProfile({
+    existingProfile: await storage.readAuthoredCharacterProfile(characterId),
+    index: characterIndexFromId(characterId)
+  });
   const nextProfile = {
     ...profile,
     visual_rebuild_version: visualRebuildVersion,
@@ -321,7 +348,7 @@ export async function updateCharacterProfileText({ root, characterId, promptDesc
     speaking_basis: String(speakingBasis ?? profile.speaking_basis ?? '').trim(),
     parameters: normalizedCharacterParameters(characterId, profile.parameters)
   };
-  await storage.writeJson(`game_data/characters/${characterId}/profile.json`, nextProfile);
+  await storage.writeAuthoredCharacterProfile(characterId, nextProfile);
   return nextProfile;
 }
 
@@ -335,12 +362,12 @@ function clampParameterValue(value) {
 }
 
 // Applies a list of parameter effects ({ group, key, amount }) to one selectable character's per-slot
-// parameters. The runtime profile (game_data/characters/<id>/profile.json) is read with priority over the
-// authoring baseline, so repeated boosts accumulate; each targeted parameter must already exist (fail-fast,
-// no silent slot creation) and the result is clamped to [0,100]. The whole profile is written back
-// preserving every other field, so listSelectableCharacters (which reads runtime-first) reflects the change
-// on the next roster read. Returns the per-effect before/after report and the prior profile so an atomic
-// caller can roll the write back on failure. A non-selectable character id (lina / persona / creature /
+// parameters. The profile read already carries the slot parameters (game_data/characters/<id>/parameters.json)
+// over the authored profile, so repeated boosts accumulate; each targeted parameter must already exist
+// (fail-fast, no silent slot creation) and the result is clamped to [0,100]. Only the slot parameters file is
+// written, so the authored persona fields stay the authored ones and listSelectableCharacters reflects the
+// change on the next roster read. Returns the per-effect before/after report and a rollback closure so an
+// atomic caller can undo the write on failure. A non-selectable character id (lina / persona / creature /
 // homunculus) fails fast via characterIndexFromId.
 export async function applyCharacterParameterEffects({ root, authoringRoot = root, characterId, parameterEffects }) {
   if (!root) throw new Error('root is required');
@@ -353,30 +380,54 @@ export async function applyCharacterParameterEffects({ root, authoringRoot = roo
     ? runtimeStorage
     : createStorageApi({ root: authoringRoot });
   const profileRelativePath = `game_data/characters/${characterId}/profile.json`;
+  const parametersRelativePath = `game_data/characters/${characterId}/parameters.json`;
+  const priorSlotParameters = await runtimeStorage.readJsonIfExists(parametersRelativePath);
   const priorProfile = await runtimeStorage.readJsonIfExists(profileRelativePath)
     ?? await authoringStorage.readJsonIfExists(profileRelativePath);
   if (!priorProfile) throw new Error(`missing selectable character profile: ${characterId}`);
 
   const nextParameters = normalizedCharacterParameters(characterId, priorProfile.parameters);
+  const priorSlots = new Map(); // `${group}.${key}` → { group, key, slot } as it stood before the first effect on it
   const effects = parameterEffects.map((effect) => {
     const slot = nextParameters?.[effect.group]?.[effect.key];
     if (!slot || typeof slot !== 'object') {
       throw new Error(`character parameter is missing: ${effect.group}.${effect.key}`);
     }
     if (!Number.isInteger(effect.amount)) throw new Error(`parameter effect amount must be an integer: ${effect.group}.${effect.key}`);
+    const slotId = `${effect.group}.${effect.key}`;
+    if (!priorSlots.has(slotId)) priorSlots.set(slotId, { group: effect.group, key: effect.key, slot });
     const before = clampParameterValue(slot.value);
     const after = clampParameterValue(before + effect.amount);
     nextParameters[effect.group][effect.key] = { ...slot, value: after };
     return { group: effect.group, key: effect.key, label: slot.label, amount: effect.amount, before, after };
   });
 
-  const nextProfile = { ...priorProfile, parameters: nextParameters };
-  await runtimeStorage.writeJson(profileRelativePath, nextProfile);
+  const written = { character_id: characterId, parameters: nextParameters };
+  const writtenJson = JSON.stringify(written);
+  await runtimeStorage.writeJson(parametersRelativePath, written);
   return {
     character_id: characterId,
     parameters: nextParameters,
     effects,
-    prior_profile: priorProfile,
-    profile_relative_path: profileRelativePath
+    // Undoes only this write, re-reading the slot parameters first. When the slot was still reading the authored
+    // parameters, the file is this write's alone: it is removed while it is exactly as written. Otherwise each
+    // targeted parameter is put back to its prior slot while it still holds this write's value, leaving every
+    // other parameter as the fresh read holds it. Anything else means another write moved it: nothing is written
+    // and it throws. The authored profile is never written.
+    rollback: async () => {
+      const latest = await runtimeStorage.readJsonIfExists(parametersRelativePath);
+      if (priorSlotParameters === null) {
+        if (JSON.stringify(latest) !== writtenJson) throw new Error(`slot parameters of ${characterId} changed before their rollback`);
+        await fs.rm(runtimeStorage.resolveWritePath(parametersRelativePath));
+        return;
+      }
+      const targets = [...priorSlots.values()];
+      if (latest === null || targets.some(({ group, key }) => latest.parameters?.[group]?.[key]?.value !== nextParameters[group][key].value)) {
+        throw new Error(`slot parameters of ${characterId} changed before their rollback`);
+      }
+      const parameters = { ...latest.parameters };
+      for (const { group, key, slot } of targets) parameters[group] = { ...parameters[group], [key]: slot };
+      await runtimeStorage.writeJson(parametersRelativePath, { ...latest, parameters });
+    }
   };
 }

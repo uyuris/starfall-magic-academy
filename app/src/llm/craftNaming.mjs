@@ -14,7 +14,7 @@
 //      the instance atomically.
 //
 // The prompt renders tier and quality as two independent axes — tier is the item's
-// standing (格), quality is only the finish precision (作りの精巧さ) — so a high-tier
+// standing (格), quality is only the finish precision (造りの精巧さ) — so a high-tier
 // rough craft and a low-tier exquisite craft each read true, instead of quality alone
 // dominating the label. Two naming-only inputs steer the wording away from monotony:
 // a deterministic per-craft flavor constraint (佇まい) and the workshop's already-named
@@ -39,6 +39,7 @@ import { callLmStudioStructuredJson } from './lmStudioClient.mjs';
 export const CRAFT_NAME_MAX_LENGTH = 24;
 export const CRAFT_FLAVOR_MAX_LENGTH = 80;
 export const CRAFT_FLAVOR_SOFT_TARGET_LENGTH = 60;
+export const CRAFT_INSCRIPTION_MAX_LENGTH = 60;
 
 // The number of already-named pieces handed to the prompt as a repeat-avoidance list.
 export const CRAFT_PRIOR_NAMES_MAX = 12;
@@ -160,6 +161,22 @@ function assertPriorNames(priorNames) {
   return priorNames;
 }
 
+// Normalizes the optional player-supplied one-line inscription (ひとこと).
+// Omitted, empty, or whitespace-only values mean "not supplied" (null) so the prompt
+// stays byte-identical to the un-inscribed path. Non-strings, line breaks, and values
+// exceeding CRAFT_INSCRIPTION_MAX_LENGTH code points fail fast.
+export function normalizeCraftInscription(value) {
+  if (value === undefined) return null;
+  if (typeof value !== 'string') throw new Error('craft naming inscription must be a string');
+  if (/[\r\n]/.test(value)) throw new Error('craft naming inscription must not contain line breaks');
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  if ([...trimmed].length > CRAFT_INSCRIPTION_MAX_LENGTH) {
+    throw new Error(`craft naming inscription must be at most ${CRAFT_INSCRIPTION_MAX_LENGTH} characters`);
+  }
+  return trimmed;
+}
+
 // The response_format hint asks the model for a { name, flavor } object. It is only a
 // hint: validateCraftNaming is the authoritative gate that enforces the exact shape.
 const CRAFT_NAMING_RESPONSE_FORMAT = {
@@ -192,7 +209,7 @@ function effectSummary(effects) {
 
 // Builds the naming prompt from a confirmed roll (a previewCraft result) plus the
 // naming-only inputs. Pure and deterministic: the same roll and inputs always render
-// the same prompt. The prompt frames tier (格) and quality (作りの精巧さ) as two
+// the same prompt. The prompt frames tier (格) and quality (造りの精巧さ) as two
 // independent axes, forbids echoing the raw rank labels, and — when supplied — injects
 // a 佇まい constraint and hands off already-named pieces to keep naming from repeating.
 //
@@ -214,6 +231,7 @@ export function buildCraftNamingPrompt(rollSummary, namingInputs = {}) {
 
   const flavorConstraint = namingInputs.flavor_constraint === undefined ? null : assertKnownFlavorConstraint(namingInputs.flavor_constraint);
   const priorNames = namingInputs.prior_names === undefined ? [] : assertPriorNames(namingInputs.prior_names);
+  const inscription = normalizeCraftInscription(namingInputs.inscription);
 
   const lines = [
     '星灯魔法学院の工房で、確定した装備が一つ仕上がった。あなたはこの工房で銘を刻む者として、この装備そのものに固有の名前とフレーバー文を与える。',
@@ -222,11 +240,11 @@ export function buildCraftNamingPrompt(rollSummary, namingInputs = {}) {
     kindLine,
     `属性: ${labelFor(ELEMENT_LABELS, element, 'element')}`,
     `階級（格）: T${tier}（格＝この装備そのものの位。素材の階位と系譜の高さで決まり、装備としての風格・重み・凄みを左右する。数字が大きいほど格が高い）`,
-    `出来栄え（作りの精巧さ）: ${labelFor(QUALITY_LABELS, quality, 'quality')}（作りの精巧さ＝仕上げの丁寧さ・造りの精度だけを表す。装備の格とは別の軸）`,
+    `出来栄え（造りの精巧さ）: ${labelFor(QUALITY_LABELS, quality, 'quality')}（造りの精巧さ＝仕上げの丁寧さ・造りの精度だけを表す。装備の格とは別の軸）`,
     `基礎性能: ${effectSummary(base_effects)}`,
     `付加性能: ${effectSummary(bonus_effects)}`,
     '',
-    '格（階級）と出来栄え（作りの精巧さ）は独立した2つの軸であり、取り違えずに両方を描く。',
+    '格（階級）と出来栄え（造りの精巧さ）は独立した2つの軸であり、取り違えずに両方を描く。',
     '・格は装備の位。高い格は風格・重み・凄みを、低い格は素朴・簡素さを銘とフレーバーに宿す。',
     '・出来栄えは仕上げの精度だけ。高ければ造りの緻密さ・端正さ、低ければ粗さ・無骨さで表し、装備の位そのものは動かさない。',
     '・格が高く出来栄えが低い装備は「位は高いが仕上げは粗い」、格が低く出来栄えが高い装備は「素朴だが仕上げは見事」——どちらの軸も実態どおりに現す。',
@@ -236,6 +254,11 @@ export function buildCraftNamingPrompt(rollSummary, namingInputs = {}) {
   ];
   if (flavorConstraint) {
     lines.push(`この一振りの佇まいには「${flavorConstraint.value}」趣がある。名前とフレーバーの方向づけに活かし、世界観（星灯魔法学院・魔法と属性の世界）から外れる語や現代語・実在の地名人名は使わない。`);
+    lines.push('');
+  }
+  if (inscription) {
+    lines.push(`鍛える際に込められた想い・情景: ${inscription}`);
+    lines.push('この想い・情景をそのまま不自然に貼り付けるのではなく、その余韻や意図を汲み取って、装備の銘と来歴（フレーバー文）の双方に星灯魔法学院の世界観へ馴染む形で自然に宿す。装備の格・出来栄え・性能の事実とは矛盾させない。');
     lines.push('');
   }
   lines.push('陳腐な決まり文句や毎回同じ言い回し（同じ属性語の接頭・「輝きを宿す」「導き」等の反復）を避け、方向づけを毎回変えて名付ける。');
@@ -285,10 +308,14 @@ export function validateCraftNaming(candidate) {
 //     and the surface size, never from the roll itself.
 //   - prior_names: the slot's existing instance names, newest first, capped, so the
 //     prompt can avoid repeating them. No new storage surface is introduced.
-function craftNamingInputs({ preview, surface }) {
+function craftNamingInputs({ preview, surface, inscription }) {
   const priorNames = surface.instances.slice().reverse().map((instance) => instance.name).slice(0, CRAFT_PRIOR_NAMES_MAX);
   const flavorConstraint = selectCraftFlavorConstraint(`${preview.instance_id}|${surface.instances.length}`);
-  return { flavor_constraint: flavorConstraint, prior_names: priorNames };
+  return {
+    flavor_constraint: flavorConstraint,
+    prior_names: priorNames,
+    ...(inscription !== null ? { inscription } : {})
+  };
 }
 
 // Runs the full naming pipeline for a craft: preview the confirmed roll, name it via
@@ -297,12 +324,13 @@ function craftNamingInputs({ preview, surface }) {
 // consumed_costs, inventory). The LLM transport (fetchImpl) is injectable per the
 // lmStudioClient convention. Any failure before completeCraft leaves materials
 // unconsumed; there is no automatic-naming fallback and no silent retry.
-export async function craftWithLlmNaming({ root, storage, recipe_id, config, fetchImpl } = {}) {
+export async function craftWithLlmNaming({ root, storage, recipe_id, inscription, config, fetchImpl } = {}) {
+  const normalizedInscription = normalizeCraftInscription(inscription);
   if (!config) throw new Error('lmStudioConfig is required for craft naming');
   const api = storage ?? createStorageApi({ root });
   const preview = await previewCraft({ storage: api, recipe_id });
   const surface = await loadEquipmentSurface({ storage: api });
-  const prompt = buildCraftNamingPrompt(preview, craftNamingInputs({ preview, surface }));
+  const prompt = buildCraftNamingPrompt(preview, craftNamingInputs({ preview, surface, inscription: normalizedInscription }));
   const candidate = await callLmStudioStructuredJson({
     config,
     prompt,

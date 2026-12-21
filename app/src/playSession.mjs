@@ -8,8 +8,8 @@ import { normalizeParameters } from './parameters.mjs';
 import { validatePlayMode, validateRoutingPersonaVariant } from './playMode.mjs';
 import { emptyLibraryCollection } from './libraryCollection.mjs';
 import { emptyConcertHallPieces } from './concertHallPieces.mjs';
-import { OVERLOOK_CHILDREN_PATH, OVERLOOK_ROSTER_PATH, emptyOverlookChildren, emptyOverlookRoster } from './overlookState.mjs';
 import { addRoutingOpeningEvent } from './routingOpeningEvent.mjs';
+import { withSlotMutationLock } from './slotMutationLock.mjs';
 
 export const playAreaRelativeRoot = 'game_data/play';
 export const playSlotsRelativeRoot = `${playAreaRelativeRoot}/slots`;
@@ -358,7 +358,6 @@ function buildSlotMeta({ slotId, label, state, now, playMode, routingPersonaVari
     slot_id: slotId,
     label: label ?? slotLabelFor(slotId),
     created_at: now,
-    updated_at: now,
     player_note: '',
     current_location_id: state.current_location_id ?? null,
     current_screen: state.current_screen ?? null,
@@ -393,6 +392,13 @@ export async function resolveValidActivePlayRoot(root) {
 
 export async function readSlotMeta(root, slotId) {
   return await readJsonIfExists(resolveSlotMetaPath(root, slotId));
+}
+
+// The slot's 最後に遊んだ時刻: every save of its play state replaces game_data/runtime_state.json whole (an atomic
+// rename), so that file's modification time is when the play state was last saved. A read (one stat), never a write.
+export async function readSlotPlayedAt(root, slotId) {
+  const stats = await fs.stat(path.join(resolveSlotProjectRoot(root, slotId), 'game_data/runtime_state.json'));
+  return stats.mtime.toISOString();
 }
 
 export async function writeSlotMeta(root, slotId, meta) {
@@ -430,7 +436,6 @@ export async function refreshSlotMetaFromRuntime(root, slotId) {
     slot_id: slotId,
     label: existingMeta?.label ?? slotLabelFor(slotId),
     created_at: existingMeta?.created_at ?? now,
-    updated_at: now,
     player_note: existingMeta?.player_note ?? '',
     current_location_id: state?.current_location_id ?? existingMeta?.current_location_id ?? null,
     current_screen: state?.current_screen ?? existingMeta?.current_screen ?? null,
@@ -444,66 +449,67 @@ export async function refreshSlotMetaFromRuntime(root, slotId) {
 
 export async function initializeNewPlayArea({ root, slotId, label, playMode, routingPersonaVariant, now = new Date().toISOString() }) {
   if (!root) throw new Error('root is required');
-  const normalizedSlotId = slotId || await nextGeneratedSlotId(root);
-  const activePlayMode = assertValidSlotActivePlayMode({ playMode, routingPersonaVariant }, normalizedSlotId);
-  const slotRoot = resolveSlotProjectRoot(root, normalizedSlotId);
-  const hasExistingSaveData = (await listValidSlotIds(root)).length > 0;
-  const parentRuntimeState = await readParentRuntimeState(root);
-  await copyDefinitionsToSlot(root, slotRoot);
-  const freshState = freshRuntimeState({
-    disabledStageFlagJudgmentFlows: parentRuntimeState.disabled_stage_flag_judgment_flows ?? {}
-  });
-  // Each mode seeds exactly its own opening event: loop opens on the academy-map mentor intro (actor is
-  // a selectable mentor character), routing opens on the ルミ hub greeting (actor is the routing
-  // persona). The mentor event only ever fires through the loop academy-map scan, so seeding it in
-  // routing would leave a permanently-dead flag; keeping the seeds mode-specific preserves the
-  // mechanism's symmetry (one new game → one mode-appropriate opening event).
-  let state;
-  if (activePlayMode.mode === 'routing') {
-    state = addRoutingOpeningEvent(freshState, now);
-  } else {
-    const mentorCharacterId = await chooseOpeningMentorCharacterId(root, hasExistingSaveData);
-    if (NUMBERED_CHARACTER_ID_PATTERN.test(String(mentorCharacterId ?? ''))) {
-      await ensureSelectableCharacterStorage({ root: slotRoot, authoringRoot: root, characterId: mentorCharacterId });
+  return await withSlotMutationLock(root, async () => {
+    const normalizedSlotId = slotId || await nextGeneratedSlotId(root);
+    const activePlayMode = assertValidSlotActivePlayMode({ playMode, routingPersonaVariant }, normalizedSlotId);
+    const slotRoot = resolveSlotProjectRoot(root, normalizedSlotId);
+    const hasExistingSaveData = (await listValidSlotIds(root)).length > 0;
+    const parentRuntimeState = await readParentRuntimeState(root);
+    await copyDefinitionsToSlot(root, slotRoot);
+    const freshState = freshRuntimeState({
+      disabledStageFlagJudgmentFlows: parentRuntimeState.disabled_stage_flag_judgment_flows ?? {}
+    });
+    // Each mode seeds exactly its own opening event: loop opens on the academy-map mentor intro (actor is
+    // a selectable mentor character), routing opens on the ルミ hub greeting (actor is the routing
+    // persona). The mentor event only ever fires through the loop academy-map scan, so seeding it in
+    // routing would leave a permanently-dead flag; keeping the seeds mode-specific preserves the
+    // mechanism's symmetry (one new game → one mode-appropriate opening event).
+    let state;
+    if (activePlayMode.mode === 'routing') {
+      state = addRoutingOpeningEvent(freshState, now);
+    } else {
+      const mentorCharacterId = await chooseOpeningMentorCharacterId(root, hasExistingSaveData);
+      if (NUMBERED_CHARACTER_ID_PATTERN.test(String(mentorCharacterId ?? ''))) {
+        await ensureSelectableCharacterStorage({ root: slotRoot, authoringRoot: root, characterId: mentorCharacterId });
+      }
+      state = addOpeningMentorEvent(freshState, mentorCharacterId, now);
     }
-    state = addOpeningMentorEvent(freshState, mentorCharacterId, now);
-  }
-  const playerParameters = freshPlayerParameters();
-  await writeJson(slotRoot, 'game_data/runtime_state.json', state);
-  await writeJson(slotRoot, 'game_data/runtime/player_parameters.json', playerParameters);
-  await writeJson(slotRoot, 'game_data/player_inventory.json', { money: 0, items: [] });
-  await writeJson(slotRoot, 'game_data/player_equipment.json', { version: 1, instances: [] });
-  // The MP reserve surface tracks a companion behavior line per roster character. Dungeon companions
-  // exist in both loop and routing, so unlike the routing-only library / homunculi surfaces this seeds
-  // in both modes (an empty surface reads every character at the initial line anyway).
-  await writeJson(slotRoot, 'game_data/mp_reserve.json', { version: 1, reserves: {} });
-  // The library collection, concert hall pieces and homunculi surfaces are routing-only (大書庫 / 奏楽堂 /
-  // 錬成室 are routing destinations). Seeding them in loop mode would add routing surfaces to the loop
-  // mutable set, so a loop new game leaves them absent — absence reads as the empty surface anyway.
-  if (activePlayMode.mode === 'routing') {
-    await writeJson(slotRoot, 'game_data/library_collection.json', emptyLibraryCollection());
-    await writeJson(slotRoot, 'game_data/concert_hall_pieces.json', emptyConcertHallPieces());
-    await writeJson(slotRoot, 'game_data/homunculi.json', { version: 1, active: [], nameplates: [] });
-    // The star cradle (ハブの箱庭) is a routing-only hub side-activity: its garden and its caged-creature
-    // item surfaces seed empty here, matching the library / homunculi routing-only surfaces.
-    await writeJson(slotRoot, 'game_data/star_cradle.json', { version: 1, pots: [], creatures: [] });
-    await writeJson(slotRoot, 'game_data/star_cradle_creatures.json', { version: 1, instances: [] });
-    // The 星見の窓 surface (the 12 children and their states) is routing-only too and starts empty.
-    await writeJson(slotRoot, OVERLOOK_ROSTER_PATH, emptyOverlookRoster());
-    await writeJson(slotRoot, OVERLOOK_CHILDREN_PATH, emptyOverlookChildren());
-  }
-  await fs.mkdir(path.join(slotRoot, 'game_data/logs'), { recursive: true });
-  const meta = buildSlotMeta({
-    slotId: normalizedSlotId,
-    label,
-    state,
-    now,
-    playMode: activePlayMode.mode,
-    routingPersonaVariant: activePlayMode.routing_persona_variant
+    const playerParameters = freshPlayerParameters();
+    await writeJson(slotRoot, 'game_data/runtime_state.json', state);
+    await writeJson(slotRoot, 'game_data/runtime/player_parameters.json', playerParameters);
+    await writeJson(slotRoot, 'game_data/player_inventory.json', { money: 0, items: [] });
+    await writeJson(slotRoot, 'game_data/player_equipment.json', { version: 1, instances: [] });
+    // The MP reserve surface tracks a companion behavior line per roster character. Dungeon companions
+    // exist in both loop and routing, so unlike the routing-only library / homunculi surfaces this seeds
+    // in both modes (an empty surface reads every character at the initial line anyway).
+    await writeJson(slotRoot, 'game_data/mp_reserve.json', { version: 1, reserves: {} });
+    // The library collection, concert hall pieces and homunculi surfaces are routing-only (大書庫 / 奏楽堂 /
+    // 錬成室 are routing destinations). Seeding them in loop mode would add routing surfaces to the loop
+    // mutable set, so a loop new game leaves them absent — absence reads as the empty surface anyway.
+    if (activePlayMode.mode === 'routing') {
+      await writeJson(slotRoot, 'game_data/library_collection.json', emptyLibraryCollection());
+      await writeJson(slotRoot, 'game_data/concert_hall_pieces.json', emptyConcertHallPieces());
+      await writeJson(slotRoot, 'game_data/homunculi.json', { version: 1, active: [], nameplates: [] });
+      // The star cradle (ハブの箱庭) is a routing-only hub side-activity: its garden and its caged-creature
+      // item surfaces seed empty here, matching the library / homunculi routing-only surfaces.
+      await writeJson(slotRoot, 'game_data/star_cradle.json', { version: 1, pots: [], creatures: [] });
+      await writeJson(slotRoot, 'game_data/star_cradle_creatures.json', { version: 1, instances: [] });
+      // 作りたい印 marks 工房 / 調合室 recipes, both routing destinations, so the surface is routing-only too.
+      await writeJson(slotRoot, 'game_data/craft_pins.json', { version: 1, pins: [] });
+    }
+    await fs.mkdir(path.join(slotRoot, 'game_data/logs'), { recursive: true });
+    const meta = buildSlotMeta({
+      slotId: normalizedSlotId,
+      label,
+      state,
+      now,
+      playMode: activePlayMode.mode,
+      routingPersonaVariant: activePlayMode.routing_persona_variant
+    });
+    await writeSlotMeta(root, normalizedSlotId, meta);
+    await setActiveSlot(root, normalizedSlotId);
+    return { area: 'play', root: slotRoot, slot: meta, state, player_parameters: playerParameters };
   });
-  await writeSlotMeta(root, normalizedSlotId, meta);
-  await setActiveSlot(root, normalizedSlotId);
-  return { area: 'play', root: slotRoot, slot: meta, state, player_parameters: playerParameters };
 }
 
 export async function listSlotIds(root) {

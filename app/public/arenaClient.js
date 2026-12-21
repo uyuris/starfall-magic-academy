@@ -6,18 +6,33 @@
 // mutation so a broken response can never render an empty bracket, a headless board, or a phantom match
 // (no silent fallback, no default-value fill).
 
-// The three participate forms, mirroring the backend closed set (arenaTournament.mjs ARENA_MODES). The labels
-// are the selection-card presentation; the ids are the exact values POST /api/arena/enter accepts.
+// The three participate forms, mirroring the backend closed set (arenaTournament.mjs ARENA_MODES). The ids are the
+// exact values POST /api/arena/enter accepts.
 export const ARENA_MODES = Object.freeze(['solo', 'pair', 'spectate']);
-export const ARENA_MODE_LABELS = Object.freeze({ solo: '一人で参加', pair: '二人で参加', spectate: 'バディー参加の観戦' });
-// The form's sigil drawn beside its label on the selection card: one figure (solo), two figures side by side (pair),
-// the buddy's figure under a watching eye (spectate).
-const ARENA_FIGURE = (x) => `<circle cx="${x}" cy="13" r="5" /><path d="M${x - 9} 36 C${x - 9} 26 ${x - 5} 21 ${x} 21 C${x + 5} 21 ${x + 9} 26 ${x + 9} 36" />`;
-export const ARENA_MODE_SIGILS = Object.freeze({
-  solo: `<svg class="arena-mode-sigil" viewBox="0 0 48 40" aria-hidden="true" focusable="false">${ARENA_FIGURE(24)}</svg>`,
-  pair: `<svg class="arena-mode-sigil" viewBox="0 0 48 40" aria-hidden="true" focusable="false">${ARENA_FIGURE(14)}${ARENA_FIGURE(34)}</svg>`,
-  spectate: '<svg class="arena-mode-sigil" viewBox="0 0 48 40" aria-hidden="true" focusable="false"><path d="M10 9 C16 2 32 2 38 9 C32 16 16 16 10 9 Z" /><circle cx="24" cy="9" r="3" /><circle cx="24" cy="23" r="4" /><path d="M16 38 C16 31 19 28 24 28 C29 28 32 31 32 38" /></svg>'
+// 選ぶ段の床の三つの紋の足元に常に出す二段の名: 主の名と、小さな字の補いの名（バディーの名か、いないこと）。読み上げの名も同じ字。
+export const ARENA_MODE_LABELS = Object.freeze({ solo: '単独で出場', pair: 'バディーと出場', spectate: 'バディーの試合を観戦' });
+export function arenaModeSubLabel(mode, buddyName) {
+  if (buddyName !== null && (typeof buddyName !== 'string' || buddyName === '')) throw new Error(`arena mode sub label: buddy name must be a non-empty string or null (got ${JSON.stringify(buddyName)})`);
+  if (mode === 'solo') return '主人公の1対1';
+  if (mode === 'pair') return buddyName === null ? '2対2・バディー不在' : `${buddyName}と2対2`;
+  if (mode === 'spectate') return buddyName === null ? '1対1・バディー不在' : `${buddyName}が1対1で出場`;
+  throw new Error(`arena mode sub label: unknown mode ${JSON.stringify(mode)}`);
+}
+
+// 闘技会の描き込みのアイコン（透過 PNG）。参加形態の紋・対戦表の試合開始・結果の賞金と素材（選ぶ段の賞金と素材の図解は index.html の
+// 静的な <img>）。賞金の金貨はハブの所持金と同じ絵。主人公の紋はダンジョンと同じ絵（dungeonMarks.js の crest）。名の集まりは閉じていて、外の名は投げる。
+const ARENA_ICON_URLS = Object.freeze({
+  'mode-solo': '/canonical/arena/icons/arena_mode_solo.png',
+  'mode-pair': '/canonical/arena/icons/arena_mode_pair.png',
+  'mode-spectate': '/canonical/arena/icons/arena_mode_spectate.png',
+  'reward-material': '/canonical/arena/icons/arena_reward_material.png',
+  fight: '/canonical/arena/icons/arena_fight.png',
+  'prize-money': '/canonical/routing/icons/money.png'
 });
+export function arenaIconUrl(name) {
+  if (!Object.prototype.hasOwnProperty.call(ARENA_ICON_URLS, name)) throw new Error(`arena icon: unknown name ${JSON.stringify(name)}`);
+  return ARENA_ICON_URLS[name];
+}
 
 // The arena phases the state view can carry. selection = no tournament built this week; tournament = the
 // bracket (with the player's live match attached when one is in progress).
@@ -47,15 +62,9 @@ export function arenaOutcomeLabel(outcome) {
   return ARENA_OUTCOME_LABELS[outcome];
 }
 
-// The selection card's disabled reason. The only reason a mode is unavailable is a missing buddy; an unknown
-// reason is a desync and throws rather than painting a blank note.
-export const ARENA_MODE_UNAVAILABLE_REASONS = Object.freeze({ no_buddy: 'バディーがいません' });
-export function arenaModeUnavailableReasonText(reason) {
-  if (!Object.prototype.hasOwnProperty.call(ARENA_MODE_UNAVAILABLE_REASONS, reason)) {
-    throw new Error(`unknown arena mode unavailable reason: ${JSON.stringify(reason)}`);
-  }
-  return ARENA_MODE_UNAVAILABLE_REASONS[reason];
-}
+// The reasons a mode can be unavailable. The only one is a missing buddy (the floor's sub label already says バディー不在);
+// an unknown reason is a desync and throws.
+export const ARENA_MODE_UNAVAILABLE_REASONS = Object.freeze(['no_buddy']);
 
 // The closed set of arena action_error codes the engine can surface (move / cast / heal_spell /
 // use_consumable), each mapped to a player-readable line. A code outside this set is a real engine⇄frontend
@@ -220,6 +229,7 @@ export function validateArenaMatchView(view, label = 'arena match view') {
     const row = arenaArray(tiles[y], `${label}.tiles[${y}]`);
     if (row.length !== width) throw new Error(`arena: ${label}.tiles[${y}] must have ${width} cells (got ${row.length})`);
   }
+  arenaInteger(view.round, `${label}.round`, { min: 1 });
   arenaBoolean(view.active, `${label}.active`);
   const actors = arenaArray(view.actors, `${label}.actors`).map((actor, index) => validateArenaActor(actor, `${label}.actors[${index}]`));
   arenaArray(view.log, `${label}.log`);
@@ -227,6 +237,7 @@ export function validateArenaMatchView(view, label = 'arena match view') {
   const hasPlayerBlock = Object.prototype.hasOwnProperty.call(view, 'player_actor_id');
   if (hasPlayerBlock) {
     arenaString(view.player_actor_id, `${label}.player_actor_id`);
+    arenaInteger(view.spell_max_range, `${label}.spell_max_range`, { min: 1 });
     const castable = arenaArray(view.castable_elements, `${label}.castable_elements`);
     for (let index = 0; index < castable.length; index += 1) {
       const spell = arenaObject(castable[index], `${label}.castable_elements[${index}]`);
@@ -288,7 +299,7 @@ function validateArenaSelectionView(payload) {
     const mode = arenaObject(modes[index], `state.modes[${index}]`);
     if (!ARENA_MODES.includes(mode.mode)) throw new Error(`arena: state.modes[${index}].mode must be one of ${ARENA_MODES.join('/')} (got ${JSON.stringify(mode.mode)})`);
     arenaBoolean(mode.available, `state.modes[${index}].available`);
-    if (mode.reason !== null) arenaModeUnavailableReasonText(mode.reason);
+    if (mode.reason !== null && !ARENA_MODE_UNAVAILABLE_REASONS.includes(mode.reason)) throw new Error(`unknown arena mode unavailable reason: ${JSON.stringify(mode.reason)}`);
   }
   if (payload.buddy !== null) {
     const buddy = arenaObject(payload.buddy, 'state.buddy');
@@ -419,4 +430,94 @@ export function validateArenaReplay(payload) {
     validateArenaEvents(turn.events, `replay.turns[${index}].events`);
   });
   return payload;
+}
+
+// ----- pure board pathfinding & spell reach (matching arenaEngine / combatGeometry rules) -----
+
+const ARENA_CARDINAL_DIRECTIONS = Object.freeze([[1, 0], [-1, 0], [0, 1], [0, -1]]);
+
+function arenaInBounds(view, x, y) {
+  return x >= 0 && y >= 0 && x < view.width && y < view.height;
+}
+
+function arenaIsFloor(view, x, y) {
+  return arenaInBounds(view, x, y) && view.tiles[y][x] === 'floor';
+}
+
+function arenaPathKey(x, y) {
+  return `${x},${y}`;
+}
+
+// Wall line-of-sight check matching app/src/dungeon/combatGeometry.mjs hasLineOfSight.
+export function hasArenaLineOfSight(view, from, to) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  for (let step = 1; step < steps; step += 1) {
+    const x = Math.round(from.x + (dx * step) / steps);
+    const y = Math.round(from.y + (dy * step) / steps);
+    if (!arenaIsFloor(view, x, y)) return false;
+  }
+  return true;
+}
+
+// Whether a player spell can reach target (Manhattan distance <= view.spell_max_range + clear wall LoS).
+export function canArenaSpellReach(view, player, target) {
+  arenaInteger(view.spell_max_range, 'arena match view.spell_max_range', { min: 1 });
+  const dist = Math.abs(target.x - player.x) + Math.abs(target.y - player.y);
+  return dist <= view.spell_max_range && hasArenaLineOfSight(view, player, target);
+}
+
+// Deterministic 4-neighbor BFS shortest path from the living player to a floor tile (empty or downed-only),
+// avoiding walls and living actors. Returns [{x, y}, ...] (excluding start, including goal) or null.
+export function findArenaPath(view, targetX, targetY) {
+  if (!Number.isInteger(targetX) || !Number.isInteger(targetY) || !arenaInBounds(view, targetX, targetY)) {
+    throw new Error(`arena path target must be an integer cell on the board: (${targetX}, ${targetY})`);
+  }
+  const player = view.actors.find((actor) => actor.actor_id === view.player_actor_id);
+  if (!player || player.down) return null;
+  if (targetX === player.x && targetY === player.y) return null;
+  if (!arenaIsFloor(view, targetX, targetY)) return null;
+  const occupied = new Set(
+    view.actors
+      .filter((actor) => !actor.down && actor.actor_id !== player.actor_id)
+      .map((actor) => arenaPathKey(actor.x, actor.y))
+  );
+  const goalKey = arenaPathKey(targetX, targetY);
+  if (occupied.has(goalKey)) return null;
+
+  const startKey = arenaPathKey(player.x, player.y);
+  const cameFrom = new Map([[startKey, null]]);
+  const queue = [{ x: player.x, y: player.y }];
+  for (let head = 0; head < queue.length; head += 1) {
+    const current = queue[head];
+    for (const [dx, dy] of ARENA_CARDINAL_DIRECTIONS) {
+      const nx = current.x + dx;
+      const ny = current.y + dy;
+      const key = arenaPathKey(nx, ny);
+      if (cameFrom.has(key) || !arenaIsFloor(view, nx, ny) || occupied.has(key)) continue;
+      cameFrom.set(key, current);
+      if (key === goalKey) {
+        const path = [{ x: nx, y: ny }];
+        for (let step = current; arenaPathKey(step.x, step.y) !== startKey; step = cameFrom.get(arenaPathKey(step.x, step.y))) {
+          path.unshift({ x: step.x, y: step.y });
+        }
+        return path;
+      }
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  return null;
+}
+
+// Whether arena click auto-move must stop after one resolved step.
+export function shouldStopArenaAutoMove(prevView, nextView) {
+  if (!nextView || !nextView.active) return true;
+  if (nextView.action_error !== undefined) return true;
+  if (!Object.prototype.hasOwnProperty.call(nextView, 'player_actor_id')) return true;
+  const prevPlayer = prevView.actors.find((actor) => actor.actor_id === prevView.player_actor_id);
+  const nextPlayer = nextView.actors.find((actor) => actor.actor_id === nextView.player_actor_id);
+  if (!prevPlayer || !nextPlayer || nextPlayer.down) return true;
+  if (nextPlayer.hp < prevPlayer.hp) return true;
+  return false;
 }

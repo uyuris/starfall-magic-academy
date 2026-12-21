@@ -1,0 +1,117 @@
+/* ── ワールド画面（#world-screen）＝形而上の月夜（メタ層） ─────────────────────────────────────────────
+   タイトル/ロード/セーブ選択/設定/デバッグと同族の meta-moonlight 層。ワールド設定はデバッグ用サーフェスなので
+   topbar（タブ）は残したまま、画面全体が深夜銀の地になり、その上にワールド設定パネルが直接載る（背景の上に
+   大ウィンドウを置く shell 外殻＝旧 .world-settings-panel app-card は無い・全画面直接）。#world-screen スコープの
+   CSS は var(--meta-*) のみ消費（literal 色 pin なし・test-by-token）。--meta-* は共有トークンブロックで宣言済み。
+   recolor は #world-screen スコープに限定し、共有コントロール base には波及しない。 */
+.layout:has(#world-screen.active) {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Full-screen night ground: the heading + settings panel sit directly on the moonlight ground (no shell window
+   wrapper). The screen owns its padding and delegates scroll to the settings panel. */
+#world-screen.active {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 16px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 48px 56px;
+  background:
+    radial-gradient(circle at 50% -8%, var(--meta-glow), transparent 52%),
+    linear-gradient(180deg, var(--meta-night-2), var(--meta-night-0) 68%);
+}
+
+#world-screen .screen-heading {
+  margin-bottom: 0;
+}
+
+#world-screen .screen-heading .eyebrow {
+  color: var(--meta-silver-dim);
+}
+
+#world-screen .screen-heading h2 {
+  color: var(--meta-silver-strong);
+  text-shadow: var(--shadow-title-heading);
+}
+
+#world-screen .screen-heading p:last-child {
+  color: var(--meta-silver);
+}
+
+/* 深夜銀パネル: the world settings panel is a deep-night silver panel with a starlight hairline sitting directly on
+   the night ground (no shell / app-card wrapper), owning the screen scroll so the tall parameter editor stays
+   inside the bounded viewport. */
+.world-settings-panel {
+  margin-top: 0;
+  min-height: 0;
+  overflow-y: auto;
+  color: var(--meta-silver);
+  border: 1px solid var(--meta-line);
+  border-radius: var(--radius-card);
+  padding: 18px;
+  background: var(--meta-panel);
+  box-shadow: 0 0 0 1px var(--meta-line), 0 12px 30px var(--meta-shadow);
+  backdrop-filter: blur(10px);
+}
+
+#world-screen .eyebrow {
+  color: var(--meta-silver-dim);
+}
+
+#world-screen h3 {
+  color: var(--meta-silver-strong);
+}
+
+#world-screen .character-description-editor,
+#world-screen .parameter-preset-group,
+#world-screen legend,
+#world-screen .parameter-input {
+  color: var(--meta-silver);
+}
+
+#world-screen fieldset {
+  border: 1px solid var(--meta-line);
+  border-radius: var(--radius-card);
+}
+
+/* Form controls (name / world text, number inputs, preset + save buttons) recolor to the moonlight silver family. */
+#world-screen button,
+#world-screen input,
+#world-screen select,
+#world-screen textarea {
+  border: 1px solid var(--meta-line);
+  background: var(--meta-panel-strong);
+  color: var(--meta-silver-strong);
+}
+
+#world-screen button:hover:not(:disabled),
+#world-screen button:focus-visible {
+  border-color: var(--meta-starlight);
+  color: var(--meta-silver-strong);
+  box-shadow: 0 0 12px var(--meta-glow);
+}
+
+#world-screen input:focus,
+#world-screen select:focus,
+#world-screen textarea:focus {
+  border-color: var(--meta-starlight);
+  outline: none;
+  box-shadow: 0 0 12px var(--meta-glow);
+}
+
+/* The save action holds emphasis with a starlight frame + bright moonlight fill. */
+#world-screen #save-world-description {
+  border: 1px solid var(--meta-starlight);
+  background: var(--meta-night-2);
+  color: var(--meta-silver-strong);
+}
+

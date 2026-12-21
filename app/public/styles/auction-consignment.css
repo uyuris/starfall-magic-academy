@@ -1,0 +1,352 @@
+/* ── 競売場の枠のない小パネルの色の役: 出品パネルと目録のポップオーバーは枠のない小さなポップアップ（quietPopup.css の .quiet-popup・夜の色調）。
+   会場は --meta-* を持たないので、部品の色の役 --quiet-* を会場の夜の字（--venue-*）と競売の琥珀（--auction-*）から写す ── */
+:is(#academy-auction-consignment, #academy-auction-lot-popover) {
+  --quiet-deep: var(--venue-night);
+  --quiet-fade: var(--venue-shade);
+  --quiet-word-strong: var(--venue-word);
+  --quiet-word: var(--venue-word-quiet);
+  --quiet-word-dim: color-mix(in srgb, var(--venue-word-quiet) 62%, transparent);
+  --quiet-glow: var(--auction-amber-glow);
+  --quiet-accent: var(--auction-amber);
+}
+
+/* ── 出品の段: 出品できる品のパネルが舞台の中ほどに、幕の上へ枠なしで立つ。パネルは品の数によらず上下の余白が同じ位置（画面の縦の中ほど）に
+   置き、背は画面の高さの 75% まで。越える分は一覧の中だけが流れ、星の罫・見出し・結末の二句・ボタンは動かない。
+   幕はパネルの大きさに合わせた楕円で、パネルの外の舞台は透けて見えるが押せる所はパネルだけ（幕は押せない） ── */
+#academy-auction-consignment {
+  --quiet-veil-x: 58%;
+  --quiet-veil-y: 62%;
+  --quiet-veil-core: 34%;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+#academy-auction-consignment .academy-auction-consignment-window {
+  box-sizing: border-box;
+  width: 680px;
+  max-height: 75%;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 16px 26px 18px;
+  pointer-events: auto;
+}
+
+/* 星の罫はパネルの幅の中央に立てる（左揃えの構図）。 */
+#academy-auction-consignment .quiet-popup-ornament {
+  flex: none;
+  align-self: center;
+  margin-bottom: 14px;
+}
+
+.academy-auction-consignment-head {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-bottom: 10px;
+}
+
+#academy-auction-consignment .academy-auction-consignment-title {
+  font-size: var(--fs-md);
+  letter-spacing: 0.12em;
+}
+
+.academy-auction-consignment-allowance {
+  margin: 0;
+  color: var(--quiet-word-dim);
+  font-size: var(--fs-sm);
+}
+
+.academy-auction-consignment-options {
+  flex: 0 1 auto;
+  min-height: 0;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--quiet-word-dim) transparent;
+}
+
+/* 行: 線で区切らず、間（あいだ）だけで並べる。行の末に夜の印の「差し出す」（give）のボタンを置く（名は aria-label）。 */
+.academy-auction-consignment-row {
+  display: grid;
+  grid-template-columns: 48px 1fr auto;
+  column-gap: 16px;
+  align-items: center;
+  padding: 7px 0;
+}
+
+/* 行は、パネルが最終の大きさで立ってから上から順にフェードインする（少し下から上がって現れる）。視差を減らす設定では、アプリ全体の
+   決まり（academyMapLayer.css の html.ap-page *）でこの動きは外れ、不透明度だけの現れは app.js が付ける。 */
+.academy-auction-consignment:not([data-reveal]) .academy-auction-consignment-row { opacity: 0; }
+
+.academy-auction-consignment[data-reveal] .academy-auction-consignment-row {
+  animation: academy-auction-row-in 260ms ease-out both;
+  animation-delay: calc(min(var(--row-order), 8) * 45ms);
+}
+
+@keyframes academy-auction-row-in {
+  from { opacity: 0; translate: 0 6px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+.academy-auction-consignment-art {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.academy-auction-consignment-art img {
+  max-width: 46px;
+  max-height: 46px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 6px var(--venue-night));
+}
+
+/* 装備の行の絵: 品の絵の代わりにハブの装備の欄と同じ印（武器の種類の絵・護符は charm）を、持ち物の絵と同じ大きさと影で置く。 */
+.academy-auction-consignment-equip-mark { display: flex; }
+
+.academy-auction-consignment-equip-mark .dm {
+  display: block;
+  width: 46px;
+  height: 46px;
+  filter: drop-shadow(0 0 6px var(--venue-night));
+}
+
+.academy-auction-consignment-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.academy-auction-consignment-text p { margin: 0; }
+
+.academy-auction-consignment-name-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.academy-auction-consignment-name {
+  color: var(--quiet-word-strong);
+  font-size: var(--fs-md);
+  letter-spacing: 0.04em;
+}
+
+.academy-auction-consignment-held,
+.academy-auction-consignment-what {
+  color: var(--quiet-word-dim);
+  font-size: var(--fs-quiet);
+}
+
+.academy-auction-consignment-what { font-size: var(--fs-quiet); }
+
+.academy-auction-consignment-lot {
+  color: var(--quiet-word);
+  font-size: var(--fs-quiet);
+}
+
+#academy-auction-consignment .academy-auction-consignment-option:disabled { cursor: progress; }
+
+.academy-auction-consignment-outcomes {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 12px;
+  row-gap: 3px;
+  margin: 12px 0 0;
+  font-size: var(--fs-quiet);
+}
+
+.academy-auction-consignment-outcomes dt { color: var(--quiet-word); }
+.academy-auction-consignment-outcomes dd { margin: 0; color: var(--quiet-word-dim); }
+
+/* 字のボタン「出品しない」: .quiet-popup の静かな字のボタンと同じ見え方（線・地・角丸・影なし・字の影は枠から継ぐ）。
+   手元の入札・降りると共有する .academy-auction-word-button の琥珀の楕円を、出品のポップアップの id の規則で外す。
+   パネルの中央に立つので、字間ぶんの後ろの空きを同じ量の padding-left で打ち消して字そのものを中央の軸に乗せる。 */
+#academy-auction-consignment .academy-auction-consignment-skip {
+  flex: none;
+  align-self: center;
+  margin-top: 14px;
+  padding: 4px 0 4px 0.06em;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--quiet-word-dim);
+  font-size: var(--fs-quiet);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-shadow: inherit;
+  transition: color 150ms ease, text-shadow 150ms ease;
+}
+
+#academy-auction-consignment .academy-auction-consignment-skip:is(:hover, :focus-visible):not(:disabled) {
+  outline: none;
+  color: var(--quiet-word-strong);
+  text-shadow: 0 0 2px var(--quiet-deep), 0 0 12px var(--quiet-glow);
+}
+
+#academy-auction-consignment .academy-auction-consignment-skip:active:not(:disabled) {
+  color: var(--quiet-accent);
+}
+
+/* ── 上部進行表示の目録ポップオーバー（一品目・二品目・三品目） ── */
+.academy-auction-path-stops {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.academy-auction-path-stop {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.academy-auction-path-stop:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  outline: none;
+  background: var(--auction-amber-faint);
+  box-shadow: 0 0 0 1px var(--auction-amber-line), 0 0 10px var(--auction-amber-glow);
+}
+
+/* 目録のポップオーバー: ルート札に付いて出る幕の無い小パネル。.quiet-popup の根の形（線 0・角 0・影 none）を借り、地は四隅へ透けて消える
+   夜の楕円にする（幕の部品 quiet-popup-veil は画面を覆うので付けない）。 */
+#academy-auction-lot-popover {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: var(--lot-popover-x, 50%);
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  min-width: 224px;
+  max-width: 292px;
+  width: max-content;
+  padding: 12px 18px 13px;
+  background: radial-gradient(farthest-side, var(--auction-dusk-crown) 58%, transparent);
+  text-align: left;
+  text-shadow: var(--venue-halo);
+  pointer-events: auto;
+}
+
+.academy-auction-lot-popover.is-open {
+  animation: academy-auction-popover-in 160ms ease-out both;
+}
+
+@keyframes academy-auction-popover-in {
+  from { opacity: 0; transform: translate(-50%, -4px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@keyframes academy-auction-popover-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.academy-auction-lot-popover p {
+  margin: 0;
+}
+
+.academy-auction-lot-popover-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.12em;
+}
+
+.academy-auction-lot-popover-stage {
+  color: var(--auction-amber-deep);
+}
+
+.academy-auction-lot-popover-category {
+  color: var(--venue-word-quiet);
+}
+
+.academy-auction-lot-popover-name {
+  margin-top: 4px !important;
+  color: var(--auction-ivory);
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+.academy-auction-lot-popover-price {
+  margin-top: 4px !important;
+  color: var(--auction-amber);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.academy-auction-lot-popover-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px !important;
+  padding-top: 6px;
+  border-top: 1px solid var(--auction-amber-rule);
+  color: var(--venue-failure);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+}
+
+.academy-auction-lot-popover-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--venue-failure);
+  border-radius: 50%;
+  font-size: var(--fs-2xs);
+  line-height: 1;
+}
+
+.academy-auction-lot-popover-outcome {
+  margin-top: 7px !important;
+  padding-top: 6px;
+  border-top: 1px solid var(--auction-amber-rule);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--auction-ivory);
+}
+
+.academy-auction-lot-popover-outcome[data-result="won_by_player"] {
+  color: var(--auction-amber);
+}
+
+.academy-auction-lot-popover-outcome[data-result="passed_in"] {
+  color: var(--venue-word-quiet);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .academy-auction-path-stop {
+    transition: none;
+  }
+  .academy-auction-lot-popover.is-open {
+    animation: academy-auction-popover-fade 120ms ease both;
+  }
+}
+

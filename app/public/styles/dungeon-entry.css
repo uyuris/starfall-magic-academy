@@ -1,0 +1,292 @@
+/* ── 入る前: 場所の絵（地下へ降りる黒い石のアーチ）を画面いっぱいに敷き、上と下の縁だけを薄く沈める。左上に場所の名（placeHeading.css の .place-heading）、アーチの奥の
+   段の上り口に探索のアイコン、段の手前の床に主人公と相棒、足もとに持っていくものの台が並ぶ。アイコンと一行と台の縦の位置は絵の座標（1586×992 の
+   絵を cover・中央で敷いたときの 1 絵素 = --dn-art-u）で決定し、絵の上の同じ場所に載り続ける。一行と台は画面の下の縁より下へ出さない ── */
+.dungeon-screen[data-scene="entry"] .dn-rail { display: none; }
+.dungeon-screen[data-scene="entry"] .dn-stage::after { display: none; }
+.dungeon-screen:not([data-scene="entry"]) .dn-entry { display: none; }
+.dn-entry {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: 6;
+  container-type: size;
+  --dn-art-u: max(100cqw / 1586, 100cqh / 992);
+  /* 左上の場所の名（placeHeading.css）へ渡す字と暈の色。 */
+  --place-heading-ink: var(--dungeon-ink);
+  --place-heading-halo: rgb(var(--dungeon-soot-rgb));
+  color: var(--dungeon-ink-strong);
+}
+.dn-entry-ground {
+  position: absolute;
+  inset: 0;
+  background: var(--dungeon-entry-art) var(--place-art-position) / var(--place-art-size) no-repeat;
+}
+.dn-entry-grade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgb(var(--dungeon-soot-rgb) / 0.42), transparent 16%, transparent 72%, rgb(var(--dungeon-soot-rgb) / 0.5));
+}
+/* 字の下の夜の楕円（字を絵の上で読ませる）。 */
+.dn-entry-ellipse {
+  border-image: radial-gradient(ellipse 50% 50% at 50% 50%, rgb(var(--dungeon-soot-rgb) / 0.66), rgb(var(--dungeon-soot-rgb) / 0.4) 58%, transparent 100%) 0 fill / 0 / 13px 29px;
+  text-shadow: 0 1px 4px rgb(var(--dungeon-shade-rgb) / 0.85);
+}
+/* 出る口: 右上の角の帰還ボタン（昼の標準アイコン・daySigils.css の .day-sigil-button）。 */
+.dn-entry-back {
+  position: absolute;
+  right: 30px;
+  top: 22px;
+  z-index: 2;
+}
+
+/* 入場: アーチの奥の段の上り口に、石の門の口へ降りる入場の絵。アイコンは絵の中の遠い段の上に光る明かりとして置く — 奥の段に見合う大きさ
+   にとり（遠近）、地の円は縁へ向かって闇に溶かして切り立った縁を持たせず（縁）、光は両脇のランタンと同じ暖かさで弱く滲ませて、
+   足もとの段に光の溜まりを落とす（光）。指を寄せると光が強まる。 */
+.dn-entry-dive {
+  --dn-dive-x: 1.1;
+  position: absolute;
+  left: calc(50% + var(--dn-dive-x) * var(--dn-art-u));
+  top: calc(50% + 30.8 * var(--dn-art-u));
+  width: 68px;
+  height: 68px;
+  transform: translate(-50%, -50%);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle, rgb(var(--dungeon-amber-deep-rgb) / 0.4), rgb(var(--dungeon-obsidian-rgb) / 0.6) 48%, rgb(var(--dungeon-obsidian-rgb) / 0) 72%);
+  cursor: pointer;
+}
+.dn-entry-dive::before,
+.dn-entry-dive::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  transition: opacity 240ms ease-out;
+}
+/* 縁: 細く淡い琥珀の輪と、ランタンの色の弱い滲み。 */
+.dn-entry-dive::before {
+  inset: 9px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(var(--dungeon-amber-rgb) / 0.36), 0 0 18px rgb(var(--dungeon-lamp-rgb) / 0.3);
+  opacity: 0.85;
+}
+/* 光: アイコンの光が足もとの段に落ちる溜まり（段の奥行きに沿って平たい）。 */
+.dn-entry-dive::after {
+  left: 50%;
+  top: 74%;
+  width: 190%;
+  height: 52%;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse closest-side, rgb(var(--dungeon-lamp-rgb) / 0.32), rgb(var(--dungeon-lamp-rgb) / 0));
+  mix-blend-mode: screen;
+  opacity: 0.8;
+}
+.dn-entry-dive .dm { position: relative; width: 72px; height: 72px; object-fit: contain; opacity: 0.9; filter: drop-shadow(0 3px 10px rgb(var(--dungeon-shade-rgb) / 0.7)) drop-shadow(0 0 5px rgb(var(--dungeon-lamp-rgb) / 0.4)); transition: opacity 240ms ease-out; }
+.dn-entry-dive:hover:not(:disabled)::before, .dn-entry-dive:focus-visible::before,
+.dn-entry-dive:hover:not(:disabled)::after, .dn-entry-dive:focus-visible::after,
+.dn-entry-dive:hover:not(:disabled) .dm, .dn-entry-dive:focus-visible .dm { opacity: 1; }
+.dn-entry-dive:disabled { opacity: 0.5; cursor: default; }
+/* 二つ並ぶとき（5 階の主を倒したセーブ）: 同じ上り口の段の上に、左に 1 階から・右に 6 階からを左右対称に置く。右下に階の数だけを
+   小さく添え、一つだけのときは添えない。 */
+.dn-entry[data-dive="choice"] .dn-entry-dive { --dn-dive-x: -50.9; }
+.dn-entry[data-dive="choice"] .dn-entry-dive--floor6 { --dn-dive-x: 53.1; }
+.dn-entry-dive-depth {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  font-family: var(--dungeon-serif);
+  font-size: var(--fs-quiet);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--dungeon-amber);
+  text-shadow: 0 1px 3px rgb(var(--dungeon-shade-rgb) / 0.9);
+  opacity: 0.86;
+  pointer-events: none;
+  transition: opacity 240ms ease-out;
+}
+.dn-entry:not([data-dive="choice"]) .dn-entry-dive-depth { display: none; }
+.dn-entry-dive:hover:not(:disabled) .dn-entry-dive-depth, .dn-entry-dive:focus-visible .dn-entry-dive-depth { opacity: 1; }
+
+/* 誰と探索するか: 段の手前の床に、主人公の紋と相棒の札が並ぶ。 */
+.dn-entry-party {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: min(calc(50% + 171.8 * var(--dn-art-u)), calc(100% - 294px));
+  display: flex;
+  justify-content: center;
+  gap: 72px;
+}
+.dn-entry-member {
+  position: relative;
+  margin: 0;
+  width: 120px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.dn-entry-token {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.dn-entry-token--hero .dm { width: 70px; height: 70px; object-fit: contain; filter: drop-shadow(0 3px 8px rgb(var(--dungeon-shade-rgb) / 0.65)); }
+.dn-entry-name { font-size: var(--fs-body); letter-spacing: 0.06em; white-space: nowrap; padding: 2px 10px; }
+/* 相棒の札そのものが同行の切り替え。指を寄せると札が少し浮き、押すと右下の二つの輪がほどけて顔が灰に沈む（もう一度で結ばれ直す）。 */
+.dn-entry-token--ally {
+  padding: 0;
+  border: 2px solid var(--dungeon-ally);
+  background: rgb(var(--dungeon-obsidian-rgb) / 0.9);
+  box-shadow: 0 0 22px rgb(var(--dungeon-ally-rgb) / 0.4), 0 6px 18px rgb(var(--dungeon-shade-rgb) / 0.6);
+  cursor: pointer;
+  transition: transform 180ms ease-out, box-shadow 320ms ease-out, border-color 320ms ease-out;
+}
+.dn-entry-token--ally:hover, .dn-entry-token--ally:focus-visible {
+  transform: translateY(-5px);
+  box-shadow: 0 0 26px rgb(var(--dungeon-ally-rgb) / 0.55), 0 12px 22px rgb(var(--dungeon-shade-rgb) / 0.6);
+}
+.dn-entry-token--ally:active { transform: translateY(-2px) scale(0.97); }
+.dn-entry-face {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  transition: filter 320ms ease-out;
+}
+.dn-entry-token--ally.is-unknown { background: radial-gradient(circle at 50% 40%, rgb(var(--dungeon-ink-rgb) / 0.18), rgb(var(--dungeon-obsidian-rgb) / 0.92)); }
+.dn-entry-tether {
+  position: absolute;
+  right: -10px;
+  bottom: -6px;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--dungeon-amber-line);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgb(var(--dungeon-obsidian-rgb) / 0.9);
+}
+.dn-entry-tether .dm, .dn-entry-token--apart .dm { width: 26px; height: 26px; }
+.dm-tether-ring { transform-box: fill-box; transform-origin: center; transition: transform 320ms ease-out; }
+.dm-tether-star { transition: opacity 320ms ease-out; }
+.dn-entry-party.is-solo .dn-entry-token--ally { border-color: rgb(var(--dungeon-ink-rgb) / 0.3); box-shadow: 0 6px 18px rgb(var(--dungeon-shade-rgb) / 0.6); }
+.dn-entry-party.is-solo .dn-entry-face { filter: grayscale(1) brightness(0.45); }
+:is(.dn-entry-party.is-solo .dn-entry-tether, .dn-entry-token--apart) .dm-tether-ring--left { transform: translateX(-3.5px) scale(0.9); }
+:is(.dn-entry-party.is-solo .dn-entry-tether, .dn-entry-token--apart) .dm-tether-ring--right { transform: translateX(3.5px) scale(0.9); }
+:is(.dn-entry-party.is-solo .dn-entry-tether, .dn-entry-token--apart) .dm-tether-star { opacity: 0.35; }
+/* 同行できないとき: 相棒の札の代わりに、離れた輪の印だけを薄く置く。 */
+.dn-entry-member--apart { height: 84px; justify-content: center; }
+.dn-entry-token--apart { width: 54px; height: 54px; opacity: 0.55; }
+.dn-entry-token--apart .dm { width: 40px; height: 40px; }
+
+/* 持っていくもの: 床の手前に台の一列。武器と護符の二つと、少し間を空けて消耗品。 */
+.dn-entry-kit {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: min(calc(50% + 332.6 * var(--dn-art-u)), calc(100% - 148px));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 34px;
+}
+.dn-kit {
+  position: relative;
+  width: 104px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.dn-kit--gear + .dn-kit--carry { margin-left: 52px; }
+.dn-kit-plate {
+  position: relative;
+  width: 62px;
+  height: 62px;
+  padding: 0;
+  border: 1px solid var(--dungeon-amber);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 38%, rgb(var(--dungeon-amber-deep-rgb) / 0.3), rgb(var(--dungeon-obsidian-rgb) / 0.9) 72%);
+  box-shadow: 0 0 16px rgb(var(--dungeon-lamp-rgb) / 0.3), 0 6px 14px rgb(var(--dungeon-shade-rgb) / 0.55);
+}
+.dn-kit-plate .dm { display: block; width: 46px; height: 46px; object-fit: contain; filter: drop-shadow(0 2px 6px rgb(var(--dungeon-shade-rgb) / 0.65)); }
+/* 消耗品の小瓶: 属性の色を絵の縁の滲みに添える（属性の無い品は琥珀）。 */
+.dn-kit-plate .dm-vial { filter: drop-shadow(0 2px 6px rgb(var(--dungeon-shade-rgb) / 0.65)) drop-shadow(0 0 6px var(--dn-el, var(--dungeon-amber))); }
+.dn-kit-count {
+  position: absolute;
+  right: -10px;
+  bottom: -4px;
+  padding: 1px 7px;
+  border: 1px solid var(--dungeon-amber-line);
+  border-radius: 999px;
+  background: rgb(var(--dungeon-obsidian-rgb) / 0.92);
+  font-size: var(--fs-quiet);
+  color: var(--dungeon-ink-strong);
+  font-variant-numeric: tabular-nums;
+}
+.dn-kit-name { font-size: var(--fs-sm); letter-spacing: 0.03em; white-space: nowrap; padding: 2px 8px; }
+.dn-kit.is-empty .dn-kit-plate { background: rgb(var(--dungeon-obsidian-rgb) / 0.55); border: 1px dashed rgb(var(--dungeon-ink-rgb) / 0.4); box-shadow: none; }
+.dn-kit.is-empty .dn-kit-plate .dm { opacity: 0.36; filter: grayscale(0.9); }
+/* 武器と護符の台は押すと付け替えのパネルが開く。 */
+button.dn-kit-plate { cursor: pointer; transition: box-shadow 200ms ease-out; }
+button.dn-kit-plate:hover, button.dn-kit-plate:focus-visible { box-shadow: 0 0 0 1px var(--dungeon-amber), 0 0 22px rgb(var(--dungeon-lamp-rgb) / 0.5), 0 6px 14px rgb(var(--dungeon-shade-rgb) / 0.55); }
+.dn-kit.is-empty button.dn-kit-plate:hover, .dn-kit.is-empty button.dn-kit-plate:focus-visible { box-shadow: inset 0 0 0 1px rgb(var(--dungeon-amber-rgb) / 0.5); }
+.dn-entry-token--apart:focus-visible,
+span.dn-kit-plate:focus-visible { outline: none; }
+span.dn-kit-plate:focus-visible { box-shadow: 0 0 0 1px var(--dungeon-amber), 0 0 18px rgb(var(--dungeon-lamp-rgb) / 0.45); }
+
+/* 入る前の操作円のホバー／フォーカス 1 行案内: 静止時は消えており、指を寄せた間だけ下に控えめに表示される。 */
+.dn-entry-hint {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 6px);
+  transform: translate(-50%, 4px);
+  padding: 2px 10px;
+  font-family: var(--dungeon-serif);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  color: var(--dungeon-ink-strong);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+}
+.dn-entry-member--apart .dn-entry-hint { color: var(--dungeon-ink); }
+.dn-entry-dive:is(:hover, :focus-visible):not(:disabled) .dn-entry-hint,
+.dn-entry-member--companion:has(> .dn-entry-token--ally:is(:hover, :focus-visible)) .dn-entry-hint,
+.dn-entry-member--apart:has(> .dn-entry-token--apart:is(:hover, :focus-visible)) .dn-entry-hint,
+.dn-kit:has(> .dn-kit-plate:is(:hover, :focus-visible)) .dn-entry-hint {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .dn-entry-hint,
+  .dn-entry-dive:is(:hover, :focus-visible):not(:disabled) .dn-entry-hint,
+  .dn-entry-member--companion:has(> .dn-entry-token--ally:is(:hover, :focus-visible)) .dn-entry-hint,
+  .dn-entry-member--apart:has(> .dn-entry-token--apart:is(:hover, :focus-visible)) .dn-entry-hint,
+  .dn-kit:has(> .dn-kit-plate:is(:hover, :focus-visible)) .dn-entry-hint {
+    transform: translateX(-50%);
+    transition: opacity 140ms ease;
+  }
+}
+.dungeon-screen[data-motion="reduced"] .dn-entry-hint,
+.dungeon-screen[data-motion="reduced"] .dn-entry-dive:is(:hover, :focus-visible):not(:disabled) .dn-entry-hint,
+.dungeon-screen[data-motion="reduced"] .dn-entry-member--companion:has(> .dn-entry-token--ally:is(:hover, :focus-visible)) .dn-entry-hint,
+.dungeon-screen[data-motion="reduced"] .dn-entry-member--apart:has(> .dn-entry-token--apart:is(:hover, :focus-visible)) .dn-entry-hint,
+.dungeon-screen[data-motion="reduced"] .dn-kit:has(> .dn-kit-plate:is(:hover, :focus-visible)) .dn-entry-hint {
+  transform: translateX(-50%);
+  transition: opacity 140ms ease;
+}
+

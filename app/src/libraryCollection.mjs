@@ -74,7 +74,7 @@ export function validateLibraryCollectionEntry(entry, { validBookIds = null } = 
   nonEmptyString(entry.title, 'title');
   nonEmptyString(entry.category, 'category');
   nonEmptyString(entry.text, 'text');
-  if (!Number.isInteger(entry.read_week) || entry.read_week < 0) throw new Error(`library collection entry read_week must be a non-negative integer: ${entry.read_week}`);
+  if (!Number.isInteger(entry.read_week) || entry.read_week < 1) throw new Error(`library collection entry read_week must be a positive integer: ${entry.read_week}`);
   if (typeof entry.favorite !== 'boolean') throw new Error(`library collection entry favorite must be a boolean: ${entry.favorite}`);
   if (entry.style_id !== null && !STYLE_ID_SET.has(entry.style_id)) {
     throw new Error(`library collection entry style_id must be null or one of ${LIBRARY_STYLE_IDS.join('/')}: ${JSON.stringify(entry.style_id)}`);

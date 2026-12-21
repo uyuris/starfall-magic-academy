@@ -1,0 +1,658 @@
+/* ── 夜の道行き（metaJourney.js）─────────────────────────────────────────────────────────────────────
+   製品の画面の上に単一の層（#journey）を重ね、門（タイトル）・広間（セーブを選ぶ）・星の道（ロード）・天文の部屋（設定）・
+   ハブ（ハブへ着く）を一つの夜の場所として見せる。設定の部屋の中身は製品の #settings-screen そのもので、ここで部屋の器具
+   （月相の文字盤の月と、夜空に直に置かれた行）の姿に描く。色は --meta-* トークン（.journey もトークンの scope に入る）。 */
+
+/* ── 層 ─────────────────────────────────────────────────────────────────────────────────────────────── */
+.journey {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  overflow: hidden;
+  background: var(--meta-night-0);
+  color: var(--meta-silver);
+  font-family: var(--runtime-reading-font);
+}
+
+/* 遊びの中（ハブ・行き先の画面）は層を下ろす。ゲームの中から部屋を開くときは部屋の絵だけを上げる。 */
+.journey[data-scene='play'] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.journey.is-passing {
+  pointer-events: none;
+}
+
+/* ハブに着いた一瞬: 層はポインター操作を透過させ（ハブはその時点から押せる）、ハブの絵を見せてから溶けて、同じ絵の上のハブになる。 */
+.journey[data-scene='arriving'] {
+  pointer-events: none;
+}
+
+/* 着いた瞬間に場面の字（星の道の案内文）を消す。薄れながら残ると、溶けていく層の下のハブの字に重なる。 */
+.journey[data-scene='arriving'] .journey-scene,
+.journey[data-scene='play'] .journey-scene {
+  transition: none;
+}
+
+.journey[data-scene='arriving'] .journey-constellation {
+  visibility: hidden;
+}
+
+.journey-places,
+.journey-place,
+.journey-sky,
+.journey-constellation,
+.journey-flash {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* 重なりの順: 場所の絵（中で今の絵が上）→ 空 → 星座 → 光 → 場面の字と選択肢。 */
+.journey-places { z-index: 0; }
+.journey-sky { z-index: 1; }
+.journey-constellation { z-index: 2; }
+.journey-flash { z-index: 3; }
+.journey-scene { z-index: 4; }
+
+.journey-place {
+  opacity: 0;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  transform-origin: var(--focus-x) var(--focus-y);
+  will-change: transform, opacity;
+}
+
+.journey-place.is-current {
+  opacity: 1;
+}
+
+/* 各場所の絵と、次の場所の方角（寄る先）。 */
+.journey-place[data-place='gate'] {
+  --focus-x: 50%;
+  --focus-y: 31%;
+  background-image: var(--meta-title-glow), var(--meta-title-scrim), url('/canonical/title/title_night.jpg');
+}
+
+/* 広間は札の一覧を載せないので、重ねを上ほど薄くして、天井の輪と吊られた器具と両脇の天球儀を見せる。奥（足跡の軌跡が
+   向かう先）に淡い灯。 */
+.journey-place[data-place='hall'] {
+  --focus-x: 50%;
+  --focus-y: 64%;
+  background-image:
+    radial-gradient(ellipse 34% 22% at 50% 66%, color-mix(in srgb, var(--night-accent) 14%, transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--night-bg-0) 12%, transparent), color-mix(in srgb, var(--night-bg-0) 20%, transparent) 50%, color-mix(in srgb, var(--night-bg-0) 58%, transparent)),
+    url('/canonical/load/slot_select_night.jpg');
+}
+
+.journey-place[data-place='road'] {
+  --focus-x: 69%;
+  --focus-y: 47%;
+  background-image: var(--meta-load-scrim), url('/canonical/load/loading_night.jpg');
+}
+
+.journey-place[data-place='room'] {
+  --focus-x: 16%;
+  --focus-y: 58%;
+  background-image: var(--meta-settings-glow), var(--meta-settings-scrim), url('/canonical/settings/settings_night.jpg');
+}
+
+/* ハブの絵は製品のハブの背景と同じ重ね（着いたあと層を下ろすと、同じ絵のままハブになる）。 */
+.journey-place[data-place='terrace'] {
+  --focus-x: 50%;
+  --focus-y: 70%;
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--night-bg-0) 35%, transparent), color-mix(in srgb, var(--night-bg-0) 72%, transparent)), url('/canonical/routing/background.jpg');
+}
+
+/* 星屑の空は五つの場所で一枚。絵（JPG は透けない）の上に screen で重ね、場所が溶け替わっても切れない。 */
+.journey-sky {
+  mix-blend-mode: screen;
+}
+
+.journey-constellation {
+  opacity: 0;
+  transition: opacity 600ms ease;
+}
+
+.journey[data-scene='road'] .journey-constellation {
+  opacity: 1;
+}
+
+.journey-flash {
+  opacity: 0;
+  background: radial-gradient(circle at var(--flash-x, 50%) var(--flash-y, 50%), color-mix(in srgb, var(--night-ink-strong) 95%, transparent), color-mix(in srgb, var(--night-accent) 40%, transparent) 12%, transparent 46%);
+  mix-blend-mode: screen;
+}
+
+/* ── 場面 ───────────────────────────────────────────────────────────────────────────────────────────── */
+.journey-scene {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 700ms ease, visibility 0s linear 700ms;
+}
+
+/* 出ていない場面（薄れていく途中も含む）は押下を受けない。 */
+.journey-scene:not(.is-shown) {
+  pointer-events: none;
+}
+
+/* 製品が起動を終えて門（タイトル）を出すまでは、門の選択肢を押しても製品の起動に上書きされるので受けない。 */
+.journey[data-journey-ready='false'] .journey-gate {
+  pointer-events: none;
+}
+
+.journey-scene.is-shown {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 900ms ease, visibility 0s;
+}
+
+/* 門から出るときは、門の字（題字・選択肢・案内文）が薄れきってから行き先の字（星の道・広間・部屋の中身）が表示される。広間から
+   門へ戻るときも、広間の字（門へ戻る・足跡の言葉）が薄れきってから門の字が表示される。待つのは場面が薄れるのと同じ 700ms。 */
+.journey[data-from='gate'] .journey-scene.is-shown,
+.journey[data-from='hall'] .journey-gate.is-shown {
+  transition-delay: 700ms, 0s;
+}
+
+body:has(#journey[data-from='gate'][data-scene='room']) #settings-screen {
+  animation-delay: 700ms;
+}
+
+/* 選択肢: 枠の箱を持たない銀の字と、その下の細い光の線。 */
+.journey-path {
+  position: relative;
+  margin: 0;
+  padding: 10px 6px 12px;
+  border: 0;
+  background: none;
+  color: var(--meta-silver);
+  font: inherit;
+  font-size: var(--fs-place);
+  letter-spacing: 0.18em;
+  text-shadow: 0 0 12px color-mix(in srgb, var(--night-bg-0) 90%, transparent);
+  cursor: pointer;
+  transition: color 400ms ease, text-shadow 400ms ease;
+}
+
+.journey-path::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 64%;
+  height: 1px;
+  transform: translateX(-50%);
+  background: linear-gradient(90deg, transparent, var(--meta-line-strong), transparent);
+  transition: width 500ms ease, background 500ms ease;
+}
+
+.journey-path:hover:not(:disabled),
+.journey-path:focus-visible {
+  outline: none;
+  color: var(--meta-silver-strong);
+  text-shadow: 0 0 14px var(--meta-glow), 0 0 12px color-mix(in srgb, var(--night-bg-0) 90%, transparent);
+}
+
+.journey-path:hover:not(:disabled)::after,
+.journey-path:focus-visible::after {
+  width: 100%;
+  background: linear-gradient(90deg, transparent, var(--meta-starlight), transparent);
+}
+
+/* 未開通の選択肢（セーブが無いときのロード）。 */
+.journey-path:disabled {
+  color: color-mix(in srgb, var(--night-ink) 26%, transparent);
+  cursor: default;
+}
+
+.journey-path:disabled::after {
+  width: 28%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--night-accent) 12%, transparent), transparent);
+}
+
+/* 門（タイトル） */
+.journey-title {
+  position: absolute;
+  left: 50%;
+  top: 58%;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  color: color-mix(in srgb, var(--night-ink) 16%, transparent);
+  text-shadow: none;
+  transition: color 1600ms ease, text-shadow 1600ms ease;
+}
+
+.journey-title.is-lit {
+  color: var(--meta-silver-strong);
+  text-shadow: 0 0 18px var(--meta-glow), 0 0 42px color-mix(in srgb, var(--night-accent) 22%, transparent), 0 2px 10px color-mix(in srgb, var(--night-bg-0) 90%, transparent);
+}
+
+.journey-gate-paths {
+  position: absolute;
+  left: 50%;
+  top: 72%;
+  display: flex;
+  gap: 58px;
+  transform: translateX(-50%);
+}
+
+/* 設定は門の脇（左の天球儀の足もと）。 */
+.journey-gate-side {
+  position: absolute;
+  left: 101px;
+  bottom: 72px;
+  font-size: var(--fs-body);
+}
+
+.journey-gate-status {
+  position: absolute;
+  left: 50%;
+  top: 82%;
+  margin: 0;
+  transform: translateX(-50%);
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.08em;
+}
+
+/* 広間（セーブを選ぶ） */
+.journey-footprints {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 足跡 = 広間の床に落ちた光と、その上に立つ一基の天球儀。li は床の光の中心（--x, --y）にある大きさ 0 の点で、中の寸法は
+   --k（1440×900 舞台の 1px × 奥行きの縮み --s）で描く。 */
+.journey-footprint {
+  --s: 1;
+  --k: calc(var(--s) * 1px);
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: 0;
+  height: 0;
+  transition: opacity 600ms ease;
+}
+
+.journey-footprint-light {
+  position: absolute;
+  left: calc(-110 * var(--k));
+  top: calc(-296 * var(--k));
+  width: calc(220 * var(--k));
+  height: calc(329 * var(--k));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.journey-footprint-light:focus-visible {
+  outline: none;
+}
+
+.journey-footprint-pool,
+.journey-footprint-stand,
+.journey-footprint-globe {
+  position: absolute;
+  left: 50%;
+  pointer-events: none;
+}
+
+/* 床の光。 */
+.journey-footprint-pool {
+  bottom: 0;
+  width: 100%;
+  height: calc(66 * var(--k));
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--night-ink-strong) 90%, transparent) 0 4%, color-mix(in srgb, var(--night-accent-bright) 62%, transparent) 11%, color-mix(in srgb, var(--night-accent) 24%, transparent) 34%, color-mix(in srgb, var(--night-accent) 7%, transparent) 54%, transparent 70%);
+  animation: journey-footprint-breathe 7s ease-in-out infinite;
+  animation-delay: var(--breathe-delay, 0s);
+}
+
+/* 床から天球儀へ立つ細い銀の支柱。 */
+.journey-footprint-stand {
+  bottom: calc(33 * var(--k));
+  width: 1px;
+  height: calc(184 * var(--k));
+  transform: translateX(-50%);
+  background: linear-gradient(0deg, color-mix(in srgb, var(--night-ink) 75%, transparent), color-mix(in srgb, var(--night-ink) 40%, transparent) 70%, color-mix(in srgb, var(--night-ink) 70%, transparent));
+  box-shadow: 0 0 6px var(--night-glow);
+}
+
+/* 天球儀: 淡い球と、傾いた子午の輪・赤道の輪。 */
+.journey-footprint-globe {
+  top: 0;
+  width: calc(112 * var(--k));
+  height: calc(112 * var(--k));
+  transform: translateX(-50%);
+  border: 1px solid color-mix(in srgb, var(--night-ink) 55%, transparent);
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, color-mix(in srgb, var(--night-accent-bright) 26%, transparent), color-mix(in srgb, var(--night-accent) 16%, transparent) 42%, color-mix(in srgb, var(--night-bg-1) 12%, transparent) 68%, transparent 71%);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--night-accent) 28%, transparent), inset 0 0 14px color-mix(in srgb, var(--night-accent) 16%, transparent);
+  transition: box-shadow 600ms ease, border-color 600ms ease;
+}
+
+.journey-footprint-globe::before,
+.journey-footprint-globe::after {
+  content: '';
+  position: absolute;
+  border: 1px solid color-mix(in srgb, var(--night-accent-bright) 62%, transparent);
+  border-radius: 50%;
+}
+
+.journey-footprint-globe::before {
+  inset: -9%;
+  transform: rotate(-22deg) scaleX(0.38);
+}
+
+.journey-footprint-globe::after {
+  inset: -16%;
+  transform: rotate(-16deg) scaleY(0.3);
+}
+
+.journey-footprint.is-near .journey-footprint-pool,
+.journey-footprint-light:hover .journey-footprint-pool,
+.journey-footprint-light:focus-visible .journey-footprint-pool {
+  background:
+    radial-gradient(ellipse at center, color-mix(in srgb, var(--night-ink-strong) 98%, transparent) 0 5%, color-mix(in srgb, var(--night-accent) 80%, transparent) 11%, color-mix(in srgb, var(--night-accent) 26%, transparent) 38%, transparent 70%);
+}
+
+.journey-footprint.is-near .journey-footprint-globe,
+.journey-footprint.is-chosen .journey-footprint-globe {
+  border-color: color-mix(in srgb, var(--night-ink-strong) 90%, transparent);
+  box-shadow: 0 0 26px var(--meta-glow), inset 0 0 18px color-mix(in srgb, var(--night-accent) 30%, transparent);
+}
+
+/* 一つに寄ると、ほかの足跡は少し退く。 */
+.journey-footprints:has(.is-near) .journey-footprint:not(.is-near) {
+  opacity: 0.5;
+}
+
+.journey-footprint.is-chosen .journey-footprint-pool {
+  animation: none;
+  background:
+    radial-gradient(ellipse at center, var(--night-ink-strong) 0 7%, color-mix(in srgb, var(--night-accent) 90%, transparent) 14%, color-mix(in srgb, var(--night-accent) 34%, transparent) 44%, transparent 74%);
+}
+
+.journey-footprint.is-chosen .journey-footprint-words {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.journey-footprint.is-dormant .journey-footprint-light {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.journey-footprint.is-dormant .journey-footprint-pool {
+  animation: none;
+}
+
+@keyframes journey-footprint-breathe {
+  0%, 100% { opacity: 0.82; }
+  50% { opacity: 1; }
+}
+
+/* 寄ると、その天球儀のすぐ上に日付とメモが浮かぶ。 */
+.journey-footprint-words {
+  position: absolute;
+  left: 0;
+  bottom: calc(296 * var(--k) + 14px);
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: 260px;
+  transform: translate(-50%, 6px);
+  opacity: 0;
+  pointer-events: none;
+  text-align: center;
+  transition: opacity 600ms ease, transform 600ms ease;
+}
+
+.journey-footprint.is-near .journey-footprint-words {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+
+/* 札の下端から天球儀の上端までの 14px も札のうち（光の幅で渡す）。光から札へ移るあいだに寄りが外れない。 */
+.journey-footprint-words::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: max(100%, calc(220 * var(--k)));
+  height: 14px;
+  transform: translateX(-50%);
+}
+
+.journey-footprint-date {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-popup);
+  letter-spacing: 0.14em;
+  text-shadow: 0 0 10px var(--meta-glow), 0 1px 6px color-mix(in srgb, var(--night-bg-0) 95%, transparent);
+}
+
+/* 足跡のまとめは日付のすぐ下。札の幅で折り返す。 */
+.journey-footprint-summary {
+  margin: 0;
+  color: var(--meta-silver);
+  font-size: var(--fs-quiet);
+  line-height: 1.6;
+  letter-spacing: 0.06em;
+  text-shadow: 0 1px 6px color-mix(in srgb, var(--night-bg-0) 95%, transparent);
+}
+
+.journey-footprint-summary:empty {
+  display: none;
+}
+
+.journey-footprint-note {
+  margin: 0;
+  color: var(--meta-silver);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.08em;
+  text-shadow: 0 1px 6px color-mix(in srgb, var(--night-bg-0) 95%, transparent);
+}
+
+.journey-footprint-note:empty {
+  display: none;
+}
+
+/* 読めない理由の一文は折らずに一行で、札の中ほどに置く。 */
+.journey-footprint-reason {
+  margin: 0;
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  text-shadow: 0 1px 6px color-mix(in srgb, var(--night-bg-0) 95%, transparent);
+}
+
+.journey-footprint-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.journey-footprint-journey,
+.journey-footprint-erase {
+  --terrace-sigil-size: 24px;
+}
+
+/* 足跡を消す確認（枠のない小さなポップアップ quietPopup.css の .quiet-popup・夜の色調）の釣り合い: 画面の中ほどに、星を軸にした中央揃えで置く。
+   星の左右に罫が伸びて消え、その下に見出し → 問い → 二択。二択のかたまりの中央を星の真下に置くのは確認の二択の規則（quietPopup.css の
+   .quiet-popup-pair）で、ここは二択の間の幅と上の余白だけを持つ。 */
+#slot-load-delete-confirm-dialog .quiet-popup-frame {
+  gap: 0;
+  justify-items: center;
+  min-width: 320px;
+  text-align: center;
+}
+
+#slot-load-delete-confirm-dialog .quiet-popup-title {
+  margin-top: 20px;
+  padding-left: 0.18em;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  letter-spacing: 0.18em;
+}
+
+/* 消す足跡の名指し: 見出しの下に、日時と一行（まとめかメモ）を足跡の広間の札と同じ濃淡で置く。一行は二行までで折って打ち切る。 */
+.slot-load-delete-confirm-footprint {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  margin-top: 12px;
+  max-width: 24em;
+}
+
+.slot-load-delete-confirm-date,
+.slot-load-delete-confirm-line {
+  margin: 0;
+}
+
+/* 日時も一行も空（updated_at の無い壊れたセーブでメモも空）なら、塊ごと隠して見出しの下に空の余白を残さない。 */
+.slot-load-delete-confirm-footprint:not(:has(p:not(:empty))) {
+  display: none;
+}
+
+.slot-load-delete-confirm-date:empty,
+.slot-load-delete-confirm-line:empty {
+  display: none;
+}
+
+.slot-load-delete-confirm-date {
+  padding-left: 0.14em;
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.14em;
+}
+
+.slot-load-delete-confirm-line {
+  display: -webkit-box;
+  overflow: hidden;
+  padding-left: 0.06em;
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-quiet);
+  line-height: 1.6;
+  letter-spacing: 0.06em;
+  word-break: auto-phrase;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+#slot-load-delete-confirm-dialog .quiet-popup-text {
+  margin-top: 16px;
+  padding-left: 0.08em;
+  letter-spacing: 0.08em;
+}
+
+#slot-load-delete-confirm-dialog .quiet-popup-actions {
+  column-gap: 40px;
+  margin-top: 28px;
+}
+
+#slot-load-delete-confirm-dialog .quiet-popup-actions button {
+  padding-left: 0.12em;
+  letter-spacing: 0.12em;
+}
+
+/* 選んだ足跡から奥へ伸びる軌跡（ビューポート画素の座標で描く。journey.js が viewBox を画面の大きさに合わせる）。 */
+.journey-hall-trail {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.journey-hall-trail-line {
+  fill: none;
+  stroke: color-mix(in srgb, var(--night-accent-bright) 90%, transparent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--night-accent) 95%, transparent));
+}
+
+.journey-hall-ways {
+  position: absolute;
+  left: 101px;
+  bottom: 72px;
+  display: flex;
+  gap: 28px;
+}
+
+.journey-way {
+  --terrace-sigil-size: 30px;
+}
+
+/* 星の道 */
+.journey-road-copy {
+  position: absolute;
+  left: 50%;
+  bottom: 13%;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  text-align: center;
+  transition: opacity 1200ms ease;
+}
+
+/* 広間から歩いて入るときは、選んだ足跡と伸びる軌跡が広間の絵と一緒にゆっくり溶け（journey.js の HALL_HOLD_MS のあと
+   1400ms）、消えきってから案内の言葉が表示される。字は足跡の光とも軌跡の線とも同じ時に出ない。 */
+.journey.is-gliding .journey-hall:not(.is-shown) {
+  transition: opacity 1400ms ease, visibility 0s linear 1400ms;
+}
+
+.journey.is-gliding .journey-road.is-shown {
+  transition-delay: 2000ms, 0s;
+}
+
+.journey-road-copy[hidden] { display: none; }
+
+.journey-road-copy.is-settled {
+  opacity: 0.42;
+}
+
+.journey-road-title {
+  margin: 0;
+  color: var(--meta-silver-strong);
+  font-size: var(--fs-lg);
+  letter-spacing: 0.2em;
+  text-shadow: 0 0 14px var(--meta-glow), 0 1px 8px color-mix(in srgb, var(--night-bg-0) 95%, transparent);
+}
+
+.journey-road-status {
+  margin: 0;
+  color: var(--meta-silver);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.1em;
+  text-shadow: 0 1px 8px color-mix(in srgb, var(--night-bg-0) 95%, transparent);
+}
+

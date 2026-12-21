@@ -1,8 +1,8 @@
 // 競売場 (auction house) HTTP surface: the routing-destination server routes for `auction` → `academy-auction`.
-// It exposes the weekly slot state, entry (week slot build), the per-utterance streamed master口上 / character
-// reactions (SSE, 1 request = 1 utterance), the structured NPC bid turn, the player bid/pass, and the atomic lot
-// resolution. The handler stays thin — the bid loop, LLM generation, award writers, and content result live in
-// routingAuctionSession; thrown status errors are mapped to JSON (or SSE error events on an already-open stream).
+// It exposes the weekly slot state, entry (week slot build), the per-utterance streamed master口上 (SSE, 1 request =
+// 1 utterance), the structured 事前の呟き (JSON・one selected 客 or skipped), the structured NPC bid turn, the player
+// bid/pass, the atomic lot resolution, and the early leave (途中退席・早期閉場). The handler stays thin — the bid loop,
+// LLM generation, award writers, and content result live in routingAuctionSession; thrown status errors are mapped to JSON (or SSE error events on an already-open stream).
 //
 // Every LLM-backed route resolves the LM config first, so an unconfigured/unreachable LM fails fast (503) with
 // nothing consumed — the errand/study/workshop/atelier contract. All routes are routing-only (loop never reaches
@@ -15,16 +15,17 @@ import {
   streamMasterOpening,
   streamMasterGoad,
   streamMasterHammer,
-  streamReaction,
+  resolveLotMurmur,
   resolveNpcBidTurn,
   applyPlayerBid,
   applyPlayerPass,
   resolveAuctionLot,
+  closeAuctionEarly,
   listConsignableItems,
   submitConsignment,
   skipConsignment,
   streamConsignmentOpening,
-  streamConsignmentReaction,
+  resolveConsignmentMurmur,
   streamConsignmentHammer,
   resolveConsignmentNpcBidTurn,
   resolveConsignmentLot
@@ -34,18 +35,19 @@ const ROUTES = new Set([
   'GET /api/auction/state',
   'POST /api/auction/enter',
   'POST /api/auction/lot/opening/stream',
-  'POST /api/auction/lot/reaction/stream',
+  'POST /api/auction/lot/murmur',
   'POST /api/auction/lot/goad/stream',
   'POST /api/auction/lot/hammer/stream',
   'POST /api/auction/npc-bid',
   'POST /api/auction/bid',
   'POST /api/auction/lot/resolve',
+  'POST /api/auction/leave',
   // consignment (player-listed lot・出品側)
   'GET /api/auction/consignment/options',
   'POST /api/auction/consignment/submit',
   'POST /api/auction/consignment/skip',
   'POST /api/auction/consignment/opening/stream',
-  'POST /api/auction/consignment/reaction/stream',
+  'POST /api/auction/consignment/murmur',
   'POST /api/auction/consignment/hammer/stream',
   'POST /api/auction/consignment/npc-bid',
   'POST /api/auction/consignment/resolve'
@@ -53,11 +55,9 @@ const ROUTES = new Set([
 
 const STREAM_ROUTES = new Set([
   'POST /api/auction/lot/opening/stream',
-  'POST /api/auction/lot/reaction/stream',
   'POST /api/auction/lot/goad/stream',
   'POST /api/auction/lot/hammer/stream',
   'POST /api/auction/consignment/opening/stream',
-  'POST /api/auction/consignment/reaction/stream',
   'POST /api/auction/consignment/hammer/stream'
 ]);
 
@@ -101,7 +101,7 @@ export function canHandleAuctionApiRoute(method, pathname) {
   return ROUTES.has(`${method} ${pathname}`);
 }
 
-// Runs a streamed master/reaction speech over SSE: opens the stream, forwards each chat delta as assistant_delta,
+// Runs a streamed master speech over SSE: opens the stream, forwards each chat delta as assistant_delta,
 // emits assistant_complete + result on success, and an error event on failure (the LM config was already resolved
 // as JSON 503 before the stream opened). `generate(onDelta)` returns the session result carrying `utterance`.
 async function runAuctionSpeechStream({ res, openSse, sendSseEvent, generate }) {
@@ -150,9 +150,6 @@ export async function handleAuctionApi({
     if (route === 'POST /api/auction/lot/opening/stream') {
       return runAuctionSpeechStream({ res, openSse, sendSseEvent, generate: (onDelta) => streamMasterOpening({ root, config, lotIndex: body.lot_index, priorUtterances: body.prior_utterances, onDelta }) });
     }
-    if (route === 'POST /api/auction/lot/reaction/stream') {
-      return runAuctionSpeechStream({ res, openSse, sendSseEvent, generate: (onDelta) => streamReaction({ root, authoringRoot, config, lotIndex: body.lot_index, characterId: body.character_id, priorReactions: body.prior_reactions, onDelta }) });
-    }
     if (route === 'POST /api/auction/lot/goad/stream') {
       return runAuctionSpeechStream({ res, openSse, sendSseEvent, generate: (onDelta) => streamMasterGoad({ root, config, lotIndex: body.lot_index, current: body.current, bidderName: body.bidder_name, priorUtterances: body.prior_utterances, onDelta }) });
     }
@@ -161,9 +158,6 @@ export async function handleAuctionApi({
     }
     if (route === 'POST /api/auction/consignment/opening/stream') {
       return runAuctionSpeechStream({ res, openSse, sendSseEvent, generate: (onDelta) => streamConsignmentOpening({ root, config, priorUtterances: body.prior_utterances, onDelta }) });
-    }
-    if (route === 'POST /api/auction/consignment/reaction/stream') {
-      return runAuctionSpeechStream({ res, openSse, sendSseEvent, generate: (onDelta) => streamConsignmentReaction({ root, authoringRoot, config, characterId: body.character_id, priorReactions: body.prior_reactions, onDelta }) });
     }
     // consignment hammer
     return runAuctionSpeechStream({ res, openSse, sendSseEvent, generate: (onDelta) => streamConsignmentHammer({ root, config, priorUtterances: body.prior_utterances, onDelta }) });
@@ -179,6 +173,18 @@ export async function handleAuctionApi({
     try {
       await resolveLmStudioConfig();
       return sendJson(res, await enterAuction({ root, authoringRoot, postContentScreen }));
+    } catch (error) {
+      return sendAuctionError(res, sendJson, error);
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/auction/lot/murmur') {
+    const body = await readBody(req);
+    try {
+      // The LM config is resolved first like every LLM-backed route; a skipped murmur (no eligible 客) then answers
+      // without calling the model.
+      const config = await resolveLmStudioConfig();
+      return sendJson(res, await resolveLotMurmur({ root, authoringRoot, config, lotIndex: body.lot_index }));
     } catch (error) {
       return sendAuctionError(res, sendJson, error);
     }
@@ -236,6 +242,16 @@ export async function handleAuctionApi({
     }
   }
 
+  if (req.method === 'POST' && url.pathname === '/api/auction/leave') {
+    try {
+      // 途中退席: closes the week's in-progress auction early. LM-free (the unheld lots are never generated), so no
+      // LM config gate.
+      return sendJson(res, await closeAuctionEarly({ root, postContentScreen }));
+    } catch (error) {
+      return sendAuctionError(res, sendJson, error);
+    }
+  }
+
   // ----- consignment (player-listed lot・出品側) JSON routes -----
 
   if (req.method === 'GET' && url.pathname === '/api/auction/consignment/options') {
@@ -258,6 +274,15 @@ export async function handleAuctionApi({
   if (req.method === 'POST' && url.pathname === '/api/auction/consignment/skip') {
     try {
       return sendJson(res, await skipConsignment({ root }));
+    } catch (error) {
+      return sendAuctionError(res, sendJson, error);
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/auction/consignment/murmur') {
+    try {
+      const config = await resolveLmStudioConfig();
+      return sendJson(res, await resolveConsignmentMurmur({ root, authoringRoot, config }));
     } catch (error) {
       return sendAuctionError(res, sendJson, error);
     }

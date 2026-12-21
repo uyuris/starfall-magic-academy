@@ -58,7 +58,7 @@ export function canHandleErrandApiRoute(method, pathname) {
 function mockErrandOfferText({ type, clientDisplayName }) {
   return {
     title: `${clientDisplayName}からの依頼`,
-    situation: `作業台に、${type.id}に使う道具が種類ごとに並べて置かれている。`,
+    situation: `作業台に、${type.id}に使う用具が種類ごとに並べて置かれている。`,
     motivation: `${clientDisplayName}が、会話を通じて相談に乗ってほしいと考えている。`,
     appeal: `ねえ、少しだけいいかな。${type.id}のことで手を貸してほしいんだ。あなたとなら落ち着いて話せそうだから、声をかけたんだよ。`
   };

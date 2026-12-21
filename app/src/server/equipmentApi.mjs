@@ -13,11 +13,14 @@ import { isSelectableCharacterId } from '../characterCatalog.mjs';
 import { isHomunculusIdFormat, loadActiveHomunculusIdSet } from '../companionRoster.mjs';
 import { resolveActiveHomunculusActor } from '../buddyResolution.mjs';
 import { createStorageApi } from '../storage.mjs';
+import { rewritePendingEquipmentHistories } from '../llm/equipmentHistoryRewrite.mjs';
+import { ensureLmStudioConversationConfig } from './lmStudioSettingsApi.mjs';
 
 const ROUTES = new Set([
   'GET /api/equipment',
   'POST /api/equipment/equip',
-  'POST /api/equipment/unequip'
+  'POST /api/equipment/unequip',
+  'POST /api/equipment/history-rewrite'
 ]);
 
 const RUNTIME_STATE_PATH = 'game_data/runtime_state.json';
@@ -190,6 +193,16 @@ export async function handleEquipmentApi({ req, res, url, context, sendJson, rea
     const slot = requiredSlot(body);
     await unequipItem({ root, target, slot });
     return sendJson(res, await buildEquipmentSnapshot({ root }));
+  }
+
+  // Rewrites the flavor of every piece holding an unrewritten milestone (one model call per piece). The browser
+  // sends this without waiting on it. The LM config is resolved only when a piece is waiting, so an unconfigured
+  // model is a 503 with nothing written, and a save with nothing waiting never touches the config or the model.
+  if (req.method === 'POST' && url.pathname === '/api/equipment/history-rewrite') {
+    return sendJson(res, await rewritePendingEquipmentHistories({
+      root,
+      resolveConfig: () => ensureLmStudioConversationConfig(context)
+    }));
   }
 
   return sendJson(res, { error: 'not found' }, 404);

@@ -1,0 +1,50 @@
+/* キャラ画像の共通の部品（.character-figure）。ポップアップや詳細の中で、キャラの絵を枠に入れずに大きく出し、背景の淡い霞へ溶かす。
+   - 根: <figure class="character-figure" data-figure="standee|face">。正方形の箱で、線・影・outline・角丸を持たない。箱の地が霞
+     （置かれた場所の地の色の上に、光の色の楕円）で、箱の外へは出ない。幅は置く場所の幅いっぱいで、絵が上限（立ち絵 440px・顔 340px）
+     に届く幅で止まる。置く場所は width で箱を狭めてよい。
+   - 絵: 中の <img class="character-figure-art">。箱の真ん中に箱の 76% の大きさで置き（まわりの 12% ずつが霞だけの余白）、正方形のまま
+     出す。四辺を同じ幅（絵の 12%）でまっすぐ霞へ溶かすので、絵の上から 12% より下・左右の 12% より内は絵のまま残る。
+   - 色: 部品は色を持たない。置く場所が、霞の光の色 --character-figure-haze と、その場所の地の色 --character-figure-ground を渡す
+     （夜は --meta-* / --routing-*、昼は --cl-day-*、ダンジョンの黒曜と琥珀は --dungeon-*）。
+   着せるのは app.js の dressCharacterFigure。 */
+.character-figure {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(var(--character-figure-art-max) / 0.76);
+  aspect-ratio: 1 / 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  box-shadow: none;
+  background:
+    radial-gradient(closest-side, var(--character-figure-haze) 0, var(--character-figure-haze) 46%, transparent 100%),
+    radial-gradient(closest-side, var(--character-figure-ground) 0, var(--character-figure-ground) 60%, transparent 100%);
+}
+
+.character-figure[data-figure='standee'] {
+  --character-figure-art-max: 440px;
+}
+
+.character-figure[data-figure='face'] {
+  --character-figure-art-max: 340px;
+}
+
+.character-figure-art {
+  display: block;
+  width: 76%;
+  height: 76%;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  box-shadow: none;
+  object-fit: cover;
+  object-position: center top;
+  mask-image:
+    linear-gradient(180deg, transparent 0, #000 12%, #000 88%, transparent 100%),
+    linear-gradient(90deg, transparent 0, #000 12%, #000 88%, transparent 100%);
+  mask-composite: intersect;
+}

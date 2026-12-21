@@ -1,0 +1,93 @@
+body.title-screen-active {
+  overflow: hidden;
+}
+
+body.slot-load-screen-active {
+  overflow: hidden;
+}
+
+body.star-journey-screen-active {
+  overflow: hidden;
+}
+
+body.settings-screen-active {
+  overflow: hidden;
+}
+
+body.academy-loading-screen-active {
+  overflow: hidden;
+}
+
+body.title-screen-active .layout {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body.slot-load-screen-active .layout,
+body.star-journey-screen-active .layout {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body.academy-loading-screen-active .layout {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.screen { display: none; }
+.screen.active { display: block; }
+
+/* ── Metaphysical-moonlight token layer for the meta screens (derived from :root --night-* tokens) ── */
+#title-screen,
+#academy-loading-screen,
+#place-veil,
+#slot-load-screen,
+#star-journey-screen,
+#settings-screen,
+#debug-screen,
+#world-screen,
+#field-screen,
+.topbar,
+.journey,
+#arena-actor-detail {
+  --meta-night-0: var(--night-bg-0);
+  --meta-night-1: var(--night-bg-1);
+  --meta-night-2: var(--night-bg-2);
+  --meta-silver: var(--night-ink);
+  --meta-silver-strong: var(--night-ink-strong);
+  --meta-silver-dim: var(--night-ink-dim);
+  --meta-starlight: var(--night-accent);
+  --meta-line: var(--night-line);
+  --meta-line-strong: var(--night-line-strong);
+  --meta-panel: rgb(10 14 30 / 0.62);
+  --meta-panel-strong: rgb(9 12 26 / 0.82);
+  --meta-glow: var(--night-glow);
+  --meta-shadow: var(--night-shadow);
+  --meta-gold: rgb(214 188 132 / 0.8);
+  /* Bottom-weighted darkening over the title art so the bottom-center menu stays readable. */
+  --meta-title-scrim:
+    linear-gradient(0deg, rgb(4 6 14 / 0.82), rgb(4 6 14 / 0.12) 52%, rgb(4 6 14 / 0.42)),
+    linear-gradient(180deg, rgb(4 6 14 / 0.34), transparent 42%);
+  --meta-title-glow: radial-gradient(circle at 50% 28%, rgb(159 180 255 / 0.18), transparent 48%);
+  /* Even deep-night wash over the loading art so the centered copy reads over a quiet mid-tone. */
+  --meta-load-scrim: linear-gradient(180deg, rgb(5 6 15 / 0.35), rgb(5 6 15 / 0.72));
+  /* Even deep-night wash + a quiet upper starlight glow over the settings art so the category nav and the
+     silver detail panels overlaid across the mid/right region stay readable while the ground stays still. */
+  --meta-settings-scrim: linear-gradient(180deg, rgb(5 6 15 / 0.52), rgb(5 6 15 / 0.5) 44%, rgb(5 6 15 / 0.8));
+  --meta-settings-glow: radial-gradient(circle at 50% 18%, rgb(159 180 255 / 0.16), transparent 56%);
+}
+

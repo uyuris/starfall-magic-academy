@@ -1,0 +1,37 @@
+/* ── 動きを減らす設定: 寄りと光を止め、静かな切り替えだけにする ───────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .journey-scene,
+  .journey-scene.is-shown,
+  .journey-title,
+  .journey-footprint-words,
+  .journey-road-copy {
+    transition-duration: 240ms;
+  }
+  .journey[data-from='gate'] .journey-scene.is-shown,
+  .journey[data-from='hall'] .journey-gate.is-shown {
+    transition-delay: 240ms, 0s;
+  }
+  .journey.is-gliding .journey-hall:not(.is-shown) {
+    transition: opacity 240ms ease, visibility 0s linear 240ms;
+  }
+  .journey.is-gliding .journey-road.is-shown {
+    transition-delay: 540ms, 0s;
+  }
+  body:has(#journey[data-from='gate'][data-scene='room']) #settings-screen {
+    animation-delay: 240ms;
+  }
+  .journey-footprint-pool {
+    animation: none;
+  }
+  #settings-screen {
+    animation-duration: 240ms;
+  }
+  #settings-screen .settings-speech-preview-line {
+    transition: opacity 120ms ease;
+  }
+  #settings-screen .settings-speech-preview-line.is-visible {
+    animation: none;
+    opacity: 1;
+  }
+}
+

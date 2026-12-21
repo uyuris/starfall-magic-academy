@@ -2,14 +2,10 @@ UNLICENSED / All Rights Reserved
 
 Copyright (c) Uyuris
 
-This repository is intentionally published without an open-source license grant.
+This repository is published without an open-source license grant.
 
-You may view the source and repository contents for reference, audit, and discussion,
-but you may not copy, redistribute, sublicense, publish modified versions, or reuse the
-code or assets except with explicit permission from the copyright holder.
+You may view the repository contents, obtain a copy (such as via `git clone` or a release archive), and run the game locally for personal play and reference.
 
-This explicit file exists to remove ambiguity. Public visibility of the repository does
-not by itself grant reuse rights.
+You may not copy for distribution, redistribute, sublicense, publish modified versions, use commercially, or reuse the code or project assets without explicit written permission from the copyright holder.
 
-Third-party dependencies remain under their own licenses.
-Project assets may have additional restrictions or provenance notes; see `assets/README.md`.
+Third-party dependencies and bundled third-party assets remain under their own licenses. See `assets/README.md` and `build/legal/third-party-notices/THIRD_PARTY_NOTICES.md` for asset provenance and third-party notices.

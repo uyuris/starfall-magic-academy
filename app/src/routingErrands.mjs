@@ -13,9 +13,42 @@ const CONVERSATION_ID_PATTERN = /^conv_[A-Za-z0-9_-]+$/;
 const BANNED_SITUATION_PATTERN = /誰|持ち主|気配|らしい|溜め息|温もり|温み|余韻|余熱|名残|見当たらない|立ち去|席を外|願かけ/u;
 
 // The catalog's closed vocabularies. The reward bands are keyed small/medium/large
-// (小/中/大); the categories are the six authored errand-type groups. Both are pinned
-// here so a stray band reference or category slug in the data fails the loader fast.
+// (小/中/大) inside each reward stage; the categories are the six authored errand-type groups.
+// Both are pinned here so a stray band reference or category slug in the data fails the loader fast.
 export const ERRAND_REWARD_BAND_KEYS = Object.freeze(['small', 'medium', 'large']);
+
+// The academy reward stages: routing money rewards (errand reward, study circle grant) grow with the
+// elapsed academy weeks — 序盤 = 表示第1〜14週 (elapsed 0..13), 中盤 = 表示第15〜32週 (elapsed 14..31),
+// 終盤 = 表示第33週〜 (elapsed 32..). Each stage's first elapsed week is pinned here, the one definition
+// errand and study circle rewards share.
+export const ROUTING_REWARD_STAGES = Object.freeze([
+  Object.freeze({ stage: 'early', first_elapsed_week: 0 }),
+  Object.freeze({ stage: 'middle', first_elapsed_week: 14 }),
+  Object.freeze({ stage: 'late', first_elapsed_week: 32 })
+]);
+export const ROUTING_REWARD_STAGE_KEYS = Object.freeze(ROUTING_REWARD_STAGES.map((entry) => entry.stage));
+
+// The reward stage an elapsed academy week falls in.
+export function routingRewardStage(elapsedWeeks) {
+  const week = nonNegativeInteger(elapsedWeeks, 'reward stage elapsed_weeks');
+  let current = null;
+  for (const entry of ROUTING_REWARD_STAGES) {
+    if (week >= entry.first_elapsed_week) current = entry.stage;
+  }
+  return current;
+}
+
+// Validates a per-stage object: exactly the stage keys, each value passed through validateStage.
+export function validateRoutingRewardStages(value, label, validateStage) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`);
+  const keys = Object.keys(value).sort();
+  const expected = [...ROUTING_REWARD_STAGE_KEYS].sort();
+  const matches = keys.length === expected.length && keys.every((key, index) => key === expected[index]);
+  if (!matches) throw new Error(`${label} keys must be exactly {${expected.join(', ')}}: got {${keys.join(', ')}}`);
+  const stages = {};
+  for (const stage of ROUTING_REWARD_STAGE_KEYS) stages[stage] = validateStage(value[stage], `${label}.${stage}`);
+  return stages;
+}
 export const ERRAND_CATEGORY_KEYS = Object.freeze(['study', 'training', 'craft', 'life', 'campus', 'quirk']);
 export const ERRAND_TYPE_COUNT = 205;
 
@@ -67,21 +100,37 @@ function validateRewardBand(band, label) {
   return { min, max };
 }
 
-function validateRewardBands(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('errand reward_bands must be an object');
+function validateRewardBands(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`);
   const keys = Object.keys(value).sort();
   const expected = [...ERRAND_REWARD_BAND_KEYS].sort();
   const matches = keys.length === expected.length && keys.every((key, index) => key === expected[index]);
-  if (!matches) throw new Error(`errand reward_bands keys must be exactly {${expected.join(', ')}}: got {${keys.join(', ')}}`);
+  if (!matches) throw new Error(`${label} keys must be exactly {${expected.join(', ')}}: got {${keys.join(', ')}}`);
   const bands = {};
-  for (const key of ERRAND_REWARD_BAND_KEYS) bands[key] = validateRewardBand(value[key], `errand reward_bands.${key}`);
+  for (const key of ERRAND_REWARD_BAND_KEYS) bands[key] = validateRewardBand(value[key], `${label}.${key}`);
   // Bands must be strictly ordered and non-overlapping: small < medium < large.
-  if (bands.small.max >= bands.medium.min) throw new Error('errand reward_bands small must end below medium');
-  if (bands.medium.max >= bands.large.min) throw new Error('errand reward_bands medium must end below large');
+  if (bands.small.max >= bands.medium.min) throw new Error(`${label} small must end below medium`);
+  if (bands.medium.max >= bands.large.min) throw new Error(`${label} medium must end below large`);
   return bands;
 }
 
-function validateErrandType(entry, index, { bands }) {
+// The reward bands per stage: each stage carries its own small/medium/large bands, and a later stage
+// pays more — every band's range sits strictly above the same band of the stage before it.
+function validateStagedRewardBands(value) {
+  const stages = validateRoutingRewardStages(value, 'errand reward_bands', validateRewardBands);
+  for (let index = 1; index < ROUTING_REWARD_STAGE_KEYS.length; index += 1) {
+    const previous = stages[ROUTING_REWARD_STAGE_KEYS[index - 1]];
+    const current = stages[ROUTING_REWARD_STAGE_KEYS[index]];
+    for (const band of ERRAND_REWARD_BAND_KEYS) {
+      if (current[band].min <= previous[band].min || current[band].max <= previous[band].max) {
+        throw new Error(`errand reward_bands.${ROUTING_REWARD_STAGE_KEYS[index]}.${band} must sit above the previous stage`);
+      }
+    }
+  }
+  return stages;
+}
+
+function validateErrandType(entry, index) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
     throw new Error(`errand type[${index}] must be an object`);
   }
@@ -90,7 +139,7 @@ function validateErrandType(entry, index, { bands }) {
     throw new Error(`errand type[${index}].category must be one of {${ERRAND_CATEGORY_KEYS.join(', ')}}: got ${category}`);
   }
   const rewardBand = requiredString(entry.reward_band, `errand type[${index}].reward_band`);
-  if (!Object.prototype.hasOwnProperty.call(bands, rewardBand)) {
+  if (!ERRAND_REWARD_BAND_KEYS.includes(rewardBand)) {
     throw new Error(`errand type[${index}].reward_band must be a known band: ${rewardBand}`);
   }
   return {
@@ -104,14 +153,14 @@ function validateErrandType(entry, index, { bands }) {
 
 export function validateErrandTypeCatalog(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('errand type catalog must be an object');
-  const bands = validateRewardBands(value.reward_bands);
+  const bands = validateStagedRewardBands(value.reward_bands);
   if (!Array.isArray(value.types)) throw new Error('errand type catalog types must be an array');
   if (value.types.length !== ERRAND_TYPE_COUNT) {
     throw new Error(`errand type catalog must contain exactly ${ERRAND_TYPE_COUNT} types: got ${value.types.length}`);
   }
   const seen = new Set();
   const types = value.types.map((entry, index) => {
-    const type = validateErrandType(entry, index, { bands });
+    const type = validateErrandType(entry, index);
     if (seen.has(type.id)) throw new Error(`errand type id must be unique: ${type.id}`);
     seen.add(type.id);
     return type;
@@ -169,8 +218,8 @@ function rotatedDeterministicItems(items, { week, namespace, idFor }) {
   return [...ordered.slice(start), ...ordered.slice(0, start)];
 }
 
-// Deterministic reward for a type this week: an integer inside the type's band,
-// seeded by (type id, week). Same (type, week) always yields the same amount.
+// Deterministic reward for a type this week: an integer inside the type's band (the band of the
+// week's reward stage), seeded by (type id, week). Same (type, week) always yields the same amount.
 export function errandRewardMoney({ band, week, typeId }) {
   const { min, max } = band;
   const span = max - min + 1;
@@ -178,12 +227,13 @@ export function errandRewardMoney({ band, week, typeId }) {
 }
 
 // Draws the deterministic skeleton for the week: three distinct types, a band-bounded
-// reward per offer, and a unique selectable client per offer. No LLM, no prose — this
+// reward per offer (the week's reward stage picks the band set), and a unique selectable client per offer. No LLM, no prose — this
 // is the economy-bearing part the design keeps out of the model's hands. Returns
 // { week, skeletons: [{ type_id, category, name, reward_band, condition_text, reward_money, client_character_id }] }.
 export function drawWeeklyErrandSkeletons({ state, catalog, characters }) {
   const week = weekFromState(state);
-  const { reward_bands: bands, types } = validateErrandTypeCatalog(catalog);
+  const { reward_bands: stagedBands, types } = validateErrandTypeCatalog(catalog);
+  const bands = stagedBands[routingRewardStage(week)];
   if (!Array.isArray(characters)) throw new Error('selectable characters must be an array');
   const normalizedCharacters = characters.map(validateOfferCharacter);
   if (normalizedCharacters.length < 3) throw new Error('at least three selectable characters are required for errand offers');
@@ -282,7 +332,7 @@ export function findPersistedErrandOffer({ offers, errandId }) {
 // (`condition_text`) stay internal: the motivation is the scene-injection tail, and the condition
 // is the authored judgment value the achievement check uses — neither is display text and neither
 // is shown to the player. The appeal (依頼主当人の語り) is the card's主表示; situation stays public
-// because the daytime scene detail popup (依頼の現場) reads it as its pure-scene description — the
+// because the daytime scene detail popup (依頼) reads it as its pure-scene description — the
 // offer card itself renders neither situation nor a condition.
 export function toPublicErrandOffer(offer, clientDisplayName) {
   const normalized = validatePersistedErrandOffer(offer, 0);
@@ -382,7 +432,7 @@ export function buildRoutingErrandSceneContext(activeErrand) {
   const errand = validateActiveRoutingErrand(activeErrand);
   return {
     source_type: ERRAND_SOURCE_TYPE,
-    location_name: '依頼の現場',
+    location_name: '依頼',
     visible_situation: errand.situation,
     prompt_tail_context: [
       'あなたは今、目の前の主人公にひとつの依頼を持ちかけている。この会話はその依頼を相談して進めるための場である。',

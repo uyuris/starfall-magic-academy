@@ -6,7 +6,12 @@ import { createServer, shutdownServer } from '../app/src/server.mjs';
 import { loadLmStudioConfig } from '../app/src/llm/lmStudioClient.mjs';
 import { ensureElectronRuntimeWorkspace, resolveElectronUserDataRoot } from '../app/src/electron/runtimeWorkspace.mjs';
 import { listenInternalServer } from '../app/src/electron/runtimeServer.mjs';
-import { attachWindowLifecycle, resolveMainWindowEntryUrl, shouldCreateMainWindowOnActivate } from '../app/src/electron/windowLifecycle.mjs';
+import {
+  attachWindowLifecycle,
+  createMainWindowOptions,
+  resolveMainWindowEntryUrl,
+  shouldCreateMainWindowOnActivate
+} from '../app/src/electron/windowLifecycle.mjs';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(moduleDir, '..');
@@ -31,18 +36,7 @@ function isSmokeMode() {
 }
 
 function createMainWindow(url) {
-  const window = new BrowserWindow({
-    width: 1440,
-    height: 960,
-    minWidth: 1100,
-    minHeight: 720,
-    show: false,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true
-    }
-  });
+  const window = new BrowserWindow(createMainWindowOptions());
   attachWindowLifecycle(window, {
     onClosed() {
       if (mainWindow === window) mainWindow = null;
@@ -80,7 +74,8 @@ async function bootElectronRuntime() {
       characterAuthoringEnabled: false,
       characterAuthoringDisabledReason: 'desktop_runtime_read_only',
       lmStudioConfig,
-      lmStudioConfigPath: workspace.lmStudioConfigPath
+      lmStudioConfigPath: workspace.lmStudioConfigPath,
+      geminiApiKeyPath: workspace.geminiApiKeyPath
     }),
     host: internalHost,
     port: internalPort
@@ -88,6 +83,13 @@ async function bootElectronRuntime() {
   runtimeServer = started.server;
   runtimeUrl = started.url;
   return started;
+}
+
+// The launch-failure dialog body: a short line naming what failed. The error's own message is developer copy
+// and goes to the console only.
+function launchFailureLine(error) {
+  if (error?.code === 'ELECTRON_RUNTIME_PORT_IN_USE') return `port ${internalPort} がほかで使われているため、起動できませんでした。`;
+  return '起動中に失敗しました。';
 }
 
 async function launch() {
@@ -102,7 +104,7 @@ async function launch() {
     mainWindow = createMainWindow(mainWindowEntryUrl);
   } catch (error) {
     console.error(error);
-    dialog.showErrorBox('STARFALL MAGIC ACADEMY を起動できません', error?.message ?? String(error));
+    dialog.showErrorBox('STARFALL MAGIC ACADEMY を起動できません', launchFailureLine(error));
     await stopRuntimeServer();
     app.exit(1);
   }

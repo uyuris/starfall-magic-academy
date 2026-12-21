@@ -63,6 +63,7 @@ export async function ensureElectronRuntimeWorkspace({ resourceRoot, userDataRoo
   const mutableRoot = path.join(projectRoot, 'data/mutable/game_data');
   const configRoot = path.join(projectRoot, 'app/config');
   const lmStudioConfigPath = path.join(configRoot, 'lmstudio.json');
+  const geminiApiKeyPath = path.join(path.dirname(lmStudioConfigPath), 'gemini.key');
 
   await ensureDirectory(projectRoot);
   await ensureDirectory(mutableRoot);
@@ -93,6 +94,7 @@ export async function ensureElectronRuntimeWorkspace({ resourceRoot, userDataRoo
     characterContentRoot,
     configRoot,
     lmStudioConfigPath,
+    geminiApiKeyPath,
     runtimePathsManifestPath: manifestPath
   };
 }

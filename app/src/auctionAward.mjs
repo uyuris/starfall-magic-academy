@@ -3,8 +3,8 @@
 // Each writer is the "判定→消費" boundary the workshop / atelier use: the money debit (落札額) and the target-
 // surface mutation are bound into ONE inventory transaction, so a failure at any stage leaves the player's money
 // and the target surface untouched (未消費). An NPC win never reaches these writers — it touches no player asset
-// (record-only, the session's concern). The being writer additionally exposes the roster-full predicate the bid
-// eligibility check needs, and fails fast (満枠) BEFORE any consume.
+// (record-only, the session's concern). The being writer additionally exposes the adoption predicate/assertion the
+// bid eligibility check needs (錬成室解放済み かつ 空き枠あり), and fails fast (409) BEFORE any consume.
 //
 // This layer calls no LLM: the equipment 銘/来歴 and the being 紹介文/話し方 are inputs, generated upstream and
 // passed in. It only writes state.
@@ -14,27 +14,33 @@ import path from 'node:path';
 
 import { createStorageApi } from './storage.mjs';
 import { consumeInventoryItems } from './economy.mjs';
-import { addEquipmentInstance, loadEquipmentSurface, findEquipmentInstance, writeEquipmentSurface } from './equipment.mjs';
-import { equippedInstanceIds } from './equipmentSale.mjs';
+import { addEquipmentInstance, loadEquipmentSurface, findEquipmentInstance } from './equipment.mjs';
+import { equippedInstanceIds, restoreEquipmentInstance, withdrawEquipmentInstance } from './equipmentSale.mjs';
 import { faceExpressions } from './faceExpressions.mjs';
 import { publicCanonicalFaceUrl } from './characterCatalog.mjs';
-import { requireRoutingContentWeek } from './routingContentResult.mjs';
+import { resolveAcademyWeekNumber } from './graduationEnding.mjs';
 import {
-  HOMUNCULI_SURFACE_PATH,
   HOMUNCULUS_ID_PATTERN,
   MAX_ACTIVE_HOMUNCULI,
   appendActiveHomunculus,
-  emptyHomunculiSurface,
-  loadHomunculiSurface
+  loadHomunculiSurface,
+  withdrawActiveHomunculus
 } from './homunculusSurface.mjs';
+import { isAtelierUnlocked } from './homunculusUnlock.mjs';
 import {
   auctionCatalogItem,
   deriveAuctionEquipmentInstance,
   generateAuctionBeingParameters
 } from './routingAuction.mjs';
-import { loadStarCradleCreaturesSurface, writeStarCradleCreaturesSurface } from './starCradleSurface.mjs';
+import {
+  appendStarCradleCagedInstance,
+  loadStarCradleCreaturesSurface,
+  restoreStarCradleCagedInstance,
+  withdrawStarCradleCagedInstance
+} from './starCradleSurface.mjs';
 
 const RUNTIME_STATE_PATH = 'game_data/runtime_state.json';
+const PLAYER_PARAMETERS_PATH = 'game_data/runtime/player_parameters.json';
 
 function storageFor({ root, storage }) {
   return storage ?? createStorageApi({ root });
@@ -72,25 +78,20 @@ function nextHomunculusId(surface) {
 
 // Awards a weapon/amulet lot to the player: derives the one-of-a-kind equipment instance (with the LLM-supplied
 // 銘/来歴), then debits the winning bid and appends the instance in one transaction. A failure leaves money and
-// the surface untouched. Returns the appended instance and the resulting inventory.
+// the surface untouched. The append and its rollback (taking the appended piece back off) each read the surface
+// afresh inside the equipment surface lock. Returns the appended instance and the resulting inventory.
 export async function awardAuctionEquipmentToPlayer({ root, storage, item, week, price, name, flavor } = {}) {
   const api = storageFor({ root, storage });
   const amount = positiveInteger(price, 'auction winning price');
   const instance = deriveAuctionEquipmentInstance({ item, week, name, flavor });
 
-  let priorSurface = null;
   const transaction = await consumeInventoryItems({
     root: api.paths.projectRoot,
     itemCosts: [],
     moneyCost: amount,
     rewards: [],
-    beforeWrite: async () => {
-      priorSurface = await loadEquipmentSurface({ storage: api });
-      return await addEquipmentInstance({ storage: api, instance });
-    },
-    rollbackBeforeWrite: async () => {
-      await writeEquipmentSurface({ storage: api, surface: priorSurface });
-    }
+    beforeWrite: () => addEquipmentInstance({ storage: api, instance }),
+    rollbackBeforeWrite: () => withdrawEquipmentInstance({ storage: api, source: instance })
   });
 
   return { instance, price: amount, inventory: transaction.inventory };
@@ -119,13 +120,32 @@ export async function awardAuctionItemToPlayer({ root, storage, catalog, itemId,
 
 // ----- C: being → 錬成室 slot consume + actor directory seed -----
 
-// Whether an auction being can be adopted: the shared homunculi roster has a free slot (< 3 active). The bid
-// eligibility check reads this so a full roster shows 入札不可 rather than failing at award time.
-export function canAdoptAuctionBeing(surface) {
+// The 錬成室 unlock state for the auction's being gate, read from the live player parameters through the C-24 single
+// predicate (`isAtelierUnlocked`, fail-closed: absent parameters read as locked).
+export async function readAuctionAtelierUnlocked({ root, storage } = {}) {
+  const api = storageFor({ root, storage });
+  return isAtelierUnlocked(await api.readJsonIfExists(PLAYER_PARAMETERS_PATH));
+}
+
+function requireAdoptionInputs({ surface, atelierUnlocked }) {
   if (!surface || typeof surface !== 'object' || Array.isArray(surface)) {
     throw new Error('homunculi surface is required to judge auction being adoption');
   }
-  return (surface.active?.length ?? 0) < MAX_ACTIVE_HOMUNCULI;
+  if (typeof atelierUnlocked !== 'boolean') throw new Error('auction being adoption atelierUnlocked must be a boolean');
+}
+
+// Whether an auction being can be adopted: the 錬成室 is unlocked AND the shared homunculi roster has a free slot
+// (< 3 active). The bid eligibility check reads this so the client shows 入札不可 rather than failing at award time.
+export function canAdoptAuctionBeing({ surface, atelierUnlocked } = {}) {
+  requireAdoptionInputs({ surface, atelierUnlocked });
+  return atelierUnlocked && (surface.active?.length ?? 0) < MAX_ACTIVE_HOMUNCULI;
+}
+
+function beingAtelierLockedError() {
+  const error = new Error('the atelier is not unlocked; an auction being cannot be adopted');
+  error.statusCode = 409;
+  error.errorCode = 'AUCTION_BEING_ATELIER_LOCKED';
+  return error;
 }
 
 function beingRosterFullError() {
@@ -133,6 +153,15 @@ function beingRosterFullError() {
   error.statusCode = 409;
   error.errorCode = 'AUCTION_BEING_ROSTER_FULL';
   return error;
+}
+
+// Throws the 409 that names why a being cannot be adopted (錬成室未解放 → AUCTION_BEING_ATELIER_LOCKED, 満枠 →
+// AUCTION_BEING_ROSTER_FULL); the same condition as canAdoptAuctionBeing. Called by the bid and the award before
+// any consume.
+export function assertAuctionBeingAdoptable({ surface, atelierUnlocked } = {}) {
+  requireAdoptionInputs({ surface, atelierUnlocked });
+  if (!atelierUnlocked) throw beingAtelierLockedError();
+  if ((surface.active?.length ?? 0) >= MAX_ACTIVE_HOMUNCULI) throw beingRosterFullError();
 }
 
 async function seedBeingActorDirectory({ api, homunculusId, profile }) {
@@ -148,11 +177,12 @@ async function removeBeingActorDirectory({ api, homunculusId }) {
 }
 
 // Awards a being lot to the player: mints a homunculus_NNN actor on the shared 錬成室 surface, consuming one of
-// the three slots. Fails fast (満枠) BEFORE any consume. The being's species (homunculus/spirit/monster), origin
+// the three slots. Fails fast (錬成室未解放 / 満枠, 409) BEFORE any consume. The being's species (homunculus/spirit/monster), origin
 // (競売場で迎えた), element/form seed, and its band-derived parameters are seeded into the actor profile; its
 // 紹介文/話し方 are the LLM-supplied inputs (prompt_description / speaking_basis). The money debit, actor-directory
 // seed, and surface append are one atomic transaction; a failure leaves money, the surface, and the directory
-// untouched. Returns the minted being and the resulting inventory.
+// untouched. The append and its rollback (taking the appended entry back off) each read the surface afresh inside
+// the homunculi surface lock. Returns the minted being and the resulting inventory.
 export async function awardAuctionBeingToPlayer({ root, storage, catalog, itemId, price, promptDescription, speakingBasis } = {}) {
   const api = storageFor({ root, storage });
   const amount = positiveInteger(price, 'auction winning price');
@@ -162,10 +192,10 @@ export async function awardAuctionBeingToPlayer({ root, storage, catalog, itemId
   const speaking = requiredString(speakingBasis, 'auction being speaking_basis');
 
   const surface = await loadHomunculiSurface({ storage: api });
-  if (!canAdoptAuctionBeing(surface)) throw beingRosterFullError();
+  assertAuctionBeingAdoptable({ surface, atelierUnlocked: await readAuctionAtelierUnlocked({ storage: api }) });
 
   const state = await api.readJson(RUNTIME_STATE_PATH);
-  const week = requireRoutingContentWeek(state);
+  const week = resolveAcademyWeekNumber(state, { context: 'active_action' });
   const homunculusId = nextHomunculusId(surface);
   const parameters = generateAuctionBeingParameters({ band: item.band, itemId: item.item_id });
 
@@ -187,19 +217,17 @@ export async function awardAuctionBeingToPlayer({ root, storage, catalog, itemId
   };
   const activeEntry = { homunculus_id: homunculusId, display_name: item.name, face_id: item.face_id, created_week: week };
 
-  let priorSurface = null;
   const transaction = await consumeInventoryItems({
     root: api.paths.projectRoot,
     itemCosts: [],
     moneyCost: amount,
     rewards: [],
     beforeWrite: async () => {
-      priorSurface = await loadHomunculiSurface({ storage: api });
       await seedBeingActorDirectory({ api, homunculusId, profile });
       return await appendActiveHomunculus({ storage: api, entry: activeEntry });
     },
     rollbackBeforeWrite: async () => {
-      await api.writeJson(HOMUNCULI_SURFACE_PATH, priorSurface ?? emptyHomunculiSurface());
+      await withdrawActiveHomunculus({ storage: api, entry: activeEntry });
       await removeBeingActorDirectory({ api, homunculusId });
     }
   });
@@ -226,7 +254,9 @@ export async function awardAuctionBeingToPlayer({ root, storage, catalog, itemId
 // (the identity source — variety/変貌 are re-derived by C-28, never a second copy) with an empty feed and NO name
 // (name:null → the player names it via the star cradle release flow). LM 非経由. A failure leaves money and the
 // caged surface untouched (the money debit is the inventory write, the append is the atomic beforeWrite; the money
-// check runs before the beforeWrite so an under-funded win never appends). Returns the caged instance + inventory.
+// check runs before the beforeWrite so an under-funded win never appends). The append and its rollback (taking the
+// appended instance back off) each read the surface afresh inside the caged surface lock. Returns the caged
+// instance + inventory.
 export async function awardAuctionCagedCreatureToPlayer({ root, storage, item, week, price } = {}) {
   const api = storageFor({ root, storage });
   const amount = positiveInteger(price, 'auction winning price');
@@ -240,19 +270,13 @@ export async function awardAuctionCagedCreatureToPlayer({ root, storage, item, w
     caged_week: nonNegativeInteger(week, 'auction caged creature week')
   };
 
-  let priorSurface = null;
   const transaction = await consumeInventoryItems({
     root: api.paths.projectRoot,
     itemCosts: [],
     moneyCost: amount,
     rewards: [],
-    beforeWrite: async () => {
-      priorSurface = await loadStarCradleCreaturesSurface({ storage: api });
-      return await writeStarCradleCreaturesSurface({ storage: api, surface: { ...priorSurface, instances: [...priorSurface.instances, instance] } });
-    },
-    rollbackBeforeWrite: async () => {
-      await writeStarCradleCreaturesSurface({ storage: api, surface: priorSurface });
-    }
+    beforeWrite: () => appendStarCradleCagedInstance({ storage: api, instance }),
+    rollbackBeforeWrite: () => withdrawStarCradleCagedInstance({ storage: api, source: instance })
   });
 
   return { caged: instance, price: amount, inventory: transaction.inventory };
@@ -264,8 +288,9 @@ export async function awardAuctionCagedCreatureToPlayer({ root, storage, item, w
 // winning bid is CREDITED. The asset removal (an equipment instance off the surface, or one inventory item) and the
 // money credit are ONE atomic transaction — a failure leaves the asset AND the money untouched. 流札 never reaches
 // here (the asset stays with the player). An equipment instance worn by any owner (`equipment_instance_equipped`)
-// or an unknown instance (`unknown_equipment_instance`) is rejected before any write, the same guards as a sale.
-// Returns { source, amount, inventory }.
+// or an unknown instance (`unknown_equipment_instance`) is rejected before any write, the same guards as a sale, and
+// the equipment removal is the sale's locked compare-and-remove (`equipment_instance_changed` when the piece changed
+// or left after it was checked). Returns { source, amount, inventory }.
 export async function payoutConsignmentToPlayer({ root, storage, source, amount } = {}) {
   const api = storageFor({ root, storage });
   const credit = positiveInteger(amount, 'auction consignment payout amount');
@@ -279,21 +304,14 @@ export async function payoutConsignmentToPlayer({ root, storage, source, amount 
     const state = await api.readJson(RUNTIME_STATE_PATH);
     if (equippedInstanceIds(state).has(instanceId)) throw new Error('equipment_instance_equipped');
 
-    let priorSurface = null;
     const transaction = await consumeInventoryItems({
       root: api.paths.projectRoot,
       itemCosts: [],
       moneyCost: 0,
       moneyReward: credit,
       rewards: [],
-      beforeWrite: async () => {
-        priorSurface = surface;
-        const next = { version: 1, instances: surface.instances.filter((candidate) => candidate.instance_id !== instanceId) };
-        return await writeEquipmentSurface({ storage: api, surface: next });
-      },
-      rollbackBeforeWrite: async () => {
-        await writeEquipmentSurface({ storage: api, surface: priorSurface });
-      }
+      beforeWrite: () => withdrawEquipmentInstance({ storage: api, source: instance }),
+      rollbackBeforeWrite: ({ beforeWriteResult }) => restoreEquipmentInstance({ storage: api, instance, index: beforeWriteResult })
     });
     return { source: { kind: 'equipment', instance_id: instanceId }, amount: credit, inventory: transaction.inventory };
   }
@@ -315,26 +333,22 @@ export async function payoutConsignmentToPlayer({ root, storage, source, amount 
   if (kind === 'star_cradle_creature') {
     // The 星の揺り籠 caged instance leaves the player's cage surface in exchange for the winning bid. Removal (off
     // star_cradle_creatures.json) + money credit are one atomic transaction. An unknown instance is rejected before
-    // any write (the session re-validates the asset before calling here, so this is a defensive backstop).
+    // any write (the session re-validates the asset before calling here, so this is a defensive backstop). The
+    // removal is a locked compare-and-remove (`star_cradle_creature_changed` when the instance changed or left after
+    // it was checked) and its rollback puts the instance back inside the same lock.
     const instanceId = requiredString(source.instance_id, 'auction consignment source.instance_id');
     const surface = await loadStarCradleCreaturesSurface({ storage: api });
-    if (!surface.instances.some((candidate) => candidate.instance_id === instanceId)) throw new Error('unknown_star_cradle_creature');
+    const instance = surface.instances.find((candidate) => candidate.instance_id === instanceId);
+    if (!instance) throw new Error('unknown_star_cradle_creature');
 
-    let priorSurface = null;
     const transaction = await consumeInventoryItems({
       root: api.paths.projectRoot,
       itemCosts: [],
       moneyCost: 0,
       moneyReward: credit,
       rewards: [],
-      beforeWrite: async () => {
-        priorSurface = surface;
-        const next = { ...surface, instances: surface.instances.filter((candidate) => candidate.instance_id !== instanceId) };
-        return await writeStarCradleCreaturesSurface({ storage: api, surface: next });
-      },
-      rollbackBeforeWrite: async () => {
-        await writeStarCradleCreaturesSurface({ storage: api, surface: priorSurface });
-      }
+      beforeWrite: () => withdrawStarCradleCagedInstance({ storage: api, source: instance }),
+      rollbackBeforeWrite: ({ beforeWriteResult }) => restoreStarCradleCagedInstance({ storage: api, instance, index: beforeWriteResult })
     });
     return { source: { kind: 'star_cradle_creature', instance_id: instanceId }, amount: credit, inventory: transaction.inventory };
   }

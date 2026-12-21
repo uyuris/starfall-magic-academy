@@ -1,10 +1,8 @@
-import { promises as fs } from 'node:fs';
-
-import { prepareDungeonRun, commitEnteredRun, dungeonRunView, dungeonAction, dungeonFinalizeRun, getDungeonView, loadDungeonRun } from '../dungeon/dungeonEngine.mjs';
+import { prepareDungeonRun, commitEnteredRun, dungeonRunView, dungeonAction, dungeonFinalizeRun, getDungeonView, loadDungeonRun, loadFloor6EntryUnlocked, assertDungeonStartFloorAllowed } from '../dungeon/dungeonEngine.mjs';
 import { evaluateDungeonLlmAvailability } from '../dungeon/dungeonAvailability.mjs';
 import { loadRunConsumables } from '../dungeon/combatConsumables.mjs';
 import { isLlmBusy } from '../llm/llmActivity.mjs';
-import { companionPostTurnStatePolicy } from '../llm/conversationPipeline.mjs';
+import { companionPostTurnStatePolicy, runDungeonCompanionCallout } from '../llm/conversationPipeline.mjs';
 import { DUNGEON_SOURCE_TYPE } from '../routingMetaContext.mjs';
 import { selectCompanion, companionDescriptor, dungeonEnterCompanionEvent } from '../dungeon/dungeonCompanion.mjs';
 import { listSelectableCharacters, ensureSelectableCharacterStorage } from '../characterCatalog.mjs';
@@ -14,6 +12,7 @@ import { createStorageApi } from '../storage.mjs';
 import { isRoutingActivePlayMode, resolvePostContentScreen } from '../playMode.mjs';
 import { streamConversationTurnSse, serializeStreamError } from './conversationStreamingApi.mjs';
 import { runExclusiveConversationWork } from './conversationTurnExclusion.mjs';
+import { ensureLmStudioConversationConfig } from './lmStudioSettingsApi.mjs';
 
 const ROUTES = new Set([
   'GET /api/dungeon/state',
@@ -23,6 +22,7 @@ const ROUTES = new Set([
   'POST /api/dungeon/action',
   'POST /api/dungeon/finalize',
   'POST /api/dungeon/companion/talk',
+  'POST /api/dungeon/companion/callout',
   'POST /api/dungeon/companion/talk/stream'
 ]);
 
@@ -31,12 +31,14 @@ export function canHandleDungeonApiRoute(method, pathname) {
 }
 
 async function isLmStudioConfigured(context) {
-  if (context.lmStudioConfig) return true;
   try {
-    await fs.access(context.lmStudioConfigPath);
+    await ensureLmStudioConversationConfig(context);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (error?.errorCode === 'LMSTUDIO_CONFIG_REQUIRED' || error?.errorCode === 'GEMINI_CONFIG_REQUIRED') {
+      return false;
+    }
+    throw error;
   }
 }
 
@@ -45,7 +47,7 @@ function companionConversationId(runSeed) {
 }
 
 function dungeonSceneLocationName(floor) {
-  return `実践ダンジョン 第${floor}層`;
+  return `ダンジョン 第${floor}層`;
 }
 
 // Scene context for the companion's opening at dungeon entry: frames the
@@ -56,7 +58,7 @@ function dungeonEncounterSceneContext(floor) {
   return {
     source_type: DUNGEON_SOURCE_TYPE,
     location_name: dungeonSceneLocationName(floor),
-    visible_situation: `実践ダンジョンの第${floor}層。探索の途中で主人公と出会い、ここから一緒に潜ることになった。`
+    visible_situation: `ダンジョンの第${floor}層。探索の途中で主人公と出会い、ここから一緒に探索することになった。`
   };
 }
 
@@ -67,7 +69,7 @@ function dungeonExplorationSceneContext(floor) {
   return {
     source_type: DUNGEON_SOURCE_TYPE,
     location_name: dungeonSceneLocationName(floor),
-    visible_situation: `実践ダンジョンの第${floor}層を主人公と一緒に探索している。`
+    visible_situation: `ダンジョンの第${floor}層を主人公と一緒に探索している。`
   };
 }
 
@@ -108,8 +110,9 @@ export async function handleDungeonApi({
   const postDungeonScreen = resolvePostDungeonScreen(activePlayMode);
   const routing = isRoutingActivePlayMode(activePlayMode);
 
+  // The entrance reads this: the companion-mode decision plus whether this save may start on floor 6.
   if (req.method === 'GET' && url.pathname === '/api/dungeon/availability') {
-    return sendJson(res, await currentAvailability(context));
+    return sendJson(res, { ...(await currentAvailability(context)), floor6_entry_unlocked: await loadFloor6EntryUnlocked({ root }) });
   }
 
   // The consumables the next run would carry in (the same list the run view shows once entered), read for the
@@ -119,11 +122,14 @@ export async function handleDungeonApi({
   }
 
   if (req.method === 'GET' && url.pathname === '/api/dungeon/state') {
-    return sendJson(res, await getDungeonView({ root }));
+    return sendJson(res, await getDungeonView({ root, routing }));
   }
 
   if (req.method === 'POST' && url.pathname === '/api/dungeon/enter') {
     const body = await readBody(req);
+    // start_floor is checked before the stream opens, so a bad value (400 invalid_start_floor) or a floor-6 start the
+    // save has not unlocked (403 floor6_entry_locked) is a plain HTTP error and no run or companion opening begins.
+    const startFloor = await assertDungeonStartFloorAllowed({ root, startFloor: body.start_floor });
     openSse(res);
     try {
       sendSseEvent(res, 'status', { phase: 'entering' });
@@ -161,7 +167,7 @@ export async function handleDungeonApi({
         const companion = selected ? companionDescriptor(selected, conversationId, { faceUrl: companionFaceUrl }) : null;
         // Build the run WITHOUT persisting it yet, so the board can render the moment
         // the opening starts streaming; if the opening fails, no run is committed.
-        const run = await prepareDungeonRun({ root, seed: runSeed, companion });
+        const run = await prepareDungeonRun({ root, seed: runSeed, companion, startFloor });
         const enterView = await dungeonRunView(run, { availability, root });
         sendSseEvent(res, 'dungeon_enter', {
           view: enterView,
@@ -184,13 +190,13 @@ export async function handleDungeonApi({
           });
           // The opening is a real LLM call, streamed token by token. A failure throws
           // (surfaced as an SSE error) and the run is NOT committed — never a silent
-          // drop to solo. The run starts on floor 1, so the encounter scene frames it there.
+          // drop to solo. The encounter scene frames the floor the run starts on.
           const opening = await runConversationOpening({
             root,
             id: conversationId,
             characterId: selected.character_id,
             now: new Date().toISOString(),
-            dungeonSceneContext: dungeonEncounterSceneContext(1),
+            dungeonSceneContext: dungeonEncounterSceneContext(run.floor),
             onAssistantComplete: ({ content }) => sendSseEvent(res, 'assistant_complete', { content }),
             ...providers
           });
@@ -247,6 +253,27 @@ export async function handleDungeonApi({
         postTurnStatePolicy: companionPostTurnStatePolicy
       });
       return sendJson(res, { conversation: result.conversation, state: result.state });
+    });
+  }
+
+  // The companion's unprompted line at a milestone the last action fired (`milestone_callout.key`). The frontend calls
+  // it in the background without blocking the board; it holds the companion conversation like a talk turn does, so it
+  // never interleaves with one (a held conversation answers 409).
+  if (req.method === 'POST' && url.pathname === '/api/dungeon/companion/callout') {
+    const body = await readBody(req);
+    const run = await loadCompanionRun(root);
+    return await runExclusiveConversationWork({ root, conversationId: run.companion.conversation_id }, async () => {
+      const providers = await resolveRuntimeProviders({ requestedProvider: body.provider, context });
+      const result = await runDungeonCompanionCallout({
+        root,
+        id: run.companion.conversation_id,
+        characterId: run.companion.character_id,
+        milestone: body.milestone,
+        now: new Date().toISOString(),
+        ...providers,
+        dungeonSceneContext: dungeonExplorationSceneContext(run.floor)
+      });
+      return sendJson(res, { conversation: result.conversation });
     });
   }
 

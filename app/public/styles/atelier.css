@@ -1,0 +1,969 @@
+/* ── 錬成室 arrival screen (#academy-atelier-screen) ──────────────────────────────────────────────────
+   The homunculus atelier: a table room (.table-room above) whose table holds the 新たに錬成する entry and the material
+   value, the ホムンクルス slots and the 銘棚 — or, while it is open, the synthesis box in their place under the same pool. Its
+   OWN 冷たい月光の実験室 token layer (--atelier-*: 硝子器・水銀・青白い残光) colors the room's controls and, handed to the
+   night tone's --meta-*, its four frameless windows (quietPopup.css .quiet-popup). */
+.academy-atelier-screen {
+  /* Cold obsidian-indigo ground (the 実験室 base, aligned to --night-*). */
+  --atelier-bg-0: var(--night-bg-0);
+  /* Mercury-silver ink (水銀の光沢) so text reads over the cold ground. */
+  --atelier-ink: var(--night-ink);
+  --atelier-ink-strong: var(--night-ink-strong);
+  --atelier-ink-dim: var(--night-ink-dim);
+  /* 青白い残光 (pale afterglow) is the sole chrome accent — the light the vessels give off; -strong is its bright core. */
+  --atelier-glow: #8fdcff;
+  --atelier-glow-strong: #c7f1ff;
+  /* Afterglow-tinted hairlines, cold obsidian panel fills, soft-afterglow accents. */
+  --atelier-line: rgb(143 220 255 / 0.22);
+  --atelier-line-strong: rgb(143 220 255 / 0.44);
+  --atelier-line-faint: rgb(143 220 255 / 0.14);
+  --atelier-line-disabled: rgb(143 220 255 / 0.20);
+  --atelier-step-border: rgb(143 220 255 / 0.36);
+  --atelier-step-bg: rgb(5 6 15 / 0.40);
+  --atelier-talk-bg: rgb(143 220 255 / 0.20);
+  --atelier-mode-checked-glow: rgb(232 200 119 / 0.35);
+  --atelier-lede-halo: 0 0 2px rgb(5 6 15), 0 0 5px rgb(5 6 15 / 0.95), 0 0 12px rgb(5 6 15 / 0.85), 0 0 24px rgb(5 6 15 / 0.6);
+  --atelier-panel: rgb(11 17 32 / 0.76);
+  --atelier-inner-ring: rgb(143 220 255 / 0.12);
+  --atelier-glow-soft: rgb(143 220 255 / 0.3);
+  --atelier-shadow: var(--night-shadow);
+  /* Dark veil over the bright stage image so the overlaid hero text stays legible. */
+  --atelier-veil-strong: rgb(5 8 16 / 0.66);
+  --atelier-veil-soft: rgb(10 18 30 / 0.32);
+  /* お別れ (one-way farewell) is a muted, cooled warm tone — set apart from the afterglow accent without warming the room. */
+  --atelier-farewell: #d79aa4;
+  --atelier-farewell-strong: #e8b6bd;
+  --atelier-farewell-glow: rgb(215 154 164 / 0.40);
+  /* Parameter-meter ramp: a cold monochrome afterglow ladder (dim empty track → brighter fill as the value rises), so
+     the ホムンクルス's 11 stat bars read on the mercury palette instead of the native green/amber/red <meter>. */
+  --atelier-meter-track: rgb(143 220 255 / 0.16);
+  --atelier-meter-weak: rgb(143 220 255 / 0.42);
+  --atelier-meter-mid: rgb(143 220 255 / 0.68);
+  --atelier-meter-strong: rgb(199 241 255 / 0.95);
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--atelier-ink);
+  background: var(--atelier-bg-0);
+}
+
+/* 錬成室の列: 表の部屋の表と同じ座に、表とその真下の説明を縦に積む。表は中身の高さで終わり（暗がりも子の席と銘棚の
+   高さまで）、部屋と錬成の箱は同じ暗がりの中で入れ替わる。説明は暗がりの溶ける縁より手前に乗る。錬成している間は列ごと
+   退き（出るアイコンも）、器の光だけが残る。 */
+.academy-atelier-column {
+  position: absolute;
+  z-index: 1;
+  top: 66px;
+  left: 38.9%;
+  right: 28px;
+  max-height: calc(100% - 84px);
+  display: flex;
+  flex-direction: column;
+  transition: opacity 300ms ease;
+}
+
+#academy-atelier-screen .table-room-table {
+  position: relative;
+  inset: auto;
+  min-height: 0;
+}
+
+/* 説明: 表の真下 36px・列の中で中央揃え。字と暈は闘技会の選ぶ段の見出し（.arena-selection-head の --venue-word・--venue-halo）と
+   同じ値で、板や縁は持たない。三つの文はそれぞれ折れない塊なので、行は「。」の後でだけ折れる。錬成の箱が開いている間は出ない。 */
+.academy-atelier-lede {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  margin: 36px 0 0;
+  font-size: var(--fs-md);
+  font-weight: 400;
+  line-height: 1.7;
+  letter-spacing: 0.04em;
+  text-align: center;
+  color: var(--table-room-word);
+  text-shadow: var(--atelier-lede-halo);
+}
+
+.academy-atelier-lede-sentence {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+#academy-atelier-screen .table-room-exit {
+  transition: opacity 300ms ease;
+}
+
+#academy-atelier-screen[data-forge] :is(.academy-atelier-column, .table-room-exit) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 錬成する時の器の光（app.js の startAtelierForge が描く）: 二枚とも部屋の絵と同じ座標（絵の画素）の svg で、画面の大きさが
+   変わっても器に重なる。下の層は器の周りを残して部屋を沈める暗がり、上の層は光そのもので、screen で重ねて明るさだけを
+   足す（器の硝子と奥の絵は透けたまま）。錬成していない間は何も描かない。 */
+.academy-atelier-forge {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.academy-atelier-forge-light {
+  mix-blend-mode: screen;
+}
+
+/* 読み上げにだけ届く「錬成しています」。 */
+.academy-atelier-forge-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .academy-atelier-column,
+  #academy-atelier-screen .table-room-exit {
+    transition-duration: 150ms;
+  }
+}
+
+.academy-atelier-room,
+.academy-atelier-synthesis {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.academy-atelier-synth {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/* 錬成室のアイコンのボタン（新たに錬成する・会いに行く・お別れ・錬成する）: 月光の輪の中にアイコン（名は読み上げにだけ）。 */
+.academy-atelier-mark-button {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 6px;
+  border: 1px solid var(--atelier-line-strong);
+  border-radius: 50%;
+  background: var(--table-room-control);
+  cursor: pointer;
+  transition: box-shadow 140ms ease, border-color 140ms ease;
+}
+
+.academy-atelier-mark-button:hover:not(:disabled) {
+  border-color: var(--atelier-glow);
+  box-shadow: 0 0 10px var(--atelier-glow-soft);
+}
+
+.academy-atelier-mark-button:disabled {
+  border-color: var(--atelier-line-disabled);
+  cursor: default;
+}
+
+.academy-atelier-mark-button:disabled .table-room-sigil {
+  opacity: 0.5;
+}
+
+/* 素材の値（「素材 8 / 10」・錬成の箱の「選択 n / 10」）: 足りない間は薔薇色。 */
+.academy-atelier-material-count {
+  color: var(--table-room-word);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.academy-atelier-material-count[data-short='true'] {
+  color: var(--table-room-short);
+}
+
+/* ホムンクルスの席: 三つの席が表の幅を分け合う。空き席は点線の人の形（ハブの空の絵 person）。 */
+.academy-atelier-slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.academy-atelier-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 12px 4px 4px;
+  border-top: 1px solid var(--atelier-line);
+}
+
+.academy-atelier-slot--empty {
+  display: grid;
+  place-items: center;
+}
+
+.academy-atelier-slot-empty-art {
+  width: 76px;
+  height: 76px;
+}
+
+.academy-atelier-slot-empty-art .terrace-empty-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.academy-atelier-slot-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.academy-atelier-slot-face {
+  flex: 0 0 auto;
+  width: 68px;
+  height: 68px;
+  overflow: hidden;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--atelier-line-strong), 0 0 14px var(--atelier-glow-soft);
+}
+
+.academy-atelier-slot-face img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.academy-atelier-slot-identity {
+  min-width: 0;
+}
+
+.academy-atelier-slot-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.academy-atelier-slot-name {
+  margin: 0;
+  color: var(--table-room-word);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+/* The current buddy chip beside the active child's name (is_buddy:true). */
+.academy-atelier-slot-buddy-chip {
+  padding: 1px 8px;
+  border: 1px solid var(--atelier-line-strong);
+  border-radius: var(--radius-pill);
+  color: var(--atelier-glow);
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.06em;
+}
+
+.academy-atelier-slot-meta {
+  margin: 3px 0 0;
+  color: var(--table-room-word-quiet);
+  font-size: var(--fs-xs);
+}
+
+/* 子の 11 の力（子の座の札・錬成の結果）: ほかの画面と同じ二つの群（魔法習熟度・基礎能力。buildParameterGroups）を、群ごとに
+   2 列 3 段で置く。項目は能力の印と控えめな正本能力名・値の下に、線も角も影も無い細い目盛り。色は錬成室の --atelier-* から引く。 */
+.academy-atelier-parameter-groups {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-width: 0;
+}
+
+.academy-atelier-parameter-groups .character-parameter-section {
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.academy-atelier-parameter-groups .character-parameter-section h4 {
+  margin: 0;
+  color: var(--atelier-ink-dim);
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  letter-spacing: 0.22em;
+}
+
+.academy-atelier-parameter-groups .character-parameter-group {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 18px;
+}
+
+.academy-atelier-parameter-groups .character-parameter-item {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "label value"
+    "meter meter";
+  gap: 3px 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.academy-atelier-parameter-groups .character-parameter-item span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.academy-atelier-parameter-groups .character-parameter-item .terrace-sigil {
+  display: block;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  opacity: 0.92;
+}
+
+.academy-atelier-parameter-groups .character-parameter-item .character-parameter-name {
+  color: var(--atelier-ink-dim);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  letter-spacing: 0.05em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.academy-atelier-parameter-groups .character-parameter-item strong {
+  color: var(--atelier-ink-strong);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 目盛り: 地は --atelier-meter-track、満ちた分は値の段（low 33 / high 66）で --atelier-meter-weak / -mid / -strong。 */
+.academy-atelier-parameter-groups .character-parameter-item meter {
+  height: 3px;
+  border: 0;
+  border-radius: 0;
+  background: var(--atelier-meter-track);
+  box-shadow: none;
+}
+
+.academy-atelier-parameter-groups .character-parameter-item meter::-webkit-meter-bar {
+  height: 3px;
+  border: 0;
+  border-radius: 0;
+  background: var(--atelier-meter-track);
+}
+
+.academy-atelier-parameter-groups .character-parameter-item meter::-webkit-meter-optimum-value {
+  border-radius: 0;
+  background: var(--atelier-meter-strong);
+  box-shadow: none;
+}
+
+.academy-atelier-parameter-groups .character-parameter-item meter::-webkit-meter-suboptimum-value {
+  border-radius: 0;
+  background: var(--atelier-meter-mid);
+  box-shadow: none;
+}
+
+.academy-atelier-parameter-groups .character-parameter-item meter::-webkit-meter-even-less-good-value {
+  border-radius: 0;
+  background: var(--atelier-meter-weak);
+  box-shadow: none;
+}
+
+.academy-atelier-slot-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.academy-atelier-slot-talk {
+  border-color: var(--atelier-glow);
+  background: var(--atelier-talk-bg);
+  box-shadow: 0 0 10px var(--atelier-glow-soft);
+}
+
+.academy-atelier-slot-farewell {
+  border-color: var(--atelier-farewell);
+}
+
+.academy-atelier-slot-farewell:hover:not(:disabled) {
+  border-color: var(--atelier-farewell-strong);
+  box-shadow: 0 0 10px var(--atelier-farewell-glow);
+}
+
+/* 銘棚: 名と、見送った子の銘（まだ無ければ名の右に「まだ銘はない。」）。 */
+.academy-atelier-shelf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--atelier-line);
+}
+
+.academy-atelier-shelf-name {
+  margin: 0;
+  color: var(--table-room-word-quiet);
+  font-size: var(--fs-popup);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+
+.academy-atelier-shelf .academy-atelier-nameplates {
+  flex: 1 1 100%;
+}
+
+/* ── 錬成の箱: 枠なしで部屋の暗がりの中に置く（仕方・名前・骨子、素材の格子、やめる・選択の値・錬成する） ── */
+.academy-atelier-synthesis-head {
+  display: grid;
+  grid-template-columns: auto 200px minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+/* 仕方の群はアイコン二つ分の自然幅。 */
+.academy-atelier-modes {
+  display: flex;
+  gap: 6px;
+  width: auto;
+  align-self: end;
+}
+
+/* 錬成の仕方（マニュアル・おまかせ）: 月光の輪の中にアイコン（名は radio の読み上げにだけ）。選んだ方に金の輪。 */
+.academy-atelier-mode {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 6px;
+  border: 1px solid var(--atelier-line-strong);
+  border-radius: 50%;
+  background: var(--table-room-control);
+  cursor: pointer;
+  transition: box-shadow 140ms ease, border-color 140ms ease;
+}
+
+.academy-atelier-mode:hover:not(:has(input:checked)) {
+  border-color: var(--atelier-glow);
+  box-shadow: 0 0 10px var(--atelier-glow-soft);
+}
+
+.academy-atelier-mode input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.academy-atelier-mode:has(input:checked) {
+  border-color: var(--table-room-gold);
+  box-shadow: inset 0 0 0 1px var(--table-room-gold), 0 0 8px var(--atelier-mode-checked-glow);
+}
+
+.academy-atelier-mode:has(input:focus-visible) {
+  outline: 2px solid var(--table-room-gold);
+  outline-offset: 2px;
+}
+
+.academy-atelier-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.academy-atelier-field-label {
+  color: var(--table-room-word-quiet);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+}
+
+.academy-atelier-input {
+  box-sizing: border-box;
+  height: calc(1.5em + 7px);
+  min-height: calc(1.5em + 7px);
+  margin: 6px 0 0;
+  padding: 0 2px 6px;
+  border: 0;
+  border-bottom: 1px solid var(--atelier-line-strong);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--table-room-word);
+  font: inherit;
+  font-size: var(--fs-popup);
+  line-height: 1.5;
+  outline: none;
+  text-shadow: var(--table-room-halo);
+}
+
+textarea.academy-atelier-input {
+  max-height: calc(3em + 7px);
+  overflow-y: auto;
+  resize: none;
+}
+
+#academy-atelier-screen .academy-atelier-input:focus-visible {
+  outline: none;
+  border-bottom-color: var(--atelier-glow);
+}
+
+/* 素材の格子: 行 = 属性のアイコン、列 = ティア。手持ちのある素材のマスだけが明るく、選んだマスには月光の線が付く。 */
+.academy-atelier-material-grid {
+  display: grid;
+  grid-template-columns: 30px repeat(var(--atelier-tier-count), minmax(0, 1fr));
+  gap: 6px 10px;
+  align-items: center;
+}
+
+.academy-atelier-grid-tier {
+  color: var(--table-room-word-quiet);
+  font-size: var(--fs-quiet);
+  text-align: center;
+}
+
+.academy-atelier-grid-element svg {
+  display: block;
+  width: 26px;
+  height: 26px;
+}
+
+.academy-atelier-material {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 6px;
+  padding: 6px;
+  border-bottom: 1px solid var(--atelier-line-faint);
+}
+
+.academy-atelier-material--selected {
+  box-shadow: inset 3px 0 0 var(--atelier-glow);
+}
+
+.academy-atelier-material-name {
+  overflow: hidden;
+  color: var(--table-room-word);
+  font-size: var(--fs-quiet);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.academy-atelier-material-held {
+  grid-column: 1;
+  color: var(--table-room-word-quiet);
+  font-size: var(--fs-xs);
+}
+
+.academy-atelier-material--none :is(.academy-atelier-material-name, .academy-atelier-material-held) {
+  color: var(--table-room-word-lack-quiet);
+}
+
+.academy-atelier-material-stepper {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.academy-atelier-material-step {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--atelier-step-border);
+  border-radius: 50%;
+  background: var(--atelier-step-bg);
+  font-size: var(--fs-sm);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.academy-atelier-material-step:disabled {
+  border-color: var(--atelier-line-faint);
+  color: var(--table-room-word-lack-quiet);
+  cursor: default;
+}
+
+.academy-atelier-material-qty {
+  min-width: 1.2em;
+  color: var(--table-room-word);
+  font-size: var(--fs-sm);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.academy-atelier-synthesis-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+}
+
+.academy-atelier-synthesis-cancel {
+  margin-right: auto;
+}
+
+.academy-atelier-synthesis-status {
+  margin: 0;
+  color: var(--table-room-word);
+  font-size: var(--fs-quiet);
+}
+
+.academy-atelier-synthesis-status[data-tone='error'] {
+  color: var(--table-room-short);
+}
+
+/* Birth afterglow: the newly synthesized child's slot fills with 残光 (a pulse of the afterglow ring + glow) once, driven by
+   the class refreshAtelierScreen sets on the birthed slot. Reduced motion drops the animation to a static ring. */
+.academy-atelier-slot--birthing {
+  animation: atelier-birth 1600ms ease-out 1;
+}
+
+@keyframes atelier-birth {
+  0% {
+    box-shadow: inset 0 0 0 1px var(--atelier-glow-strong), 0 0 0 0 var(--atelier-glow-soft);
+    border-color: var(--atelier-glow-strong);
+  }
+  60% {
+    box-shadow: inset 0 0 24px 2px var(--atelier-glow-soft), 0 0 22px 4px var(--atelier-glow-soft);
+    border-color: var(--atelier-glow);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px var(--atelier-inner-ring), 0 0 0 0 var(--atelier-glow-soft);
+    border-color: var(--atelier-line);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .academy-atelier-slot--birthing {
+    animation: none;
+    box-shadow: inset 0 0 0 1px var(--atelier-glow-soft);
+    border-color: var(--atelier-glow);
+  }
+}
+
+/* 銘棚: a persistent shelf of the departed children's nameplates (the nameplate.png texture with name / 銘 / 週). The
+   empty shelf is the line 「まだ銘はない。」 beside the 銘棚 name, in the name's moonlit colour one size smaller. */
+.academy-atelier-nameplates-empty {
+  margin: 0;
+  color: var(--table-room-word-quiet);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.academy-atelier-nameplates {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-4);
+}
+
+.academy-atelier-nameplate {
+  display: grid;
+  gap: 5px;
+  padding: 18px 20px;
+  border: 1px solid var(--atelier-line);
+  border-radius: 12px;
+  background-image:
+    linear-gradient(180deg, var(--atelier-veil-soft), var(--atelier-veil-strong)),
+    url('/canonical/atelier/nameplate.png');
+  background-size: cover, cover;
+  background-position: center, center;
+  box-shadow: inset 0 0 0 1px var(--atelier-inner-ring), 0 10px 24px var(--atelier-shadow);
+}
+
+.academy-atelier-nameplate-name {
+  margin: 0;
+  color: var(--atelier-ink-strong);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.academy-atelier-nameplate-epitaph {
+  margin: 0;
+  color: var(--atelier-ink);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.academy-atelier-nameplate-week {
+  margin: 0;
+  color: var(--atelier-ink-dim);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+}
+
+/* 錬成室の四つの窓（錬成の確認・錬成の結果・お別れの確認・別れの言葉）は枠のない小さなポップアップ（quietPopup.css の .quiet-popup・
+   夜の色調）で、部屋いっぱいの夜の幕の上に、線・地・影・角丸を持たない字だけで立つ。錬成室は夜の部品が読む --meta-* を持たないので、
+   部屋の冷たい月光の層（--atelier-*）からここで渡す。パネルは部屋の上の層（z 6）で、表・出るアイコン・器の光より手前に立つ。 */
+:is(#academy-atelier-confirm-popup, #academy-atelier-result-popup, #academy-atelier-farewell-confirm-popup, #academy-atelier-farewell-speech-popup) {
+  --meta-night-0: var(--atelier-bg-0);
+  --meta-shadow: var(--atelier-veil-strong);
+  --meta-silver-strong: var(--atelier-ink-strong);
+  --meta-silver: var(--atelier-ink);
+  --meta-silver-dim: var(--atelier-ink-dim);
+  --meta-glow: var(--atelier-glow-soft);
+  --meta-starlight: var(--atelier-glow);
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+}
+
+/* 確認の二択（錬成の確認・お別れの確認）: 中央揃えの左右対称。星の罫 → 問い → 一文 → 二択を一本の縦の軸に、間を少しずつ変えて置く。
+   二択は左にやめる側（戻る・やめる）・右に取り消せない側（確定する・お別れする）を同じ静かな字で並べ、かたまりの中央を軸に置くのは確認の二択の
+   規則（quietPopup.css の .quiet-popup-pair）。
+   字間ぶんの後ろの空きは、同じ量の padding-left で打ち消して字そのものを軸に乗せる。幕の濃い芯はパネルの下に敷く。 */
+:is(#academy-atelier-confirm-popup, #academy-atelier-farewell-confirm-popup) {
+  --quiet-veil-x: 40%;
+  --quiet-veil-y: 40%;
+  --quiet-veil-core: 30%;
+}
+
+:is(#academy-atelier-confirm-popup, #academy-atelier-farewell-confirm-popup) .academy-atelier-confirm-frame {
+  gap: 0;
+  justify-items: center;
+  width: min(460px, 100%);
+  text-align: center;
+}
+
+:is(#academy-atelier-confirm-popup, #academy-atelier-farewell-confirm-popup) .quiet-popup-title {
+  margin-top: 16px;
+  padding-left: 0.08em;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  letter-spacing: 0.08em;
+}
+
+:is(#academy-atelier-confirm-popup, #academy-atelier-farewell-confirm-popup) .quiet-popup-text {
+  margin-top: 8px;
+  padding-left: 0.04em;
+  letter-spacing: 0.04em;
+}
+
+:is(#academy-atelier-confirm-popup, #academy-atelier-farewell-confirm-popup) .academy-atelier-confirm-row {
+  column-gap: 34px;
+  margin-top: 24px;
+}
+
+:is(#academy-atelier-confirm-popup, #academy-atelier-farewell-confirm-popup) .academy-atelier-confirm-row button {
+  padding-left: 0.06em;
+}
+
+/* 錬成の結果と別れの言葉: 左揃えの読む窓。星だけを枠の幅の中央に立て、名と一行・中身を左揃えで下に置き、ただ一つの字のボタン
+   （迎える・送り出す）は軸の中央に置く。中身が窓より長いときは枠の中だけが送れる。錬成の結果は器の光の暗がりの上に同じ幕を一段かけて、
+   幕の濃い芯をパネルの広さに広げる。 */
+#academy-atelier-result-popup {
+  --quiet-veil-x: 68%;
+  --quiet-veil-y: 64%;
+  --quiet-veil-core: 64%;
+}
+
+#academy-atelier-farewell-speech-popup {
+  --quiet-veil-x: 52%;
+  --quiet-veil-y: 52%;
+  --quiet-veil-core: 44%;
+}
+
+.academy-atelier-result-frame,
+.academy-atelier-farewell-speech-frame {
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.academy-atelier-result-frame {
+  width: min(905px, 100%);
+}
+
+.academy-atelier-farewell-speech-frame {
+  width: min(640px, 100%);
+}
+
+:is(#academy-atelier-result-popup, #academy-atelier-farewell-speech-popup) .quiet-popup-ornament {
+  justify-self: center;
+}
+
+:is(#academy-atelier-result-popup, #academy-atelier-farewell-speech-popup) .quiet-popup-title {
+  font-size: var(--fs-place);
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+}
+
+:is(#academy-atelier-result-popup, #academy-atelier-farewell-speech-popup) .quiet-popup-actions {
+  justify-content: center;
+  margin-top: 8px;
+}
+
+:is(#academy-atelier-result-popup, #academy-atelier-farewell-speech-popup) .quiet-popup-actions button {
+  padding-left: 0.06em;
+}
+
+/* パラメーター grid of the ホムンクルス window (renderAtelierParameterGroups — the daytime conversation's うちの子 band,
+   whose .night-band-body rules in hubTerrace.css lay it out over these): a compact auto-fit grid of stat cells, each
+   the label over a bar+value row. Token-only. */
+.academy-atelier-parameters {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 8px 12px;
+  align-content: start;
+}
+
+.academy-atelier-parameter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "label label"
+    "meter value";
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+  color: var(--atelier-ink);
+  font-size: var(--fs-xs);
+}
+
+.academy-atelier-parameter-label {
+  grid-area: label;
+  color: var(--atelier-ink-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The bar is an appearance-reset <meter> so the fill reads on the cold --atelier-meter-* ramp (the native <meter>
+   paints a green/amber/red bar that clashes with the mercury room). low/high/optimum (set in JS) pick the tier fill. */
+.academy-atelier-parameter-meter {
+  grid-area: meter;
+  width: 100%;
+  height: 7px;
+  -webkit-appearance: none;
+  appearance: none;
+  border-radius: var(--radius-pill);
+  background: var(--atelier-meter-track);
+  border: 1px solid var(--atelier-line);
+  overflow: hidden;
+}
+
+.academy-atelier-parameter-meter::-webkit-meter-bar {
+  background: var(--atelier-meter-track);
+  border-radius: var(--radius-pill);
+  border: none;
+}
+
+.academy-atelier-parameter-meter::-webkit-meter-optimum-value {
+  background: var(--atelier-meter-strong);
+  border-radius: var(--radius-pill);
+}
+
+.academy-atelier-parameter-meter::-webkit-meter-suboptimum-value {
+  background: var(--atelier-meter-mid);
+  border-radius: var(--radius-pill);
+}
+
+.academy-atelier-parameter-meter::-webkit-meter-even-less-good-value {
+  background: var(--atelier-meter-weak);
+  border-radius: var(--radius-pill);
+}
+
+.academy-atelier-parameter-value {
+  grid-area: value;
+  color: var(--atelier-ink-strong);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* パネルの見出し（名）と、その下の一行（墓碑の銘・誕生の通知）。銘は残光の色で表示する。 */
+.academy-atelier-result-head,
+.academy-atelier-farewell-speech-head {
+  display: grid;
+  gap: 4px;
+}
+
+#academy-atelier-farewell-speech-epitaph {
+  color: var(--quiet-accent);
+}
+
+/* The farewell-speech 見せ場: the departed child's long-form send-off, read at the player's pace. */
+#academy-atelier-farewell-speech-text {
+  font-size: var(--fs-popup);
+  line-height: 1.9;
+  white-space: pre-wrap;
+}
+
+/* 錬成結果ビュー: the freshly synthesized child's face + name, its 11 parameters, and the consumed materials. 左の列は顔（キャラ画像の
+   共通の部品 characterFigure.css の .character-figure。箱は顔の上限 340px ÷ 0.76 = 447px まで）で、幕の深い色と残光の光を渡す。
+   右の列はパラメーターで、顔の中ほどに置く。 */
+.academy-atelier-result-body {
+  display: grid;
+  grid-template-columns: minmax(0, 447px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+}
+
+.academy-atelier-result-face {
+  --character-figure-haze: var(--quiet-glow);
+  --character-figure-ground: var(--quiet-deep);
+}
+
+.academy-atelier-result-heading {
+  margin: 0 0 6px;
+  color: var(--quiet-accent);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.15em;
+}
+
+.academy-atelier-result-consumed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+
+/* 使った素材は札にせず、名と数の字だけを並べる。 */
+.academy-atelier-result-consumed-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3em;
+  font-size: var(--fs-quiet);
+}
+
+.academy-atelier-result-consumed-name {
+  color: var(--quiet-word);
+}
+
+.academy-atelier-result-consumed-qty {
+  color: var(--quiet-word-dim);
+  font-variant-numeric: tabular-nums;
+}
+

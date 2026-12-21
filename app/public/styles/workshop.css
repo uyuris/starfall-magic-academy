@@ -1,0 +1,284 @@
+/* ── Workshop arrival screen (#academy-workshop-screen) ──────────────────────────────────────────────
+   The routing "workshop" (工房) destination lands here: a table room (.table-room above) whose table is the full
+   96-recipe craft board — the 種別 / ティア / 属性 filters and the purse over the recipe rows. It is a STAY-and-craft
+   screen (the in-flight crafting overlay and the result popup below float over it). The --workshop-* token layer
+   below colors the overlay and the popup. */
+.academy-workshop-screen {
+  /* Obsidian ground: the screen base. */
+  --workshop-bg-0: var(--shop-bg-1);
+  /* Warm ivory ink so text stays legible over obsidian (the amber-lit counterpart of the daytime navy ink). */
+  --workshop-ink: #e7dcc4;
+  --workshop-ink-strong: #f6ecd6;
+  --workshop-ink-dim: rgb(231 220 196 / 0.62);
+  /* Amber lamplight is the sole chrome accent. */
+  --workshop-amber: var(--day-accent-warm);
+  /* Amber-tinted hairlines and soft-amber accents (lamplight on black). */
+  --workshop-line: rgb(240 178 74 / 0.24);
+  --workshop-line-strong: rgb(240 178 74 / 0.44);
+  --workshop-inner-ring: rgb(240 178 74 / 0.12);
+  --workshop-amber-soft: rgb(240 178 74 / 0.3);
+  --workshop-shadow: rgb(0 0 0 / 0.5);
+  /* Dark veil over the bright daytime stage image so the overlaid hero text stays legible. */
+  --workshop-veil-strong: rgb(8 9 12 / 0.66);
+  /* Effect chip fill over obsidian (a soft amber wash). */
+  --workshop-chip: rgb(240 178 74 / 0.16);
+  /* Outlook tier colors (bands 0..3). */
+  --workshop-outlook-0: #b4bbcb;
+  --workshop-outlook-1: #dcbc84;
+  --workshop-outlook-2: #f3c165;
+  --workshop-outlook-3: #f6a07a;
+  /* The result popup alone wears the day conversation screen's warm ink, ivory and bright gold. */
+  --workshop-result-deep: var(--day-bg-0);
+  --workshop-result-word-strong: var(--day-ink-strong);
+  --workshop-result-word: var(--day-ink);
+  --workshop-result-word-dim: var(--day-ink-dim);
+  --workshop-result-accent: var(--day-accent-bright);
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--workshop-ink);
+  background: var(--workshop-bg-0);
+  font-family: var(--runtime-reading-font);
+}
+
+/* In-flight craft busy state: while POST /api/workshop/craft rolls + LLM-names the item, the board is dimmed +
+   non-interactive under the crafting overlay while the wait sigil (#wait-sigil) turns in the bottom-right corner, in
+   the workshop token layer (var(--workshop-*) + shared radius shape tokens only, no literal color). */
+.academy-workshop-inscription-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+}
+
+.academy-workshop-inscription-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: calc(1.5em + 7px);
+  min-height: calc(1.5em + 7px);
+  max-height: calc(3em + 7px);
+  margin: 6px 0 0;
+  padding: 0 2px 6px;
+  overflow-y: auto;
+  resize: none;
+  border: 0;
+  border-bottom: 1px solid var(--workshop-line);
+  border-radius: 0;
+  background: none;
+  color: var(--workshop-ink-strong);
+  font: inherit;
+  font-size: var(--fs-popup);
+  line-height: 1.5;
+  outline: none;
+  text-shadow: 0 1px 6px var(--workshop-shadow);
+  transition: border-color 140ms ease;
+}
+
+.academy-workshop-inscription-input::placeholder {
+  color: var(--workshop-ink-dim);
+  font-size: var(--fs-quiet);
+}
+
+.academy-workshop-inscription-input:focus {
+  border-bottom-color: var(--workshop-line-strong);
+}
+
+#academy-workshop-screen .academy-workshop-inscription-input:focus-visible {
+  outline: none;
+  border-bottom-color: var(--workshop-amber);
+}
+
+.academy-workshop-inscription-input:disabled {
+  opacity: 0.6;
+}
+
+/* The board's two jobs (新しく鍛える / 打ち直す): two quiet word tabs above the table, the pressed one underlined in
+   lamplight. Scoped two classes deep so it outranks the shared `.table-room button` color reset. */
+.academy-workshop-mode {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 22px;
+}
+
+.academy-workshop-mode .academy-workshop-mode-tab {
+  padding: 2px 2px 6px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--workshop-ink-dim);
+  font-size: var(--fs-popup);
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: color 140ms ease, box-shadow 140ms ease;
+}
+
+.academy-workshop-mode .academy-workshop-mode-tab:hover {
+  color: var(--workshop-ink);
+}
+
+.academy-workshop-mode .academy-workshop-mode-tab[aria-pressed='true'] {
+  color: var(--workshop-ink-strong);
+  box-shadow: inset 0 -2px 0 var(--workshop-amber);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .academy-workshop-mode .academy-workshop-mode-tab {
+    transition: none;
+  }
+}
+
+/* 打ち直すときは絞り込みの札が引っ込むので、所持金だけを札の段の右に残す。 */
+.academy-workshop-board[data-mode='reforge'] .table-room-controls {
+  justify-content: flex-end;
+}
+
+/* 打ち直しの行: 種別・属性・名（その下に持ち主）・ティアの段・素材・金貨・見込み。 */
+.academy-workshop-reforge-row-body {
+  grid-template-columns: 36px 30px minmax(0, 1.2fr) 84px minmax(0, 1.25fr) 64px 104px;
+}
+
+.academy-workshop-reforge-holder {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 0 9px;
+  border: 1px solid var(--workshop-line-strong);
+  border-radius: var(--radius-pill);
+  color: var(--workshop-ink);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.academy-workshop-reforge-holder[data-holder='player'] {
+  border-color: var(--workshop-amber);
+  color: var(--workshop-ink-strong);
+}
+
+.table-room-row[data-lack] .academy-workshop-reforge-holder {
+  color: var(--workshop-ink-dim);
+}
+
+.academy-workshop-board[data-crafting="true"] .academy-workshop-inscription-bar,
+.academy-workshop-board[data-crafting="true"] .academy-workshop-recipes,
+.academy-workshop-board[data-crafting="true"] .academy-workshop-reforge-targets {
+  opacity: 0.5;
+  pointer-events: none;
+  filter: blur(1px);
+}
+
+/* The overlay covers the board's VISIBLE frame (its containing block is the non-scrolling .academy-workshop-board,
+   not the inner scroller), so the whole table is veiled even when a recipe deep in a scrolled list
+   is crafted. z-index above the sticky header so it veils the whole table. */
+.academy-workshop-crafting {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: var(--space-7);
+  border-radius: var(--radius-card);
+  background: var(--workshop-veil-strong);
+  box-shadow: inset 0 0 0 1px var(--workshop-inner-ring);
+  text-align: center;
+}
+
+
+/* Effect chip (基礎性能 / 付加性能 rows): a soft-amber pill with near-black ink, legible over obsidian. Shared by
+   the recipe row's 基礎効果 cell and the result popup's performance rows. */
+.academy-workshop-effect {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--workshop-chip);
+  color: var(--workshop-ink-strong);
+  font-size: var(--fs-quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Result popup (a fresh forge and a reforge open the same one): the frameless quiet popup (quietPopup.css
+   .quiet-popup, day tone), placed by the rules the two crafting rooms share (the alchemy lab section above). The
+   workshop does not carry the day conversation layer, so the part's color roles are drawn here from the
+   --workshop-result-* values. The crafted item's LLM name / flavor are the 主役 (the naming payoff), then the
+   confirmed identity + performance. */
+#academy-workshop-result-popup {
+  --quiet-deep: var(--workshop-result-deep);
+  --quiet-fade: color-mix(in srgb, var(--workshop-result-deep) 56%, transparent);
+  --quiet-word-strong: var(--workshop-result-word-strong);
+  --quiet-word: var(--workshop-result-word);
+  --quiet-word-dim: var(--workshop-result-word-dim);
+  --quiet-glow: color-mix(in srgb, var(--workshop-result-accent) 35%, transparent);
+  --quiet-accent: var(--workshop-result-accent);
+  z-index: 5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The made piece's mark sits under the ornament and over the name (the shared 16px below the ornament, the body's
+   gap above the name): the dungeon kit picture, lifted off the art by the result's deep shade. */
+#academy-workshop-result-popup .academy-workshop-result-mark {
+  display: flex;
+}
+
+#academy-workshop-result-popup .academy-workshop-result-mark .dm {
+  display: block;
+  width: 40px;
+  height: 40px;
+  filter: drop-shadow(0 0 6px var(--workshop-result-deep));
+}
+
+/* A reforge appends its line to the flavor after a newline; keep each line its own line. */
+#academy-workshop-result-popup .academy-workshop-result-flavor {
+  white-space: pre-line;
+}
+
+/* The same flavor in the hub's 装備 detail popup (its look lives in hubTerrace.css): each reforge line on its own line. */
+#routing-hub-screen .routing-hub-equipment-popup-flavor {
+  white-space: pre-line;
+}
+
+/* The 種別 sits dim beside the 属性・階級・出来栄え; the performance rows put a dim label before their values. The
+   effect chips are plain words here (no pill), told apart by spacing. */
+#academy-workshop-result-popup :is(.academy-workshop-result-identity, .academy-workshop-result-effect-row, .academy-workshop-result-effect-chips) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px 14px;
+}
+
+#academy-workshop-result-popup .academy-workshop-result-effects {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+}
+
+#academy-workshop-result-popup :is(.academy-workshop-result-kind, .academy-workshop-result-effect-label, .academy-workshop-result-effect-none) {
+  color: var(--quiet-word-dim);
+}
+
+#academy-workshop-result-popup .academy-workshop-result-meta {
+  color: var(--quiet-word-strong);
+}
+
+/* 属性・階級・出来栄えは中点区切りのまま、一つずつ途中で折れない。 */
+#academy-workshop-result-popup .academy-workshop-result-attribute {
+  white-space: nowrap;
+}
+
+#academy-workshop-result-popup .academy-workshop-effect {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--quiet-word-strong);
+  font-size: inherit;
+}
+
+/* Reduced motion: drop the inscription line's transition. */
+@media (prefers-reduced-motion: reduce) {
+  .academy-workshop-inscription-input {
+    transition: none;
+  }
+}
+

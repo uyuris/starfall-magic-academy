@@ -560,28 +560,28 @@
       "name": "星屑の細工玉",
       "description": "低位の素材を寄せ集めて磨いた小さな細工玉。市場でそこそこの値で引き取られる。",
       "category": "product",
-      "sell_price": 300
+      "sell_price": 100
     },
     {
       "item_id": "alchemy_twocolor_incense_stone",
       "name": "双色の香石",
       "description": "二色の光を溜め込んだ香り立つ石。好事家に手頃な値で売れる換金品。",
       "category": "product",
-      "sell_price": 900
+      "sell_price": 280
     },
     {
       "item_id": "alchemy_iris_crystal_disk",
       "name": "虹彩の結晶盤",
       "description": "傾けるたび虹色に移ろう薄い結晶の盤。まとまった額で売れる上物の換金品。",
       "category": "product",
-      "sell_price": 2600
+      "sell_price": 800
     },
     {
       "item_id": "alchemy_sage_amber",
       "name": "賢者の琥珀",
       "description": "最上位の素材を凝らせて封じた大粒の琥珀。破格の値で取引される最上の換金品。",
       "category": "product",
-      "sell_price": 7000
+      "sell_price": 1800
     }
   ],
   "recipes": [
@@ -1092,14 +1092,14 @@
           "quantity": 1
         }
       ],
-      "money_cost": 10000
+      "money_cost": 5000
     },
     {
       "recipe_id": "alchemy_light_throwing_bomb",
       "result_item": "alchemy_light_throwing_bomb",
       "material_costs": [
         {
-          "item_id": "material_light_t2",
+          "item_id": "material_light_t1",
           "quantity": 3
         }
       ],
@@ -1110,7 +1110,7 @@
       "result_item": "alchemy_dark_throwing_bomb",
       "material_costs": [
         {
-          "item_id": "material_dark_t2",
+          "item_id": "material_dark_t1",
           "quantity": 3
         }
       ],
@@ -1121,7 +1121,7 @@
       "result_item": "alchemy_fire_throwing_bomb",
       "material_costs": [
         {
-          "item_id": "material_fire_t2",
+          "item_id": "material_fire_t1",
           "quantity": 3
         }
       ],
@@ -1132,7 +1132,7 @@
       "result_item": "alchemy_water_throwing_bomb",
       "material_costs": [
         {
-          "item_id": "material_water_t2",
+          "item_id": "material_water_t1",
           "quantity": 3
         }
       ],
@@ -1143,7 +1143,7 @@
       "result_item": "alchemy_earth_throwing_bomb",
       "material_costs": [
         {
-          "item_id": "material_earth_t2",
+          "item_id": "material_earth_t1",
           "quantity": 3
         }
       ],
@@ -1154,7 +1154,7 @@
       "result_item": "alchemy_wind_throwing_bomb",
       "material_costs": [
         {
-          "item_id": "material_wind_t2",
+          "item_id": "material_wind_t1",
           "quantity": 3
         }
       ],
@@ -1255,11 +1255,11 @@
       "result_item": "alchemy_healing_elixir",
       "material_costs": [
         {
-          "item_id": "material_water_t2",
+          "item_id": "material_water_t1",
           "quantity": 2
         },
         {
-          "item_id": "material_light_t2",
+          "item_id": "material_light_t1",
           "quantity": 1
         }
       ],
@@ -1285,11 +1285,11 @@
       "result_item": "alchemy_mana_elixir",
       "material_costs": [
         {
-          "item_id": "material_dark_t2",
+          "item_id": "material_dark_t1",
           "quantity": 2
         },
         {
-          "item_id": "material_wind_t2",
+          "item_id": "material_wind_t1",
           "quantity": 1
         }
       ],
@@ -1323,7 +1323,7 @@
           "quantity": 1
         }
       ],
-      "money_cost": 5000
+      "money_cost": 2000
     },
     {
       "recipe_id": "alchemy_stardust_trinket",

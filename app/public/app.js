@@ -1,13 +1,19 @@
 import { computeMapHoverTooltipPlacement } from './mapHoverPlacement.js';
 import { computeDungeonCellSize, computeFollowMargin, computeDungeonCamera, reframeDungeonCamera, playerViewportFraction, rescaleBoardPx } from './dungeonCamera.js';
-import { stairsDownSvg, stairsUpSvg, chestSvg, heroCrestSvg, swordSvg, staffSvg, wandSvg, charmSvg, companyTetherSvg } from './dungeonMarks.js';
+import { dungeonIcon, dungeonIconUrl, DUNGEON_WEAPON_ICONS, companyTetherSvg, dungeonSpellSigilSvg, dungeonControlSigilSvg } from './dungeonMarks.js';
+import { findDungeonPath, shouldStopDungeonAutoMove, computeDungeonSpellLine, hasDungeonLineOfSight } from './dungeonPathing.js';
+import { createDungeonSePlayer } from './dungeonSe.js';
 import { abilitySigilLabel, createHubTerrace, destinationArt, dressSigilButton, fillWithEmptyArt, loadAbilitySigils, returnedPlaceArt, searchField } from './hubTerrace.js';
 import { startAcademyMapLayer } from './academyMapLayer.js';
-import { faceFade, litFace, mattedFace, partnerEmerged, partnerLeaves, passageArrives, passageBegins, passageEnds, passagePlaces, passageShowing, passageStops, stageLight, stageMoves, stageReturns, startConversationLayer } from './conversationLayer.js';
+import { createDaySigilSvg, dayAbilitySigilLabel, dressDaySigilButton, loadDaySigils } from './daySigils.js';
+import { lightResultSpecial, resultGainList, resultItemRow, resultSpecialLine, resultSpecialReward } from './resultType.js';
+import { faceFade, litFace, mattedFace, partnerLeaves, passageArrives, passageBegins, passageEnds, passagePlaces, passageShowing, passageStops, stageLight, stageMoves, stageReturns, startConversationLayer } from './conversationLayer.js';
 import { ROUTING_DISPATCH_SCREENS, assertDrainedRoutingFinalization, assertRoutingDispatchFinalization, validateRoutingDispatchScreen } from './routingDispatchClient.js';
 import {
   ALCHEMY_CATEGORY_ORDER,
+  ALCHEMY_FILTER_ALL,
   alchemyCategoryLabel,
+  alchemyVisibleRecipes,
   validateAlchemyBookPayload,
   sortAlchemyRecipes,
   buildAlchemyChoiceMaterials,
@@ -27,11 +33,13 @@ import {
   workshopTierValues,
   workshopVisibleRecipes,
   resolveWorkshopCraft,
+  resolveWorkshopReforge,
   workshopEffectEntries,
   workshopKindLabel,
   workshopKindLabelFull,
   workshopElementLabel,
   workshopQualityLabel,
+  workshopWeaponTypeLabel,
   workshopCategoryLabel,
   assertWorkshopString,
   assertWorkshopInteger
@@ -47,55 +55,19 @@ import {
   parseConcertHallSseBlock,
   concertHallGuidanceTitle,
   concertHallScoreHeadline,
-  concertHallShelfOrder
+  concertHallShelfOrder,
+  concertHallComposeBody,
+  concertHallInspirationLabel,
+  concertHallInspirationRequest,
+  validateConcertHallInspiration
 } from './concertHallClient.js';
 import { createConcertHallPlayer } from './concertHallPlayer.js';
 import {
-  OVERLOOK_COMA_RADIUS,
-  OVERLOOK_SAY_DELAY_MS,
-  OVERLOOK_LINES_DELAY_MS,
-  OVERLOOK_FOCUS_PAN_MS,
-  OVERLOOK_FOCUS_ZOOM_MS,
-  OVERLOOK_TALK_CROSSFADE_MS,
-  OVERLOOK_FIELD_POLL_MS,
-  OVERLOOK_PLAYBACK_DELAY_MS,
-  OVERLOOK_STAGE_IMAGE_URL,
-  OVERLOOK_FOUNTAIN_PLACE_ID,
-  OVERLOOK_ENTRY_LOADING_COPY,
-  createOverlookStateMachine,
-  isOverlookFieldState,
-  overlookRosterMayOpen,
-  validateOverlookEnterResponse,
-  validateOverlookFieldResponse,
-  validateOverlookFocusResponse,
-  validateOverlookReturnResponse,
-  validateOverlookSwapResponse,
-  validateOverlookWritingResponse,
-  validateOverlookWritingLimited,
-  validateOverlookExitResponse,
-  validateOverlookConversationResponse,
-  validateOverlookLayoutReply,
-  parseOverlookSseBlock,
-  isValidOverlookWritingText,
-  overlookFocusLoadingCopy,
-  overlookAcademyMinute,
-  overlookSampleMs,
-  overlookPlaybackPositions,
-  overlookTrimSamples,
-  clampOverlookCamera,
-  overlookCameraCentredOn,
-  overlookFocusCameraFrame,
-  overlookFrameOfCamera,
-  overlookScreenPoint,
-  isOverlookComaHoverable,
-  isOverlookChildPointable,
-  overlookComaAt,
-  overlookPlaceAt,
-  overlookWritingFrameRect,
-  overlookPairRing,
-  overlookSayLabelRectAt
-} from './overlookClient.js';
-import { placeSayLabel, placeTraceLabels, placePairSayLabel, OVERLOOK_LINE_WIDTH } from './overlookLayout.js';
+  createCustomBgmBridge,
+  resolveDesiredBgm,
+  validateCustomBgmPayload
+} from './customBgmBridge.js';
+import { createSePlayer } from './sePlayer.js';
 import {
   ATELIER_SYNTHESIS_MODES,
   ATELIER_SYNTHESIS_MODE_LABELS,
@@ -103,20 +75,38 @@ import {
   validateAtelierSynthesisResult,
   validateAtelierFarewellResult,
   validateAtelierConversationStart,
-  atelierParameterRows,
   validateAtelierParameters,
   atelierSelectionTotal,
   atelierSelectionMaterials,
   isAtelierSelectionComplete
 } from './atelierArrivalClient.js';
-import { diaryRequestPath, parseDiaryEntries } from './diaryViewClient.js';
+import {
+  diaryIndexRequestPath,
+  diaryRequestPath,
+  parseDiaryEntries,
+  parseDiaryIndexEntries
+} from './diaryViewClient.js';
+import {
+  parseStageOccupantMemoryIndex,
+  selectStageOccupantEventPartner
+} from './eventPartnerSelectionClient.js';
 import { BUDDY_VIEW_REQUEST_PATH, parseBuddyView } from './buddyViewClient.js';
+import { groupInventoryDrawerItems, isStatBoostInventoryItem } from './inventoryDrawerGroup.js';
+import {
+  emptyCraftPinsSummary,
+  parseCraftPinsSummary,
+  isRecipePinned,
+  findCraftPin,
+  isCraftPinLimitReached,
+  craftPinMaterialIndicator,
+  craftPinStarSvg
+} from './craftPinsClient.js';
 import {
   ARENA_MODES,
   ARENA_MODE_LABELS,
-  ARENA_MODE_SIGILS,
   ARENA_ROUND_NAMES,
-  arenaModeUnavailableReasonText,
+  arenaModeSubLabel,
+  arenaIconUrl,
   arenaOutcomeLabel,
   arenaActionErrorText,
   validateArenaState,
@@ -125,7 +115,10 @@ import {
   validateArenaReplay,
   validateArenaEvents,
   validateArenaVoicesResponse,
-  validateArenaResultFlavorResponse
+  validateArenaResultFlavorResponse,
+  canArenaSpellReach,
+  findArenaPath,
+  shouldStopArenaAutoMove
 } from './arenaClient.js';
 import {
   arenaReactionMemory,
@@ -145,10 +138,10 @@ import {
 import { LIBRARY_FOOTNOTES_REQUEST_PATH, parseLibraryFootnotes, libraryFootnoteReadTarget } from './libraryFootnotesClient.js';
 import { createLibraryScreen } from './libraryScreen.js';
 import { parseGraduationPhase2Reentry } from './graduationPhase2ReentryClient.js';
-import { createConversationStage, createConversationStageTurnReveal, createStarfieldAmbient, conversationStageWeek, conversationStageMoonPhase, conversationStageMoonImageUrl, buildConversationStageStars, resolveConversationStageInfoCategoryTitle } from './conversationStage.js';
+import { createConversationStage, createStarfieldAmbient, conversationStageWeek, conversationStageActiveWeek, conversationStageGraduationWeek, conversationStageMoonPhase, conversationStageMoonImageUrl, buildConversationStageStars, resolveConversationStageInfoCategoryTitle } from './conversationStage.js';
 import { createLoadingConstellation } from './loadingConstellation.js';
 import { startMetaJourney } from './metaJourney.js';
-import { settingsSaveErrorMessage } from './settingsSaveError.js';
+import { MODEL_LIST_FAILURE_LINE, playerFailureLine, settingsSaveFailureLine } from './playerErrorDisplay.js';
 import {
   FRAME_DECORATION_CALIBRATION_TARGETS,
   MAP_PIN_CALIBRATION_TARGETS,
@@ -165,14 +158,56 @@ import {
 } from './frameDecorationCalibration.js';
 import {
   ROUTING_PERSONA_CHARACTER_ID,
+  ROUTING_PERSONA_VARIANT_OPTIONS,
+  assertKnownRoutingPersonaVariant,
   listFailedFinalizations,
   runFailedFinalizationRetry
 } from './routingFinalizeClient.js';
+
+const STAGE_FRAME_WIDTH = 1440;
+const STAGE_FRAME_HEIGHT = 900;
+
+function getStageFrameElement() {
+  const el = document.querySelector('#stage-frame');
+  if (!el) throw new Error('stage-frame: #stage-frame element is missing');
+  return el;
+}
+
+function computeStageZoom() {
+  return Math.min(1, window.innerWidth / STAGE_FRAME_WIDTH, window.innerHeight / STAGE_FRAME_HEIGHT);
+}
+
+function syncStageFrameZoom() {
+  const zoom = computeStageZoom();
+  const stage = getStageFrameElement();
+  stage.style.zoom = String(zoom);
+  document.documentElement.style.setProperty('--stage-zoom', String(zoom));
+  return zoom;
+}
+
+function stageLocalRect(node) {
+  const zoom = node.currentCSSZoom;
+  if (!(zoom > 0)) throw new Error('stage: currentCSSZoom must be a positive number');
+  const stageRect = getStageFrameElement().getBoundingClientRect();
+  const r = node.getBoundingClientRect();
+  return {
+    left: (r.left - stageRect.left) / zoom,
+    top: (r.top - stageRect.top) / zoom,
+    right: (r.right - stageRect.left) / zoom,
+    bottom: (r.bottom - stageRect.top) / zoom,
+    width: r.width / zoom,
+    height: r.height / zoom
+  };
+}
+
+syncStageFrameZoom();
+window.addEventListener('resize', syncStageFrameZoom);
 
 const tabs = document.querySelectorAll('[data-screen]');
 const screens = {
   title: document.querySelector('#title-screen'),
   'slot-load': document.querySelector('#slot-load-screen'),
+  'star-journey': document.querySelector('#star-journey-screen'),
   world: document.querySelector('#world-screen'),
   settings: document.querySelector('#settings-screen'),
   field: document.querySelector('#field-screen'),
@@ -194,9 +229,7 @@ const screens = {
   'academy-arena': document.querySelector('#academy-arena-screen'),
   'academy-auction': document.querySelector('#academy-auction-screen'),
   'academy-lounge': document.querySelector('#academy-lounge-screen'),
-  'academy-overlook': document.querySelector('#academy-overlook-screen'),
   training: document.querySelector('#training-screen'),
-  event: document.querySelector('#event-screen'),
   inventory: document.querySelector('#inventory-screen'),
   shop: document.querySelector('#shop-screen'),
   gathering: document.querySelector('#gathering-screen'),
@@ -228,7 +261,8 @@ const BGM_TRACK_CATALOG = Object.freeze({
   'v14-library': '/canonical/bgm/v14-library.ogg',
   'v15-atelier': '/canonical/bgm/v15-atelier.ogg',
   'v16-auction': '/canonical/bgm/v16-auction.ogg',
-  'v17-lounge': '/canonical/bgm/v17-lounge.ogg'
+  'v17-lounge': '/canonical/bgm/v17-lounge.ogg',
+  'v18-dungeon-deep': '/canonical/bgm/v18-dungeon-deep.ogg'
 });
 
 // screen id → track id の確定閉写像（brief の28件どおり）。無音の screen（world / field / training /
@@ -259,6 +293,14 @@ const BGM_SCREEN_TRACKS = Object.freeze({
   gathering: 'v8-gathering'
 });
 
+// ダンジョンの深層（6 階から下）を歩いている間の写像: ダンジョンの画面の曲だけを深層の曲に替えたもの。盤が出ていて深層にいるかは、ダンジョンの画面が
+// 自分の root に出す data-scene / data-depth-tier から読む（入る前・終わりの並び・1〜5 階は BGM_SCREEN_TRACKS のまま）。
+const BGM_SCREEN_TRACKS_DUNGEON_DEEP = Object.freeze({ ...BGM_SCREEN_TRACKS, 'academy-dungeon': 'v18-dungeon-deep' });
+function dungeonDeepFloorPlaying() {
+  const root = screens['academy-dungeon'];
+  return root.dataset.scene === 'play' && root.dataset.depthTier === 'deep';
+}
+
 // 星の揺り籠 overlay override（screen map 外・open 中は screen の曲より優先）。overlay は routing-hub
 // 内にしか無く、hub を離れると閉じる。
 const BGM_STAR_CRADLE_TRACK = 'v6-cradle';
@@ -268,6 +310,7 @@ const BGM_STAR_CRADLE_TRACK = 'v6-cradle';
 const BGM_GRADUATION_ROAD_TRACK = 'v5-loading';
 let graduationRoadMusic = false;
 
+const CONCERT_HALL_SAMPLE_BASE_URL = '/canonical/concert_hall/';
 const BGM_CROSSFADE_SECONDS = 1;
 // crossfade automation 完了後に旧 source/gain を切断・解放するための猶予（automation 端の取りこぼし回避）。
 const BGM_TEARDOWN_DELAY_MS = BGM_CROSSFADE_SECONDS * 1000 + 80;
@@ -278,8 +321,12 @@ const bgmController = (() => {
   // 再生中の source は再スタートしない。設定適用前の既定は音量1（＝audio 設定の first-run 契約値と同一）。
   let masterGain = null;
   let masterGainValue = 1;
+  // SE 専用の master GainNode。同一 AudioContext 内で audioContext.destination へ直結し、masterGain・trackVeil と
+  // 独立して SE on/off・音量を制御する。設定適用前の既定は音量1（＝audio 設定の first-run 契約値と同一）。
+  let seMasterGain = null;
+  let seMasterGainValue = 1;
   // 曲の声だけが通る道（声 → trackBus → trackVeil → master）。曲を沈める（veilTracks）時は、ここの音量を下げ高い音を切る。
-  // 沈めていない間、trackVeil は context の一番高い音（sampleRate / 2）まで通すので曲はそのまま鳴る。
+  // 沈めていない間、trackVeil は context の最高周波数（sampleRate / 2）まで通過させるので曲はそのまま鳴る。
   let trackBus = null;
   let trackVeil = null;
   let trackVeiled = false;
@@ -301,6 +348,9 @@ const bgmController = (() => {
     masterGain = audioContext.createGain();
     masterGain.gain.setValueAtTime(masterGainValue, audioContext.currentTime);
     masterGain.connect(audioContext.destination);
+    seMasterGain = audioContext.createGain();
+    seMasterGain.gain.setValueAtTime(seMasterGainValue, audioContext.currentTime);
+    seMasterGain.connect(audioContext.destination);
     trackBus = audioContext.createGain();
     trackVeil = audioContext.createBiquadFilter();
     trackVeil.type = 'lowpass';
@@ -406,10 +456,21 @@ const bgmController = (() => {
       });
   }
 
+  const customBgmBridge = createCustomBgmBridge({
+    fetchImpl: (url) => fetch(url),
+    getAudioOutput: () => (isContextRunning() ? { context: audioContext, destination: trackBus } : null),
+    sampleBaseUrl: CONCERT_HALL_SAMPLE_BASE_URL,
+    crossfadeSeconds: BGM_CROSSFADE_SECONDS,
+    onError: (error, pieceId) => {
+      console.error(`BGM: failed to load custom piece ${pieceId}`, error);
+    }
+  });
+
   function setDesiredTrack(trackId) {
     if (trackId !== null && !Object.hasOwn(BGM_TRACK_CATALOG, trackId)) {
       throw new Error(`BGM: unknown track id ${trackId}`);
     }
+    customBgmBridge.setDesiredPiece(null);
     if (trackId === desiredTrackId) return; // same desired track: no-op (never restarts the current track)
     desiredTrackId = trackId;
     liftTrackVeil(BGM_CROSSFADE_SECONDS); // 沈めは鳴っていた曲のもの。曲が替われば、替わる間に解く。
@@ -417,21 +478,47 @@ const bgmController = (() => {
     reconcile();
   }
 
-  // Apply persisted audio settings (BGM on/off + master volume) to the master gain only. The settings API is the
-  // strict source of the validated shape; a malformed shape here is a contract violation and fail-fasts rather
-  // than being papered over. master gain = bgm_enabled ? bgm_volume : 0. The playing source is never restarted.
-  function applyAudioSettings({ bgm_enabled, bgm_volume } = {}) {
+  function setDesiredCustomPiece(piece) {
+    if (piece === null) {
+      customBgmBridge.setDesiredPiece(null);
+      return;
+    }
+    if (desiredTrackId !== null) {
+      desiredTrackId = null;
+      liftTrackVeil(BGM_CROSSFADE_SECONDS);
+      reconcile();
+    }
+    ensureAudioContext();
+    customBgmBridge.setDesiredPiece(piece);
+  }
+
+  // Apply persisted audio settings (BGM + SE on/off + master volumes) to their independent master gains only.
+  // The settings API is the strict 4-key source; a malformed shape or missing key is a contract violation and
+  // fail-fasts rather than being papered over. Playing sources are never restarted.
+  function applyAudioSettings({ bgm_enabled, bgm_volume, se_enabled, se_volume } = {}) {
     if (typeof bgm_enabled !== 'boolean') {
       throw new Error(`BGM: applyAudioSettings bgm_enabled must be a boolean, got ${bgm_enabled}`);
     }
     if (typeof bgm_volume !== 'number' || !Number.isFinite(bgm_volume) || bgm_volume < 0 || bgm_volume > 1) {
       throw new Error(`BGM: applyAudioSettings bgm_volume must be a number within 0..1, got ${bgm_volume}`);
     }
+    if (typeof se_enabled !== 'boolean') {
+      throw new Error(`BGM: applyAudioSettings se_enabled must be a boolean, got ${se_enabled}`);
+    }
+    if (typeof se_volume !== 'number' || !Number.isFinite(se_volume) || se_volume < 0 || se_volume > 1) {
+      throw new Error(`BGM: applyAudioSettings se_volume must be a number within 0..1, got ${se_volume}`);
+    }
     masterGainValue = bgm_enabled ? bgm_volume : 0;
+    seMasterGainValue = se_enabled ? se_volume : 0;
     if (masterGain) {
       const now = audioContext.currentTime;
       masterGain.gain.cancelScheduledValues(now);
       masterGain.gain.setValueAtTime(masterGainValue, now);
+    }
+    if (seMasterGain) {
+      const now = audioContext.currentTime;
+      seMasterGain.gain.cancelScheduledValues(now);
+      seMasterGain.gain.setValueAtTime(seMasterGainValue, now);
     }
   }
 
@@ -441,7 +528,10 @@ const bgmController = (() => {
   function installAutoplayUnlock() {
     const unlock = () => {
       ensureAudioContext().resume()
-        .then(reconcile)
+        .then(() => {
+          reconcile();
+          customBgmBridge.reconcile();
+        })
         .catch((error) => console.error('BGM: autoplay unlock resume failed', error));
     };
     document.addEventListener('click', unlock, { once: true });
@@ -450,8 +540,8 @@ const bgmController = (() => {
 
   installAutoplayUnlock();
 
-  // 一音だけ鳴らす（卒業の星の道で人が灯るたびのチェレスタ）。曲の声とは別に、master gain を通して鳴らす（BGM の on/off・音量に
-  // 従う）。音源は一度だけ decode して持つ。context が動いていない（押す前の autoplay 待ち）間は鳴らさない — 遅れて鳴る一音には
+  // 一音だけ鳴らす（卒業の星路で人が現れるたびのチェレスタ）。曲の声とは別に、master gain 経由で鳴らす（BGM の on/off・音量に
+  // 従う）。音源は一度だけ decode して持つ。context が動いていない（クリック前の autoplay 待機）間は鳴らさない — 遅れて鳴る一音には
   // 意味が無い。読み込みの失敗は曲と同じく無音のまま console.error に出す。
   const oneShotBuffers = new Map();
   function playOneShot(url, { playbackRate, gain }) {
@@ -504,16 +594,42 @@ const bgmController = (() => {
     rampTrackVeil(1, audioContext.sampleRate / 2, seconds);
   }
 
-  // 曲と同じ出口（master gain の手前）。曲のほかの音を組んで鳴らす側へ渡す。context が動いていない間は null（鳴らさない）。
-  function effectOutput() {
-    return isContextRunning() ? { context: audioContext, destination: masterGain } : null;
+  // BGM マスター音量経路の出口（masterGain の手前、trackVeil 非経由）。
+  // 奏楽堂の演奏・再演・お披露目・星の歩み再生など、単一 AudioContext と BGM 設定（bgm_enabled / bgm_volume）を共有する再生器へ渡す。
+  // bgm_enabled: false / bgm_volume: 0 でも masterGain（値 0）を返し、無音のまま演奏状態へ進める。
+  function bgmOutput() {
+    ensureAudioContext();
+    return { context: audioContext, destination: masterGain };
   }
 
-  return { setDesiredTrack, applyAudioSettings, playOneShot, veilTracks, liftTrackVeil, effectOutput };
+  // SE 専用の出口（seMasterGain の手前、masterGain・trackVeil 非経由）。SE 無効・音量 0 なら null。
+  // 無音画面でも初回クリックから鳴らせるよう未生成時は ensureAudioContext() を呼び、running のときだけ返す（suspended は null・遅延なし）。
+  function seOutput() {
+    if (seMasterGainValue === 0) return null;
+    if (!audioContext) ensureAudioContext();
+    return isContextRunning() ? { context: audioContext, destination: seMasterGain } : null;
+  }
+
+  return { setDesiredTrack, setDesiredCustomPiece, applyAudioSettings, playOneShot, veilTracks, liftTrackVeil, bgmOutput, seOutput };
 })();
 
-// 卒業の星の道で人が灯るたびのチェレスタの一音（奏楽堂の同梱の単音・MIT FluidR3。3 半音おきの音源から一番近いものを速さで合わせる）。
-// 灯る順に C メジャーの五音を上っていく（十人で一オクターブ半）。
+const sePlayer = createSePlayer({
+  getOutput: () => {
+    const output = bgmController.seOutput();
+    return output ? output.destination : null;
+  },
+  fetchImpl: (...args) => fetch(...args),
+  onError: (error, seId) => {
+    console.error(`SE: failed to play ${seId}`, error);
+  }
+});
+
+function playSe(seId) {
+  sePlayer.play(seId);
+}
+
+// 卒業の星路で人が現れるたびのチェレスタの一音（奏楽堂の同梱の単音・MIT FluidR3。3 半音おきの音源から一番近いものを速さで合わせる）。
+// 現れる順に C メジャーの五音を上っていく（十人で一オクターブ半）。
 const GRADUATION_ROAD_CELESTA_NOTES = Object.freeze([72, 74, 76, 79, 81, 84, 86, 88, 91, 93]);
 const GRADUATION_ROAD_CELESTA_GAIN = 0.6;
 function playGraduationRoadNote(index) {
@@ -534,25 +650,64 @@ function currentActiveScreenName() {
   return null;
 }
 
-// Recompute the desired BGM track from the current UI state (active screen + 星の揺り籠 overlay open) and hand it
-// to the controller. The overlay is a hub-only override that wins over the screen's own track. A known screen with
-// no mapped track resolves to null → silence (distinct from an unknown screen, which showScreen rejects on entry).
-function syncBgmForUiState() {
-  let target = null;
-  if (graduationRoadMusic) {
-    target = BGM_GRADUATION_ROAD_TRACK;
-  } else if (isRoutingHubStarCradleOpen()) {
-    target = BGM_STAR_CRADLE_TRACK;
-  } else if (placeVeilWaiting()) {
-    // 場所の絵の上の待ちは画面を切り替えない読み込みなので、読み込みの画面の曲を鳴らす。
-    target = BGM_SCREEN_TRACKS['academy-loading'];
-  } else {
-    const screenName = currentActiveScreenName();
-    if (screenName !== null && Object.hasOwn(BGM_SCREEN_TRACKS, screenName)) {
-      target = BGM_SCREEN_TRACKS[screenName];
-    }
+let currentCustomBgm = { custom_bgm_piece_id: null, piece: null };
+let currentConcertHallPieces = [];
+let customBgmAvailable = false;
+
+function resetCustomBgmState() {
+  currentCustomBgm = { custom_bgm_piece_id: null, piece: null };
+  currentConcertHallPieces = [];
+  customBgmAvailable = false;
+  syncBgmForUiState();
+  renderCustomBgmSetting();
+}
+
+function applyCustomBgmState(payload) {
+  const validated = validateCustomBgmPayload(payload);
+  currentCustomBgm = validated;
+  syncBgmForUiState();
+  renderCustomBgmSetting();
+  if (concertHallArrival) renderConcertHallShelf();
+  return validated;
+}
+
+// The states in which the active slot has no custom BGM to offer: no active slot, a non-routing slot, or a
+// 奏楽堂 shelf in an earlier schema (a degraded slot). Each reads as the default BGM with the custom choice
+// hidden, not as an error.
+const CUSTOM_BGM_UNAVAILABLE_ERROR_CODES = Object.freeze(['NO_ACTIVE_SLOT', 'ROUTING_MODE_REQUIRED', 'slot_concert_hall_pieces_incompatible']);
+
+async function refreshCustomBgm() {
+  const payload = await getJson('/api/concert-hall/bgm');
+  return applyCustomBgmState(payload);
+}
+
+async function setCustomBgmPiece(pieceId) {
+  if (pieceId !== null && (typeof pieceId !== 'string' || pieceId.trim() === '')) {
+    throw new Error(`custom BGM pieceId must be a non-empty string or null, got ${pieceId}`);
   }
-  bgmController.setDesiredTrack(target);
+  const payload = await patchJson('/api/concert-hall/bgm', { piece_id: pieceId });
+  return applyCustomBgmState(payload);
+}
+
+// Recompute the desired BGM track from the current UI state (active screen + 星の揺り籠 overlay open) and hand it
+// to the controller. The overlay is a hub-only override that wins over the screen's own track. Daily target screens
+// play the selected custom 奏楽堂 piece when one is active. A known screen with no mapped track resolves to null → silence.
+function syncBgmForUiState() {
+  const desired = resolveDesiredBgm({
+    graduationRoadMusic,
+    starCradleOpen: isRoutingHubStarCradleOpen(),
+    placeVeilWaiting: placeVeilWaiting(),
+    activeScreen: currentActiveScreenName(),
+    screenTracks: dungeonDeepFloorPlaying() ? BGM_SCREEN_TRACKS_DUNGEON_DEEP : BGM_SCREEN_TRACKS,
+    graduationTrack: BGM_GRADUATION_ROAD_TRACK,
+    starCradleTrack: BGM_STAR_CRADLE_TRACK,
+    customPiece: currentCustomBgm.piece
+  });
+  if (desired.kind === 'custom') {
+    bgmController.setDesiredCustomPiece(desired.piece);
+  } else {
+    bgmController.setDesiredTrack(desired.trackId);
+  }
 }
 
 // Read the persisted audio settings once at boot and apply them to the controller, so the stored BGM on/off +
@@ -563,7 +718,7 @@ async function initAudioSettings() {
   try {
     bgmController.applyAudioSettings(await getJson('/api/settings/audio'));
   } catch (error) {
-    bgmController.applyAudioSettings({ bgm_enabled: false, bgm_volume: 0 });
+    bgmController.applyAudioSettings({ bgm_enabled: false, bgm_volume: 0, se_enabled: false, se_volume: 0 });
     console.error('BGM: failed to load audio settings at boot; dropping to silence', error);
     reportError(error);
   }
@@ -573,29 +728,27 @@ let currentField = null;
 let selectableCharacters = [];
 let characterDeleteFlaggedIds = new Set();
 let characterAuthoringCapability = { enabled: true, reason: null, message: null };
-let academyMapSelectedLocationId = null;
+let academyMapMoveInFlight = false;
 let academyCompanionLocationId = null;
 let academyMapCharacterAssignments = {};
-let academyMapAssignmentSignature = '';
 let activeMapRegion = 'academy';
 let academyMapRegionSwitchTimer = null;
 
 const LM_STUDIO_RUNTIME_ERROR_CODES = new Set([
   'LMSTUDIO_CONFIG_REQUIRED',
-  'LMSTUDIO_CONNECTION_UNAVAILABLE'
+  'LMSTUDIO_CONNECTION_UNAVAILABLE',
+  'GEMINI_CONFIG_REQUIRED',
+  'GEMINI_CONNECTION_UNAVAILABLE'
 ]);
 
-// The backend fails fast when an LM output is invalid: the conversation continuation judgment (neither true
-// nor false), and the 星見の窓 strict gates (a JSON answer still broken after its retries, a judgment outside
-// its closed set). Each travels its route's error path (SSE `error` / JSON error) carrying one of these
+// The backend fails fast when an LM output is invalid (e.g. the conversation continuation judgment is neither
+// true nor false). It travels its route's error path (SSE `error` / JSON error) carrying one of these
 // error_codes; the client shows a fixed cause message and routes the player to the LM settings instead of
 // stranding them on the loading screen.
 const INVALID_LLM_OUTPUT_ERROR_CODES = new Set([
-  'INVALID_LLM_CONTINUATION_OUTPUT',
-  'OVERLOOK_GENERATION_FAILED',
-  'OVERLOOK_JUDGMENT_INVALID'
+  'INVALID_LLM_CONTINUATION_OUTPUT'
 ]);
-const INVALID_LLM_OUTPUT_MESSAGE = 'LLM出力が不正です。接続設定やモデルを見直してください。';
+const INVALID_LLM_OUTPUT_MESSAGE = 'LLM出力が不正です。接続設定やモデルを確認してください。';
 
 const magicParameterDefinitions = [
   ['light', '光'],
@@ -623,7 +776,6 @@ const trainingWeekdays = [
   { index: 5, id: 'wind_day', name: '風曜', element: 'wind', element_label: '風' }
 ];
 const CONVERSATION_EDIT_ITEM_ID = 'eternel_cube';
-const FINAL_REPLY_AUTO_END_DELAY_MS = 3000;
 const REFRESH_TASK_TIMEOUT_MS = 3000;
 const ACADEMY_LOADING_MINIMUM_MS = 1000;
 const ACADEMY_MAP_REGION_SWITCH_FLOURISH_MS = 420;
@@ -707,11 +859,14 @@ const trainingOptions = [
   { id: 'spirit_listening', name: '精霊傾聴訓練', element: 'dark', description: '闇魔法とカリスマが、それぞれ50%で1上がります。50%で筋力が1下がります。', effectPreview: '闇50% / カリスマ50% / 筋力50%で-1', weekdayBonusLabel: '闇曜: 闇効果×2' },
   { id: 'star_observation', name: '星詠み観測', element: 'light', description: '学力と光魔法が、それぞれ50%で1上がります。50%で水魔法が1下がります。', effectPreview: '学力50% / 光50% / 水50%で-1', weekdayBonusLabel: '光曜: 光効果×2' }
 ].map((training) => ({ ...training, cardImageUrl: trainingCardImageUrls[training.id] }));
+const GEMINI_DEFAULT_MODEL = 'gemini-3.8-flash';
 let currentWorld = null;
 let currentLmStudioSettings = null;
-let lmStudioFetchedModelOptions = [];
+let lmStudioFetchedModelOptions = null;
+let geminiFetchedModelOptions = [];
+let selectedSettingsProvider = 'lmstudio';
 let currentInventory = { money: 0, items: [] };
-let currentShop = { shop_name: '学院購買部', items: [] };
+let currentShop = null;
 let currentGathering = { points: [] };
 let activeCharacterId = 'character_001';
 // The active routing hub conversation id, non-null exactly while the player is inside the routing hub
@@ -721,6 +876,15 @@ let activeCharacterId = 'character_001';
 // routing turn continues deterministically. null in loop mode and in normal field interactions, so
 // those paths stay byte-equivalent.
 let routingHubConversationId = null;
+// 森のお礼の品: ハブに入るときの判定が今週の delivered の記録を返したとき、その週のハブの言葉の列の先頭に置く地の文の行の中身
+// （{ scene, itemId, itemName, itemIcon, quantity, kindled }）。画面の側だけのもので、会話の履歴にも要求にも入らない。届かない週・判定を
+// 飛ばした入口では null で、ハブを離れると（clearRoutingHubConversation）null に戻る。kindled は行が一度表示されたか。
+let routingHubForestThanks = null;
+// 依頼・研究会の達成の報酬: 達成の自動の帰り道が着くハブの言葉の列の先頭に置く地の文の行の中身（{ gains, money, kindled }。gains は
+// 伸びた能力の名と値の組〔依頼は空〕、money は入った金の額）。帰り道の呼び手（completeErrandFromTurnResult /
+// completeStudyCircleFromTurnResult）が達成の完了の応答から置く。画面の側だけのもので、会話の履歴にも要求にも入らない。ハブを離れると
+// （clearRoutingHubConversation）null に戻る。kindled は行が一度表示されたか。
+let routingHubAchievementReward = null;
 // The active routing errand conversation id, non-null exactly while the player is inside an errand
 // client's conversation (a selectable-roster character on the daytime conversation screen, entered from
 // the errand arrival screen). Unlike the routing hub id it does NOT hold a special actor identity (the
@@ -730,7 +894,7 @@ let routingHubConversationId = null;
 // normal field interactions, so those paths stay byte-equivalent.
 let activeErrandConversationId = null;
 // The active errand's scene data (POST /api/errand/start's `errand`), held as the single source for the
-// daytime errand stage frame (依頼主 standee) + detail popup (依頼の現場 + title/situation). The errand scene
+// daytime errand stage frame (依頼主 standee) + detail popup (依頼 + title/situation). The errand scene
 // is independent of the field's current stage. Set AFTER clearVisibleConversation in startErrandConversation; dropped
 // by clearVisibleConversation in lockstep with activeErrandConversationId so a stale scene never leaks.
 let activeErrandScene = null;
@@ -748,6 +912,9 @@ let activeStudyCircleConversationId = null;
 // in startStudyCircleConversation; dropped by clearVisibleConversation in lockstep with activeStudyCircleConversationId so a
 // stale scene never leaks.
 let activeStudyCircleScene = null;
+// 依頼・研究会の会話の画面に札の部屋から持ち込んで左上に留めている札（{ room, item, leaving }・留めていなければ null）。
+// 札の部屋の作り（chooseRoomCard / dismissHeldRoomCard / clearHeldRoomCard）が持ち、会話の画面を離れる showScreen が片づける。
+let heldRoomCard = null;
 // The active 錬成室 (homunculus atelier) conversation id, non-null exactly while the player is inside a ホムンクルス
 // conversation on the daytime screen (entered from the atelier stay screen). Like the errand / study
 // circle ids it IS sent as the explicit turn conversation id (the backend routes an active-atelier turn by the
@@ -769,6 +936,11 @@ let activeAtelierActor = null;
 // The 錬成室's server-authoritative exit (the post_content_screen held from the latest GET /api/atelier), used by
 // 錬成室を出る. null until the arrival envelope is fetched.
 let atelierExitScreen = null;
+// Whether this visit already wrote to the save (a synthesis, a farewell, a conversation started or finished): from the
+// latest GET /api/atelier (content_entered — server-authoritative), set by a successful synthesis or farewell, and null
+// until the arrival envelope is fetched. Until then the exit gives the week back (returnToRoutingHubBeforeEntry); after
+// it spends the week.
+let atelierContentEntered = null;
 // The routing persona (ルミ) non-selectable actor visual summary, registered from the backend
 // routing-hub-start response ({ character_id: 'lina', display_name, visual_set_id: 'routing_lumi_<variant>',
 // face_url, selection_icon_url, standee_url, available_expressions }). It is the routing actor
@@ -787,6 +959,9 @@ let slotLoadEntryRoute = null;
 // contract from) to re-enter the phase-2 conversation instead of the hub / academy-room landing.
 // null when the active slot is not mid-phase-2 (every ordinary resume stays byte-equivalent).
 let slotLoadGraduationPhase2Reentry = null;
+// true when the active routing save slot is mid-tournament in the weekly arena and load/resume should
+// reopen #academy-arena-screen instead of landing on the routing hub so the bracket or live match resumes in place.
+let slotLoadArenaResume = false;
 // The active global play mode ('loop' | 'routing'), tracked from the same resolved slots route.
 // Conversation end must pick its flow (loop's optimistic detached finalization vs routing's
 // immediate queued dispatch) before the request, so it reads the mode rather than the response.
@@ -808,13 +983,16 @@ let pendingDeleteSlotId = null;
 const SLOT_LOAD_NOTE_MAX_LENGTH = 2000;
 // The player-facing reason on a degraded (incompatible) save slot card, one sentence per compatibility
 // error_code (the closed set GET /api/slots reports in incompatible_slots). The server's
-// compatibility.message is developer copy, so the card never surfaces it. The three old-shape codes (a save
-// that predates a field) share one sentence; a present but broken play_mode says the record is broken.
+// compatibility.message is developer copy, so the card never surfaces it. The old-shape codes (a save
+// that predates a field or holds a surface in an earlier schema) share one sentence; a present but broken
+// play_mode says the record is broken.
 const SLOT_LOAD_OLD_SHAPE_REASON = 'このセーブは古い形のままのため、読み込めません。';
 const SLOT_LOAD_DEGRADED_REASONS = Object.freeze({
   slot_play_mode_missing: SLOT_LOAD_OLD_SHAPE_REASON,
   slot_routing_persona_variant_missing: SLOT_LOAD_OLD_SHAPE_REASON,
   slot_routing_conversation_pointer_missing: SLOT_LOAD_OLD_SHAPE_REASON,
+  slot_footprint_summary_incompatible: SLOT_LOAD_OLD_SHAPE_REASON,
+  slot_concert_hall_pieces_incompatible: SLOT_LOAD_OLD_SHAPE_REASON,
   slot_play_mode_invalid: 'このセーブは記録が壊れているため、読み込めません。'
 });
 
@@ -931,13 +1109,13 @@ async function refreshAllCreatures() {
   });
 }
 
-// The routing hub display stage: a meta location, not a field location. Mirrors the backend routing
-// scene fields (app/src/routingMetaContext.mjs ROUTING_HUB_LOCATION_NAME / ROUTING_HUB_VISIBLE_SITUATION).
+// The routing hub display stage: a meta location, not a field location. Its name is the player-facing
+// 案内人の部屋; the situation mirrors app/src/routingMetaContext.mjs ROUTING_HUB_VISIBLE_SITUATION.
 // It has no background art, so its stage card renders with a blank background instead of the previous
 // field location (e.g. the greenhouse) that the player stood on before entering the hub.
 const ROUTING_HUB_STAGE = Object.freeze({
   id: 'routing-hub',
-  display_name: 'ルーティングハブ',
+  display_name: '案内人の部屋',
   visible_situation: '新しい一週間の始まりを告げ、プレイヤーと次の行き先を話して決める場所。',
   background_url: ''
 });
@@ -1022,9 +1200,13 @@ function enterRoutingHubConversation(conversation) {
 }
 
 // Leave the routing hub: clear the routing conversation id so subsequent normal interactions / loop
-// turns are not treated as routing (no stale id, actor, or hub stage).
+// turns are not treated as routing (no stale id, actor, or hub stage), and empty the hub stage's history so the next
+// landing — the opened hub and the hub without a conversation alike — shows only that landing's rows.
 function clearRoutingHubConversation() {
   routingHubConversationId = null;
+  routingHubStage.surface.setHistory([]);
+  routingHubForestThanks = null;
+  routingHubAchievementReward = null;
   markTerraceGraduation(false);
 }
 
@@ -1103,12 +1285,11 @@ function activeActorIsRoutingPersona() {
 }
 
 // Resolve the routing persona visual actor for a character id, but only while it is the active routing
-// hub actor, or while the hub without a conversation (routingHubStartFailure) shows the last hub conversation's
-// lines, which that persona spoke. This is routing-scoped: an ordinary リナ・クラウゼ conversation on the same `lina`
+// hub actor. This is routing-scoped: an ordinary リナ・クラウゼ conversation on the same `lina`
 // slot must NOT inherit the routing persona variant visual, so it resolves only on the hub.
 function routingActorById(characterId) {
   if (characterId !== ROUTING_PERSONA_CHARACTER_ID) return null;
-  if (!activeActorIsRoutingPersona() && !routingHubStartFailure) return null;
+  if (!activeActorIsRoutingPersona()) return null;
   return routingPersonaActor();
 }
 
@@ -1171,7 +1352,7 @@ function activeCharacter() {
 }
 
 function characterAuthoringMessage() {
-  return characterAuthoringCapability?.message ?? 'デスクトップ版ではキャラクター説明の編集は無効です。ブラウザ実行で編集してください。';
+  return characterAuthoringCapability?.message ?? 'デスクトップアプリではキャラクター説明の編集は無効です。ブラウザ実行で編集してください。';
 }
 
 function characterAuthoringEnabled() {
@@ -1183,7 +1364,7 @@ function characterAuthoringEnabled() {
 // (returnToRoutingHubAfterArrivalFailure) with the failure notice naming the destination instead of staying on the
 // screen's status line.
 function showScreen(name, { rerollAcademyMap = false, skipDungeonRefresh = false, routingArrival = null } = {}) {
-  // Entry fail-fast: the 28 `screens` keys are the closed set of screen ids. An unknown id would silently blank
+  // Entry fail-fast: the `screens` keys are the closed set of screen ids. An unknown id would silently blank
   // every screen (and desync BGM), so it throws here. A known screen with no BGM track is a different, valid case
   // (silence) handled by syncBgmForUiState.
   if (!Object.hasOwn(screens, name)) throw new Error(`showScreen: unknown screen id ${name}`);
@@ -1193,8 +1374,11 @@ function showScreen(name, { rerollAcademyMap = false, skipDungeonRefresh = false
   // Capture the prior active state BEFORE the class toggle below so a true entry (non-loader → loader) is
   // distinguished from an in-place copy/phase update on a loader that is already up.
   const loaderAlreadyActive = document.body.classList.contains('academy-loading-screen-active');
+  // Leaving 『星の歩み』 always stops its その場再生 (and drops a piece still loading), before any other screen shows.
+  if (name !== 'star-journey' && screens['star-journey'].classList.contains('active')) stopStarJourneyPlayback();
   document.body.classList.toggle('title-screen-active', name === 'title');
   document.body.classList.toggle('slot-load-screen-active', name === 'slot-load');
+  document.body.classList.toggle('star-journey-screen-active', name === 'star-journey');
   document.body.classList.toggle('settings-screen-active', name === 'settings');
   document.body.classList.toggle('academy-loading-screen-active', name === 'academy-loading');
   updateViewportMetrics();
@@ -1205,10 +1389,12 @@ function showScreen(name, { rerollAcademyMap = false, skipDungeonRefresh = false
   if (name !== 'academy-loading') academyLoadingStarfield.stop();
   if (name !== 'academy-loading') academyLoadingConstellation.stop();
   if (name !== 'academy-loading') passageEnds();
+  if (name !== 'settings') stopConversationPopupPreview();
+  if (name !== 'academy-training') clearAcademyTrainingParameterHighlight();
   if (name !== 'training') resetTrainingResultDisplay();
   if (name === 'academy-map') {
     ensureAcademyMapCharacterAssignments({ force: rerollAcademyMap });
-    // 昼版マップ: 開くたびにドロワーを閉じ（召喚-only: 開いたドロワーを持ち越さない）、週グリフを更新し、
+    // 昼版マップ: 開くたびにドロワーを閉じて（召喚-only: 開いたドロワーを持ち越さない）、週グリフを更新し、
     // 「昼へ明ける」着地を重ねる。placement / 遷移機構は変えていない。
     closeAcademyMapInfo();
     closeAcademyMapCompanionPopup();
@@ -1225,7 +1411,11 @@ function showScreen(name, { rerollAcademyMap = false, skipDungeonRefresh = false
   if (name === 'academy-loading' && !loaderAlreadyActive && !passageShowing()) academyLoadingConstellation.start();
   if (name === 'academy-conversation-session') renderAcademyConversationSessionScreen();
   if (name === 'academy-room') renderAcademyRoomScreen();
-  if (name === 'routing-hub') routingHubStage.renderScreen();
+  if (name === 'routing-hub') {
+    routingHubStage.renderScreen();
+    hubTerrace.syncCraftPins(currentCraftPins);
+    syncRoutingHubCradleGlobeHalo().catch(reportError);
+  }
   hubTerrace.screenShown(name);
   placeVeilScreenShown(name);
   syncWaitSigil();
@@ -1233,14 +1423,21 @@ function showScreen(name, { rerollAcademyMap = false, skipDungeonRefresh = false
     routingHubStage.stopAmbient();
     routingHubStage.closeInfo();
     // The 星の揺り籠 overlay is a hub-only side-road; leaving the hub closes it so it never persists across screens.
-    closeRoutingHubStarCradle();
+    closeRoutingHubStarCradle({ silent: true });
+    starCradleGlobeHaloToken += 1;
+    setRoutingHubCradleGlobeHalo(false);
   }
-  if (name === 'conversation-day') conversationDayStage.renderScreen();
+  if (name === 'conversation-day') {
+    conversationDayStage.renderScreen();
+    syncConversationDayShowcaseTrigger();
+  }
   if (name !== 'conversation-day') {
+    clearHeldRoomCard();
     conversationDayStage.stopAmbient();
     conversationDayStage.closeInfo();
+    closeConversationDayShowcasePopup();
   }
-  // 札の部屋（依頼の札・研究会の札）に着いた: 待ちの層の下で今週の札を要求し、揃ったら札の部屋が現れる（enterRoomCards）。
+  // 札の部屋（依頼の札・研究会の札）に着いた: 待機幕の層の下で今週の札を要求し、揃ったら札の部屋が現れる（enterRoomCards）。
   const roomCardsRoom = roomCardsRoomOfScreen(name);
   if (roomCardsRoom) {
     roomCardsVisitArrivals.set(roomCardsRoom.kind, routingArrival);
@@ -1274,7 +1471,7 @@ function showScreen(name, { rerollAcademyMap = false, skipDungeonRefresh = false
   // hall is a silent BGM screen and its player is the only voice there, so nothing may keep playing under
   // another screen's music.
   if (name === 'academy-concert-hall') refreshConcertHallScreen().catch(routingArrival ? (error) => returnToRoutingHubAfterArrivalFailure(error, routingArrival, name) : (error) => reportConcertHallScreenError(error, retryConcertHallArrival));
-  if (name !== 'academy-concert-hall') concertHallPlayer.stop();
+  if (name !== 'academy-concert-hall' && name !== 'conversation-day') concertHallPlayer.stop();
   // The 錬成室 arrival is a stay screen (like the workshop / library): showing it fetches GET /api/atelier and
   // renders the 3 slots / 銘棚 / cost / conversation-spent state from the response. A failed fetch (locked gate /
   // non-routing / malformed) throws (no silent empty slots): on the hub dispatch's arrival it returns to the hub,
@@ -1295,12 +1492,7 @@ function showScreen(name, { rerollAcademyMap = false, skipDungeonRefresh = false
   // NPC utterance stream (M-2026-07-06-001). The loungeFlowInFlight guard makes the trailing re-entrant
   // showScreen('academy-lounge') from the loading interstitial a no-op (the reset runs once per genuine entry).
   if (name === 'academy-lounge') enterLoungeScreen({ routingArrival }).catch(reportLoungeScreenError);
-  // The 星見の窓 (overlook) is a routing-only content destination reached through the hub dispatch (overlook →
-  // academy-overlook). Showing it enters under a loading cover (or, on the trailing re-show after a cover of its
-  // own, resumes the entry that is already live); leaving it stops the frame loop and the talk ambient. The field
-  // poll follows the entry's state, not the screen, so a focus wait under the loading cover keeps reading it.
-  if (name === 'academy-overlook') enterOrResumeOverlookScreen().catch(reportOverlookScreenError);
-  if (name !== 'academy-overlook') suspendOverlookScreen();
+  if (name === 'shop') refreshCraftPins().catch(reportError);
   if (name === 'gathering') refreshGathering().catch(reportError);
   // Normally opening the dungeon screen re-fetches its state to render the entry/active view. The
   // enter flow already holds the fresh board from the enter stream, so it activates the screen with
@@ -1491,8 +1683,6 @@ function setAcademyLoadingDestinationCopy(nextScreen, { copyKey = null, loadingC
   }
   // ハブへ入る字の印。夜の道行きの層（metaJourney.js）はこの字を星の道に写さない。
   screens['academy-loading'].toggleAttribute('data-hub-entry', copy === ROUTING_HUB_ENTRY_LOADING_COPY);
-  // 星見の窓へ入る道の印。この道の箱だけは待ちのアイコンを出さず、星座を描く（style.css）。
-  screens['academy-loading'].toggleAttribute('data-overlook-entry', copy === OVERLOOK_ENTRY_LOADING_COPY);
   syncWaitSigil();
 }
 
@@ -1509,20 +1699,20 @@ function notifyAcademyLoadingProgress() {
 
 // ── 場所の絵の上の待ち（#place-veil）: 読み込みの箱の代わりに、場所の絵を画面いっぱいに残して待つ ─────────────────────────────
 // 画面は切り替えず、いまの画面の上に全画面の層を置く。地は呼び出し側が渡す場所の絵（art）か、null ならいまの画面そのまま。dim で
-// 読み込みの夜の絵と同じ暗がりを薄く掛け、星々を瞬かせる。待つあいだは右下で待ちのアイコンが回る（syncWaitSigil）。地の絵は、ある画面
-// （artScreen: 置き方を読んだ画面）の絵である。待ちの終わりは showScreen が決める: 行き先の画面（until）が出たら、ending が 'fade' なら
+// 読み込みの夜の絵と同じ暗がりを薄く掛け、星々を瞬かせる。待機中は右下で待機アイコンが回る（syncWaitSigil）。地の絵は、ある画面
+// （artScreen: 配置を読んだ画面）の絵である。待機の終了は showScreen が決める: 行き先の画面（until）が出たら、ending が 'fade' なら
 // PLACE_VEIL_LEAVE_MS で薄れて行き先が現れる。着いた画面が地の絵の画面なら（同じ絵へ着く・出かける道）暗がりを解きながら薄れ
 // （leaving）、違う絵の画面なら（帰り道）暗がりを掛けたまま層ごと薄れ（parting）、場所の絵を明るくしない。'cut' ならその場で消える。
-// 行き先でない画面が出たとき（設定の画面への誘い）もその場で消える。heldForArrival の待ちは、行き先の画面が出ても残り、着いた画面が
-// 自分の入りの要求を待ちきったところ（placeVeilArrived）で同じように終わる（談話室・競売場）。失敗で終える待ちは、戻し先を出す前に
+// 行き先でない画面が出たとき（設定の画面への誘い）もその場で消える。heldForArrival の待機幕は、行き先の画面が出ても残り、着いた画面が
+// 自分の入りの要求を完了したところ（placeVeilArrived）で同じように終わる（談話室・競売場）。失敗で終える待機幕は、戻し先を出す前に
 // stopPlaceVeil で夜へ沈める。
 // 層は送り出しの幕（#terrace-opened）より上にある。始まりは三つ: fromNight の待ち（送り出しの幕が満ちた夜から入る道）は、暗がりと
-// 星々を最初から掛けたまま、地の絵だけが夜から 1.2s（style.css の place-veil-rise）で落ち着いた姿へ浮かび上がる。riseHeld の
-// fromNight の待ちは、risePlaceVeil が呼ばれるまで絵を夜に留める。riseOverScreen の待ち（夜の無いところから帰る道）は、層全体（絵・
-// 暗がり・星々）がいまの画面の上で 1.2s かけて浮かぶ。どちらでもない待ちはその場で落ち着いた姿で上がる。
+// 星々を最初から掛けたまま、地の絵だけが夜から 1.2s（styles/place-veil.css の place-veil-rise）で落ち着いた姿へ浮かび上がる。riseHeld の
+// fromNight の待機幕は、risePlaceVeil が呼ばれるまで絵を夜に留める。riseOverScreen の待機幕（夜の無いところから帰る経路）は、層全体（絵・
+// 暗がり・星々）がいまの画面の上で 1.2s かけて浮かぶ。どちらでもない待機幕はその場で落ち着いた姿で上がる。
 // 帰り道は一本の帰りの入り口（beginPlaceReturn）だけが層を上げる。
 // 画面を切り替えないので、待つあいだの曲は読み込みの画面の曲にする（syncBgmForUiState）。
-// 待つあいだは下の画面たち（main.layout）を inert にし、見えない言葉の欄へ focus も字も入らないようにする。待ちが終わる（薄れ始める）か
+// 待つあいだは下の画面たち（main.layout）を inert にし、見えない言葉の欄へ focus も字も入らないようにする。待機が終わる（薄れ始める）か
 // 層が下りたところで解く。
 const placeVeil = document.querySelector('#place-veil');
 const placeVeilScreens = document.querySelector('main.layout');
@@ -1530,10 +1720,10 @@ const placeVeilStarfield = createStarfieldAmbient({ canvasSelector: '#place-veil
 const PLACE_VEIL_ENDINGS = new Set(['fade', 'cut']);
 const PLACE_VEIL_LEAVE_MS = 1200;
 const PLACE_VEIL_STOP_MS = 1200;
-// riseOverScreen の浮かび（style.css の place-veil-rise-over）の長さ。
+// riseOverScreen の浮かび（styles/place-veil.css の place-veil-rise-over）の長さ。
 const PLACE_VEIL_RISE_MS = 1200;
 // 待っているあいだだけ { until, ending, heldForArrival, artScreen, raisedAt, holdUntil }、ほかは null。artScreen は地の絵の画面
-// （地が画面そのままなら null）。holdUntil は帰り道の待ちが着く画面を出してよい時刻（Date.now() の ms・帰り道でない待ちは null）。
+// （地が画面そのままなら null）。holdUntil は帰り道の待機幕が着く画面を出してよい時刻（Date.now() の ms・帰り道でない待機幕は null）。
 let placeVeilWait = null;
 let placeVeilLeaveTimer = null;
 
@@ -1551,10 +1741,10 @@ function takeDownPlaceVeil() {
   syncWaitSigil();
 }
 
-// 層の地の絵の置き方は、相手の画面が宣言したもの（--place-art-size・--place-art-position。窓の座標で書かれ、画面は自分の地の絵も
+// 層の地の絵の置き方は、相手の画面が宣言したもの（--place-art-size・--place-art-position。ビューポート座標で書かれ、画面は自分の地の絵も
 // この二つで敷く）をそのまま読む。縁をぼかす画面は縁の扱い（--place-art-mask・--place-art-mask-composite。絵の大きさに対する
 // mask）も宣言して自分の絵もこれでぼかし、層も同じ縁を絵に掛ける。縁の宣言の無い画面の層はぼかさない。相手の画面は、入る道なら
-// 行き先（until）、露台へ戻る道なら層を上げる前に出ていた画面。置き方の宣言の無い画面へ絵つきの層は上げず、縁の宣言が片方だけの
+// 行き先（until）、ハブへ戻る経路なら層を上げる前に出ていた画面。置き方の宣言の無い画面へ絵つきの層は上げず、縁の宣言が片方だけの
 // 画面も throw。
 function placeArtPlacement(screenName) {
   if (!Object.hasOwn(screens, screenName)) throw new Error(`place veil: no screen ${JSON.stringify(screenName)} to read the art placement from`);
@@ -1591,7 +1781,7 @@ function raisePlaceVeil({ art, dim, until, ending, heldForArrival = false, fromN
   placeVeilWait = { until, ending, heldForArrival, artScreen, raisedAt, holdUntil: returning ? placeVeilReturnHoldFrom(raisedAt) : null };
   placeVeilScreens.inert = true;
   placeVeil.dataset.veilGround = art === null ? 'screen' : 'art';
-  // 層を上げたときに出ていた画面（地が画面そのままのとき、待ちのアイコンの置き場が読む。style.css）。
+  // 層を上げたときに出ていた画面（地が画面そのままのとき、待機アイコンの配置ルールが参照する。styles/wait-sigil.css）。
   placeVeil.dataset.veilOver = currentActiveScreenName();
   placeVeil.dataset.veilDim = dim ? 'night' : 'none';
   if (fromNight) placeVeil.dataset.veilFrom = 'night';
@@ -1621,22 +1811,22 @@ function raisePlaceVeil({ art, dim, until, ending, heldForArrival = false, fromN
   syncBgmForUiState();
 }
 
-// 帰り道の待ちが着く画面を出してよい時刻: 最短 ACADEMY_LOADING_MINIMUM_MS と、浮かびの済む PLACE_VEIL_RISE_MS（動きを減らす設定では
+// 帰り道の待機幕が着く画面を出してよい時刻: 最短 ACADEMY_LOADING_MINIMUM_MS と、浮かびの済む PLACE_VEIL_RISE_MS（動きを減らす設定では
 // 浮かびが無い）の遅いほう。
 function placeVeilReturnHoldFrom(raisedAt) {
   const rise = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : PLACE_VEIL_RISE_MS;
   return raisedAt + Math.max(ACADEMY_LOADING_MINIMUM_MS, rise);
 }
 
-// 帰り道の待ちが着く画面を出してよい時刻まで待つ（帰り道でない待ち・待ちの無いときはその場で済む）。
+// 帰り道の待機幕が着く画面を出してよい時刻まで待つ（帰り道でない待機幕・待機幕が無いときはその場で済む）。
 async function placeVeilReturnHeld() {
   if (placeVeilWait === null || placeVeilWait.holdUntil === null) return;
   const left = placeVeilWait.holdUntil - Date.now();
   if (left > 0) await sleep(left);
 }
 
-// 上がっている待ちを帰り道の待ちにして続ける（送り出しの層の下で着けなかった道・帰りの要求の前に上げた待ち）: 待つ先を until に
-// 替え、着いた画面の入りを待つ形をやめる。地の絵と置き方はそのまま。最短は層が上がった時刻から数える。
+// 上がっている待機幕を帰り道の待機幕にして続ける（送り出しの層の下で着けなかった経路・帰りの要求の前に上げた待機幕）: 待つ先を until に
+// 替え、着いた画面の入りを待つ形をやめる。地の絵と置き方はそのまま。最短時間は層が上がった時刻から計測する。
 function continuePlaceVeilTo(until) {
   if (placeVeilWait === null) throw new Error('place veil: no wait to continue');
   if (!Object.hasOwn(screens, until)) throw new Error(`place veil: unknown screen ${JSON.stringify(until)} to continue the wait to`);
@@ -1646,7 +1836,7 @@ function continuePlaceVeilTo(until) {
   if (placeVeilWait.holdUntil === null) placeVeilWait.holdUntil = placeVeilReturnHoldFrom(placeVeilWait.raisedAt);
 }
 
-// 夜に留めていた待ちの絵を浮かび上がらせ、落ち着いた姿になったところで解決する（動きを減らす設定では待たない）。
+// 夜に留めていた待機幕の絵を浮かび上がらせ、落ち着いた姿になったところで解決する（動きを減らす設定では待たない）。
 async function risePlaceVeil() {
   if (placeVeilWait === null || placeVeil.dataset.veilRise !== 'held') throw new Error('place veil: no wait holding its rise in the night');
   delete placeVeil.dataset.veilRise;
@@ -1665,14 +1855,14 @@ async function stopPlaceVeil() {
   syncBgmForUiState();
 }
 
-// showScreen のたびに呼ぶ（画面が切り替わった後）。heldForArrival の待ちは、行き先の画面が出ただけでは終わらない。
+// showScreen のたびに呼ぶ（画面が切り替わった後）。heldForArrival の待機幕は、行き先の画面が出ただけでは終わらない。
 function placeVeilScreenShown(name) {
   if (placeVeilWait === null) return;
   if (placeVeilWait.heldForArrival && name === placeVeilWait.until) return;
   endPlaceVeilWait(name);
 }
 
-// heldForArrival の待ちを、着いた画面が入りの要求を待ちきったところで終える。
+// heldForArrival の待機幕を、着いた画面が入りの要求を完了したところで終える。
 function placeVeilArrived() {
   if (placeVeilWait === null || !placeVeilWait.heldForArrival) throw new Error('place veil: no wait held for an arrival');
   const name = currentActiveScreenName();
@@ -1682,7 +1872,7 @@ function placeVeilArrived() {
 }
 
 // 着いた画面が自分の入りを待つ（談話室・競売場）: 送り出しから続く待ち（行き先の画面が出ても残る層）にそのまま乗る。送り出しを経ない
-// 入り（開発用の入口・競売の再開）は、その画面を地にして待ちを上げる。
+// 入り（開発用の入口・競売の再開）は、その画面を地にして待機幕を上げる。
 function placeVeilForArrival(screen) {
   if (placeVeilWait === null) {
     raisePlaceVeil({ art: null, dim: true, until: screen, ending: 'fade', heldForArrival: true });
@@ -1710,17 +1900,16 @@ function endPlaceVeilWait(name) {
   placeVeilLeaveTimer = setTimeout(takeDownPlaceVeil, PLACE_VEIL_LEAVE_MS);
 }
 
-// 待ちのアイコン（#wait-sigil）: 場所の絵の上の待ちのあいだと、読み込みの箱が出ているあいだ（会話へ移るあいだと星見の窓へ入る道の箱を除く）と、
-// 画面の中の待ちの印（screenWaitMark）が見えているあいだ、右下で回り続ける。層が晴れる・夜へ沈む（leaving・stopped）あいだは層と
-// 一緒に薄れ、層が下りたところで消える。ほかの終わりはその場で消える。待ちの層・読み込みの箱・会話へ移るあいだの出入りのたびに呼び、
-// 画面の中の印の出入り（置き換え・札や画面の開け閉め）は下の見張りが呼ぶ。アイコンの属性は変わるときだけ書く（見張りが自分の書き込みで
+// 待機アイコン（#wait-sigil）: 場所の絵の上で待っているあいだと、読み込みの箱が出ているあいだ（会話へ移るあいだを除く）と、
+// 画面の中の待機マーク（screenWaitMark）が見えているあいだ、右下で回り続ける。層が晴れる・夜へ沈む（leaving・stopped）あいだは層と
+// 一緒に薄れ、層が下りたところで消える。ほかの終わりはその場で消える。待機幕の層・読み込みダイアログ・会話へ移るあいだの出入りのたびに呼び、
+// 画面の中のマークの出入り（置き換え・札や画面の開閉）は下のオブザーバーが呼ぶ。アイコンの属性は変わるときだけ書く（オブザーバーが自分の書き込みで
 // 回り続けないように）。
 const waitSigil = document.querySelector('#wait-sigil');
 
 function syncWaitSigil() {
   const boxWaiting = document.body.classList.contains('academy-loading-screen-active')
-    && !passageShowing()
-    && !screens['academy-loading'].hasAttribute('data-overlook-entry');
+    && !passageShowing();
   const screenWaiting = [...document.querySelectorAll('.screen-wait-mark')].some((mark) => mark.checkVisibility());
   if (placeVeilWait !== null || boxWaiting || screenWaiting) {
     setWaitSigilState('turning');
@@ -1747,8 +1936,8 @@ function setWaitSigilState(state) {
   }
 }
 
-// 画面の中の待ちの印: 字で待ちを示していた所に、字の代わりに置く見えない印。印が見えているあいだ（印のある画面・札・欄が出ている
-// あいだ）右下で待ちのアイコンが回り、届いたものが印を置き換えるか、印を抱えた札や画面が閉じるとアイコンは消える。name は読み上げの名で、
+// 画面の中の待機マーク: 文字で待機を示していた所に、文字の代わりに置く見えない印。印が見えているあいだ（印のある画面・札・欄が出ている
+// あいだ）右下で待機アイコンが回り、届いたものが印を置き換えるか、印を抱えた札や画面が閉じるとアイコンは消える。name は読み上げの名で、
 // 名を持たない印は読み上げない。
 function screenWaitMark(name = null) {
   const mark = document.createElement('span');
@@ -1764,9 +1953,9 @@ function screenWaitMark(name = null) {
 
 new MutationObserver(syncWaitSigil).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class'] });
 
-// 場所の絵の上で要求を待つ。読み込みの箱と同じく最短 ACADEMY_LOADING_MINIMUM_MS は待ち、失敗は reportLoadingError に通す（設定の
-// 画面への誘いはそこで層ごと去る）。ほかの失敗は、onFailure が 'sink' なら夜へ沈めてから、'keep' なら待ちを上げたまま投げ直し、
-// 呼び出し側の戻し先へ渡す（'keep' はハブへ帰る道に戻す呼び出し側が選ぶ: 帰りの入り口が同じ待ちを続ける）。
+// 場所の絵の上で要求を待つ。読み込みダイアログと同じく最短 ACADEMY_LOADING_MINIMUM_MS は待ち、失敗は reportLoadingError へ渡す（設定の
+// 画面への誘いはそこで層ごと去る）。ほかの失敗は、onFailure が 'sink' なら夜へ沈めてから、'keep' なら待機幕を上げたまま投げ直し、
+// 呼び出し側の戻し先へ渡す（'keep' はハブへ帰る経路に戻す呼び出し側が選ぶ: 帰りの入り口が同じ待機幕を続ける）。
 const PLACE_VEIL_FAILURE_HANDLING = new Set(['sink', 'keep']);
 async function awaitUnderPlaceVeil(readiness, { onFailure }) {
   if (!PLACE_VEIL_FAILURE_HANDLING.has(onFailure)) throw new Error(`place veil: onFailure must be one of ${[...PLACE_VEIL_FAILURE_HANDLING].join(', ')}, got ${JSON.stringify(onFailure)}`);
@@ -2351,6 +2540,11 @@ function selectSettingsCategory(category) {
     tab.classList.toggle('is-active', active);
     tab.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
+  if (category === 'conversation-popup') {
+    playConversationPopupPreview();
+  } else {
+    stopConversationPopupPreview();
+  }
 }
 
 // Open the settings screen and reflect every persisted settings section from disk. Every settings
@@ -2373,10 +2567,7 @@ function refreshSettingsScreen() {
 
 for (const tab of tabs) {
   tab.addEventListener('click', () => {
-    if (tab.dataset.screen === 'event') {
-      openEventTab().catch(reportError);
-      return;
-    }
+    playSe('ui-select');
     if (tab.dataset.screen === 'slot-load') {
       openLoadScreen({ canResumePlay: document.body.classList.contains('play-mode') }).catch(reportError);
       return;
@@ -2409,6 +2600,11 @@ async function postJson(url, body) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body)
   });
+  return readJsonResponse(response, url);
+}
+
+async function deleteJson(url) {
+  const response = await fetch(url, { method: 'DELETE' });
   return readJsonResponse(response, url);
 }
 
@@ -2445,6 +2641,9 @@ function defaultLmStudioSettings() {
     model: '',
     chat_model: '',
     reflection_model: '',
+    gemini_model: GEMINI_DEFAULT_MODEL,
+    gemini_default_model: GEMINI_DEFAULT_MODEL,
+    has_gemini_key: false,
     timeout_ms: null,
     stream: false,
     thinking_effort: null,
@@ -2456,12 +2655,20 @@ function defaultLmStudioSettings() {
 function lmStudioSettingsElements() {
   return {
     status: document.querySelector('#lmstudio-settings-status'),
+    providerButtons: [...document.querySelectorAll('.settings-provider-option')],
+    lmstudioPanel: document.querySelector('#settings-provider-panel-lmstudio'),
+    geminiPanel: document.querySelector('#settings-provider-panel-gemini'),
     host: document.querySelector('#lmstudio-host'),
     port: document.querySelector('#lmstudio-port'),
     model: document.querySelector('#lmstudio-model'),
     thinkingEffort: document.querySelector('#lmstudio-thinking-effort'),
     modelStatus: document.querySelector('#lmstudio-model-status'),
-    fetchModelsButton: document.querySelector('#fetch-lmstudio-models')
+    fetchModelsButton: document.querySelector('#fetch-lmstudio-models'),
+    geminiApiKey: document.querySelector('#gemini-api-key'),
+    geminiKeyStatus: document.querySelector('#gemini-key-status'),
+    geminiModel: document.querySelector('#gemini-model'),
+    geminiModelStatus: document.querySelector('#gemini-model-status'),
+    fetchGeminiModelsButton: document.querySelector('#fetch-gemini-models')
   };
 }
 
@@ -2486,6 +2693,14 @@ function effectiveLmStudioModel(settings = currentLmStudioSettings) {
   return normalizeLmStudioModelValue(settings?.model ?? settings?.chat_model ?? settings?.reflection_model ?? '');
 }
 
+function effectiveGeminiDefaultModel(settings = currentLmStudioSettings) {
+  return normalizeLmStudioModelValue(settings?.gemini_default_model) || GEMINI_DEFAULT_MODEL;
+}
+
+function effectiveGeminiModel(settings = currentLmStudioSettings) {
+  return normalizeLmStudioModelValue(settings?.gemini_model) || effectiveGeminiDefaultModel(settings);
+}
+
 function normalizeLmStudioModelOptions(models = []) {
   return models
     .map((entry) => {
@@ -2504,7 +2719,7 @@ function setLmStudioSettingsStatus(message) {
   if (status) status.textContent = message;
 }
 
-// 設定の欄の待ち: 状態の行の字の代わりに画面の中の待ちの印を置く（右下で待ちのアイコンが回る）。
+// 設定の欄の待機表示: 状態の行の文字の代わりに画面の中の待機マークを置く（右下で待機アイコンが回る）。
 function showSettingsStatusWait(status) {
   if (status) status.replaceChildren(screenWaitMark());
 }
@@ -2514,15 +2729,78 @@ function setLmStudioModelStatus(message) {
   if (modelStatus) modelStatus.textContent = message;
 }
 
+function setGeminiModelStatus(message) {
+  const { geminiModelStatus } = lmStudioSettingsElements();
+  if (geminiModelStatus) geminiModelStatus.textContent = message;
+}
+
+function setSettingsProviderView(provider) {
+  if (provider !== 'lmstudio' && provider !== 'gemini') {
+    throw new Error(`unknown LLM provider: ${provider}`);
+  }
+  selectedSettingsProvider = provider;
+  const { providerButtons, lmstudioPanel, geminiPanel } = lmStudioSettingsElements();
+  if (lmstudioPanel) lmstudioPanel.hidden = provider !== 'lmstudio';
+  if (geminiPanel) geminiPanel.hidden = provider !== 'gemini';
+  for (const button of providerButtons) {
+    const active = button.dataset.llmProvider === provider;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+}
+
+function renderGeminiKeyStatus(hasKey) {
+  const { geminiKeyStatus } = lmStudioSettingsElements();
+  if (!geminiKeyStatus) return;
+  geminiKeyStatus.textContent = hasKey ? '設定済み' : '未設定';
+  geminiKeyStatus.dataset.keyState = hasKey ? 'configured' : 'unset';
+}
+
+function renderGeminiModelOptions(settings = currentLmStudioSettings, { preferredModel = null } = {}) {
+  const { geminiModel } = lmStudioSettingsElements();
+  if (!geminiModel) return;
+  const defaultModel = effectiveGeminiDefaultModel(settings);
+  const selectedModel = normalizeLmStudioModelValue(preferredModel) || effectiveGeminiModel(settings) || defaultModel;
+  const fetchedOptions = normalizeLmStudioModelOptions(geminiFetchedModelOptions);
+  const hasCurrentValue = fetchedOptions.some((option) => option.id === selectedModel);
+  const options = fetchedOptions.slice();
+  if (fetchedOptions.length === 0) {
+    options.push({ id: selectedModel, label: selectedModel });
+    if (defaultModel !== selectedModel) {
+      options.push({ id: defaultModel, label: defaultModel });
+    }
+  } else if (selectedModel && !hasCurrentValue) {
+    options.unshift({ id: selectedModel, label: `${selectedModel}（現在の保存値・一覧外）` });
+  }
+
+  geminiModel.innerHTML = '';
+  for (const option of options) {
+    geminiModel.append(new Option(option.label, option.id));
+  }
+  geminiModel.value = selectedModel;
+
+  if (selectedModel && !hasCurrentValue && fetchedOptions.length > 0) {
+    setGeminiModelStatus(`現在モデル: ${selectedModel}（取得した一覧には見つかりませんでした）`);
+  } else if (selectedModel) {
+    setGeminiModelStatus('');
+  } else {
+    setGeminiModelStatus('未選択');
+  }
+}
+
 function renderLmStudioModelOptions(settings = currentLmStudioSettings) {
   const { model } = lmStudioSettingsElements();
   if (!model) return;
   const selectedModel = effectiveLmStudioModel(settings);
-  const fetchedOptions = normalizeLmStudioModelOptions(lmStudioFetchedModelOptions);
+  const isFetched = Array.isArray(lmStudioFetchedModelOptions);
+  const fetchedOptions = isFetched ? normalizeLmStudioModelOptions(lmStudioFetchedModelOptions) : [];
   const hasCurrentValue = fetchedOptions.some((option) => option.id === selectedModel);
   const options = fetchedOptions.slice();
   if (selectedModel && !hasCurrentValue) {
-    options.unshift({ id: selectedModel, label: `${selectedModel}（現在の保存値・一覧外）` });
+    options.unshift({
+      id: selectedModel,
+      label: isFetched ? `${selectedModel}（現在の保存値・一覧外）` : selectedModel
+    });
   }
 
   model.innerHTML = '';
@@ -2535,7 +2813,7 @@ function renderLmStudioModelOptions(settings = currentLmStudioSettings) {
   if (selectedModel && !hasCurrentValue && fetchedOptions.length > 0) {
     setLmStudioModelStatus(`現在モデル: ${selectedModel}（取得した一覧には見つかりませんでした）`);
   } else if (selectedModel) {
-    setLmStudioModelStatus(`現在モデル: ${selectedModel}`);
+    setLmStudioModelStatus('');
   } else {
     setLmStudioModelStatus('未選択');
   }
@@ -2544,26 +2822,34 @@ function renderLmStudioModelOptions(settings = currentLmStudioSettings) {
 function renderLmStudioSettings(settings = currentLmStudioSettings ?? defaultLmStudioSettings()) {
   if (!settings) return;
   const { host, port, thinkingEffort } = lmStudioSettingsElements();
+  const provider = settings.provider === 'gemini' ? 'gemini' : 'lmstudio';
+  setSettingsProviderView(provider);
   if (host) host.value = settings.host ?? '127.0.0.1';
   if (port) port.value = String(settings.port ?? 1234);
   if (thinkingEffort) thinkingEffort.value = normalizeLmStudioThinkingEffortSelectValue(settings.thinking_effort);
   renderLmStudioModelOptions(settings);
-  setLmStudioSettingsStatus(`現在: ${settings.base_url}`);
+  renderGeminiKeyStatus(Boolean(settings.has_gemini_key));
+  renderGeminiModelOptions(settings);
+  setLmStudioSettingsStatus(provider === 'gemini' && !settings.has_gemini_key ? '現在: Gemini API（APIキー未設定）' : '');
 }
 
 async function loadLmStudioSettings() {
-  showSettingsStatusWait(lmStudioSettingsElements().status);
+  const { status, geminiApiKey } = lmStudioSettingsElements();
+  showSettingsStatusWait(status);
+  if (geminiApiKey) geminiApiKey.value = '';
   try {
     currentLmStudioSettings = await getJson('/api/settings/lmstudio');
   } catch (error) {
-    if (error?.errorCode !== 'LMSTUDIO_CONFIG_REQUIRED') throw error;
+    if (error?.errorCode !== 'LMSTUDIO_CONFIG_REQUIRED' && error?.errorCode !== 'GEMINI_CONFIG_REQUIRED') throw error;
     currentLmStudioSettings = defaultLmStudioSettings();
-    lmStudioFetchedModelOptions = [];
+    lmStudioFetchedModelOptions = null;
+    geminiFetchedModelOptions = [];
     renderLmStudioSettings(currentLmStudioSettings);
-    setLmStudioSettingsStatus('LM Studioの設定が必要です。設定画面で接続先とモデルを保存してください。');
+    setLmStudioSettingsStatus('接続設定が必要です。接続先とモデルを設定してください。');
     return currentLmStudioSettings;
   }
-  lmStudioFetchedModelOptions = [];
+  lmStudioFetchedModelOptions = null;
+  geminiFetchedModelOptions = [];
   renderLmStudioSettings(currentLmStudioSettings);
   return currentLmStudioSettings;
 }
@@ -2603,9 +2889,7 @@ function lmStudioTransportFailureMessage(payload) {
 function lmStudioModelListFailureMessage(error) {
   const payload = error?.payload;
   if (payload?.error_code === LM_STUDIO_MODEL_LIST_UNAVAILABLE_CODE) return lmStudioTransportFailureMessage(payload);
-  const reason = String(payload?.error ?? error?.message ?? '').trim();
-  if (!reason) throw new Error('model list request failed without a reason');
-  return `モデル一覧の取得に失敗しました: ${reason}`;
+  return MODEL_LIST_FAILURE_LINE;
 }
 
 async function fetchLmStudioModels() {
@@ -2627,8 +2911,7 @@ async function fetchLmStudioModels() {
     const payload = (await readJsonResponse(response, '/api/settings/lmstudio/models')) ?? { models: [] };
     lmStudioFetchedModelOptions = normalizeLmStudioModelOptions(payload.models);
     renderLmStudioModelOptions(currentLmStudioSettings);
-    setLmStudioSettingsStatus(`現在: ${payload.base_url}`);
-    if ((lmStudioFetchedModelOptions ?? []).length === 0) {
+    if (lmStudioFetchedModelOptions.length === 0) {
       setLmStudioModelStatus('利用可能なモデルは返ってきませんでした。');
     }
     return payload;
@@ -2637,13 +2920,52 @@ async function fetchLmStudioModels() {
     try {
       message = lmStudioModelListFailureMessage(error);
     } catch (contractError) {
-      setLmStudioModelStatus(contractError.message);
+      setLmStudioModelStatus(MODEL_LIST_FAILURE_LINE);
       throw contractError;
     }
     setLmStudioModelStatus(message);
     throw error;
   } finally {
     if (fetchModelsButton) fetchModelsButton.disabled = false;
+  }
+}
+
+async function fetchGeminiModels() {
+  const { geminiApiKey, fetchGeminiModelsButton, geminiModel, geminiModelStatus } = lmStudioSettingsElements();
+  showSettingsStatusWait(geminiModelStatus);
+  if (fetchGeminiModelsButton) fetchGeminiModelsButton.disabled = true;
+  const typedKey = String(geminiApiKey?.value ?? '').trim();
+  try {
+    const response = await fetch('/api/settings/gemini/models', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(typedKey ? { api_key: typedKey } : {})
+    });
+    const payload = (await readJsonResponse(response, '/api/settings/gemini/models')) ?? { models: [] };
+    geminiFetchedModelOptions = normalizeLmStudioModelOptions(payload.models);
+    if (currentLmStudioSettings) {
+      currentLmStudioSettings = {
+        ...currentLmStudioSettings,
+        gemini_default_model: normalizeLmStudioModelValue(payload.default_model) || effectiveGeminiDefaultModel(currentLmStudioSettings),
+        has_gemini_key: Boolean(payload.has_gemini_key)
+      };
+    }
+    renderGeminiKeyStatus(Boolean(payload.has_gemini_key));
+    const currentSelection = normalizeLmStudioModelValue(geminiModel?.value);
+    const defaultModel = normalizeLmStudioModelValue(payload.default_model) || effectiveGeminiDefaultModel(currentLmStudioSettings);
+    const preferredModel = currentSelection && geminiFetchedModelOptions.some((o) => o.id === currentSelection)
+      ? currentSelection
+      : (normalizeLmStudioModelValue(payload.current) || defaultModel);
+    renderGeminiModelOptions(currentLmStudioSettings, { preferredModel });
+    if (geminiFetchedModelOptions.length === 0) {
+      setGeminiModelStatus('利用可能なモデルは返ってきませんでした。');
+    }
+    return payload;
+  } catch (error) {
+    setGeminiModelStatus(MODEL_LIST_FAILURE_LINE);
+    throw error;
+  } finally {
+    if (fetchGeminiModelsButton) fetchGeminiModelsButton.disabled = false;
   }
 }
 
@@ -2667,6 +2989,7 @@ async function saveLmStudioSettings() {
   // unchanged. No silent retry or fallback.
   try {
     const saved = await patchJson('/api/settings/lmstudio', {
+      provider: 'lmstudio',
       host: host?.value,
       port: Number(port?.value || 1234),
       model: selectedModel,
@@ -2675,12 +2998,56 @@ async function saveLmStudioSettings() {
     if (!saved) throw new Error('LM Studio settings save returned no body');
     currentLmStudioSettings = saved;
     renderLmStudioSettings(currentLmStudioSettings);
-    setLmStudioSettingsStatus(`反映しました: ${currentLmStudioSettings?.base_url ?? ''}`);
     return currentLmStudioSettings;
   } catch (error) {
-    setLmStudioSettingsStatus(settingsSaveErrorMessage(error, 'LM Studio'));
+    setLmStudioSettingsStatus(settingsSaveFailureLine('LM Studio'));
     throw error;
   }
+}
+
+async function saveGeminiSettings() {
+  const { geminiApiKey, geminiModel } = lmStudioSettingsElements();
+  const typedKey = String(geminiApiKey?.value ?? '').trim();
+  const hasSavedKey = Boolean(currentLmStudioSettings?.has_gemini_key);
+  const selectedModel = normalizeLmStudioModelValue(geminiModel?.value) || effectiveGeminiDefaultModel(currentLmStudioSettings);
+  if (!typedKey && !hasSavedKey) {
+    renderGeminiKeyStatus(false);
+    setLmStudioSettingsStatus('現在: Gemini API（APIキー未設定）');
+    return null;
+  }
+  showSettingsStatusWait(lmStudioSettingsElements().status);
+  const requestBody = {
+    provider: 'gemini',
+    gemini_model: selectedModel
+  };
+  if (typedKey) requestBody.gemini_api_key = typedKey;
+  try {
+    const saved = await patchJson('/api/settings/lmstudio', requestBody);
+    if (!saved) throw new Error('Gemini API settings save returned no body');
+    if (geminiApiKey) geminiApiKey.value = '';
+    currentLmStudioSettings = saved;
+    renderLmStudioSettings(currentLmStudioSettings);
+    return currentLmStudioSettings;
+  } catch (error) {
+    setLmStudioSettingsStatus(settingsSaveFailureLine('Gemini API'));
+    throw error;
+  }
+}
+
+async function selectSettingsProvider(provider) {
+  if (provider !== 'lmstudio' && provider !== 'gemini') {
+    throw new Error(`unknown LLM provider: ${provider}`);
+  }
+  if (provider === selectedSettingsProvider) return null;
+  setSettingsProviderView(provider);
+  if (provider === 'gemini') {
+    return saveGeminiSettings();
+  }
+  const saved = await saveLmStudioSettings();
+  if (!saved) {
+    setLmStudioSettingsStatus('');
+  }
+  return saved;
 }
 
 function conversationPopupSettingsElements() {
@@ -2695,6 +3062,46 @@ function setConversationPopupSettingsStatus(text) {
   if (status) status.textContent = text;
 }
 
+let conversationPopupPreviewTimers = [];
+
+function stopConversationPopupPreview() {
+  for (const timer of conversationPopupPreviewTimers) {
+    clearTimeout(timer);
+  }
+  conversationPopupPreviewTimers = [];
+}
+
+function playConversationPopupPreview() {
+  stopConversationPopupPreview();
+  const { cooldown } = conversationPopupSettingsElements();
+  if (!cooldown) {
+    throw new Error('conversation popup preview: missing #conv-popup-cooldown-preset');
+  }
+  const container = document.querySelector('#conv-popup-preview-lines');
+  if (!container) return;
+  const lines = [...container.querySelectorAll('.settings-speech-preview-line')];
+  if (lines.length === 0) return;
+  const cooldownMs = Number(cooldown.value);
+  if (!Number.isFinite(cooldownMs) || cooldownMs < 0) {
+    throw new Error(`conversation popup preview: invalid cooldown_ms ${cooldown.value}`);
+  }
+  for (const line of lines) {
+    line.classList.remove('is-visible');
+  }
+  // Force layout reflow so re-adding .is-visible restarts bubble-pop-in cleanly.
+  void container.offsetWidth;
+  lines.forEach((line, index) => {
+    if (index === 0) {
+      line.classList.add('is-visible');
+      return;
+    }
+    const timer = setTimeout(() => {
+      line.classList.add('is-visible');
+    }, index * cooldownMs);
+    conversationPopupPreviewTimers.push(timer);
+  });
+}
+
 function renderConversationPopupSettings() {
   const { cooldown } = conversationPopupSettingsElements();
   if (cooldown) cooldown.value = String(conversationPopupCooldownMs());
@@ -2704,7 +3111,7 @@ async function loadConversationPopupSettings() {
   const settings = await getJson('/api/settings/conversation-popup');
   applyConversationPopupSettings(settings);
   renderConversationPopupSettings();
-  setConversationPopupSettingsStatus(`現在: クールタイム ${conversationPopupCooldownMs()}ms`);
+  setConversationPopupSettingsStatus('');
   return settings;
 }
 
@@ -2722,20 +3129,40 @@ async function saveConversationPopupSettings() {
     if (!saved) throw new Error('conversation popup settings save returned no body');
     applyConversationPopupSettings(saved);
     renderConversationPopupSettings();
-    setConversationPopupSettingsStatus(`保存しました: クールタイム ${conversationPopupCooldownMs()}ms`);
+    setConversationPopupSettingsStatus('');
     return saved;
   } catch (error) {
-    setConversationPopupSettingsStatus(settingsSaveErrorMessage(error, '会話ポップアップ'));
+    setConversationPopupSettingsStatus(settingsSaveFailureLine('会話ポップアップ'));
     throw error;
   }
 }
 
 function audioSettingsElements() {
   return {
-    enabled: document.querySelector('#audio-bgm-enabled'),
-    volume: document.querySelector('#audio-bgm-volume'),
+    bgmEnabled: document.querySelector('#audio-bgm-enabled'),
+    bgmVolume: document.querySelector('#audio-bgm-volume'),
+    bgmVolumeValue: document.querySelector('#audio-bgm-volume-value'),
+    seEnabled: document.querySelector('#audio-se-enabled'),
+    seVolume: document.querySelector('#audio-se-volume'),
+    seVolumeValue: document.querySelector('#audio-se-volume-value'),
+    customBgmField: document.querySelector('#audio-custom-bgm-field'),
+    customBgmSelect: document.querySelector('#audio-custom-bgm'),
     status: document.querySelector('#audio-settings-status')
   };
+}
+
+function formatAudioVolumePercent(volume) {
+  const numeric = Number(volume);
+  if (!Number.isFinite(numeric)) {
+    throw new Error(`audio volume must be a finite number (got ${String(volume)})`);
+  }
+  return `${Math.round(numeric * 100)}%`;
+}
+
+function renderAudioVolumeValue(outputElement, volume) {
+  if (outputElement) {
+    outputElement.textContent = formatAudioVolumePercent(volume);
+  }
 }
 
 function setAudioSettingsStatus(text) {
@@ -2743,25 +3170,78 @@ function setAudioSettingsStatus(text) {
   if (status) status.textContent = text;
 }
 
-function describeAudioSettings(settings) {
-  const percent = Math.round(settings.bgm_volume * 100);
-  return settings.bgm_enabled ? `BGM: オン（音量 ${percent}%）` : 'BGM: オフ';
-}
-
 // Reflect the disk values into the controls + apply them to the controller. The controller applyAudioSettings is
 // strict, so a malformed GET response fails fast rather than rendering a fabricated state.
 function renderAudioSettings(settings) {
-  const { enabled, volume } = audioSettingsElements();
-  if (enabled) enabled.checked = settings.bgm_enabled;
-  if (volume) volume.value = String(settings.bgm_volume);
+  const { bgmEnabled, bgmVolume, bgmVolumeValue, seEnabled, seVolume, seVolumeValue } = audioSettingsElements();
+  if (bgmEnabled) bgmEnabled.checked = settings.bgm_enabled;
+  if (bgmVolume) bgmVolume.value = String(settings.bgm_volume);
+  renderAudioVolumeValue(bgmVolumeValue, settings.bgm_volume);
+  if (seEnabled) seEnabled.checked = settings.se_enabled;
+  if (seVolume) seVolume.value = String(settings.se_volume);
+  renderAudioVolumeValue(seVolumeValue, settings.se_volume);
+}
+
+function renderCustomBgmSetting() {
+  const { customBgmField, customBgmSelect } = audioSettingsElements();
+  if (!customBgmField || !customBgmSelect) return;
+  customBgmField.hidden = !customBgmAvailable;
+  if (!customBgmAvailable) return;
+  const pieces = concertHallShelfOrder(currentConcertHallPieces);
+  const options = [];
+  const defaultOption = document.createElement('option');
+  defaultOption.value = '';
+  defaultOption.textContent = '既定の調べ';
+  options.push(defaultOption);
+  for (const piece of pieces) {
+    const option = document.createElement('option');
+    option.value = piece.entry_id;
+    option.textContent = piece.title;
+    options.push(option);
+  }
+  customBgmSelect.replaceChildren(...options);
+  customBgmSelect.value = currentCustomBgm.custom_bgm_piece_id ?? '';
+}
+
+async function loadCustomBgmSettings() {
+  try {
+    const [arrivalPayload, bgmPayload] = await Promise.all([
+      getJson('/api/concert-hall'),
+      getJson('/api/concert-hall/bgm')
+    ]);
+    const arrival = validateConcertHallArrivalPayload(arrivalPayload);
+    currentConcertHallPieces = arrival.pieces;
+    customBgmAvailable = true;
+    applyCustomBgmState(bgmPayload);
+  } catch (error) {
+    if (CUSTOM_BGM_UNAVAILABLE_ERROR_CODES.includes(error?.errorCode)) {
+      resetCustomBgmState();
+      return;
+    }
+    throw error;
+  }
 }
 
 async function loadAudioSettings() {
   const settings = await getJson('/api/settings/audio');
   bgmController.applyAudioSettings(settings);
   renderAudioSettings(settings);
-  setAudioSettingsStatus(`現在: ${describeAudioSettings(settings)}`);
+  await loadCustomBgmSettings();
+  setAudioSettingsStatus('');
   return settings;
+}
+
+async function saveCustomBgmSetting(pieceId) {
+  showSettingsStatusWait(audioSettingsElements().status);
+  try {
+    const saved = await setCustomBgmPiece(pieceId);
+    setAudioSettingsStatus('');
+    return saved;
+  } catch (error) {
+    renderCustomBgmSetting();
+    setAudioSettingsStatus(settingsSaveFailureLine('学院の調べ'));
+    throw error;
+  }
 }
 
 // On-change PATCH of a single field (the changed control), symmetric with the other categories' no-save-button
@@ -2777,10 +3257,10 @@ async function saveAudioSettings(update) {
     const saved = await patchJson('/api/settings/audio', update);
     bgmController.applyAudioSettings(saved);
     renderAudioSettings(saved);
-    setAudioSettingsStatus(`保存しました: ${describeAudioSettings(saved)}`);
+    setAudioSettingsStatus('');
     return saved;
   } catch (error) {
-    setAudioSettingsStatus(settingsSaveErrorMessage(error, '音声'));
+    setAudioSettingsStatus(settingsSaveFailureLine('音声'));
     throw error;
   }
 }
@@ -2981,6 +3461,73 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// 終わりの読みポーズ: 会話がひとりでに閉じる前（依頼・研究会の達成の締めくくり、相手の切り上げ）に、最後の返事と締めくくり
+// ／切り上げの言葉を読むための間。長さはその文の字数で決まる: 下限 5000 ms に 1 字 80 ms を足し、18000 ms で頭打ち（3 行ほどの
+// 90〜120 字で 12200〜14600 ms）。字数は画面に出る字だけを集計し、空白と地の文の括弧は入れない。ハブの見送り・競売の閉場の
+// 読みポーズ（DRAIN_READING_PAUSE_MS）はこれと別の固定の長さである。
+const CLOSING_READING_PAUSE_MIN_MS = 5000;
+const CLOSING_READING_PAUSE_MS_PER_CHARACTER = 80;
+const CLOSING_READING_PAUSE_MAX_MS = 18000;
+
+function closingReadingPauseMs(texts) {
+  if (!Array.isArray(texts) || texts.length === 0) {
+    throw new Error(`closing reading pause: the closing texts must be a non-empty array (got ${JSON.stringify(texts)})`);
+  }
+  let characters = 0;
+  for (const text of texts) {
+    if (typeof text !== 'string') throw new Error(`closing reading pause: a closing text must be a string (got ${JSON.stringify(text)})`);
+    characters += [...text.replace(/[\s（）()]/g, '')].length;
+  }
+  if (characters === 0) throw new Error(`closing reading pause: the closing texts carry no characters (got ${JSON.stringify(texts)})`);
+  return Math.min(CLOSING_READING_PAUSE_MAX_MS, CLOSING_READING_PAUSE_MIN_MS + characters * CLOSING_READING_PAUSE_MS_PER_CHARACTER);
+}
+
+// 終わりの読みポーズを待つ。最後の吹き出しが出しきられてから呼ぶ（呼ばれる前のクリック・Enter は何もしない）。待つのは
+// ms の満了、いまの画面のクリックか Enter（読み終えた合図）、signal の abort、その画面から離れたことのどれかで終わり、
+// どの終わり方でもクリック・Enter のイベントリスナーと画面の監視を外す。終わり方を返す。
+function holdClosingReadingPause(ms, { signal = null } = {}) {
+  const screenName = currentActiveScreenName();
+  if (screenName === null) throw new Error('closing reading pause: no active screen to hold the reading pause on');
+  const screen = screens[screenName];
+  return new Promise((resolve) => {
+    let timer = null;
+    let observer = null;
+    const finish = (reason) => {
+      clearTimeout(timer);
+      observer.disconnect();
+      screen.removeEventListener('click', onClick);
+      document.removeEventListener('keydown', onKeydown);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(reason);
+    };
+    const onClick = () => finish('skipped');
+    const onKeydown = (event) => {
+      if (event.key !== 'Enter' || event.isComposing || event.repeat) return;
+      event.preventDefault();
+      finish('skipped');
+    };
+    const onAbort = () => finish('aborted');
+    if (signal?.aborted) {
+      resolve('aborted');
+      return;
+    }
+    timer = setTimeout(() => finish('elapsed'), ms);
+    observer = new MutationObserver(() => {
+      if (!screen.classList.contains('active')) finish('left');
+    });
+    observer.observe(screen, { attributes: true, attributeFilter: ['class'] });
+    screen.addEventListener('click', onClick);
+    document.addEventListener('keydown', onKeydown);
+    signal?.addEventListener('abort', onAbort);
+  });
+}
+
+// 相手の切り上げの読みポーズの長さ: そのターンの最後の返事と切り上げの言葉の字数で決まる。
+function cutoffReadingPauseMs(result) {
+  const continuation = result.conversation.conversation_continuation;
+  return closingReadingPauseMs([continuation.generated_assistant_text, continuation.cutoff_assistant_text]);
+}
+
 // Conversation popup display preferences. The standard cooldown is 500ms and is
 // enforced between every popup; presets (chosen in the settings screen) can make
 // it shorter. Values are persisted server-side (/api/settings/conversation-popup).
@@ -3007,12 +3554,385 @@ function hasConversationEditItem(inventory = currentInventory) {
 }
 
 
-function createMessageRows(displayList, popFromDisplayIndex, allowEdit) {
+// ── 作りたい印（craft pins）クライアント状態・UI 同期 ───────────────────────────────
+let currentCraftPins = emptyCraftPinsSummary();
+let craftPinToggleInFlight = false;
+
+function resetCraftPinsState() {
+  currentCraftPins = emptyCraftPinsSummary();
+  hubTerrace.syncCraftPins(currentCraftPins);
+}
+
+function craftPinSvgNode(state) {
+  const template = document.createElement('template');
+  template.innerHTML = craftPinStarSvg(state);
+  return template.content.firstElementChild;
+}
+
+function applyCraftPinToggleState(button, kind, recipeId) {
+  const pin = findCraftPin(currentCraftPins, kind, recipeId);
+  const pinned = pin !== null;
+  const state = !pinned ? 'unpinned' : (pin.craftable ? 'gold' : 'starlight');
+  const limitReached = isCraftPinLimitReached(currentCraftPins);
+  button.dataset.pinState = state;
+  button.setAttribute('aria-pressed', String(pinned));
+  button.setAttribute('aria-label', pinned ? '作りたい印を外す' : '作りたい印を付ける');
+  button.disabled = !pinned && limitReached;
+  button.replaceChildren(craftPinSvgNode(state));
+}
+
+function syncCraftPinToggleButtons() {
+  for (const button of document.querySelectorAll('.craft-pin-toggle[data-pin-kind][data-recipe-id]')) {
+    applyCraftPinToggleState(button, button.dataset.pinKind, button.dataset.recipeId);
+  }
+}
+
+function syncCraftPinsUi() {
+  hubTerrace.syncCraftPins(currentCraftPins);
+  syncCraftPinToggleButtons();
+  if (screens.shop?.classList.contains('active')) {
+    if (currentInventory) renderShopSatchel(currentInventory);
+    if (currentShop) renderShop(currentShop);
+  }
+  if (screens.gathering?.classList.contains('active') && currentGathering) {
+    renderGathering(currentGathering);
+  }
+}
+
+async function refreshCraftPins() {
+  const payload = await getJson('/api/craft-pins');
+  currentCraftPins = parseCraftPinsSummary(payload);
+  syncCraftPinsUi();
+  return currentCraftPins;
+}
+
+async function toggleCraftPin(kind, recipeId) {
+  if (craftPinToggleInFlight) {
+    showProcessingToast();
+    return;
+  }
+  craftPinToggleInFlight = true;
+  try {
+    const pinned = isRecipePinned(currentCraftPins, kind, recipeId);
+    const payload = pinned
+      ? await deleteJson(`/api/craft-pins/${encodeURIComponent(kind)}/${encodeURIComponent(recipeId)}`)
+      : await postJson('/api/craft-pins', { kind, recipe_id: recipeId });
+    currentCraftPins = parseCraftPinsSummary(payload);
+    syncCraftPinsUi();
+  } finally {
+    craftPinToggleInFlight = false;
+  }
+}
+
+function buildCraftPinToggle(kind, recipeId, onError) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'craft-pin-toggle';
+  button.dataset.pinKind = kind;
+  button.dataset.recipeId = recipeId;
+  applyCraftPinToggleState(button, kind, recipeId);
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleCraftPin(kind, recipeId).catch(onError);
+  });
+  return button;
+}
+
+function buildCraftPinBadge(itemId, extraClass) {
+  const indicator = craftPinMaterialIndicator(currentCraftPins, itemId);
+  if (!indicator) return null;
+  const badge = document.createElement('span');
+  badge.className = `craft-pin-badge ${extraClass}`;
+  badge.dataset.pinState = indicator.state;
+  badge.setAttribute('aria-label', `作りたい印の必要数 ${indicator.held} / ${indicator.required}`);
+  const count = document.createElement('span');
+  count.className = 'craft-pin-badge-count';
+  count.textContent = indicator.text;
+  badge.append(craftPinSvgNode(indicator.state), count);
+  return badge;
+}
+
+function appendInventoryDrawerMetaAndPin(row, materialMeta, pinBadge) {
+  if (materialMeta && pinBadge) {
+    const line = document.createElement('div');
+    line.className = 'craft-pin-ledger-meta';
+    line.append(materialMeta, pinBadge);
+    row.append(line);
+  } else if (materialMeta) {
+    row.append(materialMeta);
+  } else if (pinBadge) {
+    row.append(pinBadge);
+  }
+}
+
+let currentQuoteBookmarks = [];
+
+function validateQuoteBookmarksPayload(payload) {
+  if (!payload || !Array.isArray(payload.bookmarks)) {
+    throw new Error('quote bookmarks response must include a bookmarks array');
+  }
+  return payload.bookmarks;
+}
+
+function findQuoteBookmark({ conversationId, turnIndex, text }) {
+  if (!conversationId || !Number.isInteger(turnIndex) || typeof text !== 'string') return null;
+  return currentQuoteBookmarks.find((bookmark) => (
+    bookmark.conversation_id === conversationId
+    && bookmark.turn_index === turnIndex
+    && bookmark.text === text
+  )) ?? null;
+}
+
+function createQuoteBookmarkIconSvg() {
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNs, 'svg');
+  svg.setAttribute('class', 'quote-bookmark-icon');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(svgNs, 'path');
+  path.setAttribute('d', 'M6.5 4.25h11a1.25 1.25 0 0 1 1.25 1.25v14.75l-6.75-4.1-6.75 4.1V5.5A1.25 1.25 0 0 1 6.5 4.25Z');
+  svg.append(path);
+  return svg;
+}
+
+function applyQuoteBookmarkButtonState(button, row, bookmarked) {
+  button.classList.toggle('is-bookmarked', bookmarked);
+  row?.classList.toggle('is-bookmarked', bookmarked);
+  button.setAttribute('aria-pressed', bookmarked ? 'true' : 'false');
+  button.setAttribute('aria-label', bookmarked ? '栞を外す' : 'この言葉を栞に留める');
+}
+
+function syncQuoteBookmarkButtons() {
+  for (const selector of ['#routing-hub-message-stream .quote-bookmark-button', '#conversation-day-message-stream .quote-bookmark-button']) {
+    for (const button of document.querySelectorAll(selector)) {
+      const conversationId = button.dataset.quoteConversationId ?? '';
+      const turnIndex = Number(button.dataset.quoteTurnIndex);
+      const text = button.dataset.quoteText ?? '';
+      const bookmarked = Boolean(findQuoteBookmark({ conversationId, turnIndex, text }));
+      applyQuoteBookmarkButtonState(button, button.closest('.chat-message'), bookmarked);
+    }
+  }
+}
+
+async function refreshQuoteBookmarks() {
+  const payload = await getJson('/api/quote-bookmarks');
+  currentQuoteBookmarks = validateQuoteBookmarksPayload(payload);
+  syncQuoteBookmarkButtons();
+  return currentQuoteBookmarks;
+}
+
+function refreshOpenQuoteBookmarksDrawerIfVisible() {
+  for (const popupSelector of ['#routing-hub-info-popup', '#conversation-day-info-popup']) {
+    const popup = document.querySelector(popupSelector);
+    if (!popup || popup.hidden || popup.dataset.category !== 'diary') continue;
+    const panel = popup.querySelector('.quote-bookmark-drawer-panel');
+    if (!panel || panel.dataset.diarySubtab !== 'bookmarks') continue;
+    renderQuoteBookmarksListInto(panel, currentQuoteBookmarks);
+  }
+}
+
+async function toggleQuoteBookmarkForButton(button, getContext) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const context = getContext();
+    const conversationId = context?.conversationId;
+    if (typeof conversationId !== 'string' || !conversationId) {
+      throw new Error('quote bookmark requires an active conversation_id');
+    }
+    const turnIndex = Number(button.dataset.quoteTurnIndex);
+    const text = button.dataset.quoteText ?? '';
+    const existing = findQuoteBookmark({ conversationId, turnIndex, text });
+    if (existing) {
+      const result = await deleteJson(`/api/quote-bookmarks/${encodeURIComponent(existing.id)}`);
+      currentQuoteBookmarks = validateQuoteBookmarksPayload(result);
+    } else {
+      const result = await postJson('/api/quote-bookmarks', {
+        character_id: button.dataset.quoteCharacterId,
+        character_name: button.dataset.quoteCharacterName,
+        text,
+        location_name: context.locationName,
+        week: context.week,
+        conversation_id: conversationId,
+        turn_index: turnIndex
+      });
+      currentQuoteBookmarks = validateQuoteBookmarksPayload(result);
+    }
+    button.dataset.quoteConversationId = conversationId;
+    syncQuoteBookmarkButtons();
+    refreshOpenQuoteBookmarksDrawerIfVisible();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+const ROUTING_HUB_BOOKMARK_LOCATION_NAME = '月の文字盤の露台';
+
+function routingHubQuoteBookmarkContext(stage) {
+  return {
+    conversationId: stage.getConversationId() ?? routingHubConversationId,
+    locationName: ROUTING_HUB_BOOKMARK_LOCATION_NAME,
+    week: conversationStageWeek(currentRuntimeState?.elapsed_weeks)
+  };
+}
+
+function conversationDayQuoteBookmarkContext(stage) {
+  let locationName;
+  if (isActiveErrandConversation()) {
+    locationName = ERRAND_SCENE_LOCATION_NAME;
+  } else if (isActiveStudyCircleConversation()) {
+    locationName = conversationDayStudyCircleResolvedScene().venue;
+  } else if (isActiveAtelierConversation()) {
+    locationName = conversationDayAtelierResolvedScene().locationName;
+  } else {
+    locationName = conversationDayResolvedStage().display_name;
+  }
+  return {
+    conversationId: stage.getConversationId()
+      ?? activeErrandConversationId
+      ?? activeStudyCircleConversationId
+      ?? activeAtelierConversationId,
+    locationName,
+    week: conversationDayDisplayedWeek()
+  };
+}
+
+function createDiarySubtabSwitcher({ activeTab, onSelect }) {
+  const bar = document.createElement('div');
+  bar.className = 'quote-bookmark-drawer-tabs';
+  bar.setAttribute('role', 'tablist');
+  bar.setAttribute('aria-label', '日記と栞');
+
+  const diaryTab = document.createElement('button');
+  diaryTab.type = 'button';
+  diaryTab.className = 'quote-bookmark-drawer-tab';
+  diaryTab.setAttribute('role', 'tab');
+  diaryTab.dataset.diarySubtab = 'diary';
+  diaryTab.textContent = '日記';
+
+  const sep = document.createElement('span');
+  sep.className = 'quote-bookmark-drawer-tab-sep';
+  sep.setAttribute('aria-hidden', 'true');
+  sep.textContent = '｜';
+
+  const bookmarksTab = document.createElement('button');
+  bookmarksTab.type = 'button';
+  bookmarksTab.className = 'quote-bookmark-drawer-tab';
+  bookmarksTab.setAttribute('role', 'tab');
+  bookmarksTab.dataset.diarySubtab = 'bookmarks';
+  bookmarksTab.textContent = '栞';
+
+  const setActive = (tab) => {
+    const isDiary = tab === 'diary';
+    diaryTab.classList.toggle('is-active', isDiary);
+    diaryTab.setAttribute('aria-selected', isDiary ? 'true' : 'false');
+    bookmarksTab.classList.toggle('is-active', !isDiary);
+    bookmarksTab.setAttribute('aria-selected', !isDiary ? 'true' : 'false');
+  };
+  setActive(activeTab);
+
+  diaryTab.addEventListener('click', () => {
+    if (diaryTab.classList.contains('is-active')) return;
+    setActive('diary');
+    onSelect('diary');
+  });
+  bookmarksTab.addEventListener('click', () => {
+    if (bookmarksTab.classList.contains('is-active')) return;
+    setActive('bookmarks');
+    onSelect('bookmarks');
+  });
+
+  bar.append(diaryTab, sep, bookmarksTab);
+  return bar;
+}
+
+function renderQuoteBookmarksListInto(panelEl, bookmarks) {
+  if (bookmarks.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'quote-bookmark-empty';
+    empty.textContent = 'まだ栞に留めた言葉はありません。';
+    panelEl.replaceChildren(empty);
+    return;
+  }
+  const list = document.createElement('div');
+  list.className = 'quote-bookmark-list';
+  for (const bookmark of [...bookmarks].reverse()) {
+    const item = document.createElement('article');
+    item.className = 'quote-bookmark-item';
+    item.dataset.bookmarkId = bookmark.id;
+
+    const text = document.createElement('p');
+    text.className = 'quote-bookmark-text';
+    text.textContent = bookmark.text;
+
+    const footer = document.createElement('div');
+    footer.className = 'quote-bookmark-footer';
+
+    const meta = document.createElement('div');
+    meta.className = 'quote-bookmark-meta';
+    const speaker = document.createElement('span');
+    speaker.className = 'quote-bookmark-speaker';
+    speaker.textContent = bookmark.character_name;
+    const place = document.createElement('span');
+    place.className = 'quote-bookmark-location';
+    place.textContent = bookmark.location_name;
+    const week = document.createElement('span');
+    week.className = 'quote-bookmark-week';
+    week.textContent = `第${bookmark.week}週`;
+    meta.append(speaker, place, week);
+
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.className = 'quote-bookmark-delete';
+    removeButton.setAttribute('aria-label', 'この栞を外す');
+    removeButton.textContent = '×';
+    removeButton.addEventListener('click', () => {
+      if (removeButton.disabled) return;
+      removeButton.disabled = true;
+      deleteJson(`/api/quote-bookmarks/${encodeURIComponent(bookmark.id)}`)
+        .then((result) => {
+          currentQuoteBookmarks = validateQuoteBookmarksPayload(result);
+          syncQuoteBookmarkButtons();
+          if (panelEl.dataset.diarySubtab === 'bookmarks') {
+            renderQuoteBookmarksListInto(panelEl, currentQuoteBookmarks);
+          }
+        })
+        .catch((error) => {
+          removeButton.disabled = false;
+          reportError(error);
+        });
+    });
+
+    footer.append(meta, removeButton);
+    item.append(text, footer);
+    list.append(item);
+  }
+  panelEl.replaceChildren(list);
+}
+
+async function loadQuoteBookmarksIntoPanel(panelEl, { popupSelector }) {
+  const token = (diaryFetchToken += 1);
+  const loading = document.createElement('div');
+  loading.className = 'quote-bookmark-loading';
+  loading.append(screenWaitMark());
+  panelEl.replaceChildren(loading);
+  const bookmarks = await refreshQuoteBookmarks();
+  if (token !== diaryFetchToken) return;
+  const popup = document.querySelector(popupSelector);
+  if (!popup || popup.hidden || popup.dataset.category !== 'diary') return;
+  if (panelEl.dataset.diarySubtab !== 'bookmarks') return;
+  renderQuoteBookmarksListInto(panelEl, bookmarks);
+}
+
+function createMessageRows(displayList, popFromDisplayIndex, allowEdit, options = null) {
+  const quoteBookmarkContext = typeof options?.quoteBookmark === 'function' ? options.quoteBookmark : null;
+  const initialBookmarkCtx = quoteBookmarkContext ? quoteBookmarkContext() : null;
   return displayList.map((message, index) => {
     const row = document.createElement('article');
     row.className = `chat-message ${message.role === 'user' ? 'player-message' : message.role === 'player-narration' ? 'player-narration-message' : message.role === 'narration' ? 'narration-message' : 'character-message'}`;
     if (popFromDisplayIndex >= 0 && index >= popFromDisplayIndex && message.role !== 'user' && message.role !== 'player-narration') row.classList.add('pop-in');
-    if (message.role !== 'user' && message.role !== 'narration' && message.role !== 'player-narration') {
+    const isOpponentSpeech = message.role !== 'user' && message.role !== 'narration' && message.role !== 'player-narration';
+    if (isOpponentSpeech) {
       // Carry the speaker identity on the row so a multi-speaker consumer (the 談話室 group stage) can resolve
       // WHICH participant a clicked bubble belongs to. Single-speaker consumers read the same id they render the
       // face/name from, so this is inert for them (byte-equivalent behaviour; only a data-* attribute is added).
@@ -3031,7 +3951,7 @@ function createMessageRows(displayList, popFromDisplayIndex, allowEdit) {
     }
     const bubble = document.createElement('div');
     bubble.className = 'message-bubble';
-    if (message.role !== 'user' && message.role !== 'narration' && message.role !== 'player-narration') {
+    if (isOpponentSpeech) {
       const name = document.createElement('strong');
       name.className = 'message-speaker';
       name.textContent = message.character_name ?? activeCharacter().display_name;
@@ -3054,6 +3974,26 @@ function createMessageRows(displayList, popFromDisplayIndex, allowEdit) {
       bubble.append(editButton);
     }
     row.append(bubble);
+    if (isOpponentSpeech && quoteBookmarkContext) {
+      const quoteText = String(message.content ?? '').trim();
+      if (quoteText) {
+        const turnIndex = Number.isInteger(message.__message_index) ? message.__message_index : index;
+        const conversationId = initialBookmarkCtx?.conversationId ?? '';
+        const bookmarkButton = document.createElement('button');
+        bookmarkButton.type = 'button';
+        bookmarkButton.className = 'quote-bookmark-button';
+        bookmarkButton.dataset.quoteConversationId = conversationId;
+        bookmarkButton.dataset.quoteTurnIndex = String(turnIndex);
+        bookmarkButton.dataset.quoteCharacterId = message.character_id ?? activeCharacterId;
+        bookmarkButton.dataset.quoteCharacterName = message.character_name ?? activeCharacter().display_name;
+        bookmarkButton.dataset.quoteText = quoteText;
+        bookmarkButton.append(createQuoteBookmarkIconSvg());
+        const bookmarked = Boolean(conversationId && findQuoteBookmark({ conversationId, turnIndex, text: quoteText }));
+        applyQuoteBookmarkButtonState(bookmarkButton, row, bookmarked);
+        bookmarkButton.addEventListener('click', () => toggleQuoteBookmarkForButton(bookmarkButton, quoteBookmarkContext).catch(reportError));
+        row.append(bookmarkButton);
+      }
+    }
     return row;
   });
 }
@@ -3103,10 +4043,12 @@ function showProcessingToast() {
   }, 1000);
 }
 
+// message is the toast's words (a string) or its laid-out content (a Node, e.g. the ally_boost gift's gain list).
 function showEconomyMessage(message) {
+  if (typeof message !== 'string' && !(message instanceof Node)) throw new Error(`economy message must be a string or a Node, got ${JSON.stringify(message)}`);
   const box = document.querySelector('#economy-message-box');
   if (!box) return;
-  box.textContent = message;
+  box.replaceChildren(message);
   box.classList.add('visible');
   if (economyMessageTimer) clearTimeout(economyMessageTimer);
   economyMessageTimer = setTimeout(() => {
@@ -3140,7 +4082,7 @@ function conversationShouldAutoEnd(result) {
 async function autoEndConversationAfterFinalReply(result) {
   if (!conversationShouldAutoEnd(result)) return false;
   setStreamStatus('reflection: auto-ending after final reply');
-  await sleep(FINAL_REPLY_AUTO_END_DELAY_MS);
+  await holdClosingReadingPause(cutoffReadingPauseMs(result));
   await endConversation({ allowDuringInFlight: true });
   return true;
 }
@@ -3346,6 +4288,32 @@ function parameterTextLabel(_key, shortLabel) {
   return label;
 }
 
+// 左ドロワー「自分」・昼会話の相手の詳細・うちの子ポップアップ・錬成室の子の座の札・錬成の結果で共有する
+// 正本 11 能力名マップ（magicParameterDefinitions / abilityParameterDefinitions から単一導出）。
+const CANONICAL_PARAMETER_LABELS = Object.freeze(Object.fromEntries([
+  ...magicParameterDefinitions,
+  ...abilityParameterDefinitions
+]));
+
+function createNamedAbilitySigilLabel(createSigil) {
+  return (key) => {
+    if (!Object.hasOwn(CANONICAL_PARAMETER_LABELS, key)) {
+      throw new Error(`named ability sigil label: unknown parameter key ${JSON.stringify(key)}`);
+    }
+    const displayName = CANONICAL_PARAMETER_LABELS[key];
+    const label = createSigil(key, displayName);
+    const nameEl = document.createElement('small');
+    nameEl.className = 'character-parameter-name';
+    nameEl.setAttribute('aria-hidden', 'true');
+    nameEl.textContent = displayName;
+    label.append(nameEl);
+    return label;
+  };
+}
+
+const nightNamedAbilitySigilLabel = createNamedAbilitySigilLabel(abilitySigilLabel);
+const dayNamedAbilitySigilLabel = createNamedAbilitySigilLabel(dayAbilitySigilLabel);
+
 function renderCharacterParametersInto(character, containerSelector) {
   const container = document.querySelector(containerSelector);
   if (!container) return;
@@ -3365,7 +4333,59 @@ function renderTrainingPlayerParameters(parameters = {}) {
   renderPlayerParametersInto(parameters, '#academy-room-player-parameters');
 }
 
-// 鍛錬の上の一列: 主人公の十一の値を、露台の能力のアイコンと値で並べる（魔法習熟度の六つ、基礎能力の五つの順）。値の無い能力が来るまでは
+const trainingParameterKeyByLabel = new Map([
+  ...magicParameterDefinitions.map(([key, label]) => [label, key]),
+  ...abilityParameterDefinitions.map(([key, label]) => [label, key])
+]);
+
+function trainingGrowthParameterKeys(training) {
+  if (typeof training?.effectPreview !== 'string' || !training.effectPreview.trim()) {
+    throw new Error(`training: missing effectPreview for ${training?.id ?? 'unknown'}`);
+  }
+  const keys = [];
+  for (const part of training.effectPreview.split('/').map((segment) => segment.trim())) {
+    if (!part || part.includes('で-')) continue;
+    const match = part.match(/^(.+?)\d+%$/);
+    if (!match) {
+      throw new Error(`training: unparseable effectPreview segment "${part}" for ${training.id}`);
+    }
+    const key = trainingParameterKeyByLabel.get(match[1]);
+    if (!key) {
+      throw new Error(`training: unknown parameter label "${match[1]}" in ${training.id}`);
+    }
+    if (!keys.includes(key)) keys.push(key);
+  }
+  if (keys.length === 0) {
+    throw new Error(`training: no growth parameters derived for ${training.id}`);
+  }
+  return keys;
+}
+
+let hoveredAcademyTrainingDrill = null;
+let focusedAcademyTrainingDrill = null;
+
+function syncAcademyTrainingParameterHighlight() {
+  const strip = document.querySelector('#academy-training-player-parameters');
+  if (!strip) return;
+  const activeDrill = (hoveredAcademyTrainingDrill && !hoveredAcademyTrainingDrill.disabled)
+    ? hoveredAcademyTrainingDrill
+    : (focusedAcademyTrainingDrill && !focusedAcademyTrainingDrill.disabled ? focusedAcademyTrainingDrill : null);
+  const targetKeys = activeDrill?.dataset.trainingTargets
+    ? new Set(activeDrill.dataset.trainingTargets.split(',').filter(Boolean))
+    : null;
+  strip.classList.toggle('has-highlight', Boolean(targetKeys && targetKeys.size > 0));
+  for (const cell of strip.querySelectorAll('.academy-training-param')) {
+    cell.classList.toggle('is-highlighted', Boolean(targetKeys?.has(cell.dataset.paramKey)));
+  }
+}
+
+function clearAcademyTrainingParameterHighlight() {
+  hoveredAcademyTrainingDrill = null;
+  focusedAcademyTrainingDrill = null;
+  syncAcademyTrainingParameterHighlight();
+}
+
+// 鍛錬の上の一列: 主人公の十一の値を、昼共通の単色線画能力アイコンと値で並べる（魔法習熟度の六つ、基礎能力の五つの順）。値の無い能力が来るまでは
 // 何も置かない（起動の前の空の値）。
 function renderAcademyTrainingParameters(parameters) {
   const strip = document.querySelector('#academy-training-player-parameters');
@@ -3380,14 +4400,20 @@ function renderAcademyTrainingParameters(parameters) {
     if (!Number.isFinite(stat?.value)) throw new Error(`training: the player parameter ${key} has no value, got ${JSON.stringify(stat)}`);
     const cell = document.createElement('span');
     cell.className = 'academy-training-param';
+    cell.dataset.paramKey = key;
     cell.setAttribute('role', 'img');
     cell.setAttribute('aria-label', `${label} ${stat.value}`);
     const value = document.createElement('span');
     value.textContent = String(stat.value);
-    cell.append(shelfSigil(key), value);
+    const name = document.createElement('span');
+    name.className = 'academy-training-param-name';
+    name.setAttribute('aria-hidden', 'true');
+    name.textContent = label;
+    cell.append(createDaySigilSvg(key, `shelf-sigil-mark shelf-sigil-${key}`), value, name);
     return cell;
   });
   strip.replaceChildren(...cells);
+  syncAcademyTrainingParameterHighlight();
 }
 
 function renderPlayerParametersInto(parameters = {}, containerSelector) {
@@ -3530,8 +4556,9 @@ function renderAcademyRoomEnemies() {
   }));
 }
 
+// 自室は週送り前に居る場所なので、行動前の週（elapsed_weeks + 1）を出す。
 function academyRoomDisplayedWeekNumber(state = currentRuntimeState) {
-  return Math.max(1, Number(state?.elapsed_weeks ?? 0) + 1);
+  return conversationStageWeek(state?.elapsed_weeks);
 }
 
 function academyRoomDisplayedWeekLabel(state = currentRuntimeState) {
@@ -3567,19 +4594,19 @@ function renderTrainingWeekday(day = currentTrainingDay) {
   renderAcademyTrainingDay(currentTrainingDay);
 }
 
-// 鍛錬の右上の曜日: 曜日の属性のアイコンと曜日の名。曜日と同じ属性の鍛錬の板が灯る（曜日の重なりで効き目が倍になる決まりを灯りで示す）。
+// 鍛錬の右上の曜日: 曜日の属性のアイコンと曜日の名。曜日と同じ属性の鍛錬の板が強調表示される（曜日の重なりで効果が倍になる規則を発光で示す）。
 function renderAcademyTrainingDay(day) {
   const dayMark = document.querySelector('#academy-training-day');
   dayMark.setAttribute('aria-label', `${day.name}（${day.element_label}）`);
   const name = document.createElement('span');
   name.textContent = day.name;
-  dayMark.replaceChildren(shelfSigil(day.element), name);
+  dayMark.replaceChildren(createDaySigilSvg(day.element, `shelf-sigil-mark shelf-sigil-${day.element}`), name);
   for (const drill of document.querySelectorAll('#academy-training-options .academy-training-drill')) {
     drill.dataset.today = String(drill.dataset.trainingElement === day.element);
   }
 }
 
-// 鍛錬の右上の残りの回数: 回数の上限だけ菱形を並べ、残っている分を灯す。
+// 鍛錬の右上の残りの回数: 回数の上限だけ菱形を並べ、残っている分を点灯させる。
 function renderAcademyTrainingRemaining(progress = currentTrainingProgress) {
   const remaining = Math.max(0, Math.min(progress.actions_limit, progress.remaining_actions));
   fillShelfDiamonds(document.querySelector('#academy-training-remaining'), remaining, progress.actions_limit, '残り');
@@ -3604,12 +4631,12 @@ function renderTrainingProgress(progress = currentTrainingProgress) {
 function triggerTrainingEffect(result) {
   const overlays = document.querySelectorAll('#training-effect-overlay, #academy-training-effect-overlay');
   if (!overlays.length) return Promise.resolve();
-  const changedLabels = (result.effects ?? [])
+  const gains = (result.effects ?? [])
     .filter((effect) => effect.amount !== 0)
-    .map((effect) => `${effect.label}${effect.amount > 0 ? '+' : ''}${effect.amount}${effect.weekday_bonus ? '（曜日ボーナス）' : ''}`);
-  const message = changedLabels.length ? changedLabels.join(' / ') : '集中したけれど、今回は変化なし';
+    .map((effect) => ({ name: effect.label, amount: effect.amount, ...(effect.weekday_bonus ? { note: '（曜日ボーナス）' } : {}) }));
   overlays.forEach((overlay) => {
-    overlay.textContent = message;
+    if (gains.length) overlay.replaceChildren(resultGainList(gains));
+    else overlay.textContent = '集中したけれど、今回は変化なし';
     overlay.classList.remove('visible');
     void overlay.offsetWidth;
     overlay.classList.add('visible');
@@ -3686,9 +4713,11 @@ function resetTrainingResultDisplay() {
 }
 
 function setTrainingButtonsDisabled(disabled) {
+  const isDisabled = disabled || trainingActionInFlight || trainingEffectInFlight || trainingDayTransitionInFlight;
   document.querySelectorAll('.training-option-card, .academy-training-drill').forEach((button) => {
-    button.disabled = disabled || trainingActionInFlight || trainingEffectInFlight || trainingDayTransitionInFlight;
+    button.disabled = isDisabled;
   });
+  if (isDisabled) clearAcademyTrainingParameterHighlight();
 }
 
 function setAcademyRoomActionButtonsDisabled(disabled) {
@@ -3766,21 +4795,39 @@ function createAcademyTrainingDrill(training) {
   drill.type = 'button';
   drill.className = 'academy-training-drill';
   drill.dataset.trainingElement = training.element;
+  drill.dataset.trainingTargets = trainingGrowthParameterKeys(training).join(',');
   drill.dataset.today = String(training.element === currentTrainingDay.element);
   drill.setAttribute('aria-label', training.name);
   const plate = document.createElement('span');
   plate.className = 'academy-training-plate';
-  plate.append(shelfImage('academy-training-plate-image', training.cardImageUrl), shelfSigil(training.element));
+  plate.append(shelfImage('academy-training-plate-image', training.cardImageUrl), createDaySigilSvg(training.element, `shelf-sigil-mark shelf-sigil-${training.element}`));
   const name = document.createElement('span');
   name.className = 'shelf-label-name shelf-ellipse';
   name.textContent = training.name;
   drill.append(plate, name);
   drill.disabled = trainingActionInFlight || trainingEffectInFlight || trainingDayTransitionInFlight;
+  drill.addEventListener('pointerenter', () => {
+    hoveredAcademyTrainingDrill = drill;
+    syncAcademyTrainingParameterHighlight();
+  });
+  drill.addEventListener('pointerleave', () => {
+    if (hoveredAcademyTrainingDrill === drill) hoveredAcademyTrainingDrill = null;
+    syncAcademyTrainingParameterHighlight();
+  });
+  drill.addEventListener('focus', () => {
+    focusedAcademyTrainingDrill = drill;
+    syncAcademyTrainingParameterHighlight();
+  });
+  drill.addEventListener('blur', () => {
+    if (focusedAcademyTrainingDrill === drill) focusedAcademyTrainingDrill = null;
+    syncAcademyTrainingParameterHighlight();
+  });
   drill.addEventListener('click', () => runTraining(training.id).catch(reportError));
   return drill;
 }
 
 function renderTrainingScreen() {
+  clearAcademyTrainingParameterHighlight();
   const trainingList = document.querySelector('#training-options');
   if (trainingList) trainingList.replaceChildren(...trainingOptions.map((training) => createTrainingOptionCard(training)));
   document.querySelector('#academy-training-options').replaceChildren(...trainingOptions.map((training) => createAcademyTrainingDrill(training)));
@@ -3816,14 +4863,14 @@ async function runTraining(trainingId) {
 }
 
 // ── 棚の画面（購買・採取・鍛錬）が分け合う部品 ─────────────────────────────────────────────────────────────────
-// 三つの画面は一つの層の組み方を分け合う: 地は入るときの待ちと同じ絵を画面いっぱいに敷き（setUpShelfScreens）、左上に場所の名、
+// 三つの画面は一つの層の組み方を分け合う: 地は入るときの待機幕と同じ絵を画面いっぱいに敷き（setUpShelfScreens）、左上に場所の名、
 // 右上に値と戻るアイコン。選ぶものは「円か板＋その下の名と値」の一つの部品で、部品そのものか、その右下のアイコンが行いのボタンになる。数は菱形の
-// 印、効く能力・属性・主人公の値は露台のアイコンで表す。字はすべて夜の楕円（.shelf-ellipse）の上に置き、使い方を説明する字は置かない。
+// 印、関わる能力・属性・主人公の値はハブの画面のアイコンで表す。字はすべて楕円（.shelf-ellipse）の上に置き、使い方を説明する字は置かない。系統は三画面とも昼。
 const SHELF_SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 const SHOP_SATCHEL_ICON_URL = '/canonical/academy_map/icons/inventory.png';
 
-// 露台のアイコン（hubTerraceSigils.svg の symbol・起動時に #terrace-sigil-symbols へ写したもの）を中身ごと写した inline の SVG。<use> では
-// 購買の銀の灯りへの塗り替えが中まで届かないので写す。読み上げの名は押す部品の側に持たせる。
+// ハブの画面のアイコン（hubTerraceSigils.svg の symbol・起動時に #terrace-sigil-symbols へ写したもの）を中身ごと写した inline の SVG
+// （shelfItemMarks を通る採取の素材・ハブの森のお礼と、持ち物のポップアップの 1 個使う）。読み上げの名は押す部品の側に持たせる。
 function shelfSigil(name) {
   const symbol = document.getElementById(`sigil-${name}`);
   if (!(symbol instanceof SVGSymbolElement)) throw new Error(`shelf screens: no sigil symbol ${JSON.stringify(name)}`);
@@ -3836,6 +4883,18 @@ function shelfSigil(name) {
   return svg;
 }
 
+// 採取の採取する（.gathering-harvest）に、昼の標準アイコン（#day-sigil-*）を棚の丸い井戸（.shelf-sigil）の見た目で着せ、読み上げ名を付ける。
+// 昼の標準の部品 dressDaySigilButton とは別で、井戸の見た目は購買の使う・売るの印と同じ規則で決まる。
+function dressHarvestWellSigilButton(button, id, name) {
+  if (!button) throw new Error(`day sigils: target button missing for ${JSON.stringify(id)}`);
+  if (typeof name !== 'string' || name.trim().length === 0) {
+    throw new Error(`day sigils: button label must be non-empty for ${JSON.stringify(id)}`);
+  }
+  button.setAttribute('aria-label', name);
+  button.replaceChildren(createDaySigilSvg(id, `shelf-sigil-mark shelf-sigil-${id}`));
+  return button;
+}
+
 function shelfImage(className, src) {
   const image = document.createElement('img');
   image.className = className;
@@ -3846,7 +4905,7 @@ function shelfImage(className, src) {
   return image;
 }
 
-// 数の印: 上限の数だけ菱形を並べ、残りの分を灯す（鍛錬の残りの回数・採取の在庫）。読み上げの名は「<名> 残り / 上限」。
+// 数の印: 上限の数だけ菱形を並べ、残りの分を点灯させる（鍛錬の残りの回数・採取の在庫）。読み上げの名は「<名> 残り / 上限」。
 function fillShelfDiamonds(row, left, max, name) {
   if (!Number.isInteger(left) || !Number.isInteger(max) || left < 0 || left > max) {
     throw new Error(`shelf screens: ${name} ${JSON.stringify({ left, max })} is not a count within its limit`);
@@ -3861,16 +4920,21 @@ function fillShelfDiamonds(row, left, max, name) {
   return row;
 }
 
-// 品の印: 揺り籠の品は揺り籠の印（品の絵はまだ配られていない）、能力に効く品はその能力のアイコン、絵を持つ品はその絵。どれでもない品は
-// 印を持たず、円が空のまま出る。
+// 品の印: 能力に作用する品はその能力のアイコン、絵を持つ品はその絵。どれでもない品は印を持たず、円が空のまま出る。
 function shelfItemMarks(item) {
-  if (STAR_CRADLE_SEED_ITEM_PATTERN.test(item.item_id)) return [shelfImage('shelf-item-image', STAR_CRADLE_ICON_URL)];
   if (item.stat_effect) return [shelfSigil(item.stat_effect.key)];
   if (item.icon) return [shelfImage('shelf-item-image', item.icon)];
   return [];
 }
 
-// 選ぶものの下の名と値（夜の楕円の上）。
+// 購買の品の印: 能力に効果のある品は昼の標準アイコンのその能力の印、絵を持つ品はその絵。どれでもない品は印を持たず、円が空のまま出る。
+function shopItemMarks(item) {
+  if (item.stat_effect) return [createDaySigilSvg(item.stat_effect.key, `shelf-sigil-mark shelf-sigil-${item.stat_effect.key}`)];
+  if (item.icon) return [shelfImage('shelf-item-image', item.icon)];
+  return [];
+}
+
+// 選ぶものの下の名と値（三画面とも楕円の上の昼の地色）。
 function shelfLabel(name, value) {
   const label = document.createElement('span');
   label.className = 'shelf-label shelf-ellipse';
@@ -3919,7 +4983,7 @@ function renderInventory(inventory = currentInventory) {
     const sell = document.createElement('button');
     sell.type = 'button';
     sell.textContent = `1個売る（${moneyText(item.sell_price)}）`;
-    sell.addEventListener('click', () => sellInventoryItem(item.item_id).catch(reportError));
+    sell.addEventListener('click', () => sellInventoryItem(item.item_id, 1).catch(reportError));
     // 使用可能なアイテムだけ「全部使う」を出す（所持数を quantity として渡す）。
     if (item.stat_effect) {
       const useAll = document.createElement('button');
@@ -3936,7 +5000,7 @@ function renderInventory(inventory = currentInventory) {
 
 // ── 購買 ──────────────────────────────────────────────────────────────────────────────────────────────────
 // 品は二段の棚に並び、品そのものが買うボタン（持ち金で届かない品は沈んで押せない）。手もとには持っている品が袋の印から右へ並び、押すと
-// その品の使う（能力に効く品だけ）・売るのアイコンが開く（開くのは一つだけ・もう一度押すと閉じる）。持ち物が無いときは袋の印だけが薄く残る。
+// その品の使う（能力に作用する品だけ）・売るのアイコンが開く（開くのは一つだけ・もう一度押すと閉じる）。持ち物が無いときは袋の印だけが薄く残る。
 let shopOpenOwnedItemId = null;
 
 function renderShopSatchel(inventory = currentInventory) {
@@ -3963,18 +5027,29 @@ function buildShopOwned(item) {
   const count = document.createElement('span');
   count.className = 'shop-count';
   count.textContent = `×${item.quantity.toLocaleString('ja-JP')}`;
-  token.append(...shelfItemMarks(item), count);
+  token.append(...shopItemMarks(item), count);
   token.addEventListener('click', () => {
     shopOpenOwnedItemId = open ? null : item.item_id;
     renderShopSatchel(currentInventory);
   });
-  owned.append(token, shelfLabel(item.name, moneyText(item.sell_price)));
+  // 売値 0 の品は売れない品なので値を出さない（採取画面と同じ見え方）。値の行は空けたまま残し、手もとの名前の高さを揃える。
+  if (!Number.isInteger(item.sell_price) || item.sell_price < 0) {
+    throw new Error(`shop: invalid sell_price for ${JSON.stringify(item.item_id)} (${JSON.stringify(item.sell_price)})`);
+  }
+  const ownedPinBadge = buildCraftPinBadge(item.item_id, 'shop-owned-pin-badge');
+  owned.append(token, shelfLabel(item.name, item.sell_price > 0 ? moneyText(item.sell_price) : '\u00a0'), ...(ownedPinBadge ? [ownedPinBadge] : []));
   if (open) {
     const ways = document.createElement('span');
     ways.className = 'shop-ways';
     if (item.stat_effect) ways.append(shopWay('use', `${item.name}を使う`, () => useInventoryItem(item.item_id, 1)));
-    ways.append(shopWay('sell', `${item.name}を売る`, () => sellInventoryItem(item.item_id)));
-    owned.append(ways);
+    // 売れない印（server の持ち物の行の unsellable: true）の品には、売るも全部売るも出さない。
+    if (item.unsellable !== true) {
+      ways.append(shopWay('sell', `${item.name}を売る`, () => sellInventoryItem(item.item_id, 1)));
+      if (item.quantity >= 2) {
+        ways.append(shopWay('sell-all', `${item.name}を全部売る（${item.quantity}個）`, () => sellInventoryItem(item.item_id, item.quantity)));
+      }
+    }
+    if (ways.childElementCount > 0) owned.append(ways);
   }
   return owned;
 }
@@ -3984,24 +5059,177 @@ function shopWay(sigil, name, act) {
   button.type = 'button';
   button.className = 'shelf-sigil shop-way';
   button.setAttribute('aria-label', name);
-  button.append(shelfSigil(sigil));
-  button.addEventListener('click', () => act().catch(reportError));
+  button.append(createDaySigilSvg(sigil, `shelf-sigil-mark shelf-sigil-${sigil}`));
+  let inFlight = false;
+  button.addEventListener('click', () => {
+    if (inFlight || button.disabled) return;
+    inFlight = true;
+    button.disabled = true;
+    Promise.resolve().then(() => act()).catch(reportError).finally(() => {
+      inFlight = false;
+      button.disabled = false;
+    });
+  });
   return button;
 }
 
-function renderShop(shop = currentShop) {
-  currentShop = shop;
-  const half = Math.ceil(shop.items.length / 2);
-  document.querySelector('#shop-items').replaceChildren(...[shop.items.slice(0, half), shop.items.slice(half)].map((row) => {
-    const shelf = document.createElement('div');
-    shelf.className = 'shop-shelf';
-    shelf.append(...row.map((item) => buildShopWare(item)));
-    return shelf;
-  }));
+let shopHoveredItemId = null;
+
+function shopWareHintNode() {
+  const node = document.querySelector('#shop-ware-hint');
+  if (!node) throw new Error('shop: #shop-ware-hint is missing');
+  return node;
 }
 
-// 棚の品: 品の印の円（能力に効く品は右肩に効き目の値）と、その下の名と買値。
+function shopOwnedQuantity(itemId) {
+  if (!currentInventory || !Array.isArray(currentInventory.items)) {
+    throw new Error('shop: currentInventory.items is unavailable');
+  }
+  const found = currentInventory.items.find((entry) => entry.item_id === itemId);
+  if (!found) return 0;
+  const qty = Number(found.quantity);
+  if (!Number.isFinite(qty) || qty < 0) {
+    throw new Error(`shop: invalid inventory quantity for ${itemId}`);
+  }
+  return qty;
+}
+
+function showShopWareHint(item) {
+  if (typeof item.description !== 'string' || item.description === '') {
+    throw new Error(`shop: item ${item.item_id} is missing description`);
+  }
+  shopHoveredItemId = item.item_id;
+  const node = shopWareHintNode();
+  const desc = document.createElement('span');
+  desc.className = 'shop-ware-hint-desc';
+  desc.textContent = item.description;
+  const owned = document.createElement('span');
+  owned.className = 'shop-ware-hint-owned';
+  owned.textContent = `所持 ${shopOwnedQuantity(item.item_id).toLocaleString('ja-JP')}`;
+  node.replaceChildren(desc, owned);
+  node.dataset.visible = 'true';
+}
+
+function hideShopWareHint(itemId) {
+  if (shopHoveredItemId !== itemId) return;
+  clearShopWareHint();
+}
+
+function clearShopWareHint() {
+  shopHoveredItemId = null;
+  const node = shopWareHintNode();
+  delete node.dataset.visible;
+}
+
+// 棚は二段で、上の段の右の端に今週の掘り出し物が一品だけ並ぶ。描画は棚の品 N 件に 1 回の走査（ホバー中の品もその走査で拾う）。
+function renderShop(shop = currentShop) {
+  if (!shop || !Array.isArray(shop.items)) throw new Error('shop: the shop has no items');
+  const bargain = assertShopWeeklyBargain(shop.weekly_bargain);
+  currentShop = shop;
+  const half = Math.ceil(shop.items.length / 2);
+  const shelves = [document.createElement('div'), document.createElement('div')];
+  for (const shelf of shelves) shelf.className = 'shop-shelf';
+  let hovered = bargain.item_id === shopHoveredItemId ? bargain : null;
+  shop.items.forEach((item, index) => {
+    if (item.item_id === shopHoveredItemId) hovered = item;
+    shelves[index < half ? 0 : 1].append(buildShopWare(item));
+  });
+  shelves[0].append(buildShopBargain(bargain));
+  document.querySelector('#shop-items').replaceChildren(...shelves);
+  if (shopHoveredItemId !== null) {
+    if (hovered) showShopWareHint(hovered);
+    else clearShopWareHint();
+  }
+}
+
+const SHOP_WEEKLY_BARGAIN_CATEGORIES = new Set(['material', 'alchemy', 'star_cradle', 'elixir']);
+
+// GET /api/shop・POST /api/shop/buy-bargain の weekly_bargain の形。欠けた・崩れた形は描かずに止まる。
+function assertShopWeeklyBargain(bargain) {
+  const fail = (detail) => { throw new Error(`shop: weekly_bargain ${detail}`); };
+  if (!bargain || typeof bargain !== 'object' || Array.isArray(bargain)) fail('is missing');
+  for (const key of ['item_id', 'name', 'description']) {
+    if (typeof bargain[key] !== 'string' || bargain[key] === '') fail(`${key} must be a non-empty string`);
+  }
+  if (bargain.icon !== null && (typeof bargain.icon !== 'string' || bargain.icon === '')) fail('icon must be a non-empty string or null');
+  if (!Number.isInteger(bargain.buy_price) || bargain.buy_price < 1) fail('buy_price must be a positive integer');
+  if (bargain.original_buy_price !== null && (!Number.isInteger(bargain.original_buy_price) || bargain.original_buy_price <= bargain.buy_price)) {
+    fail('original_buy_price must be null or an integer above buy_price');
+  }
+  if (!Number.isInteger(bargain.sell_price) || bargain.sell_price < 0) fail('sell_price must be a non-negative integer');
+  if (!SHOP_WEEKLY_BARGAIN_CATEGORIES.has(bargain.category)) fail(`category ${JSON.stringify(bargain.category)} is unknown`);
+  if (typeof bargain.sold_out !== 'boolean') fail('sold_out must be a boolean');
+  if (!Number.isInteger(bargain.week) || bargain.week < 0) fail('week must be a non-negative integer');
+  if (Object.hasOwn(bargain, 'stat_effect')) {
+    const effect = bargain.stat_effect;
+    if (!effect || typeof effect.key !== 'string' || effect.key === '' || !Number.isInteger(effect.amount)) fail('stat_effect must hold a key and an integer amount');
+  }
+  return bargain;
+}
+
+// 掘り出し物の品: 棚の品と同じ円・名・値に、淡い星明かりの印と「今週の掘り出し物」を上に添える。棚にも並ぶ品は棚の値を細く消して
+// 添える。買ったあとは値が「売り切れ」になり、押せない。
+function buildShopBargain(bargain) {
+  const slot = document.createElement('div');
+  slot.className = 'shop-ware-slot shop-bargain-slot';
+  slot.dataset.soldOut = String(bargain.sold_out);
+  const mark = document.createElement('span');
+  mark.className = 'shop-bargain-mark';
+  mark.setAttribute('aria-hidden', 'true');
+  const markText = document.createElement('span');
+  markText.textContent = '今週の掘り出し物';
+  mark.append(shopBargainStar(), markText);
+  const ware = document.createElement('button');
+  ware.type = 'button';
+  ware.className = 'shop-ware shop-bargain';
+  ware.setAttribute('aria-label', bargain.sold_out ? `今週の掘り出し物 ${bargain.name}（売り切れ）` : `今週の掘り出し物 ${bargain.name}を買う`);
+  ware.disabled = bargain.sold_out || shopBargainBuyInFlight || Number(currentInventory.money) < bargain.buy_price;
+  const vessel = document.createElement('span');
+  vessel.className = 'shop-vessel';
+  vessel.append(...shopItemMarks(bargain));
+  if (bargain.stat_effect) {
+    const effect = document.createElement('span');
+    effect.className = 'shop-effect';
+    effect.textContent = `+${bargain.stat_effect.amount}`;
+    vessel.append(effect);
+  }
+  const label = shelfLabel(bargain.name, bargain.sold_out ? '売り切れ' : moneyText(bargain.buy_price));
+  if (!bargain.sold_out && bargain.original_buy_price !== null) {
+    const was = document.createElement('s');
+    was.className = 'shop-bargain-was';
+    was.textContent = moneyText(bargain.original_buy_price);
+    label.querySelector('.shelf-label-value').prepend(was);
+  }
+  const pinBadge = buildCraftPinBadge(bargain.item_id, 'shop-ware-pin-badge');
+  ware.append(vessel, label, ...(pinBadge ? [pinBadge] : []));
+  ware.addEventListener('click', () => buyShopWeeklyBargain().catch(reportError));
+  slot.addEventListener('mouseenter', () => showShopWareHint(bargain));
+  slot.addEventListener('mouseleave', () => hideShopWareHint(bargain.item_id));
+  ware.addEventListener('focus', () => {
+    if (ware.matches(':focus-visible')) showShopWareHint(bargain);
+  });
+  ware.addEventListener('blur', () => hideShopWareHint(bargain.item_id));
+  slot.append(mark, ware);
+  return slot;
+}
+
+// 淡い星明かりの印（四つの光の小さな星）。
+function shopBargainStar() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'shop-bargain-star');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('focusable', 'false');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M8 0.8 L9.3 6.7 L15.2 8 L9.3 9.3 L8 15.2 L6.7 9.3 L0.8 8 L6.7 6.7 Z');
+  svg.append(path);
+  return svg;
+}
+
+// 棚の品: 品の印の円（能力に作用する品は右肩に効果の値）と、その下の名と買値。
+// disabled な品でもホバーで一行説明と所持数を読めるよう、外側の slot がポインタを受ける。
 function buildShopWare(item) {
+  const slot = document.createElement('div');
+  slot.className = 'shop-ware-slot';
   const ware = document.createElement('button');
   ware.type = 'button';
   ware.className = 'shop-ware';
@@ -4009,16 +5237,24 @@ function buildShopWare(item) {
   ware.disabled = Number(currentInventory.money) < item.buy_price;
   const vessel = document.createElement('span');
   vessel.className = 'shop-vessel';
-  vessel.append(...shelfItemMarks(item));
+  vessel.append(...shopItemMarks(item));
   if (item.stat_effect) {
     const effect = document.createElement('span');
     effect.className = 'shop-effect';
     effect.textContent = `+${item.stat_effect.amount}`;
     vessel.append(effect);
   }
-  ware.append(vessel, shelfLabel(item.name, moneyText(item.buy_price)));
+  const warePinBadge = buildCraftPinBadge(item.item_id, 'shop-ware-pin-badge');
+  ware.append(vessel, shelfLabel(item.name, moneyText(item.buy_price)), ...(warePinBadge ? [warePinBadge] : []));
   ware.addEventListener('click', () => buyShopItem(item.item_id).catch(reportError));
-  return ware;
+  slot.addEventListener('mouseenter', () => showShopWareHint(item));
+  slot.addEventListener('mouseleave', () => hideShopWareHint(item.item_id));
+  ware.addEventListener('focus', () => {
+    if (ware.matches(':focus-visible')) showShopWareHint(item);
+  });
+  ware.addEventListener('blur', () => hideShopWareHint(item.item_id));
+  slot.append(ware);
+  return slot;
 }
 
 async function refreshEconomy() {
@@ -4028,13 +5264,41 @@ async function refreshEconomy() {
   ]);
   currentInventory = inventory;
   currentShop = shop;
+  clearShopWareHint();
   renderInventory(inventory);
   renderShopSatchel(inventory);
   renderShop(shop);
 }
 
+// 掘り出し物を買う（週に一品・一個）。送るのは一度に一つだけで、送っているあいだは掘り出し物が押せない。
+let shopBargainBuyInFlight = false;
+
+async function buyShopWeeklyBargain() {
+  if (shopBargainBuyInFlight) return;
+  shopBargainBuyInFlight = true;
+  renderShop(currentShop);
+  try {
+    const response = await fetch('/api/shop/buy-bargain', { method: 'POST' });
+    const result = await readJsonResponse(response, '/api/shop/buy-bargain');
+    const bargain = assertShopWeeklyBargain(result.weekly_bargain);
+    if (!bargain.sold_out) throw new Error('shop: the bought weekly_bargain is not sold out');
+    currentShop = { ...currentShop, weekly_bargain: bargain };
+    currentInventory = result.inventory;
+    currentRuntimeState = result.state;
+    await refreshCraftPins();
+    renderInventory(result.inventory);
+    renderShopSatchel(result.inventory);
+    showEconomyMessage(`${bargain.name}を${moneyText(bargain.buy_price)}で購入しました。`);
+  } finally {
+    shopBargainBuyInFlight = false;
+    renderShop(currentShop);
+  }
+}
+
 async function buyShopItem(itemId) {
   const result = await postJson('/api/shop/buy', { item_id: itemId, quantity: 1 });
+  currentInventory = result.inventory;
+  await refreshCraftPins();
   renderInventory(result.inventory);
   renderShopSatchel(result.inventory);
   renderShop(currentShop);
@@ -4052,6 +5316,8 @@ function economyUseMessage(result) {
 async function useInventoryItem(itemId, quantity) {
   const result = await postJson('/api/inventory/use', { item_id: itemId, quantity });
   currentWorld = result.world;
+  currentInventory = result.inventory;
+  await refreshCraftPins();
   renderPlayerParametersEditor(currentWorld.player_parameters ?? {});
   renderTrainingScreen();
   renderInventory(result.inventory);
@@ -4061,52 +5327,101 @@ async function useInventoryItem(itemId, quantity) {
   await refreshPrompt();
 }
 
-async function sellInventoryItem(itemId) {
-  const result = await postJson('/api/shop/sell', { item_id: itemId, quantity: 1 });
+async function sellInventoryItem(itemId, quantity) {
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    throw new Error(`shop: invalid sell quantity for ${itemId}: ${quantity}`);
+  }
+  const result = await postJson('/api/shop/sell', { item_id: itemId, quantity });
+  currentInventory = result.inventory;
+  await refreshCraftPins();
   renderInventory(result.inventory);
   renderShopSatchel(result.inventory);
   renderShop(currentShop);
-  showEconomyMessage(`${result.item.name ?? result.item.item_id}を${moneyText(result.item.sell_price)}で売却しました。`);
+  const name = result.item.name ?? result.item.item_id;
+  const totalPrice = moneyText(result.item.sell_price * result.quantity);
+  showEconomyMessage(
+    result.quantity === 1
+      ? `${name}を${totalPrice}で売却しました。`
+      : `${name}を${result.quantity}個、${totalPrice}で売却しました。`
+  );
 }
 
 // ── 採取 ──────────────────────────────────────────────────────────────────────────────────────────────────
-// 採れる所は、所の絵を山林の絵の中の円にして小径に沿って置く。円の右下の籠のアイコンが採るボタンで、在庫の尽きた所はアイコンが消えて円が灰に沈む。
-// 円の下に所の名、採れる素材の印と数と売値、在庫の菱形。揺り籠の品の所は所の絵がまだ配られていないので、揺り籠の印を置く。
-// 置き場は所ごとの円の中心（画面の幅と高さに対する割合）で、山林の所ごとに寄せて左から右へ並ぶ。
-const GATHERING_SPOT_POSITIONS = Object.freeze({
-  sanrin_trailhead_silverleaf_patch: { x: 15.63, y: 40.89 },
-  sanrin_conifer_forest_resin_cluster: { x: 31.18, y: 59.78 },
-  sanrin_conifer_forest_yuragi_bulb: { x: 46.32, y: 40.89 },
-  sanrin_stream_bank_mica_pebbles: { x: 60.9, y: 59.78 },
-  sanrin_stream_bank_warm_egg: { x: 75.83, y: 40.89 },
-  sanrin_mossy_shrine_blue_moss: { x: 90.49, y: 59.78 },
-  sanrin_mossy_shrine_madara_egg: { x: 90.49, y: 26.22 }
+// 画面下部の温墨の棚帯に、左群（通常の山林採取 4 箇所）と右群（星の揺り籠 3 箇所）を群分けして横一列に並べる。
+// どの所も所の絵を丸い枠で見せ、右群の円の左上には星の揺り籠の三日月を小さなしるしとして添える。
+// 円の右下の籠のアイコンが採るボタンで、在庫の尽きた所はアイコンが消えて円が灰に沈む。
+// 円の下に所の名、採れる素材の印と数と売値（一般素材のみ）、在庫の菱形、作りたい印バッジ（対象素材のみ）。
+const GATHERING_SPOT_GROUPS = Object.freeze({
+  sanrin_trailhead_silverleaf_patch: Object.freeze({ group: 'standard', order: 0 }),
+  sanrin_conifer_forest_resin_cluster: Object.freeze({ group: 'standard', order: 1 }),
+  sanrin_stream_bank_mica_pebbles: Object.freeze({ group: 'standard', order: 2 }),
+  sanrin_mossy_shrine_blue_moss: Object.freeze({ group: 'standard', order: 3 }),
+  sanrin_conifer_forest_yuragi_bulb: Object.freeze({ group: 'cradle', order: 0 }),
+  sanrin_stream_bank_warm_egg: Object.freeze({ group: 'cradle', order: 1 }),
+  sanrin_mossy_shrine_madara_egg: Object.freeze({ group: 'cradle', order: 2 })
 });
+
+function resolveGatheringSpotSpec(point) {
+  const spec = GATHERING_SPOT_GROUPS[point.point_id];
+  if (!spec) throw new Error(`gathering: unknown gathering point ${JSON.stringify(point.point_id)}`);
+  const isCradleItem = STAR_CRADLE_SEED_ITEM_PATTERN.test(point.material.item_id);
+  const expectedCradle = spec.group === 'cradle';
+  if (isCradleItem !== expectedCradle) {
+    throw new Error(`gathering: spot group mismatch for ${JSON.stringify(point.point_id)} (${spec.group} vs ${JSON.stringify(point.material.item_id)})`);
+  }
+  return spec;
+}
 
 function renderGathering(gathering = currentGathering) {
   currentGathering = gathering;
-  document.querySelector('#gathering-points').replaceChildren(...gathering.points.map((point) => buildGatheringSpot(point)));
+  const standardPoints = [];
+  const cradlePoints = [];
+  for (const point of gathering.points) {
+    const spec = resolveGatheringSpotSpec(point);
+    if (spec.group === 'standard') {
+      standardPoints.push({ point, order: spec.order });
+    } else if (spec.group === 'cradle') {
+      cradlePoints.push({ point, order: spec.order });
+    } else {
+      throw new Error(`gathering: unsupported spot group ${JSON.stringify(spec.group)}`);
+    }
+  }
+  standardPoints.sort((a, b) => a.order - b.order);
+  cradlePoints.sort((a, b) => a.order - b.order);
+  const standardGroup = document.createElement('div');
+  standardGroup.className = 'gathering-group';
+  standardGroup.dataset.gatheringGroup = 'standard';
+  standardGroup.append(...standardPoints.map(({ point }) => buildGatheringSpot(point, 'standard')));
+  const divider = document.createElement('span');
+  divider.className = 'gathering-group-divider';
+  divider.setAttribute('aria-hidden', 'true');
+  const cradleGroup = document.createElement('div');
+  cradleGroup.className = 'gathering-group';
+  cradleGroup.dataset.gatheringGroup = 'cradle';
+  cradleGroup.append(...cradlePoints.map(({ point }) => buildGatheringSpot(point, 'cradle')));
+  document.querySelector('#gathering-points').replaceChildren(standardGroup, divider, cradleGroup);
 }
 
-function buildGatheringSpot(point) {
-  const position = GATHERING_SPOT_POSITIONS[point.point_id];
-  if (!position) throw new Error(`gathering: no spot on the 山林 picture for the point ${JSON.stringify(point.point_id)}`);
+function buildGatheringSpot(point, group) {
+  if (group !== 'standard' && group !== 'cradle') {
+    throw new Error(`gathering: unknown gathering group ${JSON.stringify(group)} for ${JSON.stringify(point.point_id)}`);
+  }
   const { remaining, max } = point.stock;
-  const cradle = STAR_CRADLE_SEED_ITEM_PATTERN.test(point.material.item_id);
+  const cradle = group === 'cradle';
   const spot = document.createElement('div');
   spot.className = 'gathering-spot';
-  spot.style.left = `${position.x}%`;
-  spot.style.top = `${position.y}%`;
+  spot.dataset.pointId = point.point_id;
+  spot.dataset.gatheringGroup = group;
   spot.dataset.stock = remaining > 0 ? 'some' : 'none';
   const vignette = document.createElement('span');
   vignette.className = 'gathering-vignette';
-  if (cradle) vignette.dataset.stand = 'cradle';
-  vignette.append(shelfImage('gathering-vignette-image', cradle ? STAR_CRADLE_ICON_URL : point.image));
+  vignette.append(shelfImage('gathering-vignette-image', point.image));
+  if (cradle) vignette.append(shelfImage('gathering-cradle-mark', STAR_CRADLE_ICON_URL));
   if (remaining > 0) {
     const harvest = document.createElement('button');
     harvest.type = 'button';
     harvest.className = 'shelf-sigil gathering-harvest';
-    dressSigilButton(harvest, 'harvest', `${point.display_name}を採取する`);
+    dressHarvestWellSigilButton(harvest, 'harvest', `${point.display_name}を採取する`);
     harvest.addEventListener('click', () => collectGatheringPoint(point.point_id).catch(reportError));
     vignette.append(harvest);
   }
@@ -4119,21 +5434,33 @@ function buildGatheringSpot(point) {
   yieldRow.className = 'gathering-yield';
   const quantity = document.createElement('span');
   quantity.textContent = `×${point.material.quantity}`;
-  const price = document.createElement('span');
-  price.className = 'shelf-label-value';
-  price.textContent = moneyText(point.material.sell_price);
-  yieldRow.append(...shelfItemMarks(point.material), quantity, price);
+  const sellPrice = point.material.sell_price;
+  if (!Number.isInteger(sellPrice) || sellPrice < 0) {
+    throw new Error(`gathering: invalid sell_price for ${JSON.stringify(point.point_id)} (${JSON.stringify(sellPrice)})`);
+  }
+  const yieldNodes = [...shelfItemMarks(point.material), quantity];
+  if (sellPrice > 0) {
+    const price = document.createElement('span');
+    price.className = 'shelf-label-value';
+    price.textContent = moneyText(sellPrice);
+    yieldNodes.push(price);
+  }
+  yieldRow.append(...yieldNodes);
   const stock = document.createElement('span');
   stock.className = 'shelf-diamonds gathering-stock';
   stock.setAttribute('role', 'img');
   fillShelfDiamonds(stock, remaining, max, '在庫');
-  label.append(name, yieldRow, stock);
+  const gatheringPinBadge = buildCraftPinBadge(point.material.item_id, 'gathering-pin-badge');
+  label.append(name, yieldRow, stock, ...(gatheringPinBadge ? [gatheringPinBadge] : []));
   spot.append(vignette, label);
   return spot;
 }
 
 async function refreshGathering() {
-  const gathering = await getJson('/api/gathering');
+  const [gathering] = await Promise.all([
+    getJson('/api/gathering'),
+    refreshCraftPins()
+  ]);
   currentGathering = gathering;
   renderGathering(gathering);
 }
@@ -4151,6 +5478,8 @@ async function collectGatheringPoint(pointId) {
     throw error;
   }
   currentGathering = result.gathering;
+  currentInventory = result.inventory;
+  await refreshCraftPins();
   renderGathering(result.gathering);
   renderInventory(result.inventory);
   renderShopSatchel(result.inventory);
@@ -4655,18 +5984,6 @@ function academyMapRegionRenderableNodes(region = activeMapRegion, locations = a
   return academyMapConversationLocations(regionLocations);
 }
 
-function academyMapCurrentAssignmentSignature() {
-  return JSON.stringify({
-    locations: academyMapLocations().map((location) => ({
-      id: location.id,
-      variants: [location.visible_situation, ...(location.visible_situation_variants ?? [])].filter(Boolean).length
-    })),
-    characters: selectableCharacters.map((character) => character.character_id),
-    buddy: selectedAcademyBuddyCharacterId(),
-    enemies: Array.from(selectedAcademyEnemyCharacterIds()).sort()
-  });
-}
-
 function academyMapLocationById(locationId) {
   return academyMapLocations().find((location) => location.id === locationId) ?? currentField?.current_location ?? null;
 }
@@ -4708,7 +6025,6 @@ function academyMapNodeDescription(location) {
 
 function rerollAcademyMapCharacterAssignments() {
   const locations = academyMapLocations();
-  academyMapAssignmentSignature = academyMapCurrentAssignmentSignature();
   if (!locations.length || !selectableCharacters.length) {
     academyMapCharacterAssignments = {};
     renderAcademyMap(currentField);
@@ -4738,9 +6054,11 @@ function ensureAcademyMapCharacterAssignments({ force = false } = {}) {
 
 function assignedAcademyMapCharactersFor(locationId) {
   const assignedIds = academyMapCharacterAssignments[locationId] ?? [];
-  return assignedIds
-    .map((characterId) => selectableCharacters.find((character) => character.character_id === characterId))
-    .filter(Boolean);
+  return assignedIds.map((characterId) => {
+    const character = selectableCharacters.find((candidate) => candidate.character_id === characterId);
+    if (!character) throw new Error(`academy map assignment at ${locationId} names a character outside the selectable students: ${characterId}`);
+    return character;
+  });
 }
 
 // その舞台に「いまいる会える相手」を返す唯一の機構。学院ステージは配置された学院キャラ、
@@ -4843,6 +6161,22 @@ function resolveInfoDrawerEnemies() {
 // response is surfaced (never a silent empty diary); parseDiaryEntries returns the entries in the received order
 // (the backend owns chronology — the client never re-sorts). Callers route the rejection to reportError, the
 // same error surfacing the other categories use.
+async function fetchDiaryIndex() {
+  const response = await fetch(diaryIndexRequestPath());
+  if (!response.ok) {
+    throw new Error(`diary index fetch failed: HTTP ${response.status}`);
+  }
+  return parseDiaryIndexEntries(await response.json());
+}
+
+async function fetchStageOccupantMemoryIndex() {
+  const response = await fetch(diaryIndexRequestPath());
+  if (!response.ok) {
+    throw new Error(`diary index fetch failed: HTTP ${response.status}`);
+  }
+  return parseStageOccupantMemoryIndex(await response.json());
+}
+
 async function fetchCharacterDiary(characterId) {
   const response = await fetch(diaryRequestPath(characterId));
   if (!response.ok) {
@@ -4946,56 +6280,35 @@ function positionAcademyMapHoverTooltip(tooltip, point) {
   tooltip.style.top = `${top}px`;
 }
 
-function renderAcademyMapLocationPreview(location) {
-  const title = document.querySelector('#academy-map-location-title');
-  const text = document.querySelector('#academy-map-location-text');
-  const image = document.querySelector('#academy-map-location-image');
-  const goButton = document.querySelector('#academy-map-go-button');
-  const displayName = location?.display_name ?? '舞台';
-  title.textContent = displayName;
-  text.textContent = academyMapNodeDescription(location);
-  goButton.textContent = isAcademyMapShopNode(location)
-    ? '購買に行く'
-    : isSanrinMapGatheringNode(location)
-      ? '採取に行く'
-      : 'ここに行く';
-  image.setAttribute('aria-label', `${displayName}の画像`);
-  if (location?.background_url) {
-    image.style.backgroundImage = `linear-gradient(180deg, rgba(8,9,10,0.02), rgba(8,9,10,0.72)), url('${location.background_url}')`;
-  } else {
-    image.style.backgroundImage = '';
+// 学院マップ・山林マップのピンまたは右端人物一覧から直接目的画面（購買・採取・会話相手選択）へ進む。
+async function goToAcademyMapLocation(locationId) {
+  if (!locationId) {
+    throw new Error(`academy map move requires a location id, got ${JSON.stringify(locationId)}`);
   }
-}
-
-function openAcademyMapLocationDialog(location) {
-  academyMapSelectedLocationId = location?.id ?? null;
-  renderAcademyMapLocationPreview(location);
-  openInteractionDetailDialog('#academy-map-location-dialog');
-}
-
-async function goToAcademyMapLocation() {
-  if (!academyMapSelectedLocationId) return;
-  if (isAcademyMapShopNode(academyMapSelectedLocationId)) {
-    document.querySelector('#academy-map-location-dialog').close();
+  if (academyMapMoveInFlight) return;
+  if (isAcademyMapShopNode(locationId)) {
     showScreen('shop');
     return;
   }
-  if (isSanrinMapGatheringNode(academyMapSelectedLocationId)) {
-    document.querySelector('#academy-map-location-dialog').close();
+  if (isSanrinMapGatheringNode(locationId)) {
     showScreen('gathering');
     return;
   }
-  academyCompanionLocationId = academyMapSelectedLocationId;
-  document.querySelector('#academy-map-location-dialog').close();
-  // A confirmed move lands back on the map screen (no separate companion screen): refresh the
-  // server-evaluated field, re-show the map, then open the conversation-partner popup over it. Closing
-  // the popup leaves the player on the map with the move already committed (never rolled back).
-  await moveToLocation(academyCompanionLocationId, {
-    showDetail: false,
-    nextScreen: 'academy-map',
-    selectedVisibleSituation: selectedAcademyStageSituation(academyCompanionLocationId)
-  });
-  openAcademyMapCompanionPopup(academyCompanionLocationId);
+  academyMapMoveInFlight = true;
+  try {
+    academyCompanionLocationId = locationId;
+    // A confirmed move lands back on the map screen (no separate companion screen): refresh the
+    // server-evaluated field, re-show the map, then open the conversation-partner popup over it. Closing
+    // the popup leaves the player on the map with the move already committed (never rolled back).
+    await moveToLocation(academyCompanionLocationId, {
+      showDetail: false,
+      nextScreen: 'academy-map',
+      selectedVisibleSituation: selectedAcademyStageSituation(academyCompanionLocationId)
+    });
+    openAcademyMapCompanionPopup(academyCompanionLocationId);
+  } finally {
+    academyMapMoveInFlight = false;
+  }
 }
 
 // The academy-map character conversation lands on the daytime conversation screen. Routing is the official
@@ -5037,23 +6350,7 @@ function renderAcademyMapCompanionPopup(locationId = academyCompanionLocationId)
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'academy-map-companion-card';
-    if (character.is_creature) {
-      button.classList.add('is-creature');
-    } else {
-      button.classList.toggle('is-buddy', character.is_buddy === true);
-      button.classList.toggle('is-enemy', character.is_enemy === true);
-    }
     button.dataset.characterId = character.character_id;
-    const image = document.createElement('img');
-    image.src = character.selection_icon_url ?? character.face_url ?? sourceSheetImageUrl({ characterId: character.character_id, view: 'face' });
-    image.alt = `${character.display_name ?? character.character_id}の顔`;
-    if (character.is_creature) hideImageOnError(image);
-    const label = document.createElement('span');
-    const sublabel = character.is_creature
-      ? `${character.kind_label ?? '山林の存在'}・山林で出会った珍しい話し相手`
-      : 'この舞台にいる会話候補';
-    label.innerHTML = `<strong>${character.display_name ?? character.character_id}</strong><small>${sublabel}</small>`;
-    button.replaceChildren(image, label);
     button.addEventListener('click', () => startAcademyMapCompanionConversation(character.character_id));
     return button;
   }));
@@ -5096,7 +6393,6 @@ function setActiveMapRegion(region) {
   if (nextRegion === activeMapRegion) return;
   // Switching the viewed region is free — it is not a move and never costs a turn.
   activeMapRegion = nextRegion;
-  academyMapSelectedLocationId = null;
   applyAcademyMapRegionChrome(nextRegion);
   const canvas = document.querySelector('.academy-map-canvas');
   if (canvas) {
@@ -5135,18 +6431,16 @@ function renderAcademyMap(field) {
     button.addEventListener('focus', () => updateAcademyMapHoverPreview(candidate, point));
     button.addEventListener('mouseleave', () => updateAcademyMapHoverPreview(null));
     button.addEventListener('blur', () => updateAcademyMapHoverPreview(null));
-    button.addEventListener('click', () => {
-      openAcademyMapLocationDialog(candidate);
-    });
+    button.addEventListener('click', () => goToAcademyMapLocation(candidate.id).catch(reportError));
     return button;
   }));
 }
 
 // ── 学院マップ「昼」層: 週グリフ・到着着地・左カテゴリ rail→情報ポップアップ ─────────────────────────
-// マップ画面はハブ（形而上の月夜）と対の昼版として、上部に週グリフ、左に5カテゴリ rail→情報ドロワーを持つ。
+// マップ画面はハブ（形而上の月夜）と対の昼モードとして、上部に週グリフ、左に5カテゴリ rail→情報ドロワーを持つ。
 // ドロワーの情報面はハブ/昼会話と同じ（self=共有 renderPlayerParametersInto、buddy/enemy/inventory/money は
 // ハブ相当のデータ選択を共有）だが、表示はマップ専用の --am-* 昼トークン層に紐づく .academy-map-info-* で塗る
-// （昼会話が --cd-night-* に紐づく別実装を持つのと同じ presentation 分離）。固定集合外カテゴリ・データ欠落の
+// （昼会話が --cd-* に紐づく別実装を持つのと同じ presentation 分離）。固定集合外カテゴリ・データ欠落の
 // fail-fast はハブと同型（silent fallback / default 値 fallback をしない）。
 const ACADEMY_MAP_TOTAL_WEEKS = 50;
 
@@ -5158,16 +6452,16 @@ const ACADEMY_MAP_INFO_CATEGORY_TITLES = Object.freeze({
   money: 'お金'
 });
 
-// 週グリフ（☀ 第N週 / 50）。週の導出はハブ/昼会話と同じ共有ヘルパ conversationStageWeek に従う（非有限/負の
-// elapsed_weeks は throw・週1捏造や silent clamp はしない）。マップに到達するのは game 開始後で、
-// currentRuntimeState.elapsed_weeks はハブ/昼会話と同じ /api/state 経由で埋まっている。
+// 週グリフ（☀ 第N週 / 50）。マップは週の行動の中（routing の出発後・loop の週送り後）に居る場所なので、週は
+// 共有ヘルパ conversationStageActiveWeek で elapsed_weeks そのものを出す（正整数でなければ throw・週1捏造や silent
+// clamp はしない）。currentRuntimeState.elapsed_weeks はハブ/昼会話と同じ /api/state 経由で埋まっている。
 function renderAcademyMapWeek() {
   // 週グリフ node は刷新後マップの常設要素。欠落は broken markup wiring で、静かな no-op にせず fail-fast する。
   const weekEl = document.querySelector('#academy-map-week');
   if (!weekEl) {
     throw new Error('academy map week glyph node #academy-map-week is missing (broken markup wiring)');
   }
-  const week = conversationStageWeek(currentRuntimeState?.elapsed_weeks);
+  const week = conversationStageActiveWeek(currentRuntimeState?.elapsed_weeks);
   weekEl.textContent = `第${week}週 / ${ACADEMY_MAP_TOTAL_WEEKS}`;
 }
 
@@ -5204,17 +6498,14 @@ function academyMapInfoEmptyCard(title, note) {
   return card;
 }
 
-function academyMapInfoSummary(countText, labelText) {
-  const summary = document.createElement('div');
-  summary.className = 'academy-map-info-summary';
-  const count = document.createElement('strong');
-  count.className = 'academy-map-info-summary-count';
-  count.textContent = countText;
-  const label = document.createElement('span');
-  label.className = 'academy-map-info-summary-label';
-  label.textContent = labelText;
-  summary.append(count, label);
-  return summary;
+function setAcademyMapInfoHeaderCount(countText) {
+  const countEl = document.querySelector('#academy-map-info-popup-count');
+  if (!countEl) {
+    throw new Error('academy map info popup count node is missing (broken markup wiring)');
+  }
+  const text = String(countText ?? '').trim();
+  countEl.textContent = text;
+  countEl.hidden = text === '';
 }
 
 function academyMapInfoMetaChips(character) {
@@ -5324,62 +6615,98 @@ function renderAcademyMapEnemiesInfo(bodyEl) {
   // 記録0件は正当な空カード、記録済みだが解決できない dangling id は throw（resolveInfoDrawerEnemies が弁別）。
   const enemies = resolveInfoDrawerEnemies();
   if (!enemies.length) {
+    setAcademyMapInfoHeaderCount('');
     bodyEl.append(academyMapInfoEmptyCard('エネミー記録なし', '対立関係のキャラクターはいません。'));
     return;
   }
-  bodyEl.append(academyMapInfoSummary(`${enemies.length}件`, 'エネミー'));
+  setAcademyMapInfoHeaderCount(`${enemies.length}件`);
   const list = document.createElement('div');
   list.className = 'academy-map-info-roster-list';
   list.append(...enemies.map((enemy) => academyMapInfoRosterCard(enemy)));
   bodyEl.append(list);
 }
 
-function renderAcademyMapInventoryInfo(bodyEl) {
+let academyMapInventoryToken = 0;
+
+function academyMapInventoryIsCurrent(token) {
+  if (token !== academyMapInventoryToken) return false;
+  const popup = document.querySelector('#academy-map-info-popup');
+  return Boolean(popup && !popup.hidden && popup.dataset.category === 'inventory');
+}
+
+function renderAcademyMapInventoryInfo(bodyEl, feedback = null) {
   // 有効な inventory は items 配列を持つ。空配列は正当な「持ち物なし」だが、items 欠落/非配列は broken state で
   // 空扱いにせず surface する（silent fallback をしない）。
   const items = currentInventory?.items;
   if (!Array.isArray(items)) {
     throw new Error(`academy map inventory requires currentInventory.items array, got ${JSON.stringify(items)}`);
   }
+  if (!feedback) academyMapInventoryToken += 1;
+  const token = academyMapInventoryToken;
+  if (feedback) bodyEl.append(drawerInventoryFeedbackCard('academy-map-info-ledger-feedback', feedback));
   if (items.length === 0) {
+    setAcademyMapInfoHeaderCount('');
     bodyEl.append(academyMapInfoEmptyCard('持ち物なし', '所持しているアイテムはありません。'));
     return;
   }
-  bodyEl.append(academyMapInfoSummary(`${items.length}種類`, '持ち物'));
-  const list = document.createElement('ul');
-  list.className = 'academy-map-info-ledger';
-  for (const item of items) {
-    if (typeof item.name !== 'string' || item.name === '') {
-      throw new Error(`academy map inventory item requires a non-empty name, got ${JSON.stringify(item)}`);
+  setAcademyMapInfoHeaderCount(`${items.length}種類`);
+  for (const group of groupInventoryDrawerItems(items)) {
+    const section = document.createElement('section');
+    section.className = 'academy-map-info-ledger-group';
+    section.dataset.inventoryGroup = group.key;
+    const heading = document.createElement('h5');
+    heading.className = 'academy-map-info-ledger-group-title';
+    heading.textContent = group.label;
+    const list = document.createElement('ul');
+    list.className = 'academy-map-info-ledger';
+    for (const item of group.items) {
+      if (typeof item.name !== 'string' || item.name === '') {
+        throw new Error(`academy map inventory item requires a non-empty name, got ${JSON.stringify(item)}`);
+      }
+      if (typeof item.quantity !== 'number' || !Number.isFinite(item.quantity)) {
+        throw new Error(`academy map inventory item requires a numeric quantity, got ${JSON.stringify(item)}`);
+      }
+      if (typeof item.description !== 'string') {
+        throw new Error(`academy map inventory item requires a description string, got ${JSON.stringify(item)}`);
+      }
+      const row = document.createElement('li');
+      row.className = 'academy-map-info-ledger-row';
+      const head = document.createElement('div');
+      head.className = 'academy-map-info-ledger-head';
+      const name = document.createElement('strong');
+      name.textContent = item.name;
+      const headEnd = document.createElement('span');
+      headEnd.className = 'academy-map-info-ledger-head-end';
+      const quantity = document.createElement('span');
+      quantity.className = 'academy-map-info-ledger-quantity';
+      quantity.textContent = `×${item.quantity.toLocaleString('ja-JP')}`;
+      headEnd.append(quantity);
+      if (isStatBoostInventoryItem(item)) {
+        headEnd.append(drawerInventoryUseIconButton(item, 'academy-map-info-ledger-use-icon', 'day', (button) => useDrawerInventoryItem({
+          itemId: item.item_id,
+          button,
+          bodyEl,
+          token,
+          isCurrent: academyMapInventoryIsCurrent,
+          rerender: renderAcademyMapInventoryInfo
+        })));
+      }
+      head.append(name, headEnd);
+      row.append(head);
+      const materialMeta = buildInventoryMaterialMeta(item, 'academy-map-info-ledger-materia');
+      const pinBadge = buildCraftPinBadge(item.item_id, 'academy-map-info-ledger-pin-badge');
+      appendInventoryDrawerMetaAndPin(row, materialMeta, pinBadge);
+      if (item.description.trim() !== '') {
+        const desc = document.createElement('p');
+        desc.className = 'academy-map-info-ledger-desc';
+        desc.textContent = item.description;
+        row.append(desc);
+      }
+      list.append(row);
     }
-    if (typeof item.quantity !== 'number' || !Number.isFinite(item.quantity)) {
-      throw new Error(`academy map inventory item requires a numeric quantity, got ${JSON.stringify(item)}`);
-    }
-    if (typeof item.description !== 'string') {
-      throw new Error(`academy map inventory item requires a description string, got ${JSON.stringify(item)}`);
-    }
-    const row = document.createElement('li');
-    row.className = 'academy-map-info-ledger-row';
-    const head = document.createElement('div');
-    head.className = 'academy-map-info-ledger-head';
-    const name = document.createElement('strong');
-    name.textContent = item.name;
-    const quantity = document.createElement('span');
-    quantity.className = 'academy-map-info-ledger-quantity';
-    quantity.textContent = `×${item.quantity.toLocaleString('ja-JP')}`;
-    head.append(name, quantity);
-    row.append(head);
-    const materialMeta = buildInventoryMaterialMeta(item, 'academy-map-info-ledger-materia');
-    if (materialMeta) row.append(materialMeta);
-    if (item.description.trim() !== '') {
-      const desc = document.createElement('p');
-      desc.className = 'academy-map-info-ledger-desc';
-      desc.textContent = item.description;
-      row.append(desc);
-    }
-    list.append(row);
+    section.append(heading, list);
+    bodyEl.append(section);
   }
-  bodyEl.append(list);
 }
 
 function renderAcademyMapMoneyInfo(bodyEl, money) {
@@ -5396,15 +6723,15 @@ function renderAcademyMapMoneyInfo(bodyEl, money) {
 }
 
 const academyMapInfoCategoryRenderers = {
-  // self はハブと同じ共有の能力の欄（buildParameterGroups）を検証済みパラメータ源で使い、能力の名はハブのアイコン（名前は
-  // aria-label）。夜の帯の見せ方は共有の .night-band が与える。player_parameters 欠落は broken state で fail fast。
+  // self は共有の能力の欄（buildParameterGroups）を検証済みパラメータ源で使い、能力アイコンの横に正本能力名を添える。
+  // player_parameters 欠落は broken state で fail fast。
   self: (bodyEl) => {
     const parameters = currentWorld?.player_parameters;
     if (!parameters || typeof parameters !== 'object') {
       throw new Error(`academy map self info requires currentWorld.player_parameters, got ${JSON.stringify(parameters)}`);
     }
     // ui-prose-exception: 1791169304820-a8a0bc52
-    bodyEl.append(...buildParameterGroups(parameters, abilitySigilLabel));
+    bodyEl.append(...buildParameterGroups(parameters, dayNamedAbilitySigilLabel));
   },
   buddy: (bodyEl) => renderAcademyMapBuddyInfo(bodyEl),
   enemy: (bodyEl) => renderAcademyMapEnemiesInfo(bodyEl),
@@ -5453,6 +6780,7 @@ function openAcademyMapInfo(category) {
     throw new Error('academy map info popup icon node is missing (broken markup wiring)');
   }
   title.textContent = categoryTitle;
+  setAcademyMapInfoHeaderCount('');
   icon.src = `/canonical/academy_map/icons/${category}.png`;
   renderAcademyMapInfoCategory(category, bodyEl);
   popup.hidden = false;
@@ -5463,6 +6791,7 @@ function openAcademyMapInfo(category) {
 function closeAcademyMapInfo() {
   const popup = document.querySelector('#academy-map-info-popup');
   if (popup) popup.hidden = true;
+  setAcademyMapInfoHeaderCount('');
   setActiveAcademyMapCategory(null);
 }
 
@@ -5544,9 +6873,20 @@ function updateSlotLoadResumeButton() {
   if (resumeButton) resumeButton.disabled = !canResumeFromSlotLoad();
 }
 
-function openDeleteSlotDialog(slotId) {
+// 消す足跡をダイアログの中に名指す: 押した札の日時（足跡の広間と同じ「12月4日 17:45」の形）と、まとめ（無ければメモ）の一行。
+// 一行が空の足跡は日時だけ。
+const deleteSlotDialogDateFormat = new Intl.DateTimeFormat('ja-JP', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+function openDeleteSlotDialog({ slotId, updatedAt, line }) {
   const dialog = document.querySelector('#slot-load-delete-confirm-dialog');
   if (!dialog) return;
+  if (typeof slotId !== 'string' || slotId === '') throw new Error('delete slot dialog: slotId is required');
+  if (typeof updatedAt !== 'string') throw new Error(`delete slot dialog: ${slotId} has no updated_at`);
+  if (typeof line !== 'string') throw new Error(`delete slot dialog: ${slotId} needs a footprint line string`);
+  const date = new Date(updatedAt);
+  const dateText = Number.isNaN(date.getTime()) ? updatedAt : deleteSlotDialogDateFormat.format(date);
+  document.querySelector('#slot-load-delete-confirm-date').textContent = dateText;
+  document.querySelector('#slot-load-delete-confirm-line').textContent = line;
   pendingDeleteSlotId = slotId;
   document.body.classList.add('interaction-detail-backdrop');
   if (typeof dialog.showModal === 'function') {
@@ -5609,17 +6949,37 @@ function renderSlotCard(slot) {
   actions.className = 'dialog-action-row';
   const load = document.createElement('button');
   load.type = 'button';
-  load.className = 'academy-map-action-button primary';
+  load.className = 'stage-text-button primary';
   load.textContent = 'このデータで始める';
   load.disabled = slot.graduation_completed === true;
   load.setAttribute('aria-disabled', String(slot.graduation_completed === true));
-  load.addEventListener('click', () => loadSpecificSlot(slot.slot_id).catch(reportError));
+  load.addEventListener('click', () => {
+    playSe('ui-confirm');
+    loadSpecificSlot(slot.slot_id).catch(reportError);
+  });
   const remove = document.createElement('button');
   remove.type = 'button';
-  remove.className = 'academy-map-action-button secondary';
+  remove.className = 'stage-text-button';
   remove.textContent = '削除';
-  remove.addEventListener('click', () => openDeleteSlotDialog(slot.slot_id));
+  remove.addEventListener('click', () => openDeleteSlotDialog({
+    slotId: slot.slot_id,
+    updatedAt: slot.updated_at,
+    line: slot.footprint_summary?.text || body.querySelector('textarea').value.trim()
+  }));
   actions.append(load, remove);
+  // 卒業済みのセーブだけが『星の歩み』を開く札を持つ（読み込みと削除の後ろ）。
+  if (slot.graduation_completed === true) {
+    const journey = document.createElement('button');
+    journey.type = 'button';
+    journey.className = 'stage-text-button';
+    journey.dataset.slotAction = 'star-journey';
+    journey.textContent = '星の歩みを開く';
+    journey.addEventListener('click', () => {
+      playSe('ui-confirm');
+      openStarJourney(slot.slot_id).catch(reportError);
+    });
+    actions.append(journey);
+  }
   summary.append(title, meta, ...(footprintSummary ? [footprintSummary] : []), graduationStatus, actions);
 
   body.append(summary, renderSlotNoteEditor(slot));
@@ -5635,12 +6995,12 @@ function renderSlotCard(slot) {
 function renderDegradedSlotCard(entry) {
   const article = document.createElement('article');
   article.className = 'continuity-record-item slot-load-item slot-load-item-degraded';
-  // 札の値（要約行の字は見せ方で、値は読まない）。updated_at を持たない壊れたセーブは空。
+  // 札の値（要約行の字は見せ方で、値は読まない）。
   if (typeof entry.slot_id !== 'string') throw new Error('incompatible save slot entry has no slot_id');
   if (typeof entry.note !== 'string') throw new Error(`incompatible save slot ${entry.slot_id} has no note`);
-  if (entry.updated_at !== null && typeof entry.updated_at !== 'string') throw new Error(`incompatible save slot ${entry.slot_id} has an unreadable updated_at`);
+  if (typeof entry.updated_at !== 'string') throw new Error(`incompatible save slot ${entry.slot_id} has no updated_at`);
   article.dataset.slotId = entry.slot_id;
-  article.dataset.updatedAt = entry.updated_at ?? '';
+  article.dataset.updatedAt = entry.updated_at;
   article.dataset.note = entry.note;
 
   const body = document.createElement('div');
@@ -5660,9 +7020,9 @@ function renderDegradedSlotCard(entry) {
   actions.className = 'dialog-action-row';
   const remove = document.createElement('button');
   remove.type = 'button';
-  remove.className = 'academy-map-action-button secondary';
+  remove.className = 'stage-text-button';
   remove.textContent = '削除';
-  remove.addEventListener('click', () => openDeleteSlotDialog(entry.slot_id));
+  remove.addEventListener('click', () => openDeleteSlotDialog({ slotId: entry.slot_id, updatedAt: entry.updated_at, line: entry.note.trim() }));
   actions.append(remove);
   summary.append(title, meta, reason, actions);
 
@@ -5684,10 +7044,12 @@ async function refreshSaveSlots() {
   if (activeSlotIncompatible) {
     slotLoadEntryRoute = null;
     slotLoadGraduationPhase2Reentry = null;
+    slotLoadArenaResume = false;
     currentPlayMode = null;
   } else {
     slotLoadEntryRoute = resolvePlayModeEntryRoute(response, '/api/slots');
     slotLoadGraduationPhase2Reentry = parseGraduationPhase2Reentry(response, '/api/slots');
+    slotLoadArenaResume = parseArenaResume(response, '/api/slots');
     currentPlayMode = slotLoadEntryRoute.mode;
   }
   updateSlotLoadResumeButton();
@@ -5699,6 +7061,8 @@ async function refreshSaveSlots() {
 
   const list = document.querySelector('#slot-load-list');
   if (list) {
+    if (currentActiveSlotId) list.dataset.activeSlotId = currentActiveSlotId;
+    else delete list.dataset.activeSlotId;
     if (!slots.length && !incompatibleSlots.length) {
       const empty = document.createElement('p');
       empty.className = 'continuity-empty';
@@ -6004,7 +7368,7 @@ async function grantDebugDungeonMaterials() {
     writeDebugLog({ grant_debug_dungeon_materials: { count, grant_each: result.grant_each } });
   } catch (error) {
     status.dataset.tone = 'error';
-    status.textContent = `付与に失敗しました: ${error.message}`;
+    status.textContent = 'ダンジョン素材の付与に失敗しました。';
     throw error;
   }
 }
@@ -6081,83 +7445,24 @@ function renderEventFlagTitleList(status) {
   }
 }
 
-function renderEventScreen(status = currentEventFlagStatus) {
-  const list = document.querySelector('#event-pending-list');
-  const empty = document.querySelector('#event-empty-message');
-  if (!list || !empty) return;
-  const pending = status.pending_events ?? [];
-  empty.hidden = pending.length > 0;
-  if (!pending.length) {
-    list.replaceChildren();
-    return;
-  }
-  list.replaceChildren(...pending.map((flag) => {
-    const article = document.createElement('article');
-    article.className = 'economy-item-card event-ready-card';
-    const title = document.createElement('strong');
-    title.textContent = flag.label ?? flag.id;
-    const description = document.createElement('p');
-    description.textContent = flag.interaction?.location_id
-      ? 'フラグ成立時の会話相手と、指定された舞台でインタラクションを開始できます。'
-      : 'このイベントは成立済みですが、開始するインタラクションはまだ設定されていません。';
-    const detail = document.createElement('small');
-    detail.textContent = [
-      flag.condition ?? flag.id,
-      flag.character_id ? `成立キャラ: ${flag.character_id}` : null,
-      flag.interaction?.location_id ? `舞台: ${flag.interaction.location_id}` : null
-    ].filter(Boolean).join(' / ');
-    const startButton = document.createElement('button');
-    startButton.type = 'button';
-    startButton.className = 'event-start-button';
-    startButton.textContent = 'イベントを開始する';
-    startButton.disabled = !flag.interaction?.location_id || !flag.character_id;
-    startButton.addEventListener('click', () => startEventFlagInteractionFromScreen(flag.id).catch(reportError));
-    article.append(title, description, detail, startButton);
-    return article;
-  }));
-}
-
 async function refreshEventFlagStatus() {
   const status = await getJson('/api/event-flags');
   renderEventFlagTitleList(status);
-  renderEventScreen(status);
   return status;
 }
 
-async function startAcademyConversationSessionFromPendingEvent(flagId, { loadingAlreadyVisible = false, allowDuringInFlight = false } = {}) {
+async function startAcademyConversationSessionFromPendingEvent(flagId, { loadingAlreadyVisible = false, allowDuringInFlight = false, partnerCharacterId = null } = {}) {
   // Event-flag conversations land on the daytime conversation screen. Routing is the official mode, so there is
   // no legacy session landing; startConversationDayFromPendingEvent owns the in-flight guard, the /api/event-flags
   // /start setup, and the opening flow. allowDuringInFlight is the explicit opt-in for the one caller that starts
   // this event session from inside a still-in-flight originating turn (the routing in-turn academy-map dispatch,
   // arriveAtRoutingAcademyMap); every other caller leaves it false and keeps the single-flight guard.
-  await startConversationDayFromPendingEvent(flagId, { loadingAlreadyVisible, allowDuringInFlight });
-}
-
-async function startEventFlagInteractionFromScreen(flagId) {
-  // The manual event-tab start lands on the daytime conversation screen (loading-interstitial opening). Routing
-  // is the official mode, so there is no legacy immediate session start; startConversationDayFromPendingEvent
-  // owns the in-flight guard and the opening flow.
-  await startConversationDayFromPendingEvent(flagId);
-}
-
-async function openEventTab() {
-  if (conversationRequestInFlight) {
-    showProcessingToast();
-    return;
-  }
-  const status = await refreshEventFlagStatus();
-  const autoStartFlag = (status.pending_events ?? []).find((flag) => flag.interaction?.location_id && flag.character_id);
-  if (autoStartFlag) {
-    await startEventFlagInteractionFromScreen(autoStartFlag.id);
-    return;
-  }
-  showScreen('event');
+  await startConversationDayFromPendingEvent(flagId, { loadingAlreadyVisible, allowDuringInFlight, partnerCharacterId });
 }
 
 async function setEventFlagActive(flagId, active) {
   const status = await postJson('/api/event-flags/set', { flag_id: flagId, active });
   renderEventFlagTitleList(status);
-  renderEventScreen(status);
   const flag = findEventFlagStatus(flagId);
   if (flag) {
     document.querySelector('#event-flag-detail-body').textContent = describeEventFlag(flag);
@@ -6176,7 +7481,6 @@ async function toggleCurrentEventFlagFromDetail() {
 async function setEventCompletionActive(flagId, active) {
   const status = await postJson('/api/event-flags/completion/set', { flag_id: flagId, active });
   renderEventFlagTitleList(status);
-  renderEventScreen(status);
   const flag = findEventFlagStatus(flagId);
   if (flag) {
     document.querySelector('#event-flag-detail-body').textContent = describeEventFlag(flag);
@@ -6195,7 +7499,6 @@ async function toggleCurrentEventCompletionFromDetail() {
 async function setAllEventFlagsOn() {
   const status = await postJson('/api/event-flags/all-on', {});
   renderEventFlagTitleList(status);
-  renderEventScreen(status);
   if (currentEventFlagDetail?.flagId) {
     const flag = findEventFlagStatus(currentEventFlagDetail.flagId);
     if (flag) {
@@ -6209,7 +7512,6 @@ async function setAllEventFlagsOn() {
 async function setAllEventFlagsOff() {
   const status = await postJson('/api/event-flags/all-off', {});
   renderEventFlagTitleList(status);
-  renderEventScreen(status);
   if (currentEventFlagDetail?.flagId) {
     const flag = findEventFlagStatus(currentEventFlagDetail.flagId);
     if (flag) {
@@ -6265,29 +7567,53 @@ async function deleteCharacterRecords(target) {
   await resetContinuityRecords(target);
 }
 
+// A refresh timeout reports at once. When the title line was empty or held only by refresh timeouts, the timeout
+// holds the failure line it puts there, and the line stays only while a timed-out task is still unsettled: the task's
+// later success (or accepted error code) withdraws its timeout, and the line is cleared once no timeout holding it is left. A line some other
+// write put there (a real failure, the wait mark) is never held by a timeout, and any other write of the title line
+// takes the line over and empties this set, so a late success never clears what a timeout did not write.
+const titleLineRefreshTimeouts = new Set();
+
+function reportRefreshTimeout(label) {
+  const held = [...titleLineRefreshTimeouts];
+  const lineFree = held.length > 0 || document.querySelector('#title-status')?.hidden === true;
+  reportError(new Error(`refresh timeout: ${label}`));
+  if (!lineFree || !document.querySelector('#title-screen')?.classList.contains('active')) return null;
+  const timeout = { label };
+  held.forEach((entry) => titleLineRefreshTimeouts.add(entry));
+  titleLineRefreshTimeouts.add(timeout);
+  return timeout;
+}
+
+function withdrawRefreshTimeout(timeout) {
+  if (!titleLineRefreshTimeouts.delete(timeout)) return;
+  if (titleLineRefreshTimeouts.size === 0) setTitleActionStatus('');
+}
+
 // acceptedErrorCodes names the API error codes that are a known state for this task, not a failure: the task then
 // calls onAccepted and yields fallbackValue without reporting. Every other error is reported as before.
 async function runRefreshTask(label, taskFactory, { timeoutMs = REFRESH_TASK_TIMEOUT_MS, fallbackValue = null, acceptedErrorCodes = [], onAccepted = () => {} } = {}) {
-  let timedOut = false;
+  let timeout = null;
   const taskPromise = Promise.resolve()
     .then(taskFactory)
-    .then((value) => ({ status: 'fulfilled', value }))
+    .then((value) => {
+      if (timeout) withdrawRefreshTimeout(timeout);
+      return { status: 'fulfilled', value };
+    })
     .catch((error) => {
       if (acceptedErrorCodes.includes(error?.errorCode)) {
+        if (timeout) withdrawRefreshTimeout(timeout);
         onAccepted();
         return { status: 'accepted', value: fallbackValue };
       }
-      if (!timedOut) reportError(error);
+      reportError(error);
       return { status: 'rejected', value: fallbackValue };
     });
   const result = await Promise.race([
     taskPromise,
-    new Promise((resolve) => setTimeout(() => {
-      timedOut = true;
-      resolve({ status: 'timeout', value: fallbackValue });
-    }, timeoutMs))
+    new Promise((resolve) => setTimeout(() => resolve({ status: 'timeout', value: fallbackValue }), timeoutMs))
   ]);
-  if (result.status === 'timeout') reportError(new Error(`refresh timeout: ${label}`));
+  if (result.status === 'timeout') timeout = reportRefreshTimeout(label);
   return result.value;
 }
 
@@ -6331,6 +7657,19 @@ async function refresh({ strictField = false, noSaveYet = false } = {}) {
   if (field) renderField(field);
   await Promise.all([
     saveAbsent ? null : runRefreshTask('record status', () => refreshRecordStatus()),
+    saveAbsent ? (currentQuoteBookmarks = []) : runRefreshTask('quote bookmarks', () => refreshQuoteBookmarks()),
+    saveAbsent
+      ? resetCraftPinsState()
+      : runRefreshTask('craft pins', () => refreshCraftPins(), {
+        acceptedErrorCodes: playStateAccepted,
+        onAccepted: () => resetCraftPinsState()
+      }),
+    saveAbsent
+      ? resetCustomBgmState()
+      : runRefreshTask('custom bgm', () => refreshCustomBgm(), {
+        acceptedErrorCodes: CUSTOM_BGM_UNAVAILABLE_ERROR_CODES,
+        onAccepted: () => resetCustomBgmState()
+      }),
     runRefreshTask('flag status', () => refreshFlagStatus()),
     runRefreshTask('event flag status', () => refreshEventFlagStatus()),
     runRefreshTask('llm request log', () => refreshLlmRequestLog()),
@@ -6749,8 +8088,8 @@ function showRoutingDrainLoadingScreen() {
   showScreen('academy-loading');
 }
 
-// 札の画面・実践・談話室・競売場へ入る待ち: 送り出しの幕が満ちた夜から、薄い暗がりと星々の下の行き先の絵（着いた画面の地と同じ
-// 一枚・同じ置き方）が浮かび上がり（fromNight）、右下で待ちのアイコンを回す。読み込みの箱は出さない。行き先の画面が出たら、絵が薄れて
+// 札の画面・ダンジョン・談話室・競売場へ入る待ち: 送り出しの幕が満ちた夜から、薄い暗がりと星々の下の行き先の絵（着いた画面の地と同じ
+// 一枚・同じ置き方）が浮かび上がり（fromNight）、右下で待機アイコンを回す。読み込みダイアログは出さない。行き先の画面が出たら、絵が薄れて
 // 行き先の画面が現れる。談話室・競売場・札の部屋（依頼・研究会）は着いた画面が自分の入りの要求を待つので、層は行き先の画面が出ても
 // 残り、入りが整ったところで終わる（placeVeilArrived）。
 const SCREENS_ENTERED_UNDER_THEIR_OWN_WAIT = new Set(['academy-lounge', 'academy-auction', 'academy-errand', 'academy-study-circle']);
@@ -6823,12 +8162,12 @@ async function startRoutingGraduationEndingFromSelection({ result, loadingAlread
 
 const ROUTING_HUB_TOTAL_WEEKS = 50;
 
-// 読みポーズ: 最終発言 (行き先確定ターンのルミの見送り / 達成自動終了ターンの切上げ発言 / 競売3ロット目決着の最終
-// 発話) が出揃ってから、それを読むための間をこの長さだけ取り、その後に画面遷移 (ロード画面 / 閉場ビュー) へ進む。
-// backend の後処理 drain はこのポーズ中に裏で進んでいてよい (frontend は遷移タイミングを遅らせるだけで、backend
-// 契約・SSE イベント順序は不変)。定数はここ1箇所だけに定義し、hub 見送り (beginSendoffReadingPause)・昼会話の達成
-// 自動終了 (beginAchievementReadingPause)・競売の閉場 (resolveAuctionCurrentLot) が単一ソースで共有する — 5000
-// リテラルの二重宣言は作らない。
+// 読みポーズ: 最終発言 (行き先確定ターンのルミの見送り / 競売3ロット目決着の最終発話) が出揃ってから、それを読む
+// ための間をこの長さだけ取り、その後に画面遷移 (ロード画面 / 閉場ビュー) へ進む。backend の後処理 drain はこの
+// ポーズ中に裏で進んでいてよい (frontend は遷移タイミングを遅らせるだけで、backend 契約・SSE イベント順序は不変)。
+// 定数はここ1箇所だけに定義し、hub 見送り (beginSendoffReadingPause・beginGraduationSelectionPause)・競売の閉場
+// (resolveAuctionCurrentLot) が単一ソースで共有する — 5000 リテラルの二重宣言は作らない。昼会話の達成自動終了の
+// 読みポーズは字数で長さが決まる別の間 (closingReadingPauseMs) である。
 const DRAIN_READING_PAUSE_MS = 5000;
 
 // The routing hub info drawer's fixed category set (自分/バディ/エネミー/持ち物/お金) + their titles. The
@@ -6847,6 +8186,26 @@ const ROUTING_HUB_CATEGORY_TITLES = Object.freeze({
 // screen is open (hubTerrace.js).
 const hubTerrace = createHubTerrace();
 
+// ハブの言葉の列の描き直し（一拍ごとの次の行・着地の行の後の迎え）は列の行をすべて新しい要素に入れ替える。描き直す直前の列で
+// フェードイン表示の途中にある行と、同じ位置に同じ形で描かれる新しい行にはアニメーションを引き継ぐ: pop-in を付け、それまでに
+// 進んだ分だけ開始位置を先へ送って（負の animation-delay）続きから表示する。表示を終えた行・アニメーションの無い行（動きを減らす
+// 設定の animation: none）はそのまま入れ替わる。
+function continueRoutingHubKindles(rows) {
+  const previousRows = document.querySelector('#routing-hub-message-stream').children;
+  const shape = (row) => [...row.classList].filter((name) => name !== 'pop-in').join(' ');
+  rows.forEach((row, index) => {
+    const previous = previousRows[index];
+    if (previous === undefined || row.classList.contains('pop-in') || !previous.classList.contains('pop-in')) return;
+    if (shape(previous) !== shape(row) || previous.textContent !== row.textContent) return;
+    const kindle = previous.getAnimations().find((animation) => animation instanceof CSSAnimation && animation.playState === 'running');
+    if (kindle === undefined) return;
+    const lit = (kindle.currentTime ?? 0) - kindle.effect.getTiming().delay;
+    row.classList.add('pop-in');
+    row.style.animationDelay = `${-lit}ms`;
+  });
+  return rows;
+}
+
 // The routing hub conversation stage. Axis 1 (scope/theme): the #routing-hub-* selectors, the
 // /canonical/routing category icons, and a deep-night starfield ambient. Axis 2 (conversation type): the
 // ルミ persona visual (standee/speaker), the routing actor identity, the routing runtime week, and the
@@ -6861,14 +8220,15 @@ const routingHubStage = createConversationStage({
   weekSelector: '#routing-hub-week',
   weekTotal: ROUTING_HUB_TOTAL_WEEKS,
   weekLabel: (week, total) => `第${week}週 / ${total}`,
-  // The routing runtime week source (fail-fast on missing/invalid elapsed_weeks lives in the stage's
-  // conversationStageWeek — week 1 fabrication / silent clamp is not introduced). The graduation guide week
+  // The hub is where the week's destination is chosen, before its action: conversationStageWeek (elapsed_weeks + 1,
+  // fail-fast on missing/invalid elapsed_weeks — no week 1 fabrication / silent clamp). The graduation guide week
   // reads 第50週 / 50 through this same derivation with no special-casing: the guide holds elapsed_weeks at 49,
   // so elapsed_weeks+1 is already 第50週.
   currentWeek: () => conversationStageWeek(currentRuntimeState?.elapsed_weeks),
   personaVisual: () => routingPersonaVisual,
   standeeAlt: (persona) => `${persona.display_name ?? 'ルーティング案内役'}の立ち絵`,
   assistantIdentity: () => ({ character_id: activeCharacterId, character_name: activeCharacter().display_name }),
+  quoteBookmark: routingHubQuoteBookmarkContext,
   refresh: () => refresh(),
   ambient: createStarfieldAmbient({ canvasSelector: '#routing-hub-starfield', starColorRgb: '207, 218, 255', starCount: 90 }),
   infoPopupSelector: '#routing-hub-info-popup',
@@ -6905,33 +8265,58 @@ const routingHubStage = createConversationStage({
 }, {
   displayMessages,
   // The terrace marks the destination names in the guide's words as the rows are drawn (and watches for the send-off's
-  // last piece to be lit).
-  createMessageRows: (displayList, popFromDisplayIndex, allowEdit) => hubTerrace.markRows(createMessageRows(displayList, popFromDisplayIndex, allowEdit)),
+  // last piece to be lit). 依頼・研究会の達成で戻った着地は達成の報酬の行を、森のお礼の品が届いた週はその行を、言葉の列の先頭（案内人の
+  // 迎えより前）にこの順で置く。
+  createMessageRows: (displayList, popFromDisplayIndex, allowEdit, options) => continueRoutingHubKindles([
+    ...routingHubAchievementRewardRows(),
+    ...routingHubForestThanksRows(),
+    ...hubTerrace.markRows(createMessageRows(displayList, popFromDisplayIndex, allowEdit, options))
+  ]),
   messagesFromConversation,
   conversationPopupCooldownMs,
   sleep,
   setActorImageSource
 });
 
+// The persona-list entry (display_name / label / blurb) of the registered routing persona. The registered visual
+// summary names its variant only through its visual set, which is the mechanical closed map routing_lumi_<variant>
+// (app/src/routingPersonaVisual.mjs routingPersonaVisualSetId); a set outside that shape or an unknown variant is
+// broken state and throws (assertKnownRoutingPersonaVariant), never a default persona.
+function routingPersonaVariantOption(persona) {
+  const setPrefix = 'routing_lumi_';
+  if (typeof persona.visual_set_id !== 'string' || !persona.visual_set_id.startsWith(setPrefix)) {
+    throw new Error(`routing persona visual set must be ${setPrefix}<variant>: ${JSON.stringify(persona.visual_set_id)}`);
+  }
+  const variant = assertKnownRoutingPersonaVariant(persona.visual_set_id.slice(setPrefix.length));
+  return ROUTING_PERSONA_VARIANT_OPTIONS.find((option) => option.id === variant);
+}
+
 // The routing hub speaker name (ルミ, relayed through the chat bubbles) opens a routing-styled character popup:
-// the routing persona standee (一枚絵) + name, no ability section (the routing persona is a non-selectable actor
-// with no parameters). The routing_persona_visual summary is the only profile-like frontend data, and its sole
-// such field is the display name (no title / intro is sent to the frontend), so — per the task's
-// "データが無い項目は出さない" — only the name is shown, never a fabricated field. Uses the shared
-// characterSceneStandeeUrl helper and the same [hidden]-toggle modal流儀 / node guards as the info drawer; a
-// missing routing persona registration (routingPersonaActor throws) or popup markup is broken state (fail-fast).
+// the routing persona standee (一枚絵) + name, then the current guide's title (label) and introduction (blurb)
+// from the persona list, with no ability section (the routing persona is a non-selectable actor with no
+// parameters). Uses the shared characterSceneStandeeUrl helper and the same [hidden]-toggle modal流儀 / node
+// guards as the info drawer; a missing routing persona registration (routingPersonaActor throws), an unknown
+// variant (routingPersonaVariantOption throws) or missing popup markup is broken state (fail-fast).
 function openRoutingHubCharacterPopup() {
   const persona = routingPersonaActor();
+  const option = routingPersonaVariantOption(persona);
   const popup = document.querySelector('#routing-hub-character-popup');
   const title = document.querySelector('#routing-hub-character-popup-title');
   const standee = document.querySelector('#routing-hub-character-popup-standee');
-  if (!popup || !title || !standee) {
+  const label = document.querySelector('#routing-hub-character-popup-label');
+  const blurb = document.querySelector('#routing-hub-character-popup-blurb');
+  if (!popup || !title || !standee || !label || !blurb) {
     throw new Error('routing hub character popup nodes are missing (broken markup wiring)');
   }
+  const wasHidden = popup.hidden;
   title.textContent = persona.display_name;
+  label.textContent = option.label;
+  blurb.textContent = option.blurb;
   standee.alt = `${persona.display_name}の一枚絵`;
+  dressCharacterFigure(standee, 'standee');
   setActorImageSource(standee, characterSceneStandeeUrl(persona));
   popup.hidden = false;
+  if (wasHidden) playSe('ui-open');
 }
 
 // Close the routing hub character popup. Fail-fast on missing popup markup (broken wiring), mirroring the
@@ -6974,7 +8359,7 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
   // graduation_guide_draining で1回だけ起動する読みポーズの promise。dispatch の sendoffReadingPause と同じ規律だが、遷移先が
   // (行き先ではなく) 選択キャラの卒業 event 会話で、pause 満了先着のロード画面が会話へ移るあいだの夜になる点だけ異なる。1ターン
   // につき dispatch と selection のどちらか一方だけが起動する (両方の draining が同時に来ることはない)。案内人自身を選んだ
-  // ターンは draining を伴わない (会話が露台でそのまま続く)。
+  // ターンは draining を伴わない (会話がハブでそのまま続く)。
   let graduationSelectionPause = null;
   let drainLoadingShown = false;
   let streamFailed = false;
@@ -6987,7 +8372,8 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
     ...routingHubStage.surface.assistantIdentity(),
     content,
     face_emotion_variant_id: `face_${expression}`,
-    expression
+    expression,
+    __message_index: baseMessages.length + 1
   });
 
   // Fold the accumulating assistant text into 完成した吹き出し単位 and enqueue only the newly-completed ones.
@@ -7014,9 +8400,9 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
       if (streamFailed) return;
       // 送り出しの幕はポーズの終わりにちょうど満ちきる（hubTerrace.nightFallsBy）。ポーズは 5 秒が経ち、夜が満ちきったところで終わる。
       await Promise.all([sleep(DRAIN_READING_PAUSE_MS), hubTerrace.nightFallsBy(Date.now() + DRAIN_READING_PAUSE_MS)]);
-      // 5秒経過し、夜が満ちた。drain がまだ result を返していなければ、満ちた夜からそのまま待ちに入り、その下で result を待ち続ける
+      // 5秒経過し、夜が満ちた。drain がまだ result を返していなければ、満ちた夜からそのまま待機に入り、その下で result を待ち続ける
       // （行き先へは送り出しの幕の上の待ち、区切りは drain ロード画面の箱）。result が既に着いていれば dispatch 分岐が同じ夜から
-      // 遷移する。error で終わった stream は自分でハブを復元するので、その後に待ちを出さない。
+      // 遷移する。error で終わった stream は自分でハブを復元するので、その後に待機幕を出さない。
       if (!finalResult && !streamFailed) {
         if (sendoffDestinationId === 'title') showRoutingDrainLoadingScreen();
         else raiseSendoffPlaceVeil(sendoffDestinationId);
@@ -7072,6 +8458,7 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
     if (event === 'routing_draining') {
       // The terrace opens the decided destination (the drain signal's destination_id, not a name the words mentioned).
       hubTerrace.beginSendoff(data.destination_id);
+      if (data.destination_id !== 'title') playSe('hub-depart');
       sendoffDestinationId = data.destination_id;
       beginSendoffReadingPause();
       notifyAcademyLoadingProgress();
@@ -7217,13 +8604,17 @@ async function runRoutingHubConversation() {
   const input = document.querySelector('#routing-hub-input');
   const playerInput = (input?.value ?? '').trim();
   if (!playerInput) return;
+  playSe('ui-confirm');
   const historySnapshot = [...routingHubStage.surface.getHistory()];
   const inputSnapshot = input ? input.value : '';
   conversationRequestInFlight = true;
   setRoutingHubControlsDisabled(true);
   const provider = conversationProvider();
   try {
-    if (input) input.value = '';
+    if (input) {
+      input.value = '';
+      syncBottomAlignedComposerHeight(input);
+    }
     const result = await runRoutingHubTurnStream({ playerInput, provider });
     // A decided turn dispatched in-turn (performRoutingTurnDispatch already navigated to the
     // destination after the queue drained); do not refresh the closed hub.
@@ -7244,7 +8635,10 @@ async function runRoutingHubConversation() {
     routingHubStage.renderStream(historySnapshot);
     // A turn refused by the blocked post-processing queue is already saved, so its text does not go back into
     // the input; every other failure restores it.
-    if (input && !isPendingFinalizationsBlockedError(error)) input.value = inputSnapshot;
+    if (input && !isPendingFinalizationsBlockedError(error)) {
+      input.value = inputSnapshot;
+      syncBottomAlignedComposerHeight(input);
+    }
     routingHubStage.setStatus('');
     // Invalid LLM output (and LM Studio config/connection failures) route the player to the LM settings
     // with the cause message, the same as the hub-entry path; any other failure shows the hub error banner.
@@ -7353,11 +8747,12 @@ function renderRoutingHubSelfInto(bodyEl) {
   // ui-prose-exception: 1791169304820-a8a0bc52
   const params = routingHubInfoSection('パラメーター');
   // ui-prose-exception: 1791169304820-a8a0bc52
-  params.body.append(...buildParameterGroups(parameters, abilitySigilLabel));
+  params.body.append(...buildParameterGroups(parameters, nightNamedAbilitySigilLabel));
   const equipment = routingHubInfoReadOnlySection('装備');
   equipment.body.append(routingHubEquipmentLoadingCard());
   bodyEl.append(params.section, equipment.section);
   loadRoutingHubPersonEquipInto('self', 'player', equipment.body).catch(reportError);
+  requestEquipmentHistoryRewrite();
 }
 
 // The routing hub buddy panel (バディー category) delegates to the async endpoint loader below.
@@ -7405,6 +8800,7 @@ async function loadRoutingHubBuddyInto(bodyEl) {
   // person-equip token here means a category switch after this point abandons the equip fetch / re-render.
   routingHubPersonEquipToken += 1;
   loadRoutingHubPersonEquipInto('buddy', subject.characterId, equipment.body).catch(reportError);
+  requestEquipmentHistoryRewrite();
 }
 
 // The routing hub buddy hero card: a homunculus shows its endpoint face_url / display_name + a 好感度 affinity chip,
@@ -7474,10 +8870,11 @@ function renderRoutingHubEnemiesInto(bodyEl) {
   const enemySection = routingHubInfoSection('エネミー');
   bodyEl.append(enemySection.section);
   if (!enemies.length) {
+    enemySection.setCount('');
     enemySection.body.append(routingHubInfoEmptyCard('エネミー記録なし', '対立関係のキャラクターはいません。'));
     return;
   }
-  enemySection.body.append(routingHubInfoSummary(`${enemies.length}件`, 'エネミー'));
+  enemySection.setCount(`${enemies.length}件`);
   const list = document.createElement('div');
   list.className = 'routing-hub-info-roster-list';
   list.append(...enemies.map((enemy) => routingHubInfoRosterCard(enemy)));
@@ -7490,9 +8887,9 @@ function renderRoutingHubEnemiesInto(bodyEl) {
 // category / re-opening therefore abandons an in-flight fetch / re-render rather than flashing a stale surface in
 // (the same discipline as diaryFetchToken).
 let routingHubInventoryToken = 0;
-// Single-flight guard for the 使う 導線: a use POST is in flight for at most one item at a time (rapid double-clicks
-// and cross-row clicks are dropped, preventing a duplicate POST).
-let routingHubInventoryUseInFlight = false;
+// Single-flight guard for the left-drawer 使う icon across routing-hub, academy-map, and conversation-day:
+// a use POST is in flight for at most one item at a time (rapid double-clicks and cross-row clicks are dropped).
+let drawerInventoryUseInFlight = false;
 
 // The routing hub inventory category is a two-section drawer: a 装備 section (a display-only list of the owned
 // equipment that is NOT currently equipped by anyone) above the 所持品欄 (the item ledger). Equipping lives on the
@@ -7509,20 +8906,42 @@ function renderRoutingHubInventoryInto(bodyEl) {
   renderRoutingHubInventoryLedgerInto(items.body);
   bodyEl.append(equipment.section, items.section);
   loadRoutingHubInventoryEquipmentInto(equipment.body).catch(reportError);
+  requestEquipmentHistoryRewrite();
 }
 
-// A titled drawer section ({ section, body }): the two-section inventory drawer stacks the 装備 section over the
-// 持ち物 section, each a heading over the body its content renders into.
+// A titled drawer section ({ section, body, setCount }): the two-section inventory drawer stacks the 装備 section over
+// the 持ち物 section, each a heading over the body its content renders into.
 function routingHubInfoSection(titleText) {
   const section = document.createElement('section');
   section.className = 'routing-hub-info-section';
+  const head = document.createElement('div');
+  head.className = 'routing-hub-info-section-head';
   const title = document.createElement('h4');
   title.className = 'routing-hub-info-section-title';
   title.textContent = titleText;
+  const count = document.createElement('span');
+  count.className = 'routing-hub-info-section-count';
+  count.hidden = true;
+  head.append(title, count);
   const body = document.createElement('div');
   body.className = 'routing-hub-info-section-body';
-  section.append(title, body);
-  return { section, body };
+  section.append(head, body);
+  const setCount = (countText) => {
+    const text = String(countText ?? '').trim();
+    count.textContent = text;
+    count.hidden = text === '';
+  };
+  return { section, body, setCount };
+}
+
+function setRoutingHubInfoSectionCount(bodyEl, countText) {
+  const countEl = bodyEl.closest('.routing-hub-info-section')?.querySelector('.routing-hub-info-section-count');
+  if (!countEl) {
+    throw new Error('routing hub info section count node is missing (broken markup wiring)');
+  }
+  const text = String(countText ?? '').trim();
+  countEl.textContent = text;
+  countEl.hidden = text === '';
 }
 
 // A drawer section whose name is read out only (aria-label, no heading), for content its marks already name.
@@ -7536,12 +8955,9 @@ function routingHubInfoReadOnlySection(name) {
   return { section, body };
 }
 
-// 所持品欄: a 種類 count summary + a name/quantity/description ledger with optional dungeon-material meta badges,
-// or a titled 持ち物なし empty-state card. A row whose enriched item carries the server-authoritative stat_effect
-// meta (the same field decorateInventory attaches for a stat 霊薬; its absence is the honest "not a usable item",
-// exactly like material element/tier) also carries a 使う 導線. Broken enriched item data surfaces (fail-fast)
-// rather than being masked with item_id / 0 / an empty slot. `feedback` ({ message, tone }) is the transient result
-// of the previous 使う (success / error) painted above the list on a re-render; absent on first open.
+// 所持品欄: a 種類 count summary + grouped name/quantity/description ledgers (能力アップ品 / 消耗品 / 素材 / その他)
+// with optional dungeon-material meta badges, or a titled 持ち物なし empty-state card. Stat-boost items carry the
+// shared sigil-use icon button to consume 1 unit in place via POST /api/inventory/use.
 function renderRoutingHubInventoryLedgerInto(bodyEl, feedback = null) {
   // A valid inventory has an items array; an empty array is legitimate "no items", but a missing/invalid
   // inventory state is broken and must surface rather than read as empty.
@@ -7549,100 +8965,124 @@ function renderRoutingHubInventoryLedgerInto(bodyEl, feedback = null) {
   if (!Array.isArray(items)) {
     throw new Error(`routing hub inventory requires currentInventory.items array, got ${JSON.stringify(items)}`);
   }
+  const token = routingHubInventoryToken;
   // The 使う result stays visible above the ledger while the list below re-renders to the new quantities.
-  if (feedback) bodyEl.append(routingHubInventoryFeedbackCard(feedback));
+  if (feedback) bodyEl.append(drawerInventoryFeedbackCard('routing-hub-info-ledger-feedback', feedback));
   if (items.length === 0) {
+    setRoutingHubInfoSectionCount(bodyEl, '');
     bodyEl.append(routingHubInfoEmptyCard('持ち物なし', '所持しているアイテムはありません。'));
     return;
   }
-  bodyEl.append(routingHubInfoSummary(`${items.length}種類`, '持ち物'));
-  const list = document.createElement('ul');
-  list.className = 'routing-hub-info-ledger';
-  for (const item of items) {
-    // Enriched inventory items (decorateInventory) carry a non-empty name, a numeric quantity, and a
-    // description string. A violation is broken state — surface it, never mask it with item_id / 0 / an
-    // empty slot (no silent or default-value fallback).
-    if (typeof item.name !== 'string' || item.name === '') {
-      throw new Error(`routing hub inventory item requires a non-empty name, got ${JSON.stringify(item)}`);
+  setRoutingHubInfoSectionCount(bodyEl, `${items.length}種類`);
+  for (const group of groupInventoryDrawerItems(items)) {
+    const section = document.createElement('section');
+    section.className = 'routing-hub-info-ledger-group';
+    section.dataset.inventoryGroup = group.key;
+    const heading = document.createElement('h5');
+    heading.className = 'routing-hub-info-ledger-group-title';
+    heading.textContent = group.label;
+    const list = document.createElement('ul');
+    list.className = 'routing-hub-info-ledger';
+    for (const item of group.items) {
+      // Enriched inventory items (decorateInventory) carry a non-empty name, a numeric quantity, and a
+      // description string. A violation is broken state — surface it, never mask it with item_id / 0 / an
+      // empty slot (no silent or default-value fallback).
+      if (typeof item.name !== 'string' || item.name === '') {
+        throw new Error(`routing hub inventory item requires a non-empty name, got ${JSON.stringify(item)}`);
+      }
+      if (typeof item.quantity !== 'number' || !Number.isFinite(item.quantity)) {
+        throw new Error(`routing hub inventory item requires a numeric quantity, got ${JSON.stringify(item)}`);
+      }
+      if (typeof item.description !== 'string') {
+        throw new Error(`routing hub inventory item requires a description string, got ${JSON.stringify(item)}`);
+      }
+      // usable is the server-authoritative use gate (GET /api/inventory / POST /api/inventory/use decorate it).
+      // A missing flag is broken wiring, not "not usable" — surface it rather than silently hiding the 使う 導線.
+      if (typeof item.usable !== 'boolean') {
+        throw new Error(`routing hub inventory item requires a boolean usable flag, got ${JSON.stringify(item)}`);
+      }
+      // gift_category is the server-authoritative 渡す gate ('gift' | 'ally_boost' | null). A missing field is broken
+      // wiring, not "not giftable" — surface it rather than silently hiding the 渡す 導線.
+      if (item.gift_category !== null && item.gift_category !== 'gift' && item.gift_category !== 'ally_boost') {
+        throw new Error(`routing hub inventory item requires a gift_category of gift|ally_boost|null, got ${JSON.stringify(item)}`);
+      }
+      const row = document.createElement('li');
+      row.className = 'routing-hub-info-ledger-row';
+      const head = document.createElement('div');
+      head.className = 'routing-hub-info-ledger-head';
+      const name = document.createElement('strong');
+      name.textContent = item.name;
+      const headEnd = document.createElement('span');
+      headEnd.className = 'routing-hub-info-ledger-head-end';
+      const quantity = document.createElement('span');
+      quantity.className = 'routing-hub-info-ledger-quantity';
+      quantity.textContent = `×${item.quantity.toLocaleString('ja-JP')}`;
+      headEnd.append(quantity);
+      if (isStatBoostInventoryItem(item)) {
+        headEnd.append(drawerInventoryUseIconButton(item, 'routing-hub-info-ledger-use-icon', 'night', (button) => useDrawerInventoryItem({
+          itemId: item.item_id,
+          button,
+          bodyEl,
+          token,
+          isCurrent: routingHubInventoryIsCurrent,
+          rerender: renderRoutingHubInventoryLedgerInto
+        })));
+      }
+      head.append(name, headEnd);
+      row.append(head);
+      const materialMeta = buildInventoryMaterialMeta(item, 'routing-hub-info-ledger-materia');
+      const pinBadge = buildCraftPinBadge(item.item_id, 'routing-hub-info-ledger-pin-badge');
+      appendInventoryDrawerMetaAndPin(row, materialMeta, pinBadge);
+      // A description is always a string; an empty one legitimately means "no description" — omit the line
+      // rather than rendering an empty slot.
+      if (item.description.trim() !== '') {
+        const desc = document.createElement('p');
+        desc.className = 'routing-hub-info-ledger-desc';
+        desc.textContent = item.description;
+        row.append(desc);
+      }
+      // 渡す (会話中の贈与 to the routing hub guide 案内人): shown only in a hub conversation on a gift-category item
+      // (the guide holds no parameter surface, so ally_boost is excluded — the backend 400s it). The category is the
+      // server-authoritative `gift_category` annotation on the item. Disabled once a gift has been delivered this hub
+      // conversation (the 1会話1回 gate; the server is the final defense). The 案内人's graduation conversation on the
+      // terrace is no longer a hub conversation and takes no gift (as her graduation never did), so it shows none.
+      if (isRoutingHubActive() && !isRoutingGraduationEndingConversation() && item.gift_category === 'gift') {
+        row.append(routingHubGiftAction(item));
+      }
+      list.append(row);
     }
-    if (typeof item.quantity !== 'number' || !Number.isFinite(item.quantity)) {
-      throw new Error(`routing hub inventory item requires a numeric quantity, got ${JSON.stringify(item)}`);
-    }
-    if (typeof item.description !== 'string') {
-      throw new Error(`routing hub inventory item requires a description string, got ${JSON.stringify(item)}`);
-    }
-    // usable is the server-authoritative use gate (GET /api/inventory / POST /api/inventory/use decorate it).
-    // A missing flag is broken wiring, not "not usable" — surface it rather than silently hiding the 使う 導線.
-    if (typeof item.usable !== 'boolean') {
-      throw new Error(`routing hub inventory item requires a boolean usable flag, got ${JSON.stringify(item)}`);
-    }
-    // gift_category is the server-authoritative 渡す gate ('gift' | 'ally_boost' | null). A missing field is broken
-    // wiring, not "not giftable" — surface it rather than silently hiding the 渡す 導線.
-    if (item.gift_category !== null && item.gift_category !== 'gift' && item.gift_category !== 'ally_boost') {
-      throw new Error(`routing hub inventory item requires a gift_category of gift|ally_boost|null, got ${JSON.stringify(item)}`);
-    }
-    const row = document.createElement('li');
-    row.className = 'routing-hub-info-ledger-row';
-    const head = document.createElement('div');
-    head.className = 'routing-hub-info-ledger-head';
-    const name = document.createElement('strong');
-    name.textContent = item.name;
-    const quantity = document.createElement('span');
-    quantity.className = 'routing-hub-info-ledger-quantity';
-    quantity.textContent = `×${item.quantity.toLocaleString('ja-JP')}`;
-    head.append(name, quantity);
-    row.append(head);
-    const materialMeta = buildInventoryMaterialMeta(item, 'routing-hub-info-ledger-materia');
-    if (materialMeta) row.append(materialMeta);
-    // A description is always a string; an empty one legitimately means "no description" — omit the line
-    // rather than rendering an empty slot.
-    if (item.description.trim() !== '') {
-      const desc = document.createElement('p');
-      desc.className = 'routing-hub-info-ledger-desc';
-      desc.textContent = item.description;
-      row.append(desc);
-    }
-    // Usable items (server-authoritative `usable` flag — no item id / name hardcoding, no frontend category
-    // guess) carry a 使う 導線; gift / ally_boost / dungeon_consumable / material / non-usable rows carry none.
-    if (item.usable) row.append(routingHubInventoryUseAction(item, bodyEl));
-    // 渡す (会話中の贈与 to the routing hub guide 案内人): shown only in a hub conversation on a gift-category item
-    // (the guide holds no parameter surface, so ally_boost is excluded — the backend 400s it). The category is the
-    // server-authoritative `gift_category` annotation on the item. Disabled once a gift has been delivered this hub
-    // conversation (the 1会話1回 gate; the server is the final defense). The 案内人's graduation conversation on the
-    // terrace is no longer a hub conversation and takes no gift (as her graduation never did), so it shows none.
-    if (isRoutingHubActive() && !isRoutingGraduationEndingConversation() && item.gift_category === 'gift') {
-      row.append(routingHubGiftAction(item));
-    }
-    list.append(row);
+    section.append(heading, list);
+    bodyEl.append(section);
   }
-  bodyEl.append(list);
 }
 
-// The 使う action row: 1個使う uses one unit and 全部使う uses the owned quantity, both through POST
-// /api/inventory/use. bodyEl is the ledger section body the success / error re-render targets.
-function routingHubInventoryUseAction(item, bodyEl) {
-  const actions = document.createElement('div');
-  actions.className = 'routing-hub-info-ledger-actions';
-  const use = document.createElement('button');
-  use.type = 'button';
-  use.className = 'routing-hub-info-ledger-use';
-  use.textContent = '1個使う';
-  use.addEventListener('click', () => useRoutingHubInventoryItem(item.item_id, 1, use, bodyEl).catch(reportError));
-  const useAll = document.createElement('button');
-  useAll.type = 'button';
-  useAll.className = 'routing-hub-info-ledger-use';
-  useAll.textContent = '全部使う';
-  useAll.addEventListener('click', () => useRoutingHubInventoryItem(item.item_id, item.quantity, useAll, bodyEl).catch(reportError));
-  actions.append(use, useAll);
-  return actions;
+// Quiet use icon button attached to stat-boost rows in the shared left-drawer inventory. The icon follows the surface's
+// system: 'day' (学院マップ・昼の会話) wears the day standard icon `use`, 'night' (ハブ) the night shelf sigil #sigil-use.
+function drawerInventoryUseIconButton(item, className, sigilSystem, onUse) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.dataset.inventoryUse = item.item_id;
+  button.title = '1個使う';
+  const name = `${item.name}を1個使う`;
+  if (sigilSystem === 'day') {
+    dressDaySigilButton(button, 'use', name);
+  } else if (sigilSystem === 'night') {
+    button.setAttribute('aria-label', name);
+    button.append(shelfSigil('use'));
+  } else {
+    throw new Error(`drawer inventory use: unknown sigil system ${JSON.stringify(sigilSystem)}`);
+  }
+  button.addEventListener('click', () => onUse(button).catch(reportError));
+  return button;
 }
 
 // The transient 使う feedback line (role=status): success reports what was used and the parameter it moved
 // (server-authoritative result.effect — the front never recomputes the value); error surfaces the fail-fast API
 // message (item_is_not_usable / insufficient / transport) instead of a silent failure. Toned by data-tone.
-function routingHubInventoryFeedbackCard({ message, tone }) {
+function drawerInventoryFeedbackCard(className, { message, tone }) {
   const card = document.createElement('p');
-  card.className = 'routing-hub-info-ledger-feedback';
+  card.className = className;
   card.dataset.tone = tone;
   card.setAttribute('role', 'status');
   card.setAttribute('aria-live', 'polite');
@@ -7654,7 +9094,7 @@ function routingHubInventoryFeedbackCard({ message, tone }) {
 // client never recomputes a value. Two server shapes: a 購買 stat 霊薬 returns a single `effect` (with its own
 // used_quantity); an alchemy self_boost returns an `effects` array (one entry per raised parameter) plus a
 // top-level used_quantity. A result carrying neither is broken and fails fast (no silent fallback).
-function routingHubInventoryUseMessage(result) {
+function drawerInventoryUseMessage(result) {
   const { item } = result;
   if (result.effect) {
     const { effect } = result;
@@ -7667,32 +9107,43 @@ function routingHubInventoryUseMessage(result) {
   return `${item.name}を${result.used_quantity}個使いました（${moves}）`;
 }
 
-// Use `quantity` units of an item from the ledger (1 for 1個使う, the owned count for 全部使う). Single-flight
-// (drops overlapping clicks across both buttons) and disables the pressed button immediately (no duplicate POST).
-// On success the global inventory/world are refreshed from the authoritative POST
-// result, then — only while the drawer is still this inventory generation (token + still on inventory) — the ledger
-// re-renders to the new quantities with a success line; a used-up item's row disappears. On error the ledger
-// re-renders carrying the fail-fast API message (never a silent failure). A result that lands after a category
-// switch / re-open still updates global state, and an error there re-throws to reportError.
-async function useRoutingHubInventoryItem(itemId, quantity, button, bodyEl) {
-  if (routingHubInventoryUseInFlight) return;
-  routingHubInventoryUseInFlight = true;
+// Use 1 unit of a stat-boost item from any of the three left-drawer 持ち物 surfaces. Single-flight
+// (drops overlapping clicks) and disables the pressed button immediately (no duplicate POST).
+// On success the global inventory/world are refreshed from the authoritative POST result, the lightweight toast
+// is shown, and — while the drawer is still on this inventory generation — the ledger re-renders immediately.
+async function useDrawerInventoryItem({ itemId, button, bodyEl, token, isCurrent, rerender }) {
+  if (drawerInventoryUseInFlight) return;
+  drawerInventoryUseInFlight = true;
   button.disabled = true;
-  const token = routingHubInventoryToken;
   try {
-    const result = await postJson('/api/inventory/use', { item_id: itemId, quantity });
+    const result = await postJson('/api/inventory/use', { item_id: itemId, quantity: 1 });
+    if (
+      !result?.world ||
+      typeof result.world.player_parameters !== 'object' ||
+      result.world.player_parameters === null ||
+      Array.isArray(result.world.player_parameters)
+    ) {
+      throw new Error(`inventory use result requires world.player_parameters object, got ${JSON.stringify(result?.world?.player_parameters)}`);
+    }
     currentInventory = result.inventory;
     currentWorld = result.world;
-    if (routingHubInventoryIsCurrent(token)) {
+    await refreshCraftPins();
+    renderPlayerParametersEditor(currentWorld.player_parameters);
+    renderTrainingScreen();
+    const message = drawerInventoryUseMessage(result);
+    showEconomyMessage(message);
+    if (isCurrent(token)) {
       bodyEl.replaceChildren();
-      renderRoutingHubInventoryLedgerInto(bodyEl, { message: routingHubInventoryUseMessage(result), tone: 'success' });
+      rerender(bodyEl, { message, tone: 'success' });
     }
   } catch (error) {
-    if (!routingHubInventoryIsCurrent(token)) throw error;
+    if (!isCurrent(token)) throw error;
+    const message = errorDisplayMessage(error);
+    showEconomyMessage(message);
     bodyEl.replaceChildren();
-    renderRoutingHubInventoryLedgerInto(bodyEl, { message: errorDisplayMessage(error), tone: 'error' });
+    rerender(bodyEl, { message, tone: 'error' });
   } finally {
-    routingHubInventoryUseInFlight = false;
+    drawerInventoryUseInFlight = false;
   }
 }
 
@@ -7705,7 +9156,7 @@ async function useRoutingHubInventoryItem(itemId, quantity, button, bodyEl) {
 // category is deliverable here (an ally_boost 400s GIFT_ITEM_NOT_ELIGIBLE) and no 渡す button is shown off it.
 // The 1会話1回 gate is keyed on the hub conversation id, so it resets by itself when the next hub conversation
 // starts. The gift response effect / reaction record shape is byte-identical to the daytime (roster) gift, so the
-// shared conversationGiftHandoverNarrationText / conversationGiftEffectMessage / conversationGiftErrorMessage
+// shared conversationGiftHandoverNarrationFromResponse / conversationGiftEffectMessage / conversationGiftErrorMessage
 // helpers are reused; only the reveal targets the hub stage (clean-chat: the shared academy chat is never touched).
 
 // True once a gift has been delivered in the current hub conversation (client mirror of the backend
@@ -7722,7 +9173,7 @@ function routingHubGiftAction(item) {
   const give = document.createElement('button');
   give.type = 'button';
   give.className = 'routing-hub-info-ledger-give';
-  give.textContent = '渡す';
+  dressSigilButton(give, 'give', '渡す');
   const alreadyGiven = routingHubGiftAlreadyGiven();
   give.disabled = alreadyGiven;
   if (alreadyGiven) give.title = 'この会話ではもう渡しています';
@@ -7741,7 +9192,7 @@ async function revealRoutingHubGift(result) {
   const reactionText = String(result?.reaction_text ?? '').trim();
   if (!reactionText) throw new Error(`routing hub gift reveal requires reaction_text, got ${JSON.stringify(result?.reaction_text)}`);
   const baseMessages = [...routingHubStage.surface.getHistory()];
-  const handover = { role: 'user', content: conversationGiftHandoverNarrationText(result.item.name) };
+  const handover = { role: 'user', content: conversationGiftHandoverNarrationFromResponse(result) };
   // The reaction carries no emotion (the backend appends the record message without one, and the reveal must not
   // force a neutral icon literal — createMessageRows / messagesFromConversation default a missing emotion to the
   // neutral face), so it renders identically to the record the next commitState rebuild adopts.
@@ -7758,11 +9209,11 @@ async function revealRoutingHubGift(result) {
   routingHubStage.renderStream(routingHubStage.surface.getHistory());
 }
 
-// Hand the item over to the hub guide: the night-band confirmation over the drawer card (渡す / やめる) → close
-// the drawer so the reaction is visible on the stream → POST /api/conversation/gift → reveal the reaction + toast the
-// effect → refresh. The shared conversationRequestInFlight + the dedicated conversationGiftInFlight single-flight
-// guard keep a gift from overlapping a turn or firing twice. A 503 leaves the item unconsumed and retryable (the
-// explicit 未消費 line).
+// Hand the item over to the hub guide: the night quiet-popup confirmation over the drawer card, headed by the item's
+// name (やめる / 渡す) → close the drawer so the reaction is visible on the stream → POST /api/conversation/gift →
+// reveal the reaction + toast the effect → refresh. The shared conversationRequestInFlight + the dedicated
+// conversationGiftInFlight single-flight guard keep a gift from overlapping a turn or firing twice. A 503 leaves the
+// item unconsumed and retryable (the explicit 未消費 line).
 function handleRoutingHubGift(item) {
   if (conversationRequestInFlight || conversationGiftInFlight) {
     showProcessingToast();
@@ -7774,10 +9225,11 @@ function handleRoutingHubGift(item) {
   const partnerName = activeCharacter().display_name;
   openNightBandConfirm(routingHubInfoCard(), {
     className: 'routing-hub-info-gift-confirm',
-    title: null,
-    question: `「${item.name}」を${partnerName}に渡しますか？`,
-    cancel: { name: 'やめる', sigil: null },
-    accept: { name: '渡す', sigil: null },
+    quietTone: 'night',
+    title: item.name,
+    question: `${partnerName}に渡しますか？`,
+    cancel: 'やめる',
+    accept: '渡す',
     onAccept: () => {
       closeNightBandConfirm(routingHubInfoCard());
       giveRoutingHubGift(item).catch(reportError);
@@ -7885,6 +9337,14 @@ function validateEquipmentSales(rawSales, instances) {
     }
     return { view: view, sellPrice: sale.sell_price, equipped: sale.equipped };
   });
+}
+
+// Asks the server to rewrite the flavor of every piece still waiting to tell of a milestone it crossed (POST
+// /api/equipment/history-rewrite, one model call per waiting piece). Sent and left: nothing awaits the response and
+// no surface shows its outcome — the rewritten flavor simply arrives with a later GET /api/equipment. A failure
+// (an unconfigured / unreachable model included) goes to the console only; the pieces stay waiting for the next send.
+function requestEquipmentHistoryRewrite() {
+  postJson('/api/equipment/history-rewrite', {}).catch((error) => console.error(error));
 }
 
 // Inventory drawer 装備 section: fetch GET /api/equipment and render the display-only list of the owned equipment
@@ -8012,16 +9472,16 @@ function routingHubPersonEquipSlotMark(slot, instance) {
   mark.className = `routing-hub-info-equip-slot-mark${instance ? '' : ' is-empty'}`;
   mark.setAttribute('role', 'img');
   mark.setAttribute('aria-label', instance ? slotName : `${slotName}・未装備`);
-  mark.innerHTML = equipmentSlotMarkSvg(slot, instance);
+  mark.innerHTML = equipmentSlotIcon(slot, instance);
   return mark;
 }
 
-function equipmentSlotMarkSvg(slot, instance) {
-  if (slot === 'amulet') return charmSvg();
-  if (slot !== 'weapon') throw new Error(`equipment slot mark: unknown slot ${JSON.stringify(slot)}`);
-  if (!instance) return wandSvg();
-  if (!(instance.weapon_type in DUNGEON_WEAPON_MARKS)) throw new Error(`equipment slot mark: unknown weapon_type ${JSON.stringify(instance.weapon_type)}`);
-  return DUNGEON_WEAPON_MARKS[instance.weapon_type]();
+function equipmentSlotIcon(slot, instance) {
+  if (slot === 'amulet') return dungeonIcon('charm');
+  if (slot !== 'weapon') throw new Error(`equipment slot icon: unknown slot ${JSON.stringify(slot)}`);
+  if (!instance) return dungeonIcon('wand');
+  if (!(instance.weapon_type in DUNGEON_WEAPON_ICONS)) throw new Error(`equipment slot icon: unknown weapon_type ${JSON.stringify(instance.weapon_type)}`);
+  return dungeonIcon(DUNGEON_WEAPON_ICONS[instance.weapon_type]);
 }
 
 // An occupied slot: the equipped instance detail + a 解除 button that clears this owner's slot (POST
@@ -8040,8 +9500,7 @@ function routingHubPersonEquipEquipped(category, target, slot, view, sectionBody
   unequip.className = 'routing-hub-info-equip-action';
   unequip.dataset.action = 'unequip';
   unequip.dataset.slot = slot;
-  // 解除 puts the piece back among the belongings: the terrace's back sigil (the same as 棚に戻る).
-  dressSigilButton(unequip, 'back', '解除');
+  dressSigilButton(unequip, 'unequip', '外す');
   unequip.addEventListener('click', (event) => {
     event.stopPropagation();
     unequipRoutingHubPersonSlot(category, target, slot, sectionBody).catch(reportError);
@@ -8181,9 +9640,11 @@ function openRoutingHubEquipmentPopup(view, { equipped }) {
   if (!popup || !title || !body) {
     throw new Error('routing hub equipment popup nodes are missing (broken markup wiring)');
   }
+  const wasHidden = popup.hidden;
   title.textContent = instance.name;
   body.replaceChildren(...routingHubEquipmentPopupSections(view, equipped));
   popup.hidden = false;
+  if (wasHidden) playSe('ui-open');
 }
 
 // The popup body: the 装備中 / 未装備 status, the shared identity line, the flavor 全文, and the 基礎 / 付加 effect
@@ -8288,8 +9749,6 @@ const STAR_CRADLE_MATERIAL_ITEM_PATTERN = /^material_[a-z]+_t[1-4]$/;
 // Pre-reveal plant stage → generic stage sprite (the view's stage string is the single source; an unknown
 // stage is broken state and throws rather than falling back to a placeholder). Bloomed plants use variety art.
 const STAR_CRADLE_PLANT_STAGE_SPRITE = Object.freeze({ '芽': 'plant_sprout', '若葉': 'plant_leaf', '蕾': 'plant_bud' });
-// A held egg (vs a seed or bulb) shows the egg art in the 植える場 (the authored `star_cradle_<name>_egg` ids).
-const STAR_CRADLE_EGG_ITEM_PATTERN = /^star_cradle_[a-z_]+_egg$/;
 // The fed mark of an element: the element's first-tier material icon.
 const STAR_CRADLE_FED_ICON_ROOT = '/canonical/dungeon/material-icons';
 // The seats' feet on the ground picture (percent of the 1600x900 箱庭の絵): pots on the upper lawn, creatures on the
@@ -8342,7 +9801,7 @@ function setStarCradleStatus(message, { tone = 'info' } = {}) {
   status.hidden = false;
 }
 
-// 揺り籠を読み込むあいだ: 状態の行に字の代わりに画面の中の待ちの印を置く（右下で待ちのアイコンが回る）。
+// 揺り籠を読み込むあいだ: 状態の行に文字の代わりに画面の中の待機マークを置く（右下で待機アイコンが回る）。
 function showStarCradleStatusWait() {
   const status = document.querySelector('#routing-hub-star-cradle-status');
   if (!status) throw new Error('routing hub star cradle status node #routing-hub-star-cradle-status is missing (broken markup wiring)');
@@ -8355,6 +9814,9 @@ function showStarCradleStatusWait() {
 // the overlay is still open. Every op bumps the token before re-rendering so a late initial fetch never
 // clobbers a post-action view (the same discipline as the info-drawer fetch tokens).
 let starCradleViewToken = 0;
+// Monotonic token for the routing hub cradle globe halo sync: discards stale GET /api/star-cradle responses
+// after leaving the hub or after an authoritative overlay view render.
+let starCradleGlobeHaloToken = 0;
 // Single-flight guard: one plant/feed/harvest/byproduct/name/cage/release POST at a time (rapid / cross-row
 // clicks are dropped, preventing a duplicate POST).
 let starCradleActionInFlight = false;
@@ -8363,6 +9825,74 @@ let starCradleActionInFlight = false;
 let starCradleView = null;
 let starCradleSelected = null;
 let starCradleNamingSlot = null;
+
+// True iff the star cradle has at least one bloomed harvestable plant or one adult creature with unclaimed
+// byproduct weeks. Fails fast on malformed view / pots / creatures or invalid field types.
+function starCradleHasReadyYield(view) {
+  if (!view || typeof view !== 'object' || Array.isArray(view)) {
+    throw new Error(`star cradle yield check requires view object, got ${JSON.stringify(view)}`);
+  }
+  if (!Array.isArray(view.pots)) {
+    throw new Error(`star cradle yield check requires view.pots array, got ${JSON.stringify(view.pots)}`);
+  }
+  if (!Array.isArray(view.creatures)) {
+    throw new Error(`star cradle yield check requires view.creatures array, got ${JSON.stringify(view.creatures)}`);
+  }
+  let ready = false;
+  for (const pot of view.pots) {
+    if (!pot || typeof pot !== 'object' || Array.isArray(pot)) {
+      throw new Error(`star cradle yield check requires pot object, got ${JSON.stringify(pot)}`);
+    }
+    if (pot.harvestable !== undefined && typeof pot.harvestable !== 'boolean') {
+      throw new Error(`star cradle pot.harvestable must be boolean when present, got ${JSON.stringify(pot.harvestable)}`);
+    }
+    if (pot.harvestable === true) ready = true;
+  }
+  for (const creature of view.creatures) {
+    if (!creature || typeof creature !== 'object' || Array.isArray(creature)) {
+      throw new Error(`star cradle yield check requires creature object, got ${JSON.stringify(creature)}`);
+    }
+    if (
+      creature.byproduct_pending_weeks !== undefined
+      && (!Number.isInteger(creature.byproduct_pending_weeks) || creature.byproduct_pending_weeks < 0)
+    ) {
+      throw new Error(
+        `star cradle creature.byproduct_pending_weeks must be non-negative integer when present, got ${JSON.stringify(creature.byproduct_pending_weeks)}`
+      );
+    }
+    if (creature.byproduct_pending_weeks > 0) ready = true;
+  }
+  return ready;
+}
+
+function setRoutingHubCradleGlobeHalo(ready) {
+  if (typeof ready !== 'boolean') {
+    throw new Error(`routing hub cradle globe halo requires boolean, got ${JSON.stringify(ready)}`);
+  }
+  const globe = document.querySelector('#routing-hub-cradle-globe');
+  if (!globe) {
+    throw new Error('routing hub cradle globe #routing-hub-cradle-globe is missing (broken markup wiring)');
+  }
+  globe.classList.toggle('is-ready', ready);
+}
+
+function syncRoutingHubCradleGlobeHaloFromView(view) {
+  starCradleGlobeHaloToken += 1;
+  setRoutingHubCradleGlobeHalo(starCradleHasReadyYield(view));
+}
+
+// Sync the routing hub cradle globe halo from GET /api/star-cradle when the routing hub is shown in routing
+// mode with an active compatible save slot. Never fetches in loop mode or with no save.
+async function syncRoutingHubCradleGlobeHalo() {
+  const token = (starCradleGlobeHaloToken += 1);
+  if (currentPlayMode !== 'routing' || !currentActiveSlotId || activeSlotIncompatible) {
+    setRoutingHubCradleGlobeHalo(false);
+    return;
+  }
+  const view = await getJson(STAR_CRADLE_REQUEST_PATH);
+  if (token !== starCradleGlobeHaloToken || !isRoutingHubScreenActive()) return;
+  setRoutingHubCradleGlobeHalo(starCradleHasReadyYield(view));
+}
 
 function isRoutingHubStarCradleOpen() {
   const overlay = document.querySelector('#routing-hub-star-cradle');
@@ -8374,7 +9904,9 @@ function isRoutingHubStarCradleOpen() {
 function openRoutingHubStarCradle() {
   const overlay = document.querySelector('#routing-hub-star-cradle');
   if (!overlay) throw new Error('routing hub star cradle overlay #routing-hub-star-cradle is missing (broken markup wiring)');
+  const wasHidden = overlay.hidden;
   overlay.hidden = false;
+  if (wasHidden) playSe('cradle-open');
   starCradleSelected = null;
   starCradleNamingSlot = null;
   syncBgmForUiState(); // overlay override: v6-cradle takes over while the garden is open
@@ -8382,10 +9914,12 @@ function openRoutingHubStarCradle() {
 }
 
 // Close the garden overlay. Fail-fast on missing markup (mirrors the other routing hub popup close contracts).
-function closeRoutingHubStarCradle() {
+function closeRoutingHubStarCradle({ silent = false } = {}) {
   const overlay = document.querySelector('#routing-hub-star-cradle');
   if (!overlay) throw new Error('routing hub star cradle overlay #routing-hub-star-cradle is missing (broken markup wiring)');
+  const wasOpen = !overlay.hidden;
   overlay.hidden = true;
+  if (wasOpen && !silent) playSe('cradle-close');
   syncBgmForUiState(); // overlay closed: fall back to the current screen's track
 }
 
@@ -8416,6 +9950,7 @@ async function loadRoutingHubStarCradleView() {
 function renderRoutingHubStarCradleView(view) {
   const garden = document.querySelector('#routing-hub-star-cradle-garden');
   if (!garden) throw new Error('routing hub star cradle garden #routing-hub-star-cradle-garden is missing (broken markup wiring)');
+  syncRoutingHubCradleGlobeHaloFromView(view);
   starCradleView = view;
   if (starCradleSelected !== null && !starCradleRecordAt(view, starCradleSelected)?.feedable) starCradleSelected = null;
   if (starCradleNamingSlot !== null && !starCradleRecordAt(view, { kind: 'creature', slotIndex: starCradleNamingSlot })?.adult) starCradleNamingSlot = null;
@@ -8663,7 +10198,7 @@ function starCradleFeedPicker(kind, view) {
 }
 
 // The 植える場 at the far empty pots: the free pot / nest counts as the empty pot and nest pictures with a number, then
-// the held seeds and eggs (stage art, name, count, 植える sigil); none held is said in words.
+// the held seeds and eggs (item art, name, count, 植える sigil); none held is said in words.
 function starCradleStation(view) {
   const station = document.createElement('div');
   station.className = 'routing-hub-star-cradle-station';
@@ -8682,7 +10217,10 @@ function starCradleStation(view) {
     button.className = 'routing-hub-star-cradle-seed';
     button.setAttribute('aria-label', `${item.name}を植える（×${item.quantity.toLocaleString('ja-JP')}）`);
     const thumb = document.createElement('img');
-    thumb.src = starCradleAssetUrl(STAR_CRADLE_EGG_ITEM_PATTERN.test(item.item_id) ? 'stages/egg.png' : 'stages/plant_sprout.png');
+    if (typeof item.icon !== 'string' || item.icon === '') {
+      throw new Error(`star cradle plant candidate ${JSON.stringify(item.item_id)} has no item icon`);
+    }
+    thumb.src = item.icon;
     thumb.alt = '';
     const name = document.createElement('span');
     name.textContent = item.name;
@@ -8844,35 +10382,51 @@ function renderRoutingHubMoneyInto(bodyEl, money) {
 }
 
 // ── Diary (6th category) ─────────────────────────────────────────────────────
-// The routing hub diary opens on a roster picker (all selectable characters); selecting one swaps the body to
+// The routing hub diary opens on a picker (ルミ plus selectable characters with saved memories); selecting one swaps the body to
 // that character's journal, with a back affordance to the picker. The picker cells are buttons (they navigate),
 // unlike the enemy list's static roster cards, but reuse the same shared roster face helper. entry.text is
 // rendered as-is (no re-processing); the raw type / tags metadata is never surfaced.
-// The routing hub diary picker lists ルミ (the routing persona on the `lina` slot) ALONGSIDE the selectable
-// roster: the exam / midterm records are written to her diary (GET /api/diary accepts 'lina'), so she must be
-// pickable here to read them. She is NOT a selectable roster character, so her picker entry is built from the
-// registered routing persona visual (its display_name / face) with a fixed role subtitle, prepended before the
-// roster. This is hub-only — the daytime (partner-only) diary is a separate renderer and stays unchanged. A
-// missing persona registration is broken hub state → fail fast (routingPersonaActor), never a silent drop.
-function routingHubDiaryPickerEntries() {
-  return [{ ...routingPersonaActor(), diary_meta: '週の行事の記録' }, ...selectableCharacters];
+// The routing hub diary picker lists ルミ (the routing persona on the `lina` slot) FIRST, followed by ONLY
+// selectable academy characters who have at least one saved memory, in the newest-first order returned by
+// GET /api/diary/index (backend owns ordering — the client never re-sorts). A missing persona registration or
+// an unknown character_id in the index is broken state → fail fast, never silently drop.
+function routingHubDiaryPickerEntries(indexEntries) {
+  const rosterById = new Map(selectableCharacters.map((character) => [character.character_id, character]));
+  const indexedCharacters = indexEntries.map((entry) => {
+    const character = rosterById.get(entry.character_id);
+    if (!character) {
+      throw new Error(`diary index references unknown selectable character: ${entry.character_id}`);
+    }
+    return character;
+  });
+  return [{ ...routingPersonaActor(), diary_meta: '週の行事の記録' }, ...indexedCharacters];
 }
 
 // The picker carries one name field at its head (a magnifier mark, the name only in aria-label — no placeholder).
 // `picker` is the state of one opening of the band: the category renderer starts it empty, and the back button
 // from a journal re-renders the picker with the same object, so the typed name and its narrowed list survive a
 // trip into a journal and are gone when the band is opened again.
-function renderRoutingHubDiaryInto(bodyEl, picker) {
-  diaryFetchToken += 1; // re-opening the category abandons any in-flight character fetch
+function renderRoutingHubDiaryPickerInto(panelEl, picker) {
+  const token = (diaryFetchToken += 1);
+  panelEl.replaceChildren(routingHubDiaryLoadingCard());
+  loadRoutingHubDiaryPickerInto(panelEl, picker, token).catch(reportError);
+}
+
+async function loadRoutingHubDiaryPickerInto(panelEl, picker, token) {
+  const indexEntries = await fetchDiaryIndex();
+  if (token !== diaryFetchToken) return;
+  const popup = document.querySelector('#routing-hub-info-popup');
+  if (!popup || popup.dataset.category !== 'diary') return;
+  if (panelEl.dataset.diarySubtab !== 'diary') return;
   const { field, input } = searchField('名前で探す');
   field.classList.add('routing-hub-info-diary-search');
   input.value = picker.nameQuery;
   const list = document.createElement('div');
   list.className = 'routing-hub-info-roster-list';
   // ルミ is always prepended, so the full picker is never empty; a name that matches nobody leaves the list empty.
-  const cells = routingHubDiaryPickerEntries().map((character) => ({
+  const cells = routingHubDiaryPickerEntries(indexEntries).map((character) => ({
     key: routingHubDiaryNameKey(character.display_name ?? character.character_id),
-    button: routingHubDiaryRosterButton(bodyEl, character, picker)
+    button: routingHubDiaryRosterButton(panelEl, character, picker)
   }));
   const narrow = (composing) => {
     picker.nameQuery = input.value;
@@ -8884,7 +10438,27 @@ function renderRoutingHubDiaryInto(bodyEl, picker) {
   input.addEventListener('input', (event) => narrow(event.isComposing));
   input.addEventListener('compositionend', () => narrow(false));
   narrow(false);
-  bodyEl.append(field, list);
+  panelEl.replaceChildren(field, list);
+}
+
+function renderRoutingHubDiaryInto(bodyEl, picker) {
+  const panel = document.createElement('div');
+  panel.className = 'quote-bookmark-drawer-panel';
+  panel.dataset.diarySubtab = 'diary';
+  const switcher = createDiarySubtabSwitcher({
+    activeTab: 'diary',
+    onSelect: (tab) => {
+      panel.dataset.diarySubtab = tab;
+      if (tab === 'bookmarks') {
+        diaryFetchToken += 1;
+        loadQuoteBookmarksIntoPanel(panel, { popupSelector: '#routing-hub-info-popup' }).catch(reportError);
+      } else {
+        renderRoutingHubDiaryPickerInto(panel, picker);
+      }
+    }
+  });
+  bodyEl.replaceChildren(switcher, panel);
+  renderRoutingHubDiaryPickerInto(panel, picker);
 }
 
 // The fold a name and a typed needle are compared in: NFKC (full/half width), hiragana → katakana, lower case.
@@ -8960,10 +10534,9 @@ function routingHubDiaryBackButton(bodyEl, picker) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'routing-hub-info-diary-back';
-  dressSigilButton(button, 'back', 'ほかのキャラを選ぶ');
+  dressSigilButton(button, 'step-back', '一覧へ戻る');
   button.addEventListener('click', () => {
-    bodyEl.replaceChildren();
-    renderRoutingHubDiaryInto(bodyEl, picker);
+    renderRoutingHubDiaryPickerInto(bodyEl, picker);
   });
   return button;
 }
@@ -9402,9 +10975,17 @@ function routingHubLibraryBackButton() {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'routing-hub-info-library-back';
-  dressSigilButton(button, 'back', '棚に戻る');
+  dressSigilButton(button, 'step-back', '棚へ戻る');
   button.addEventListener('click', () => renderRoutingHubLibraryShelf(routingHubLibraryView.bodyEl, routingHubLibraryView.entries));
   return button;
+}
+
+// 収蔵本の read_week は「読んだ週の 1 始まりの正整数」（大書庫・案内人のハブとも 1 始まりで保存済み）。
+function requireLibraryReadWeek(value, label) {
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`${label} must be a positive integer, got ${JSON.stringify(value)}`);
+  }
+  return value;
 }
 
 function routingHubLibraryEntryHeader(entry) {
@@ -9415,8 +10996,9 @@ function routingHubLibraryEntryHeader(entry) {
   title.textContent = entry.title;
   const meta = document.createElement('span');
   meta.className = 'routing-hub-info-library-entry-meta';
-  // read_week is the raw elapsed_weeks at read time; conversationStageWeek renders the 1-based display week.
-  meta.textContent = `${entry.category}・第${conversationStageWeek(entry.read_week)}週に読んだ`;
+  // read_week is stored as the 1-based week number in which the book was read (大書庫 or routing hub).
+  const readWeek = requireLibraryReadWeek(entry.read_week, 'library collection entry read_week');
+  meta.textContent = `${entry.category}・第${readWeek}週に読んだ`;
   header.append(title, meta);
   return header;
 }
@@ -9434,7 +11016,7 @@ function routingHubLibraryEntryActions(entry) {
   const dispose = document.createElement('button');
   dispose.type = 'button';
   dispose.className = 'routing-hub-info-library-dispose';
-  dispose.textContent = '処分';
+  dressSigilButton(dispose, 'dispose', '処分');
   dispose.addEventListener('click', () => openRoutingHubLibraryDisposeConfirm(entry));
   row.append(favorite, dispose);
   return row;
@@ -9479,30 +11061,35 @@ async function toggleRoutingHubLibraryFavorite(entry) {
     const actions = routingHubLibraryView.bodyEl.querySelector('.routing-hub-info-library-actions');
     if (actions) actions.replaceWith(routingHubLibraryEntryActions(next));
   } catch (error) {
-    console.error(error);
+    const message = errorDisplayMessage(error, 'お気に入りを変更できませんでした。');
     if (!routingHubLibraryViewIsLive()) return;
-    setRoutingHubLibraryError(`お気に入りを変更できませんでした。${errorDisplayMessage(error)}`);
+    setRoutingHubLibraryError(message);
   } finally {
     libraryCollectionActionInFlight = false;
   }
 }
 
-// 夜の帯の確かめ: an overlay INSIDE a night-band drawer card (the screen behind never changes) that asks once and
+// 夜の帯の確認: an overlay INSIDE a night-band drawer card (the screen behind never changes) that asks once and
 // offers やめる / the action in that order. `className` names this confirmation's parts (`<className>`, `-card`,
-// `-title`, `-question`, `-row`, `-cancel`, `-accept`); `title` is a line above the question or null. Each button is
-// `{ name, sigil }` — with a sigil it is an icon button whose name is read aloud only, without one (sigil null) it is
-// the name as a word. The initial selection is やめる and is shown through :focus — not :focus-visible — so it is
+// `-title`, `-question`, `-row`, `-cancel`, `-accept`); `title` is a line above the question or null. `cancel` and
+// `accept` are the two buttons' names, each shown as a word. The initial selection is やめる and is shown through :focus — not :focus-visible — so it is
 // visible whether the confirmation was opened by mouse or by keyboard. Tab / Shift+Tab move the selection between the
 // two buttons and nothing else, so focus stays inside the confirmation. やめる / Escape only close it. The overlay
 // covers the whole card (body and close sigil); a card holds at most one confirmation, so a second open is a no-op.
-function openNightBandConfirm(card, { className, title, question, cancel, accept, onAccept }) {
+// `quietTone` ('night' | 'day') makes the confirmation the frameless quiet popup (quietPopup.css .quiet-popup) in that
+// tone, headed by the popup's wordless star ornament; without it the confirmation's own class rules draw it.
+function openNightBandConfirm(card, { className, quietTone, title, question, cancel, accept, onAccept }) {
   if (!(card instanceof HTMLElement) || !card.classList.contains('night-band-card')) {
     throw new Error('night band confirm requires a .night-band-card element (broken markup wiring)');
   }
   if (title !== null && (typeof title !== 'string' || title === '')) {
     throw new Error(`night band confirm title must be a non-empty string or null, got ${JSON.stringify(title)}`);
   }
+  if (quietTone !== undefined && quietTone !== 'night' && quietTone !== 'day') {
+    throw new Error(`night band confirm quietTone must be 'night' or 'day' when given, got ${JSON.stringify(quietTone)}`);
+  }
   if (card.querySelector(':scope > [data-night-band-confirm]')) return;
+  const quiet = quietTone !== undefined;
   const overlay = document.createElement('div');
   overlay.className = className;
   overlay.dataset.nightBandConfirm = '';
@@ -9510,25 +11097,46 @@ function openNightBandConfirm(card, { className, title, question, cancel, accept
   overlay.setAttribute('aria-modal', 'true');
   const confirmCard = document.createElement('div');
   confirmCard.className = `${className}-card`;
+  if (quiet) {
+    const ornament = document.createElement('span');
+    ornament.className = 'quiet-popup-ornament';
+    ornament.setAttribute('aria-hidden', 'true');
+    confirmCard.append(ornament);
+  }
   if (title !== null) {
     const titleLine = document.createElement('p');
     titleLine.className = `${className}-title`;
+    titleLine.classList.toggle('quiet-popup-title', quiet);
     titleLine.textContent = title;
     confirmCard.append(titleLine);
   }
   const questionLine = document.createElement('p');
   questionLine.className = `${className}-question`;
-  questionLine.textContent = question;
   const row = document.createElement('div');
   row.className = `${className}-row`;
+  if (quiet) {
+    overlay.classList.add('quiet-popup', 'quiet-popup-veil');
+    overlay.dataset.tone = quietTone;
+    confirmCard.classList.add('quiet-popup-frame');
+    questionLine.classList.add('quiet-popup-text');
+    row.classList.add('quiet-popup-actions', 'quiet-popup-pair');
+  }
+  questionLine.textContent = question;
   const cancelButton = nightBandConfirmButton(`${className}-cancel`, cancel);
-  cancelButton.addEventListener('click', () => overlay.remove());
+  cancelButton.addEventListener('click', () => {
+    playSe('ui-cancel');
+    overlay.remove();
+  });
   const acceptButton = nightBandConfirmButton(`${className}-accept`, accept);
-  acceptButton.addEventListener('click', onAccept);
+  acceptButton.addEventListener('click', () => {
+    playSe('ui-confirm');
+    onAccept();
+  });
   overlay.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
+      playSe('ui-cancel');
       overlay.remove();
       return;
     }
@@ -9541,17 +11149,14 @@ function openNightBandConfirm(card, { className, title, question, cancel, accept
   overlay.append(confirmCard);
   card.append(overlay);
   cancelButton.focus();
+  playSe('ui-open');
 }
 
-function nightBandConfirmButton(className, { name, sigil }) {
+function nightBandConfirmButton(className, name) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = className;
-  if (sigil === null) {
-    button.textContent = name;
-  } else {
-    dressSigilButton(button, sigil, name);
-  }
+  button.textContent = name;
   return button;
 }
 
@@ -9569,15 +11174,16 @@ function routingHubInfoCard() {
   return card;
 }
 
-// The 処分 confirmation: the night-band confirmation over the hub drawer card. It names the book, asks once, and
-// offers やめる / 処分する as icon buttons.
+// The 処分 confirmation: the night-band confirmation over the hub drawer card, drawn as the night quiet popup. It
+// names the book, asks once, and offers やめる / 処分する as quiet words.
 function openRoutingHubLibraryDisposeConfirm(entry) {
   openNightBandConfirm(routingHubInfoCard(), {
     className: 'routing-hub-info-library-confirm',
+    quietTone: 'night',
     title: entry.title,
     question: 'この本を棚から処分しますか？',
-    cancel: { name: 'やめる', sigil: 'keep' },
-    accept: { name: '処分する', sigil: 'dispose' },
+    cancel: 'やめる',
+    accept: '処分する',
     onAccept: () => disposeRoutingHubLibraryEntry(entry).catch(reportError)
   });
 }
@@ -9604,10 +11210,10 @@ async function disposeRoutingHubLibraryEntry(entry) {
     closeRoutingHubLibraryDisposeConfirm();
     renderRoutingHubLibraryShelf(routingHubLibraryView.bodyEl, entries);
   } catch (error) {
-    console.error(error);
+    const message = errorDisplayMessage(error, '本を処分できませんでした。');
     if (!routingHubLibraryViewIsLive()) return;
     closeRoutingHubLibraryDisposeConfirm();
-    setRoutingHubLibraryError(`本を処分できませんでした。${errorDisplayMessage(error)}`);
+    setRoutingHubLibraryError(message);
   } finally {
     libraryCollectionActionInFlight = false;
   }
@@ -9632,8 +11238,8 @@ async function followRoutingHubLibraryFootnote(reference) {
     try {
       reading = validateLibraryReadResult(await postJson('/api/library/read', target));
     } catch (error) {
-      console.error(error);
-      if (routingHubLibraryViewIsLive()) setRoutingHubLibraryError(`関連する本を開けませんでした。${errorDisplayMessage(error)}`);
+      const message = errorDisplayMessage(error, '関連する本を開けませんでした。');
+      if (routingHubLibraryViewIsLive()) setRoutingHubLibraryError(message);
       return;
     }
     try {
@@ -9642,8 +11248,8 @@ async function followRoutingHubLibraryFootnote(reference) {
       routingHubLibraryView = { bodyEl: routingHubLibraryView.bodyEl, entries, entry: null };
       showRoutingHubLibraryEntry(requireLibraryCollectionEntry(entries, reading.collectionEntryId));
     } catch (error) {
-      console.error(error);
-      if (routingHubLibraryViewIsLive()) setRoutingHubLibraryError(`本は読み終えて収蔵しましたが、書斎棚を読み直せませんでした。${errorDisplayMessage(error)}`);
+      const message = errorDisplayMessage(error, '本は読み終えて収蔵しましたが、書斎棚を読み直せませんでした。');
+      if (routingHubLibraryViewIsLive()) setRoutingHubLibraryError(message);
     }
   } finally {
     libraryCollectionActionInFlight = false;
@@ -9821,17 +11427,14 @@ function conversationDayInfoEmptyCard(title, note) {
   return card;
 }
 
-function conversationDayInfoSummary(countText, labelText) {
-  const summary = document.createElement('div');
-  summary.className = 'conversation-day-info-summary';
-  const count = document.createElement('strong');
-  count.className = 'conversation-day-info-summary-count';
-  count.textContent = countText;
-  const label = document.createElement('span');
-  label.className = 'conversation-day-info-summary-label';
-  label.textContent = labelText;
-  summary.append(count, label);
-  return summary;
+function setConversationDayInfoHeaderCount(countText) {
+  const countEl = document.querySelector('#conversation-day-info-popup-count');
+  if (!countEl) {
+    throw new Error('conversation day info popup count node is missing (broken markup wiring)');
+  }
+  const text = String(countText ?? '').trim();
+  countEl.textContent = text;
+  countEl.hidden = text === '';
 }
 
 function conversationDayRosterFaceUrl(character) {
@@ -9936,10 +11539,11 @@ function conversationDayInfoRosterCard(character) {
 function renderConversationDayEnemiesInto(bodyEl) {
   const enemies = resolveInfoDrawerEnemies();
   if (!enemies.length) {
+    setConversationDayInfoHeaderCount('');
     bodyEl.append(conversationDayInfoEmptyCard('エネミー記録なし', '対立関係のキャラクターはいません。'));
     return;
   }
-  bodyEl.append(conversationDayInfoSummary(`${enemies.length}件`, 'エネミー'));
+  setConversationDayInfoHeaderCount(`${enemies.length}件`);
   const list = document.createElement('div');
   list.className = 'conversation-day-info-roster-list';
   list.append(...enemies.map((enemy) => conversationDayInfoRosterCard(enemy)));
@@ -9974,15 +11578,13 @@ function conversationGiftAlreadyGiven() {
   return conversationId !== '' && giftGivenConversationId === conversationId;
 }
 
-// The fixed 地の文 the backend appends to the record when a gift is handed over (mirrors
-// conversationGiftHandoverNarration in app/src/llm/conversationPipeline.mjs). The gift response returns only
-// reaction_text (no handover text) and there is no conversation re-fetch endpoint, so reproducing this fixed line
-// lets the optimistic reveal stay byte-identical to the record the next turn's commitState adopts — no reorder /
-// duplication when the authoritative history is next rebuilt.
-function conversationGiftHandoverNarrationText(itemName) {
-  const name = String(itemName ?? '').trim();
-  if (!name) throw new Error('conversation gift handover narration requires an item name');
-  return `主人公が「${name}」を差し出した。`;
+// The hand-over 地の文 the backend appended to the record, as the gift response carries it (handover_narration), so
+// the reveal stays byte-identical to the record the next turn's commitState adopts — no reorder / duplication when
+// the authoritative history is next rebuilt.
+function conversationGiftHandoverNarrationFromResponse(result) {
+  const narration = String(result?.handover_narration ?? '').trim();
+  if (!narration) throw new Error(`conversation gift reveal requires handover_narration, got ${JSON.stringify(result?.handover_narration)}`);
+  return narration;
 }
 
 // Reveal the hand-over 地の文 + the partner's reaction on the daytime stream through the shared cooldown-paced
@@ -9993,7 +11595,7 @@ async function revealConversationDayGift(result) {
   const reactionText = String(result?.reaction_text ?? '').trim();
   if (!reactionText) throw new Error(`conversation gift reveal requires reaction_text, got ${JSON.stringify(result?.reaction_text)}`);
   const baseMessages = [...conversationDayStage.surface.getHistory()];
-  const handover = { role: 'user', content: conversationGiftHandoverNarrationText(result.item.name) };
+  const handover = { role: 'user', content: conversationGiftHandoverNarrationFromResponse(result) };
   // The reaction carries no emotion (the backend appends the record message without one, and the reveal must not
   // force a neutral icon literal — createMessageRows / messagesFromConversation default a missing emotion to the
   // neutral face), so it renders identically to the record the next commitState rebuild adopts.
@@ -10011,8 +11613,9 @@ async function revealConversationDayGift(result) {
 }
 
 // A short, human line for the gift's mechanical effect, shown as a transient toast after the reaction reveals.
-// gift → 好感度 before→after (+bonus); ally_boost → each parameter's label before→after (+amount). The effect
-// shape is validated against the item category (fail-fast on a mismatch — no silent skip).
+// gift → 好感度 before→after (+bonus); ally_boost → the item name, then a gain list (each parameter's label and +amount,
+// its before→after beside it). The effect shape is validated against the item category (fail-fast on a mismatch — no
+// silent skip).
 function conversationGiftEffectMessage(result) {
   const { item, effect } = result;
   if (item.category === 'gift') {
@@ -10025,8 +11628,13 @@ function conversationGiftEffectMessage(result) {
     if (!effect || !Array.isArray(effect.parameter_effects) || effect.parameter_effects.length === 0) {
       throw new Error(`ally_boost effect requires a non-empty parameter_effects array, got ${JSON.stringify(effect)}`);
     }
-    const parts = effect.parameter_effects.map((entry) => `${entry.label} ${entry.before} → ${entry.after}（+${entry.amount}）`);
-    return `${item.name}を渡した — ${parts.join(' / ')}`;
+    const line = document.createElement('span');
+    line.className = 'economy-message-gift';
+    line.append(
+      `${item.name}を渡した — `,
+      resultGainList(effect.parameter_effects.map((entry) => ({ name: entry.label, amount: entry.amount, note: `${entry.before} → ${entry.after}` })))
+    );
+    return line;
   }
   throw new Error(`unexpected gift item category: ${JSON.stringify(item.category)}`);
 }
@@ -10041,7 +11649,8 @@ function conversationGiftErrorMessage(error) {
   return errorDisplayMessage(error);
 }
 
-// Hand the item over to the current partner: the night-band confirmation over the drawer card (渡す / やめる) →
+// Hand the item over to the current partner: the night-band confirmation over the drawer card, drawn as the day quiet
+// popup (the item's name as the heading, the partner in the question, やめる / 渡す as quiet words) →
 // close the drawer so the reaction is visible on the stream → POST /api/conversation/gift → reveal the reaction +
 // toast the effect → sync the roster (ally_boost updates a runtime profile, reflected on reload). The shared
 // conversationRequestInFlight + a dedicated single-flight guard keep a gift from overlapping a turn or firing twice.
@@ -10057,10 +11666,11 @@ function handleConversationDayGift(item) {
   const partnerName = activeCharacter().display_name;
   openNightBandConfirm(conversationDayInfoCard(), {
     className: 'conversation-day-info-gift-confirm',
-    title: null,
-    question: `「${item.name}」を${partnerName}に渡しますか？`,
-    cancel: { name: 'やめる', sigil: null },
-    accept: { name: '渡す', sigil: null },
+    quietTone: 'day',
+    title: item.name,
+    question: `${partnerName}に渡しますか？`,
+    cancel: 'やめる',
+    accept: '渡す',
     onAccept: () => {
       closeNightBandConfirm(conversationDayInfoCard());
       giveConversationDayGift(item).catch(reportError);
@@ -10110,71 +11720,393 @@ async function giveConversationDayGift(item) {
   }
 }
 
-function renderConversationDayInventoryInto(bodyEl) {
+// ----- 昼会話画面: 3 種贈り物・お披露目（工房装備贈呈・自作譜お披露目・籠入り生き物お披露目） -----
+
+const SHOWCASE_TAB_KEYS = Object.freeze(['equipment', 'pieces', 'creatures', 'books']);
+const SHOWCASE_EMPTY_MESSAGES = Object.freeze({
+  equipment: '贈れる装備はまだありません',
+  pieces: '収蔵された曲はまだありません',
+  creatures: '籠に入れた生き物はまだありません',
+  books: '収蔵した本はまだありません'
+});
+const SHOWCASE_BOOK_LAYERS = new Set(['core', 'periphery', 'generated']);
+const SHOWCASE_EQUIPMENT_PART_LABELS = Object.freeze({
+  sword: '武器・剣',
+  staff: '武器・杖',
+  short_rod: '武器・短杖',
+  amulet: '護符'
+});
+const SHOWCASE_ELEMENT_LABELS = Object.freeze({
+  fire: '火',
+  water: '水',
+  wind: '風',
+  earth: '地',
+  light: '光',
+  dark: '闇'
+});
+
+let conversationShowcaseInFlight = false;
+let conversationShowcaseActiveTab = 'equipment';
+let conversationShowcaseCandidates = null;
+let conversationShowcaseLoadToken = 0;
+
+function conversationDayShowcaseEligible() {
+  return conversationGiftEligibleActor() && !isActiveAtelierConversation();
+}
+
+function syncConversationDayShowcaseTrigger() {
+  const trigger = document.querySelector('#conversation-day-showcase-open');
+  if (!trigger) throw new Error('conversation day showcase trigger (#conversation-day-showcase-open) is missing (broken markup wiring)');
+  trigger.hidden = !conversationDayShowcaseEligible();
+}
+
+function closeConversationDayShowcasePopup() {
+  const popup = document.querySelector('#conversation-day-showcase-popup');
+  if (!popup) throw new Error('conversation day showcase popup (#conversation-day-showcase-popup) is missing (broken markup wiring)');
+  popup.hidden = true;
+}
+
+function selectConversationDayShowcaseTab(tab) {
+  if (!SHOWCASE_TAB_KEYS.includes(tab)) {
+    throw new Error(`unknown conversation day showcase tab: ${tab}`);
+  }
+  conversationShowcaseActiveTab = tab;
+  for (const button of document.querySelectorAll('#conversation-day-showcase-popup .conversation-day-showcase-tab')) {
+    const active = button.dataset.showcaseTab === tab;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-selected', active ? 'true' : 'false');
+  }
+  renderConversationDayShowcaseList();
+}
+
+function createShowcaseItemRow({ name, meta, actionLabel, onAction }) {
+  const row = document.createElement('div');
+  row.className = 'conversation-day-showcase-item';
+  const main = document.createElement('div');
+  main.className = 'conversation-day-showcase-item-main';
+  const nameEl = document.createElement('span');
+  nameEl.className = 'conversation-day-showcase-item-name';
+  nameEl.textContent = name;
+  main.append(nameEl);
+  if (meta) {
+    const metaEl = document.createElement('span');
+    metaEl.className = 'conversation-day-showcase-item-meta';
+    metaEl.textContent = meta;
+    main.append(metaEl);
+  }
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'conversation-day-showcase-item-action';
+  dressDaySigilButton(button, 'give', actionLabel);
+  button.addEventListener('click', () => {
+    onAction();
+  });
+  row.append(main, button);
+  return row;
+}
+
+// showcase-candidates の books（収蔵本の要約）を受け取った時点で形を確認する。欠けた・崩れた形は描かずに throw する。
+function assertShowcaseBookCandidates(books) {
+  if (!Array.isArray(books)) {
+    throw new Error(`showcase candidates.books must be an array: ${JSON.stringify(books)}`);
+  }
+  for (const book of books) {
+    const fail = (detail) => { throw new Error(`showcase candidates.books entry ${JSON.stringify(book)}: ${detail}`); };
+    if (book === null || typeof book !== 'object' || Array.isArray(book)) fail('must be an object');
+    for (const key of ['entry_id', 'title', 'category']) {
+      if (typeof book[key] !== 'string' || book[key] === '') fail(`${key} must be a non-empty string`);
+    }
+    if (!SHOWCASE_BOOK_LAYERS.has(book.layer)) fail(`layer must be one of ${[...SHOWCASE_BOOK_LAYERS].join('/')}`);
+    if (!Number.isInteger(book.read_week) || book.read_week < 1) fail('read_week must be a positive integer');
+    if (typeof book.favorite !== 'boolean') fail('favorite must be a boolean');
+  }
+}
+
+function renderConversationDayShowcaseList() {
+  const listEl = document.querySelector('#conversation-day-showcase-list');
+  if (!listEl) throw new Error('conversation day showcase list (#conversation-day-showcase-list) is missing (broken markup wiring)');
+  listEl.replaceChildren();
+  if (!conversationShowcaseCandidates) {
+    const loading = document.createElement('p');
+    loading.className = 'conversation-day-showcase-empty';
+    loading.textContent = '読み込み中…';
+    listEl.append(loading);
+    return;
+  }
+  const tab = conversationShowcaseActiveTab;
+  const items = conversationShowcaseCandidates[tab];
+  if (!Array.isArray(items)) {
+    throw new Error(`showcase candidates.${tab} must be an array`);
+  }
+  if (items.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'conversation-day-showcase-empty';
+    empty.textContent = SHOWCASE_EMPTY_MESSAGES[tab];
+    listEl.append(empty);
+    return;
+  }
+  if (tab === 'equipment') {
+    for (const item of items) {
+      const partLabel = item.kind === 'weapon'
+        ? SHOWCASE_EQUIPMENT_PART_LABELS[item.weapon_type]
+        : SHOWCASE_EQUIPMENT_PART_LABELS.amulet;
+      const elementLabel = SHOWCASE_ELEMENT_LABELS[item.element];
+      const meta = [partLabel, elementLabel ? `${elementLabel}属性` : null].filter(Boolean).join(' · ');
+      listEl.append(createShowcaseItemRow({
+        name: item.name,
+        meta,
+        actionLabel: '贈る',
+        onAction: () => submitConversationDayShowcase({ kind: 'equipment', payload: { instance_id: item.instance_id } }).catch(reportError)
+      }));
+    }
+    return;
+  }
+  if (tab === 'pieces') {
+    for (const piece of items) {
+      const meta = [piece.direction_label, piece.subject_label].filter(Boolean).join(' · ');
+      listEl.append(createShowcaseItemRow({
+        name: piece.title,
+        meta,
+        actionLabel: '聴かせる',
+        onAction: () => submitConversationDayShowcase({ kind: 'pieces', payload: { entry_id: piece.entry_id } }).catch(reportError)
+      }));
+    }
+    return;
+  }
+  if (tab === 'creatures') {
+    for (const creature of items) {
+      const displayName = creature.name ? `${creature.name}（${creature.species_name}）` : creature.species_name;
+      const meta = creature.mutation_name ?? '';
+      listEl.append(createShowcaseItemRow({
+        name: displayName,
+        meta,
+        actionLabel: '見せる',
+        onAction: () => submitConversationDayShowcase({ kind: 'creatures', payload: { instance_id: creature.instance_id } }).catch(reportError)
+      }));
+    }
+    return;
+  }
+  if (tab === 'books') {
+    for (const book of items) {
+      // read_week is stored as the 1-based week number in which the book was read (大書庫 or routing hub).
+      const readWeek = requireLibraryReadWeek(book.read_week, 'showcase book read_week');
+      const meta = [book.favorite ? '★' : null, book.category, `第${readWeek}週に読んだ`].filter(Boolean).join(' · ');
+      listEl.append(createShowcaseItemRow({
+        name: book.title,
+        meta,
+        actionLabel: '見せる',
+        onAction: () => submitConversationDayShowcase({ kind: 'books', payload: { entry_id: book.entry_id } }).catch(reportError)
+      }));
+    }
+  }
+}
+
+async function openConversationDayShowcasePopup() {
+  if (conversationRequestInFlight || conversationShowcaseInFlight) {
+    showProcessingToast();
+    return;
+  }
+  if (!conversationDayShowcaseEligible()) return;
+  const popup = document.querySelector('#conversation-day-showcase-popup');
+  if (!popup) throw new Error('conversation day showcase popup (#conversation-day-showcase-popup) is missing (broken markup wiring)');
+  conversationShowcaseCandidates = null;
+  popup.hidden = false;
+  selectConversationDayShowcaseTab(conversationShowcaseActiveTab);
+  playSe('ui-open');
+  const token = ++conversationShowcaseLoadToken;
+  let candidates;
+  try {
+    candidates = await getJson('/api/conversation/showcase-candidates');
+  } catch (error) {
+    if (token !== conversationShowcaseLoadToken) return;
+    closeConversationDayShowcasePopup();
+    if (handleRuntimeApiError(error, { allowSettingsRedirect: true })) return;
+    conversationDayStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
+    return;
+  }
+  if (token !== conversationShowcaseLoadToken || popup.hidden) return;
+  assertShowcaseBookCandidates(candidates.books);
+  conversationShowcaseCandidates = candidates;
+  renderConversationDayShowcaseList();
+}
+
+async function startShowcasePiecePlayback(entryId) {
+  const piece = validateConcertHallPiece(await getJson(`/api/concert-hall/pieces/${encodeURIComponent(entryId)}`));
+  concertHallPlayer.stop();
+  await concertHallPlayer.load(piece.score);
+  await concertHallPlayer.play();
+}
+
+async function revealConversationDayShowcase(result) {
+  const playerLine = String(result?.player_line ?? '').trim();
+  const assistantText = String(result?.assistant_message ?? '').trim();
+  if (!playerLine || !assistantText) {
+    throw new Error('conversation showcase reveal requires player_line and assistant_message');
+  }
+  const baseMessages = [...conversationDayStage.surface.getHistory()];
+  const userMessage = { role: 'user', content: playerLine };
+  const assistantMessage = {
+    role: 'assistant',
+    ...conversationDayStage.surface.assistantIdentity(),
+    content: assistantText,
+    ...(result.emotion && typeof result.emotion === 'object' ? result.emotion : {})
+  };
+  const reveal = conversationDayStage.createTurnReveal(baseMessages);
+  reveal.enqueue(displayMessages([userMessage]));
+  reveal.enqueue(displayMessages([assistantMessage]));
+  await reveal.drain();
+  const authoritative = messagesFromConversation(result.conversation);
+  conversationDayStage.surface.setHistory(authoritative);
+  conversationDayStage.renderStream(authoritative);
+}
+
+async function submitConversationDayShowcase({ kind, payload }) {
+  if (conversationRequestInFlight || conversationShowcaseInFlight) {
+    showProcessingToast();
+    return;
+  }
+  if (!conversationDayShowcaseEligible()) return;
+  const endpointByKind = {
+    equipment: '/api/conversation/gift-equipment',
+    pieces: '/api/conversation/showcase-piece',
+    creatures: '/api/conversation/showcase-creature',
+    books: '/api/conversation/showcase-book'
+  };
+  const endpoint = endpointByKind[kind];
+  if (!endpoint) throw new Error(`unknown showcase kind: ${kind}`);
+
+  conversationShowcaseInFlight = true;
+  conversationRequestInFlight = true;
+  conversationDayStage.setControlsDisabled(true);
+  conversationDayStage.setResponding(true);
+  conversationDayStage.setStatus('');
+  closeConversationDayShowcasePopup();
+
+  let reactionRevealed = false;
+  try {
+    if (kind === 'pieces') {
+      // 曲を再生しながら相手の反応会話を待つ。再生開始の失敗は反応ターンを止めずコンソール記録に留めないよう
+      // AudioContext のある環境では再生を起動し、反応応答と同時に進める。
+      startShowcasePiecePlayback(payload.entry_id).catch(reportError);
+    }
+    const { result, state } = await postJson(endpoint, payload);
+    currentRuntimeState = state ?? currentRuntimeState;
+    await revealConversationDayShowcase(result);
+    reactionRevealed = true;
+    await refresh().catch(reportError);
+  } catch (error) {
+    if (kind === 'pieces') concertHallPlayer.stop();
+    if (handleRuntimeApiError(error, { allowSettingsRedirect: true })) return;
+    conversationDayStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
+  } finally {
+    conversationShowcaseInFlight = false;
+    conversationRequestInFlight = false;
+    conversationDayStage.setControlsDisabled(false);
+    conversationDayStage.setResponding(false);
+    if (reactionRevealed) focusConversationDayInputIfContinuing();
+  }
+}
+
+let conversationDayInventoryToken = 0;
+
+function conversationDayInventoryIsCurrent(token) {
+  if (token !== conversationDayInventoryToken) return false;
+  const popup = document.querySelector('#conversation-day-info-popup');
+  return Boolean(popup && !popup.hidden && popup.dataset.category === 'inventory');
+}
+
+function renderConversationDayInventoryInto(bodyEl, feedback = null) {
   const items = currentInventory?.items;
   if (!Array.isArray(items)) {
     throw new Error(`conversation day inventory requires currentInventory.items array, got ${JSON.stringify(items)}`);
   }
+  if (!feedback) conversationDayInventoryToken += 1;
+  const token = conversationDayInventoryToken;
+  if (feedback) bodyEl.append(drawerInventoryFeedbackCard('conversation-day-info-ledger-feedback', feedback));
   if (items.length === 0) {
+    setConversationDayInfoHeaderCount('');
     bodyEl.append(conversationDayInfoEmptyCard('持ち物なし', '所持しているアイテムはありません。'));
     return;
   }
-  bodyEl.append(conversationDayInfoSummary(`${items.length}種類`, '持ち物'));
-  const list = document.createElement('ul');
-  list.className = 'conversation-day-info-ledger';
-  for (const item of items) {
-    if (typeof item.name !== 'string' || item.name === '') {
-      throw new Error(`conversation day inventory item requires a non-empty name, got ${JSON.stringify(item)}`);
+  setConversationDayInfoHeaderCount(`${items.length}種類`);
+  for (const group of groupInventoryDrawerItems(items)) {
+    const section = document.createElement('section');
+    section.className = 'conversation-day-info-ledger-group';
+    section.dataset.inventoryGroup = group.key;
+    const heading = document.createElement('h5');
+    heading.className = 'conversation-day-info-ledger-group-title';
+    heading.textContent = group.label;
+    const list = document.createElement('ul');
+    list.className = 'conversation-day-info-ledger';
+    for (const item of group.items) {
+      if (typeof item.name !== 'string' || item.name === '') {
+        throw new Error(`conversation day inventory item requires a non-empty name, got ${JSON.stringify(item)}`);
+      }
+      if (typeof item.quantity !== 'number' || !Number.isFinite(item.quantity)) {
+        throw new Error(`conversation day inventory item requires a numeric quantity, got ${JSON.stringify(item)}`);
+      }
+      if (typeof item.description !== 'string') {
+        throw new Error(`conversation day inventory item requires a description string, got ${JSON.stringify(item)}`);
+      }
+      // gift_category is the server-authoritative 渡す gate ('gift' | 'ally_boost' | null). A missing field is broken
+      // wiring, not "not giftable" — surface it rather than silently hiding the 渡す 導線.
+      if (item.gift_category !== null && item.gift_category !== 'gift' && item.gift_category !== 'ally_boost') {
+        throw new Error(`conversation day inventory item requires a gift_category of gift|ally_boost|null, got ${JSON.stringify(item)}`);
+      }
+      const row = document.createElement('li');
+      row.className = 'conversation-day-info-ledger-row';
+      const head = document.createElement('div');
+      head.className = 'conversation-day-info-ledger-head';
+      const name = document.createElement('strong');
+      name.textContent = item.name;
+      const headEnd = document.createElement('span');
+      headEnd.className = 'conversation-day-info-ledger-head-end';
+      const quantity = document.createElement('span');
+      quantity.className = 'conversation-day-info-ledger-quantity';
+      quantity.textContent = `×${item.quantity.toLocaleString('ja-JP')}`;
+      headEnd.append(quantity);
+      if (isStatBoostInventoryItem(item)) {
+        headEnd.append(drawerInventoryUseIconButton(item, 'conversation-day-info-ledger-use-icon', 'day', (button) => useDrawerInventoryItem({
+          itemId: item.item_id,
+          button,
+          bodyEl,
+          token,
+          isCurrent: conversationDayInventoryIsCurrent,
+          rerender: renderConversationDayInventoryInto
+        })));
+      }
+      head.append(name, headEnd);
+      row.append(head);
+      const materialMeta = buildInventoryMaterialMeta(item, 'conversation-day-info-ledger-materia');
+      const pinBadge = buildCraftPinBadge(item.item_id, 'conversation-day-info-ledger-pin-badge');
+      appendInventoryDrawerMetaAndPin(row, materialMeta, pinBadge);
+      if (item.description.trim() !== '') {
+        const desc = document.createElement('p');
+        desc.className = 'conversation-day-info-ledger-desc';
+        desc.textContent = item.description;
+        row.append(desc);
+      }
+      // 渡す (会話中の贈与): shown only when a gift is possible (routing daytime conversation + selectable partner)
+      // and this owned item is a deliverable category (gift / ally_boost) per the server-authoritative `gift_category`
+      // annotation. Disabled once a gift has been delivered this conversation (the 1会話1回 gate; server is final).
+      if (conversationGiftEligibleActor() && item.gift_category !== null) {
+        const give = document.createElement('button');
+        give.type = 'button';
+        give.className = 'conversation-day-info-ledger-give';
+        dressDaySigilButton(give, 'give', '渡す');
+        const alreadyGiven = conversationGiftAlreadyGiven();
+        give.disabled = alreadyGiven;
+        if (alreadyGiven) give.title = 'この会話ではもう渡しています';
+        give.addEventListener('click', () => {
+          try { handleConversationDayGift(item); } catch (error) { reportError(error); }
+        });
+        row.append(give);
+      }
+      list.append(row);
     }
-    if (typeof item.quantity !== 'number' || !Number.isFinite(item.quantity)) {
-      throw new Error(`conversation day inventory item requires a numeric quantity, got ${JSON.stringify(item)}`);
-    }
-    if (typeof item.description !== 'string') {
-      throw new Error(`conversation day inventory item requires a description string, got ${JSON.stringify(item)}`);
-    }
-    // gift_category is the server-authoritative 渡す gate ('gift' | 'ally_boost' | null). A missing field is broken
-    // wiring, not "not giftable" — surface it rather than silently hiding the 渡す 導線.
-    if (item.gift_category !== null && item.gift_category !== 'gift' && item.gift_category !== 'ally_boost') {
-      throw new Error(`conversation day inventory item requires a gift_category of gift|ally_boost|null, got ${JSON.stringify(item)}`);
-    }
-    const row = document.createElement('li');
-    row.className = 'conversation-day-info-ledger-row';
-    const head = document.createElement('div');
-    head.className = 'conversation-day-info-ledger-head';
-    const name = document.createElement('strong');
-    name.textContent = item.name;
-    const quantity = document.createElement('span');
-    quantity.className = 'conversation-day-info-ledger-quantity';
-    quantity.textContent = `×${item.quantity.toLocaleString('ja-JP')}`;
-    head.append(name, quantity);
-    row.append(head);
-    const materialMeta = buildInventoryMaterialMeta(item, 'conversation-day-info-ledger-materia');
-    if (materialMeta) row.append(materialMeta);
-    if (item.description.trim() !== '') {
-      const desc = document.createElement('p');
-      desc.className = 'conversation-day-info-ledger-desc';
-      desc.textContent = item.description;
-      row.append(desc);
-    }
-    // 渡す (会話中の贈与): shown only when a gift is possible (routing daytime conversation + selectable partner)
-    // and this owned item is a deliverable category (gift / ally_boost) per the server-authoritative `gift_category`
-    // annotation. Disabled once a gift has been delivered this conversation (the 1会話1回 gate; server is final).
-    if (conversationGiftEligibleActor() && item.gift_category !== null) {
-      const give = document.createElement('button');
-      give.type = 'button';
-      give.className = 'conversation-day-info-ledger-give';
-      give.textContent = '渡す';
-      const alreadyGiven = conversationGiftAlreadyGiven();
-      give.disabled = alreadyGiven;
-      if (alreadyGiven) give.title = 'この会話ではもう渡しています';
-      give.addEventListener('click', () => {
-        try { handleConversationDayGift(item); } catch (error) { reportError(error); }
-      });
-      row.append(give);
-    }
-    list.append(row);
+    section.append(heading, list);
+    bodyEl.append(section);
   }
-  bodyEl.append(list);
 }
 
 function renderConversationDayMoneyInto(bodyEl, money) {
@@ -10206,7 +12138,22 @@ function conversationDayDiaryPartner() {
 
 function renderConversationDayDiaryInto(bodyEl) {
   const partner = conversationDayDiaryPartner();
-  loadConversationDayDiaryEntries(bodyEl, partner).catch(reportError);
+  const panel = document.createElement('div');
+  panel.className = 'quote-bookmark-drawer-panel';
+  panel.dataset.diarySubtab = 'diary';
+  const switcher = createDiarySubtabSwitcher({
+    activeTab: 'diary',
+    onSelect: (tab) => {
+      panel.dataset.diarySubtab = tab;
+      if (tab === 'bookmarks') {
+        loadQuoteBookmarksIntoPanel(panel, { popupSelector: '#conversation-day-info-popup' }).catch(reportError);
+      } else {
+        loadConversationDayDiaryEntries(panel, partner).catch(reportError);
+      }
+    }
+  });
+  bodyEl.replaceChildren(switcher, panel);
+  loadConversationDayDiaryEntries(panel, partner).catch(reportError);
 }
 
 async function loadConversationDayDiaryEntries(bodyEl, partner) {
@@ -10268,6 +12215,15 @@ function conversationDayDiaryEntry(entry) {
   return block;
 }
 
+// The daytime screen's week. Its conversations run inside the week's action (after the routing dispatch / loop week
+// start), so the week is elapsed_weeks itself; a graduation ending conversation is the graduation week (routing holds
+// it in the guide week before any dispatch, loop after its week start). Missing / invalid elapsed_weeks throws.
+function conversationDayDisplayedWeek() {
+  const elapsedWeeks = currentRuntimeState?.elapsed_weeks;
+  if (isRoutingGraduationEndingConversation()) return conversationStageGraduationWeek(elapsedWeeks, CONVERSATION_DAY_TOTAL_WEEKS);
+  return conversationStageActiveWeek(elapsedWeeks);
+}
+
 // The daytime conversation stage. Axis 1 (scope/theme): the #conversation-day-* selectors, the
 // /canonical/conversation_day category icons, and the daytime light-motes ambient. Axis 2 (conversation
 // type): the active roster character's persona visual (standee / speaker / face), the runtime week, and the
@@ -10278,7 +12234,7 @@ const conversationDayStage = createConversationStage({
   screenSelector: '#conversation-day-screen',
   streamSelector: '#conversation-day-message-stream',
   statusSelector: '#conversation-day-status',
-  controlSelectors: ['#conversation-day-send', '#conversation-day-end', '#conversation-day-input'],
+  controlSelectors: ['#conversation-day-showcase-open', '#conversation-day-send', '#conversation-day-end', '#conversation-day-input'],
   weekSelector: '#conversation-day-week',
   moonSelector: '#conversation-day-moon-phase',
   respondingClass: 'is-day-responding',
@@ -10290,9 +12246,7 @@ const conversationDayStage = createConversationStage({
   moonPhaseCount: 8,
   weekLabel: (week, total) => `第${week}週 / ${total}`,
   moonAriaLabel: (phase, count) => `月相 ${phase + 1} / ${count}`,
-  // The runtime week source (fail-fast on missing/invalid elapsed_weeks lives in the stage's
-  // conversationStageWeek — week 1 fabrication / silent clamp is not introduced).
-  currentWeek: () => conversationStageWeek(currentRuntimeState?.elapsed_weeks),
+  currentWeek: () => conversationDayDisplayedWeek(),
   // The standee frame no longer shows a persona standee: its content is the current conversation's STAGE image
   // (driven by renderConversationDayStage over currentField, click → the daytime stage-detail popup), and there
   // is no speaker caption. So the stage carries no persona visual — renderScreen's standee/speaker blocks are
@@ -10300,10 +12254,12 @@ const conversationDayStage = createConversationStage({
   // assistantIdentity below (the chat bubbles), unchanged.
   personaVisual: () => null,
   assistantIdentity: () => ({ character_id: activeCharacterId, character_name: activeCharacter().display_name }),
+  quoteBookmark: conversationDayQuoteBookmarkContext,
   refresh: () => refresh(),
   ambient: createConversationDayAmbient({ canvasSelector: '#conversation-day-motes', moteColorRgb: '255, 236, 179', moteCount: 70 }),
   infoPopupSelector: '#conversation-day-info-popup',
   infoTitleSelector: '#conversation-day-info-popup-title',
+  infoCountSelector: '#conversation-day-info-popup-count',
   infoBodySelector: '#conversation-day-info-popup-body',
   infoIconSelector: '#conversation-day-info-popup-icon',
   categoryButtonSelector: '.conversation-day-category-button',
@@ -10311,16 +12267,16 @@ const conversationDayStage = createConversationStage({
   categoryTitles: CONVERSATION_DAY_CATEGORY_TITLES,
   categoryIconUrl: (category) => `/canonical/conversation_day/icons/${category}.png`,
   categoryRenderers: {
-    // self reuses the hub's shared parameter groups (buildParameterGroups) over a validated parameter source, with
-    // the hub's ability sigils as names (the name stays in aria-label); the night-band look comes from the shared
-    // .night-band CSS. A missing player_parameters is broken state — fail fast (no ?? {}).
+    // self reuses the shared parameter groups (buildParameterGroups) over a validated parameter source, with
+    // the daytime monochrome line-art ability sigils plus canonical parameter names (dayNamedAbilitySigilLabel).
+    // A missing player_parameters is broken state — fail fast (no ?? {}).
     self: (bodyEl) => {
       const parameters = currentWorld?.player_parameters;
       if (!parameters || typeof parameters !== 'object') {
         throw new Error(`conversation day self info requires currentWorld.player_parameters, got ${JSON.stringify(parameters)}`);
       }
       // ui-prose-exception: 1791169304820-a8a0bc52
-      bodyEl.append(...buildParameterGroups(parameters, abilitySigilLabel));
+      bodyEl.append(...buildParameterGroups(parameters, dayNamedAbilitySigilLabel));
     },
     buddy: (bodyEl) => renderConversationDayBuddyInto(bodyEl),
     enemy: (bodyEl) => renderConversationDayEnemiesInto(bodyEl),
@@ -10375,9 +12331,9 @@ function conversationDayResolvedStage() {
 }
 
 // The fixed errand scene location label — mirrors the backend's server-built errand scene location_name
-// (依頼の現場), which is independent of the field's current stage.
-const ERRAND_SCENE_LOCATION_NAME = '依頼の現場';
-// The 依頼の現場 舞台画像: the new 1:1 content stage art shown in the errand detail popup (a fixed scene image,
+// (依頼), which is independent of the field's current stage.
+const ERRAND_SCENE_LOCATION_NAME = '依頼';
+// The 依頼 舞台画像: the new 1:1 content stage art shown in the errand detail popup (a fixed scene image,
 // independent of the field's current stage). The stage frame keeps the 依頼主 standee as the clickable face; the
 // detail popup it opens shows THIS 1:1 stage image instead of the standee. It is the errand destination's art (the
 // entering wait and the card room's ground: one image from hubTerrace.js).
@@ -10398,8 +12354,8 @@ const ATELIER_SCENE_LOCATION_NAME = '錬成室';
 const ATELIER_SCENE_STAGE_IMAGE_URL = '/canonical/atelier/stage.jpg';
 
 // Resolve AND validate the active errand's daytime scene (the stage frame + detail popup). The errand scene
-// is independent of the field's current stage (依頼の現場 fixed): the frame shows the 依頼主 standee and the
-// detail popup shows 依頼の現場 + the errand's title / situation, held from the start response's `errand` as the
+// is independent of the field's current stage (依頼 fixed): the frame shows the 依頼主 standee and the
+// detail popup shows 依頼 + the errand's title / situation, held from the start response's `errand` as the
 // single source. Fail-fast, no placeholder / other-stage substitution: a missing held scene, a missing/empty
 // title / situation / client_character_id, an unresolvable client roster character, or an unresolvable 依頼主
 // standee is broken state, surfaced explicitly (no default-value fallback).
@@ -10494,11 +12450,12 @@ function conversationDaySquareStageUrl(backgroundUrl) {
 // Paint the standee frame with the current conversation's stage image (no text label). Called on daytime
 // landing and after every turn, reading the freshly-refreshed currentField (a 舞台移動 is already painted mid-turn,
 // before the new-stage opening line, by runConversationDayTurnStream). During an errand the frame instead shows
-// the 依頼主 standee (the errand scene is independent of the field's current stage — 依頼の現場 fixed), never a
+// the 依頼主 standee (the errand scene is independent of the field's current stage — 依頼 fixed), never a
 // field stage image. The stage / 舞台名 / background art
 // fail-fast lives in conversationDayResolvedStage; the errand scene / standee fail-fast in
 // conversationDayErrandResolvedScene.
 function renderConversationDayStage() {
+  syncConversationDayShowcaseTrigger();
   const image = document.querySelector('#conversation-day-stage-image');
   if (!image) {
     throw new Error('conversation day stage image node #conversation-day-stage-image is missing (broken markup wiring)');
@@ -10572,12 +12529,17 @@ function openConversationDayStagePopup() {
   if (!popup || !title || !image || !text) {
     throw new Error('conversation day stage popup nodes are missing (broken markup wiring)');
   }
+  const revealPopup = () => {
+    const wasHidden = popup.hidden;
+    popup.hidden = false;
+    if (wasHidden) playSe('ui-open');
+  };
   // The scene marker scopes the errand 1:1 stage-image sizing (data-scene="errand"). Reset it on every open so a
   // prior errand popup never leaks its square sizing onto a later normal / study circle popup (the errand branch
   // re-sets it below; the other branches stay on the 16:9 base image, byte-equal).
   delete popup.dataset.scene;
-  // Errand conversation: the detail popup shows 依頼の現場 (the fixed errand location, mirroring the backend
-  // scene location_name) + the errand's title / situation over the 依頼の現場 1:1 stage image (errand/stage.jpg),
+  // Errand conversation: the detail popup shows 依頼 (the fixed errand location, mirroring the backend
+  // scene location_name) + the errand's title / situation over the 依頼 1:1 stage image (errand/stage.jpg),
   // held from the errand scene as the single source. The stage frame keeps the 依頼主 standee (the clickable
   // face); this popup shows the stage image instead. Fail-fast lives in conversationDayErrandResolvedScene
   // (missing scene / display fields / standee — no placeholder).
@@ -10588,7 +12550,7 @@ function openConversationDayStagePopup() {
     image.setAttribute('aria-label', `${ERRAND_SCENE_LOCATION_NAME}の画像`);
     popup.dataset.scene = 'errand';
     text.textContent = `${scene.title}\n\n${scene.situation}`;
-    popup.hidden = false;
+    revealPopup();
     return;
   }
   // Study circle conversation: the detail popup shows the study circle 会場 (venue, as the title) + the theme name /
@@ -10603,7 +12565,7 @@ function openConversationDayStagePopup() {
     image.setAttribute('aria-label', `${scene.venue}の画像`);
     popup.dataset.scene = 'study-circle';
     text.textContent = `${scene.themeName}\n\n${scene.situation}`;
-    popup.hidden = false;
+    revealPopup();
     return;
   }
   // ホムンクルス conversation: the detail popup shows 錬成室 (the injected scene location_name, matching the
@@ -10617,7 +12579,7 @@ function openConversationDayStagePopup() {
     image.setAttribute('aria-label', `${scene.locationName}の画像`);
     popup.dataset.scene = 'atelier';
     text.textContent = scene.visibleSituation;
-    popup.hidden = false;
+    revealPopup();
     return;
   }
   const location = conversationDayResolvedStage();
@@ -10628,7 +12590,7 @@ function openConversationDayStagePopup() {
   image.style.backgroundImage = `url('${location.background_url}')`;
   image.setAttribute('aria-label', `${location.display_name}の画像`);
   text.textContent = location.visible_situation;
-  popup.hidden = false;
+  revealPopup();
 }
 
 // Close the stage-detail popup. Fail-fast on missing popup markup (broken wiring) rather than silently
@@ -10667,13 +12629,16 @@ function openConversationDayCharacterPopup() {
   if (!popup || !title || !standee || !parameters) {
     throw new Error('conversation day character popup nodes are missing (broken markup wiring)');
   }
+  const wasHidden = popup.hidden;
   title.textContent = character.display_name;
   standee.alt = `${character.display_name}の一枚絵`;
+  dressCharacterFigure(standee, 'standee');
   setActorImageSource(standee, characterSceneStandeeUrl(character));
-  // The ability names are the hub's sigils (the name stays in aria-label), the same headed groups as the hero's band.
+  // The ability labels use the daytime monochrome line-art sigils with canonical parameter names, matching the daytime drawer.
   // ui-prose-exception: 1791197094306-76b91e84
-  parameters.replaceChildren(...buildParameterGroups(character.parameters, abilitySigilLabel));
+  parameters.replaceChildren(...buildParameterGroups(character.parameters, dayNamedAbilitySigilLabel));
   popup.hidden = false;
+  if (wasHidden) playSe('ui-open');
 }
 
 // Close the daytime character popup. Fail-fast on missing popup markup (broken wiring), mirroring the stage
@@ -10713,12 +12678,15 @@ async function openConversationDayHomunculusPopup() {
   if (!popup || !title || !face || !parameters) {
     throw new Error('conversation day homunculus popup nodes are missing (broken markup wiring)');
   }
+  const wasHidden = popup.hidden;
   title.textContent = entry.display_name;
   face.alt = `${entry.display_name}の顔`;
+  dressCharacterFigure(face, 'face');
   setActorImageSource(face, '');
   // ui-prose-exception: 1791197094306-76b91e84
-  parameters.replaceChildren(...renderAtelierParameterGroups(entry.parameters, abilitySigilLabel));
+  parameters.replaceChildren(...renderAtelierParameterGroups(entry.parameters, dayNamedAbilitySigilLabel));
   popup.hidden = false;
+  if (wasHidden) playSe('ui-open');
   setActorImageSource(face, await mattedFace(activeAtelierActor.face_url));
 }
 
@@ -10733,7 +12701,7 @@ function closeConversationDayHomunculusPopup() {
 }
 
 // The drain-on-exit wait of an achievement auto-end: raised by the achievement_draining reading pause (after the
-// wrap-up streamed, before the completion result arrives) ONLY if the backend completion drain outlasts the ~5s read —
+// wrap-up streamed, before the completion result arrives) ONLY if the backend completion drain outlasts the read —
 // so the post-processing drain runs over the errand / study circle stage's art (the conversation's own ground) and the
 // hub return (completeErrand/StudyCircleFromTurnResult → returnToRoutingHubFromPlace) continues under it with no break.
 function raiseAchievementDrainPlaceVeil() {
@@ -10775,6 +12743,10 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
   let achievementReadingPause = null;
   let achievementLoadingShown = false;
   let streamFailed = false;
+  // このターンに出た相手の発言（assistant_complete ごとの全文）。達成読みポーズの長さはこの字数で決まる。
+  const turnAssistantTexts = [];
+  // 失敗した stream が、まだ続く達成読みポーズのクリック・Enter の聞き取りを外す合図。
+  const achievementReadingAbort = new AbortController();
   // 舞台移動: the stage_move event arrives between the cutoff (the last line at the old stage) and the new-stage
   // opening. From then on every 吹き出し waits behind the move — the cutoff finishes revealing, the frame and the
   // conversation layer move to the destination (the layer: the person dissolves, the ground and the 舞台名 move, the
@@ -10809,7 +12781,8 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
     ...conversationDayStage.surface.assistantIdentity(),
     content,
     face_emotion_variant_id: `face_${expression}`,
-    expression
+    expression,
+    __message_index: baseMessages.length + 1
   });
 
   function enqueueAssistantSegments(source) {
@@ -10822,16 +12795,18 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
 
   // 達成読みポーズ pipeline. achievement_draining が「達成自動終了ターンで、切上げ発言の吹き出しは全て enqueue 済み、
   // これから backend の completion drain が走る」ことを告げた瞬間に起動する: 切上げ発言が出揃ったら (reveal.drain)
-  // ~5秒の読みポーズを取るが、それを backend drain と並行して走らせる (drain の後に直列で走らせない)。ポーズが drain
+  // 最後の返事と締めくくりの字数に応じた読みポーズ (closingReadingPauseMs・クリックか Enter で読み終えられる) を取るが、
+  // それを backend drain と並行して走らせる (drain の後に直列で走らせない)。ポーズが drain
   // 完了 (result 到着) より先に満了したら drain の待ち (場所の絵の上) をここで出し、まだ開いている stream が result
-  // をその下で受け取る。result が先に着けば会話画面表示のまま満了を待ち、呼び出し側の完了ヘルパーがハブ帰還の待ちへ
-  // 進む。error で終わった stream は自分で会話画面を復元するので、その後に待ちを出さない。ターンにつき1回だけ。
+  // をその下で受け取る。result が先に着けば会話画面表示のまま満了を待ち、呼び出し側の完了ヘルパーがハブ帰還の待機へ
+  // 進む。error で終わった stream は自分で会話画面を復元するので、その後に待機幕を出さない。ターンにつき1回だけ。
   function beginAchievementReadingPause() {
     if (achievementReadingPause) return;
+    const pauseMs = closingReadingPauseMs(turnAssistantTexts);
     achievementReadingPause = (async () => {
       await reveal.drain();
       conversationDayStage.setResponding(false);
-      await sleep(DRAIN_READING_PAUSE_MS);
+      await holdClosingReadingPause(pauseMs, { signal: achievementReadingAbort.signal });
       if (!finalResult && !streamFailed) {
         raiseAchievementDrainPlaceVeil();
         achievementLoadingShown = true;
@@ -10855,12 +12830,13 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
       expression = data.expression ?? expression;
       assistantText = data.content ?? assistantText;
       enqueueAssistantSegments(assistantText);
+      turnAssistantTexts.push(assistantText);
       assistantText = '';
       assistantSegmentCount = 0;
     }
     // achievement_draining marks mid-stream that this is a 達成自動終了 (errand / study_circle) turn: the wrap-up
     // 吹き出し are all enqueued and the backend now runs its completion drain before the result. Start the 達成読み
-    // ポーズ NOW so the ~5s read runs concurrently with that drain instead of serially after the result; the pause
+    // ポーズ NOW so the read runs concurrently with that drain instead of serially after the result; the pause
     // raises the drain loading screen itself only if the drain outlasts it (backend 契約・SSE イベント順序は不変).
     if (event === 'achievement_draining') {
       beginAchievementReadingPause();
@@ -10921,6 +12897,7 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
     // showing does not show.
     streamFailed = true;
     reveal.cancel();
+    achievementReadingAbort.abort();
     throw error;
   }
 
@@ -10936,10 +12913,10 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
 
   if (achievementReadingPause) {
     // 達成自動終了ターン。達成読みポーズ has run concurrently with the backend completion drain since achievement_draining.
-    // Await it: either the result arrived first and the daytime screen stayed visible for the whole ~5s read (the
+    // Await it: either the result arrived first and the daytime screen stayed visible for the whole read (the
     // completion helper then goes straight to the hub-return wait — 会話画面へ戻る瞬間なし), or the pause elapsed
     // first and already raised the drain wait over the stage's art (achievementLoadingShown) and we are here now that the
-    // drain delivered the result (the hub-return wait continues under it — 待ちが連続). Adopt the authoritative
+    // drain delivered the result (the hub-return wait continues under it — 待機が連続). Adopt the authoritative
     // conversation, then let the caller's completion helper take the hub-return transition.
     await achievementReadingPause;
     conversationDayStage.surface.commitState(finalResult);
@@ -10964,6 +12941,8 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
 // turn (allowDuringInFlight); the errand drain path has no in-flight guard, matching the button's existing errand
 // end.
 function endConversationDay(options = {}) {
+  concertHallPlayer.stop();
+  closeConversationDayShowcasePopup();
   if (isActiveErrandConversation()) {
     return endRoutingConversation();
   }
@@ -10972,14 +12951,15 @@ function endConversationDay(options = {}) {
 
 // Consume a character-decided cutoff (conversation_continuation.continue_conversation === false) with the same
 // contract as the shared conversation screen's autoEndConversationAfterFinalReply: detect the false continuation,
-// hold FINAL_REPLY_AUTO_END_DELAY_MS so the final reply stays readable, then end. It differs only by routing the
+// hold the closing reading pause (cutoffReadingPauseMs; a click or Enter ends it) so the final reply and the cutoff stay
+// readable, then end. It differs only by routing the
 // end through the SHARED daytime end path (endConversationDay) so the end button and the auto-end behave
 // identically. The end runs inside its own still-in-flight turn, so it opts into allowDuringInFlight exactly as
 // the shared screen's helper does.
 async function autoEndConversationDayAfterFinalReply(result) {
   if (!conversationShouldAutoEnd(result)) return false;
   setStreamStatus('reflection: auto-ending after final reply');
-  await sleep(FINAL_REPLY_AUTO_END_DELAY_MS);
+  await holdClosingReadingPause(cutoffReadingPauseMs(result));
   // 学院マップから入った会話では、会話の層の人が光へ溶けて消えてから終える（終えるのボタンと同じ動き。それ以外の会話ではすぐ返る）。
   await partnerLeaves();
   await endConversationDay({ allowDuringInFlight: true });
@@ -11019,6 +12999,8 @@ async function completeErrandFromTurnResult(result) {
   if (result.post_content_screen !== 'interaction') {
     throw new Error(`errand completion: unexpected post_content_screen ${JSON.stringify(result.post_content_screen)}`);
   }
+  // 着いたハブの言葉の列の先頭に、この完了が運んできた報酬の行を置く（読みポーズの内でも後でも、完了の応答はここで手元にある）。
+  routingHubAchievementReward = readErrandAchievementReward(result.errand_result);
   // Cover the non-streaming hub-start wait with the errand stage's art (the same returnToRoutingHubFromPlace 流儀 as
   // the content exits; it continues the drain wait when the reading pause already raised it) instead of a bare
   // enterRoutingHub under the still-visible daytime screen, which reads as a freeze. This consumption runs inside the daytime turn's still-in-flight window
@@ -11061,6 +13043,7 @@ async function completeStudyCircleFromTurnResult(result) {
   if (result.post_content_screen !== 'interaction') {
     throw new Error(`study circle completion: unexpected post_content_screen ${JSON.stringify(result.post_content_screen)}`);
   }
+  routingHubAchievementReward = readStudyCircleAchievementReward(result.study_circle_result);
   await returnToRoutingHubFromPlace({ allowDuringInFlight: true });
   return true;
 }
@@ -11071,6 +13054,7 @@ async function completeStudyCircleFromTurnResult(result) {
 const CONVERSATION_DAY_OVERLAY_SELECTORS = Object.freeze([
   '#conversation-day-info-popup',
   '#conversation-day-stage-popup',
+  '#conversation-day-showcase-popup',
   '#conversation-day-character-popup',
   '#conversation-day-homunculus-popup'
 ]);
@@ -11127,6 +13111,9 @@ async function runConversationDayConversation() {
   const input = document.querySelector('#conversation-day-input');
   const playerInput = (input?.value ?? '').trim();
   if (!playerInput) return;
+  playSe('ui-confirm');
+  // 最初の返事を送った: 依頼・研究会の会話の左上に留めた札が退く。
+  dismissHeldRoomCard().catch(reportError);
   const historySnapshot = [...conversationDayStage.surface.getHistory()];
   const inputSnapshot = input ? input.value : '';
   conversationRequestInFlight = true;
@@ -11134,7 +13121,10 @@ async function runConversationDayConversation() {
   const provider = conversationProvider();
   let stageMoveShown = null;
   try {
-    if (input) input.value = '';
+    if (input) {
+      input.value = '';
+      syncBottomAlignedComposerHeight(input);
+    }
     // ② the player spoke — flare the composer. ① the partner is now responding (glow from turn start, the
     // only in-progress cue; the daytime chat shows no in-progress status text, error banner only).
     conversationDayStage.flashPlayerSpoke();
@@ -11163,7 +13153,10 @@ async function runConversationDayConversation() {
     if (stageMoveShown) await Promise.allSettled([stageMoveShown]);
     conversationDayStage.surface.setHistory(historySnapshot);
     conversationDayStage.renderStream(historySnapshot);
-    if (input) input.value = inputSnapshot;
+    if (input) {
+      input.value = inputSnapshot;
+      syncBottomAlignedComposerHeight(input);
+    }
     conversationDayStage.setStatus('');
     let stageReturnFailure = null;
     if (stageMoveShown) await returnConversationDayStageToCurrentLocation().catch((failure) => { stageReturnFailure = failure; });
@@ -11309,16 +13302,21 @@ async function startConversationDay(characterId) {
 // location are preserved (only the presentation screen differs — the event semantics are driven by the backend
 // state + finalization, not by which screen is shown). The stage frame shows the event location's field stage
 // (renderConversationDayStage → the refreshed field), with no event-specific map / placeholder. This is the sole
-// event-conversation landing that the auto-start callers (post-training loop, routing map arrival, new-game intro,
-// manual event-tab start) reach, directly or through startAcademyConversationSessionFromPendingEvent /
-// startEventFlagInteractionFromScreen.
-async function startConversationDayFromPendingEvent(flagId, { loadingAlreadyVisible = false, allowDuringInFlight = false } = {}) {
+// event-conversation landing that the auto-start callers (post-training loop, routing map arrival, new-game intro)
+// reach, directly or through startAcademyConversationSessionFromPendingEvent.
+// partnerCharacterId is sent only for an event whose counterpart is chosen from its stage (interaction.partner);
+// the server refuses it on every other event.
+async function startConversationDayFromPendingEvent(flagId, { loadingAlreadyVisible = false, allowDuringInFlight = false, partnerCharacterId = null } = {}) {
   if (conversationRequestInFlight && !allowDuringInFlight) {
     showProcessingToast();
     return;
   }
   await openEventConversationDay(async () => {
-    const result = await postJson('/api/event-flags/start', { flag_id: flagId, screen: 'conversation-day' });
+    const result = await postJson('/api/event-flags/start', {
+      flag_id: flagId,
+      screen: 'conversation-day',
+      ...(partnerCharacterId == null ? {} : { partner_character_id: partnerCharacterId })
+    });
     return { ...result, flag_id: flagId };
   }, { loader: loadingAlreadyVisible ? 'box' : 'own' });
 }
@@ -11422,10 +13420,10 @@ function showConversationDayDevScreen() {
 }
 
 // ── 表の部屋（調合・工房・錬成室）で分け合う作り ──────────────────────────────────────────────────────────
-// 三画面は同じ作りの上に、表の中身の並べ方だけを変えて置く: 地は場所の絵を画面いっぱいに敷き（場所の絵の上の待ちと
-// 同じ destinationArt の一枚を cover・center で — 待つあいだの絵がそのまま画面の地になる）、表の下だけを暗がりで沈め（style.css の
+// 三画面は同じ構造の上に、表の中身の並べ方だけを変えて置く: 地は場所の絵を画面いっぱいに敷き（場所の絵の上の待機幕と
+// 同じ destinationArt の画像を cover・center で — 待機中の絵がそのまま画面の地になる）、表の下だけを暗がりで沈め（styles/table-room.css の
 // .table-room-table::before が表の矩形から広げて置く）、左上に場所の名、右上に出るアイコンを置く。調合の分類と錬成室のボタンのアイコンは
-// tableRoomSigils.svg の symbol で、起動時に #table-room-sigil-symbols へ写して <use> で引く（露台の能力のアイコンと同じ作法）。
+// tableRoomSigils.svg の symbol で、起動時に #table-room-sigil-symbols へコピーして <use> で参照する（ハブの能力アイコンと同じ作法）。
 const TABLE_ROOM_DESTINATIONS = Object.freeze({ 'academy-alchemy': 'alchemy', 'academy-workshop': 'workshop', 'academy-atelier': 'homunculus' });
 for (const [screen, destination] of Object.entries(TABLE_ROOM_DESTINATIONS)) {
   const art = destinationArt(destination);
@@ -11446,7 +13444,7 @@ async function loadTableRoomSigils() {
   document.querySelector('#table-room-sigil-symbols').replaceChildren(...Array.from(symbols, (symbol) => document.importNode(symbol, true)));
 }
 
-// アイコンの svg（置き場の symbol を <use> で引く・名前を持たない）。名前は呼び出し側がボタンの aria-label か role=img の印で付ける。
+// アイコンの svg（格納先の symbol を <use> で参照・名前を持たない）。名前は呼び出し側がボタンの aria-label か role=img の印で付ける。
 function tableRoomSigilSvg(key) {
   const id = `table-sigil-${key}`;
   const symbol = document.getElementById(id);
@@ -11489,6 +13487,14 @@ function tableRoomFilterButton(content, onPress) {
   return button;
 }
 
+// 「いま作れるものだけ」トグル札（押すと作れる品だけに絞り、もう一度押すと解ける）。
+function tableRoomCraftableFilterButton(onPress) {
+  const button = tableRoomFilterButton(tableRoomSigilSvg('craftable'), onPress);
+  button.classList.add('table-room-craftable-chip');
+  button.setAttribute('aria-label', 'いま作れるものだけ');
+  return button;
+}
+
 // 品の行の値の一行（名と値・足りない値は data-short で薔薇色）。名の無い一行は金額。
 function tableRoomCostLine(name, amount, short) {
   const line = document.createElement('span');
@@ -11528,9 +13534,15 @@ let alchemyCraftInFlight = false;
 // The server-authoritative exit screen from the latest GET /api/alchemy, held so the 出る sigil can navigate
 // onward. Never a fabricated default — set only from a validated arrival payload, kept across in-visit re-fetches.
 let alchemyExitScreen = null;
-// The active 分類 (category) board filter ('all' — no chip pressed — or one of ALCHEMY_CATEGORY_ORDER). Reset on a
-// fresh arrival, preserved across the post-craft re-fetches so a craft does not undo the player's narrowing.
-let alchemyCategoryFilter = 'all';
+// Whether this week's brew is already made: from the latest GET /api/alchemy (content_entered — server-authoritative,
+// so a reload re-entry reads the save's record), set by a successful craft, and null until the arrival's board is read.
+// Until a brew the exit gives the week back (returnToRoutingHubBeforeEntry); after one it spends the week.
+let alchemyContentEntered = null;
+// The active board filter — an AND composition (分類 × craftableOnly). Reset on a fresh arrival, preserved across the
+// post-craft re-fetches so a craft does not undo the player's narrowing. The normalized board recipes are held alongside
+// so the in-place filter delegates to alchemyVisibleRecipes rather than duplicating the predicate against DOM datasets.
+const alchemyFilter = { category: ALCHEMY_FILTER_ALL, craftableOnly: false };
+let alchemyBoardRecipes = [];
 
 // The arrival status line is the error banner: a failed board fetch / craft surfaces here instead of leaving
 // empty or placeholder rows (no silent fallback). The status line ships in the arrival markup, so a missing node
@@ -11556,7 +13568,6 @@ function setAlchemyScreenStatus(message, { tone = null } = {}) {
 function reportAlchemyScreenError(error) {
   if (handleRuntimeApiError(error, { allowSettingsRedirect: true })) return;
   setAlchemyScreenStatus(errorDisplayMessage(error), { tone: 'error' });
-  console.error(error);
 }
 
 // Fetch the standing recipe book and render the selectable rows. GET /api/alchemy is routing-only and reads
@@ -11569,9 +13580,16 @@ function reportAlchemyScreenError(error) {
 async function refreshAlchemyScreen({ resetFilter = false } = {}) {
   setAlchemyScreenStatus('');
   hideAlchemyResultPopup();
-  if (resetFilter) alchemyCategoryFilter = 'all';
+  if (resetFilter) {
+    resetAlchemyFilter();
+    alchemyContentEntered = null;
+  }
+  setAlchemyBoardEmpty(false);
   document.querySelector('#academy-alchemy-recipes').replaceChildren();
-  const payload = await getJson('/api/alchemy');
+  const [payload] = await Promise.all([
+    getJson('/api/alchemy'),
+    refreshCraftPins()
+  ]);
   renderAlchemyBoard(payload);
 }
 
@@ -11580,26 +13598,38 @@ async function refreshAlchemyScreen({ resetFilter = false } = {}) {
 // half-rendered on a broken response; only after it validates are the sorted rows mounted. The server exit is
 // held for the 出る sigil; the purse is the held money every recipe's money cost carries (one value, shown once).
 function renderAlchemyBoard(payload) {
-  const { recipes, postContentScreen } = validateAlchemyBookPayload(payload);
+  const { recipes, contentEntered, postContentScreen } = validateAlchemyBookPayload(payload);
   alchemyExitScreen = postContentScreen;
+  alchemyContentEntered = contentEntered;
   setTableRoomPurse('#academy-alchemy-purse', recipes[0].costs.money.held);
   const sorted = sortAlchemyRecipes(recipes);
+  alchemyBoardRecipes = sorted;
   document.querySelector('#academy-alchemy-recipes').replaceChildren(...sorted.map((recipe) => buildAlchemyRow(recipe)));
   renderAlchemyFilter();
-  applyAlchemyFilter(alchemyCategoryFilter);
+  applyAlchemyFilter();
 }
 
-// The 分類 filter: one sigil button per category (贈り物 / 仲間強化 / 自分用強化 / ダンジョン消耗品 / 換金品 — the name is
-// read out only). No chip pressed is すべて; pressing a chip narrows the board in place (no re-fetch), pressing the
-// pressed chip again releases it.
+function resetAlchemyFilter() {
+  alchemyFilter.category = ALCHEMY_FILTER_ALL;
+  alchemyFilter.craftableOnly = false;
+}
+
+// The 分類 filter + craftableOnly toggle: one sigil button per category and one 「いま作れるものだけ」 toggle.
+// No chip pressed is すべて; pressing narrows in place (no re-fetch), pressing a pressed chip again releases it.
 function renderAlchemyFilter() {
   const filter = document.querySelector('#academy-alchemy-filter');
+  if (!filter) throw new Error('alchemy arrival filter group (#academy-alchemy-filter) is missing (broken markup wiring)');
   filter.replaceChildren(...ALCHEMY_CATEGORY_ORDER.map((category) => {
-    const button = tableRoomFilterButton(alchemyCategoryMark(category), () => applyAlchemyFilter(alchemyCategoryFilter === category ? 'all' : category));
+    const button = tableRoomFilterButton(alchemyCategoryMark(category), () => selectAlchemyCategoryFilter(alchemyFilter.category === category ? ALCHEMY_FILTER_ALL : category));
     button.classList.add('academy-alchemy-filter-chip');
     button.dataset.category = category;
     return button;
   }));
+  const craftableGroup = document.querySelector('#academy-alchemy-craftable-filter');
+  if (!craftableGroup) throw new Error('alchemy arrival filter group (#academy-alchemy-craftable-filter) is missing (broken markup wiring)');
+  const craftableButton = tableRoomCraftableFilterButton(() => toggleAlchemyCraftableFilter());
+  craftableButton.classList.add('academy-alchemy-craftable-chip');
+  craftableGroup.replaceChildren(craftableButton);
 }
 
 function alchemyCategoryMark(category) {
@@ -11608,16 +13638,36 @@ function alchemyCategoryMark(category) {
   return mark;
 }
 
-// Filter the board to one 分類 (or すべて) by toggling each row's hidden attribute — no re-fetch / re-render, so
-// the confirmed board stays intact. The pressed chip is marked so the current selection reads.
-function applyAlchemyFilter(category) {
-  alchemyCategoryFilter = category;
+function selectAlchemyCategoryFilter(category) {
+  alchemyFilter.category = category;
+  applyAlchemyFilter();
+}
+
+function toggleAlchemyCraftableFilter() {
+  alchemyFilter.craftableOnly = !alchemyFilter.craftableOnly;
+  applyAlchemyFilter();
+}
+
+// Filter the board in place via alchemyVisibleRecipes (no re-fetch / re-render) and reveal the explicit empty-state
+// message when no recipe matches.
+function applyAlchemyFilter() {
+  const visibleIds = new Set(alchemyVisibleRecipes(alchemyBoardRecipes, alchemyFilter).map((recipe) => recipe.recipe_id));
   for (const row of document.querySelectorAll('#academy-alchemy-recipes .academy-alchemy-row')) {
-    row.hidden = category !== 'all' && row.dataset.category !== category;
+    row.hidden = !visibleIds.has(row.dataset.recipeId);
   }
   for (const chip of document.querySelectorAll('#academy-alchemy-filter .academy-alchemy-filter-chip')) {
-    chip.setAttribute('aria-pressed', String(chip.dataset.category === category));
+    chip.setAttribute('aria-pressed', String(chip.dataset.category === alchemyFilter.category));
   }
+  for (const chip of document.querySelectorAll('#academy-alchemy-craftable-filter .academy-alchemy-craftable-chip')) {
+    chip.setAttribute('aria-pressed', String(alchemyFilter.craftableOnly));
+  }
+  setAlchemyBoardEmpty(visibleIds.size === 0);
+}
+
+function setAlchemyBoardEmpty(empty) {
+  const node = document.querySelector('#academy-alchemy-empty');
+  if (!node) throw new Error('alchemy arrival empty-state (#academy-alchemy-empty) is missing (broken markup wiring)');
+  node.hidden = !empty;
 }
 
 // Build one recipe ROW from an ALREADY-VALIDATED normalized recipe (validateAlchemyRecipe output: costs carry
@@ -11658,8 +13708,8 @@ function buildAlchemyRow(recipe) {
   const effectChip = document.createElement('span');
   effectChip.className = 'table-room-effect';
   effectChip.textContent = recipe.result.effect_summary;
-  // The effect pill is held to one line (nowrap + ellipsis); title keeps the full summary reachable when it is
-  // truncated (a long multi-parameter self_boost effect exceeds the 効果 column width).
+  // The effect pill is not truncated: an effect wider than the 効果 column (a long multi-parameter self_boost effect)
+  // wraps inside the pill at its 「、」 and spaces, so the full summary shows; title repeats it.
   effectChip.title = recipe.result.effect_summary;
   effectCell.append(effectChip);
 
@@ -11678,7 +13728,7 @@ function buildAlchemyRow(recipe) {
   // error reporter (LM-config errors are routed to settings by handleRuntimeApiError) and the player STAYS —
   // nothing was consumed, so the same board is still valid for a retry. No silent retry / auto fallback.
   if (fixed && recipe.affordable) body.addEventListener('click', () => craftAlchemyRecipe(recipe, null).catch(reportAlchemyScreenError));
-  item.append(body);
+  item.append(body, buildCraftPinToggle('alchemy', recipe.recipe_id, reportAlchemyScreenError));
   return item;
 }
 
@@ -11771,6 +13821,7 @@ async function craftAlchemyRecipe(recipe, materials) {
     const { state, display } = resolveAlchemyCraft(response, recipe);
     // Adopt the authoritative post-craft state (the materials were consumed / the item added server-side).
     currentRuntimeState = state;
+    alchemyContentEntered = true;
     writeDebugLog({ crafted_alchemy: recipe.recipe_id, state });
     openAlchemyResultPopup(display);
   } finally {
@@ -11791,24 +13842,26 @@ function openAlchemyResultPopup(display) {
   }
   const name = document.createElement('h3');
   name.id = 'academy-alchemy-result-title';
-  name.className = 'academy-alchemy-result-name';
+  name.className = 'academy-alchemy-result-name quiet-popup-title';
   name.textContent = display.name;
   const done = document.createElement('p');
-  done.className = 'academy-alchemy-result-done';
+  done.className = 'academy-alchemy-result-done quiet-popup-text';
   done.textContent = display.quantity > 1 ? `調合が仕上がりました。（×${display.quantity}）` : '調合が仕上がりました。';
   const description = document.createElement('p');
-  description.className = 'academy-alchemy-result-description';
+  description.className = 'academy-alchemy-result-description quiet-popup-text';
   description.textContent = display.description;
 
-  const summary = document.createElement('p');
-  summary.className = 'academy-alchemy-result-summary';
+  const summary = document.createElement('div');
+  summary.className = 'academy-alchemy-result-summary quiet-popup-text';
   const category = document.createElement('span');
   category.className = 'academy-alchemy-result-category';
   category.dataset.category = display.category;
   category.textContent = alchemyCategoryLabel(display.category);
-  const effect = document.createElement('span');
-  effect.className = 'academy-alchemy-result-effect';
-  effect.textContent = display.effect_summary;
+  // A boost's effect is its gain list (each name and value one unbreakable pair); every other category's effect is the
+  // summary words.
+  const effect = display.effect_gains ? resultGainList(display.effect_gains) : document.createElement('span');
+  effect.classList.add('academy-alchemy-result-effect');
+  if (!display.effect_gains) effect.textContent = display.effect_summary;
   summary.append(category, effect);
 
   body.replaceChildren(name, done, description, summary);
@@ -11828,28 +13881,18 @@ function acknowledgeAlchemyResult() {
   return refreshAlchemyScreen();
 }
 
-// 調合室を出る: leave the stay-and-craft screen through the server-authoritative post_content_screen held from the
-// latest GET /api/alchemy (routing-only → the routing hub) via the shared return over the place's art
-// (returnToRoutingHubFromPlace — never a bare enterRoutingHub under the still-visible alchemy screen, which reads as a
-// freeze). A double press is guarded by the shared routingContentReturnInFlight flag so it never
-// starts two hub returns. A missing held screen is broken state — fail fast (never a fabricated default); the
-// alchemy lab is reachable with zero crafts, so this is the always-available exit even when every recipe is
-// unaffordable.
-async function exitAlchemy() {
-  if (routingContentReturnInFlight) {
-    showProcessingToast();
-    return;
-  }
-  const nextScreen = alchemyExitScreen;
-  if (typeof nextScreen !== 'string' || nextScreen === '') {
-    throw new Error('alchemy exit: no post_content_screen held (調合室の退出先が未取得 — broken arrival flow)');
-  }
-  routingContentReturnInFlight = true;
-  try {
-    await returnToRoutingHubFromContent(nextScreen);
-  } finally {
-    routingContentReturnInFlight = false;
-  }
+// 調合室を出る: the shared stay-destination exit (exitStayDestination) — before this week's first brew the week is given
+// back (craft pins set here stay on the save), after one it is spent; a brew in flight holds the exit (it may be recording
+// this week's result). The alchemy lab is reachable with zero crafts, so this is the always-available exit even when
+// every recipe is unaffordable.
+function exitAlchemy() {
+  return exitStayDestination({
+    screen: 'academy-alchemy',
+    inFlight: alchemyCraftInFlight,
+    exitScreen: alchemyExitScreen,
+    contentEntered: alchemyContentEntered,
+    beforeLeave: null
+  });
 }
 
 document.querySelector('#academy-alchemy-result-close').addEventListener('click', () => acknowledgeAlchemyResult().catch(reportAlchemyScreenError));
@@ -11872,13 +13915,25 @@ let workshopCraftInFlight = false;
 // The server-authoritative exit screen from the latest GET /api/workshop, held so 「工房を出る」 can navigate
 // onward. Never a fabricated default — set only from a validated arrival payload, kept across in-visit re-fetches.
 let workshopExitScreen = null;
+// Whether this week's craft or reforge is already made: from the latest GET /api/workshop (content_entered —
+// server-authoritative, so a reload re-entry reads the save's record), set by a successful craft or reforge, and null
+// until the arrival's board is read. Until one the exit gives the week back (returnToRoutingHubBeforeEntry); after one
+// it spends the week.
+let workshopContentEntered = null;
 // The active board filter — a 3-axis AND composition (種別 × ティア × 属性), each axis WORKSHOP_FILTER_ALL or an
 // exact value. Reset on a fresh arrival, preserved across the post-craft re-fetches so a craft does not throw the
 // player back to すべて on any axis. The normalized board recipes are held alongside so the in-place filter matches
 // on the validated recipe objects (the same workshopVisibleRecipes predicate the headless tests pin) rather than
 // re-deriving the match from DOM datasets.
-const workshopFilter = { category: WORKSHOP_FILTER_ALL, tier: WORKSHOP_FILTER_ALL, element: WORKSHOP_FILTER_ALL };
+const workshopFilter = { category: WORKSHOP_FILTER_ALL, tier: WORKSHOP_FILTER_ALL, element: WORKSHOP_FILTER_ALL, craftableOnly: false };
 let workshopBoardRecipes = [];
+// The board's two jobs, switched by the 新しく鍛える / 打ち直す tabs above the table: 'forge' is the 96-recipe board
+// (with its filters and the inscription), 'reforge' the list of owned tier 1..3 equipment that can be reforged in place.
+// A fresh arrival opens on 'forge'; the re-fetch after 受け取る keeps the current job. The validated reforge targets of
+// the latest board are held alongside (null while the board is being fetched, so no empty message flashes mid-fetch).
+const WORKSHOP_MODES = Object.freeze(['forge', 'reforge']);
+let workshopMode = 'forge';
+let workshopReforgeTargets = null;
 
 // The arrival status line is the error banner: a failed board fetch / craft surfaces here instead of leaving
 // empty or placeholder rows (no silent fallback). The status line ships in the arrival markup, so a missing
@@ -11904,7 +13959,6 @@ function setWorkshopScreenStatus(message, { tone = null } = {}) {
 function reportWorkshopScreenError(error) {
   if (handleRuntimeApiError(error, { allowSettingsRedirect: true })) return;
   setWorkshopScreenStatus(errorDisplayMessage(error), { tone: 'error' });
-  console.error(error);
 }
 
 // Fetch the weekly workshop board and render the selectable rows. GET /api/workshop is routing-only and reads
@@ -11917,9 +13971,23 @@ function reportWorkshopScreenError(error) {
 async function refreshWorkshopScreen({ resetFilter = false } = {}) {
   setWorkshopScreenStatus('');
   hideWorkshopResultPopup();
-  if (resetFilter) resetWorkshopFilter();
+  if (resetFilter) {
+    resetWorkshopFilter();
+    const inscriptionField = workshopInscriptionInput();
+    inscriptionField.value = '';
+    syncBottomAlignedComposerHeight(inscriptionField);
+    workshopMode = 'forge';
+    workshopContentEntered = null;
+  }
   document.querySelector('#academy-workshop-recipes').replaceChildren();
-  const payload = await getJson('/api/workshop');
+  workshopNode('#academy-workshop-reforge-targets').replaceChildren();
+  workshopBoardRecipes = [];
+  workshopReforgeTargets = null;
+  applyWorkshopMode();
+  const [payload] = await Promise.all([
+    getJson('/api/workshop'),
+    refreshCraftPins()
+  ]);
   renderWorkshopBoard(payload);
 }
 
@@ -11928,31 +13996,66 @@ async function refreshWorkshopScreen({ resetFilter = false } = {}) {
 // is never half-rendered on a broken response; only after it validates are the sorted rows mounted. The server
 // exit is held for the 出る sigil; the purse is the held money every recipe's money cost carries (one value, shown once).
 function renderWorkshopBoard(payload) {
-  const { recipes, postContentScreen } = validateWorkshopArrivalPayload(payload);
+  const { recipes, reforgeTargets, contentEntered, postContentScreen } = validateWorkshopArrivalPayload(payload);
   workshopExitScreen = postContentScreen;
+  workshopContentEntered = contentEntered;
   setTableRoomPurse('#academy-workshop-purse', recipes[0].money.held);
   const sorted = sortWorkshopRecipes(recipes);
   workshopBoardRecipes = sorted;
   document.querySelector('#academy-workshop-recipes').replaceChildren(...sorted.map((recipe) => buildWorkshopRow(recipe)));
   renderWorkshopFilters(sorted);
-  applyWorkshopFilter();
+  workshopReforgeTargets = reforgeTargets;
+  workshopNode('#academy-workshop-reforge-targets').replaceChildren(...reforgeTargets.map((target) => buildWorkshopReforgeRow(target)));
+  applyWorkshopMode();
 }
 
-// Reset all three filter axes to すべて (the fresh-arrival state). One place so refreshWorkshopScreen's resetFilter
-// resets EVERY axis, never just 種別.
+// A node the workshop markup ships with; a missing one is broken wiring → throw.
+function workshopNode(selector) {
+  const node = document.querySelector(selector);
+  if (!node) throw new Error(`workshop arrival node (${selector}) is missing (broken markup wiring)`);
+  return node;
+}
+
+// Switch the board's job (the 新しく鍛える / 打ち直す tabs). Only the shown list changes; nothing is re-fetched.
+function selectWorkshopMode(mode) {
+  if (!WORKSHOP_MODES.includes(mode)) throw new Error(`workshop mode must be one of ${WORKSHOP_MODES.join('/')} (got ${JSON.stringify(mode)})`);
+  workshopMode = mode;
+  applyWorkshopMode();
+}
+
+// Show the current job's part of the board: 'forge' shows the filters, the inscription and the recipe rows (with the
+// filter's own empty message), 'reforge' hides all three and shows the reforge rows — or, once a board has loaded with
+// no reforgeable equipment, the explicit 「打ち直せる装備がありません」 instead of a silently blank table.
+function applyWorkshopMode() {
+  const forging = workshopMode === 'forge';
+  workshopNode('.academy-workshop-board').dataset.mode = workshopMode;
+  for (const tab of document.querySelectorAll('#academy-workshop-mode .academy-workshop-mode-tab')) {
+    tab.setAttribute('aria-pressed', String(tab.dataset.mode === workshopMode));
+  }
+  workshopNode('#academy-workshop-filter-groups').hidden = !forging;
+  workshopNode('#academy-workshop-inscription-bar').hidden = !forging;
+  workshopNode('#academy-workshop-recipes').hidden = !forging;
+  workshopNode('#academy-workshop-reforge-targets').hidden = forging;
+  if (forging && workshopBoardRecipes.length > 0) applyWorkshopFilter();
+  else setWorkshopBoardEmpty(false);
+  workshopNode('#academy-workshop-reforge-empty').hidden = forging || workshopReforgeTargets === null || workshopReforgeTargets.length > 0;
+}
+
+// Reset all filter axes to すべて and craftableOnly to false (the fresh-arrival state).
 function resetWorkshopFilter() {
   workshopFilter.category = WORKSHOP_FILTER_ALL;
   workshopFilter.tier = WORKSHOP_FILTER_ALL;
   workshopFilter.element = WORKSHOP_FILTER_ALL;
+  workshopFilter.craftableOnly = false;
 }
 
 // The 種別 mark (剣・杖・短杖・護符 — the dungeon's own item marks) and the 属性 sigil (the terrace ability sigils), each
 // naming itself only to the reader. Shared by the filter buttons and the rows.
-const WORKSHOP_KIND_MARKS = Object.freeze({ sword: swordSvg, staff: staffSvg, short_rod: wandSvg, amulet: charmSvg });
+const WORKSHOP_KIND_ICONS = Object.freeze({ ...DUNGEON_WEAPON_ICONS, amulet: 'charm' });
 
 function workshopKindMark(category) {
   const template = document.createElement('template');
-  template.innerHTML = WORKSHOP_KIND_MARKS[category]();
+  template.innerHTML = dungeonIcon(WORKSHOP_KIND_ICONS[category]);
   return tableRoomMark(template.content.firstElementChild, workshopCategoryLabel(category), 'academy-workshop-kind-mark');
 }
 
@@ -11973,6 +14076,11 @@ function renderWorkshopFilters(recipes) {
     workshopTierValues(recipes).map((tier) => ({ value: tier, content: `T${tier}` })));
   renderWorkshopFilterGroup('#academy-workshop-element-filter', 'element',
     WORKSHOP_ELEMENTS.map((element) => ({ value: element, content: workshopElementMark(element) })));
+  const craftableGroup = document.querySelector('#academy-workshop-craftable-filter');
+  if (!craftableGroup) throw new Error('workshop arrival filter group (#academy-workshop-craftable-filter) is missing (broken markup wiring)');
+  const craftableButton = tableRoomCraftableFilterButton(() => toggleWorkshopCraftableFilter());
+  craftableButton.classList.add('academy-workshop-craftable-chip');
+  craftableGroup.replaceChildren(craftableButton);
 }
 
 // Render one filter group (one button per closed-set / data-derived option). A missing group container is broken
@@ -11996,10 +14104,14 @@ function selectWorkshopFilter(axis, value) {
   applyWorkshopFilter();
 }
 
-// Apply the current 3-axis filter to the board IN PLACE (no re-fetch / re-render): toggle each row's hidden by
-// whether its recipe is in the visible set (workshopVisibleRecipes — the same AND predicate the headless tests
-// pin), mark the pressed button per axis (aria-pressed), and reveal the explicit 「該当するレシピがありません」 empty
-// message when the combination matches no recipe (never a silently blank table).
+function toggleWorkshopCraftableFilter() {
+  workshopFilter.craftableOnly = !workshopFilter.craftableOnly;
+  applyWorkshopFilter();
+}
+
+// Apply the current 3-axis + craftableOnly filter to the board IN PLACE (no re-fetch / re-render): toggle each row's
+// hidden by whether its recipe is in the visible set (workshopVisibleRecipes), mark the pressed buttons (aria-pressed),
+// and reveal the explicit 「該当するレシピがありません」 empty message when the combination matches no recipe.
 function applyWorkshopFilter() {
   const visibleIds = new Set(workshopVisibleRecipes(workshopBoardRecipes, workshopFilter).map((recipe) => recipe.recipe_id));
   for (const row of document.querySelectorAll('#academy-workshop-recipes .academy-workshop-row')) {
@@ -12007,6 +14119,9 @@ function applyWorkshopFilter() {
   }
   for (const chip of document.querySelectorAll('#academy-workshop-screen .academy-workshop-filter-chip')) {
     chip.setAttribute('aria-pressed', String(chip.dataset.value === String(workshopFilter[chip.dataset.axis])));
+  }
+  for (const chip of document.querySelectorAll('#academy-workshop-craftable-filter .academy-workshop-craftable-chip')) {
+    chip.setAttribute('aria-pressed', String(workshopFilter.craftableOnly));
   }
   setWorkshopBoardEmpty(visibleIds.size === 0);
 }
@@ -12063,6 +14178,60 @@ function buildWorkshopRow(recipe) {
   if (recipe.affordable) {
     button.addEventListener('click', () => craftWorkshopRecipe(recipe).catch(reportWorkshopScreenError));
   }
+  item.append(button, buildCraftPinToggle('workshop', recipe.recipe_id, reportWorkshopScreenError));
+  return item;
+}
+
+// Build one reforge ROW from an ALREADY-VALIDATED reforge target (validateWorkshopReforgeTarget output). Left to right:
+// the 種別 mark, the 属性 sigil, the equipment's name with who holds it under it (equipmentHolderText: 装備中 for the hero,
+// 「<名前> 装備中」 for the borrowing companion; nothing when it is only carried), the tier step 「T1 → T2」, the
+// materials, the money and the S-derived outlook (never the reforge roll, which the arrival withholds). An affordable
+// row carries the gold line and reforges on press; an unaffordable one is sunk (data-lack) and not pressable.
+function buildWorkshopReforgeRow(target) {
+  const item = document.createElement('li');
+  item.className = 'table-room-row academy-workshop-reforge-row';
+  item.dataset.instanceId = target.instance_id;
+  if (!target.affordable) item.dataset.lack = 'true';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'table-room-row-body academy-workshop-reforge-row-body';
+  button.disabled = !target.affordable;
+
+  const kindCell = tableRoomCell('academy-workshop-cell-mark');
+  kindCell.append(workshopKindMark(target.category));
+  const elementCell = tableRoomCell('academy-workshop-cell-mark');
+  elementCell.append(workshopElementMark(target.element));
+
+  const nameCell = tableRoomCell('academy-workshop-reforge-cell-name');
+  const name = document.createElement('span');
+  name.className = 'table-room-name';
+  name.textContent = target.name;
+  nameCell.append(name);
+  if (target.equipped_by !== null) {
+    const holder = document.createElement('span');
+    holder.className = 'academy-workshop-reforge-holder';
+    holder.dataset.holder = target.equipped_by.target === 'player' ? 'player' : 'companion';
+    holder.textContent = equipmentHolderText(target.equipped_by);
+    nameCell.append(holder);
+  }
+
+  const tierCell = tableRoomCell('academy-workshop-cell-tier');
+  tierCell.textContent = `T${target.tier} → T${target.target_tier}`;
+
+  const itemsCell = tableRoomCell('academy-workshop-cell-items');
+  for (const cost of target.items) itemsCell.append(tableRoomCostLine(cost.display_name, `${cost.required}（所持 ${cost.held}）`, cost.short));
+
+  const moneyCell = tableRoomCell('academy-workshop-cell-money');
+  moneyCell.append(tableRoomCostLine('', moneyText(target.money.required), target.money.short));
+
+  const outlookCell = tableRoomCell('academy-workshop-cell-outlook');
+  outlookCell.dataset.band = String(target.outlook.band);
+  outlookCell.textContent = target.outlook.label;
+
+  button.append(kindCell, elementCell, nameCell, tierCell, itemsCell, moneyCell, outlookCell);
+  if (target.affordable) {
+    button.addEventListener('click', () => reforgeWorkshopTarget(target).catch(reportWorkshopScreenError));
+  }
   item.append(button);
   return item;
 }
@@ -12088,6 +14257,14 @@ function buildWorkshopCraftingIndicator() {
   return overlay;
 }
 
+function workshopInscriptionInput() {
+  const input = document.querySelector('#academy-workshop-inscription');
+  if (!input) {
+    throw new Error('workshop inscription input (#academy-workshop-inscription) is missing (broken markup wiring)');
+  }
+  return input;
+}
+
 // Toggle the board's in-flight craft busy state: mark the board (data-crafting) so the CSS dims + blocks the recipe
 // grid, and float / remove the crafting overlay. A missing board node is broken markup — fail fast.
 function setWorkshopCrafting(active) {
@@ -12095,6 +14272,7 @@ function setWorkshopCrafting(active) {
   if (!board) {
     throw new Error('workshop board (.academy-workshop-board) is missing (broken markup wiring)');
   }
+  workshopInscriptionInput().disabled = Boolean(active);
   const existing = board.querySelector('#academy-workshop-crafting');
   if (active) {
     board.dataset.crafting = 'true';
@@ -12105,7 +14283,7 @@ function setWorkshopCrafting(active) {
   }
 }
 
-// Craft the selected recipe: POST /api/workshop/craft { recipe_id } (a single call; the backend rolls the
+// Craft the selected recipe: POST /api/workshop/craft { recipe_id, inscription? } (a single call; the backend rolls the
 // deterministic quality, has the LLM name the item, gates it, and atomically commits — no conversation). The
 // response is resolved AGAINST the selected recipe (the crafted recipe id + item identity must match — the popup
 // reflects what the server actually crafted, not a blindly-trusted stale row; a divergence fail-fasts), the
@@ -12123,12 +14301,46 @@ async function craftWorkshopRecipe(recipe) {
   workshopCraftInFlight = true;
   try {
     setWorkshopScreenStatus('');
+    const inscriptionField = workshopInscriptionInput();
+    const inscription = inscriptionField.value.trim();
+    const requestBody = inscription ? { recipe_id: recipe.recipe_id, inscription } : { recipe_id: recipe.recipe_id };
     setWorkshopCrafting(true);
-    const response = await postJson('/api/workshop/craft', { recipe_id: recipe.recipe_id });
+    const response = await postJson('/api/workshop/craft', requestBody);
     const { state, display } = resolveWorkshopCraft(response, recipe);
     // Adopt the authoritative post-craft state (the materials were consumed / the item added server-side).
     currentRuntimeState = state;
+    workshopContentEntered = true;
+    inscriptionField.value = '';
+    syncBottomAlignedComposerHeight(inscriptionField);
     writeDebugLog({ crafted_workshop: recipe.recipe_id, state });
+    openWorkshopResultPopup(display);
+  } finally {
+    workshopCraftInFlight = false;
+    setWorkshopCrafting(false);
+  }
+}
+
+// Reforge the selected owned equipment in place: POST /api/workshop/reforge { instance_id } (a single call, no LLM; the
+// backend re-rolls the craftsmanship, keeps it only when it rises, and atomically consumes the cost). The response is
+// resolved AGAINST the selected target (same instance, tier → target_tier, identity and target base performance kept —
+// a divergence fail-fasts), the authoritative state is adopted, and the result popup floats. It shares the craft's
+// single-flight guard and in-screen busy state (both spend materials, so neither may start while the other runs); a
+// failed reforge rejects to the row's `.catch(reportWorkshopScreenError)` with nothing spent, and the busy state is
+// cleared in finally regardless of outcome.
+async function reforgeWorkshopTarget(target) {
+  if (workshopCraftInFlight) {
+    showProcessingToast();
+    return;
+  }
+  workshopCraftInFlight = true;
+  try {
+    setWorkshopScreenStatus('');
+    setWorkshopCrafting(true);
+    const response = await postJson('/api/workshop/reforge', { instance_id: target.instance_id });
+    const { state, display } = resolveWorkshopReforge(response, target);
+    currentRuntimeState = state;
+    workshopContentEntered = true;
+    writeDebugLog({ reforged_workshop: target.instance_id, state });
     openWorkshopResultPopup(display);
   } finally {
     workshopCraftInFlight = false;
@@ -12148,28 +14360,51 @@ function openWorkshopResultPopup(display) {
   }
   const name = document.createElement('h3');
   name.id = 'academy-workshop-result-title';
-  name.className = 'academy-workshop-result-name';
+  name.className = 'academy-workshop-result-name quiet-popup-title';
   name.textContent = display.name;
   const flavor = document.createElement('p');
-  flavor.className = 'academy-workshop-result-flavor';
+  flavor.className = 'academy-workshop-result-flavor quiet-popup-text';
   flavor.textContent = display.flavor;
 
   const identity = document.createElement('p');
-  identity.className = 'academy-workshop-result-identity';
+  identity.className = 'academy-workshop-result-identity quiet-popup-text';
   const kind = document.createElement('span');
   kind.className = 'academy-workshop-result-kind';
   kind.textContent = workshopKindLabelFull(display);
   const meta = document.createElement('span');
   meta.className = 'academy-workshop-result-meta';
-  meta.textContent = `属性${workshopElementLabel(display.element)}・階級T${display.tier}・出来栄え${workshopQualityLabel(display.quality)}`;
+  // A reforge result names the tier step it took (T1→T2); a fresh craft names its one tier. The three attributes keep
+  // their middle-dot run, each one an unbreakable unit.
+  const tierText = Object.prototype.hasOwnProperty.call(display, 'previous_tier') ? `T${display.previous_tier}→T${display.tier}` : `T${display.tier}`;
+  const attributes = [`属性${workshopElementLabel(display.element)}`, `階級${tierText}`, `出来栄え${workshopQualityLabel(display.quality)}`];
+  attributes.forEach((text, index) => {
+    if (index > 0) meta.append('・');
+    const attribute = document.createElement('span');
+    attribute.className = 'academy-workshop-result-attribute';
+    attribute.textContent = text;
+    meta.append(attribute);
+  });
   identity.append(kind, meta);
 
   const effects = document.createElement('div');
-  effects.className = 'academy-workshop-result-effects';
+  effects.className = 'academy-workshop-result-effects quiet-popup-text';
   effects.append(workshopResultEffectRow('基礎性能', display.base_effects), workshopResultEffectRow('付加性能', display.bonus_effects));
 
-  body.replaceChildren(name, flavor, identity, effects);
+  body.replaceChildren(workshopResultMark(display), name, flavor, identity, effects);
   popup.hidden = false;
+}
+
+// The made piece's mark between the ornament and the name: the same dungeon kit picture as the hub's equipment slot
+// (the weapon's own type, the charm for an amulet), chosen from the resolved display's kind / weapon_type — which
+// resolveWorkshopCraft / resolveWorkshopReforge have already cross-checked against the pressed recipe / target. It
+// names the piece's kind (role=img, aria-label 武器（<種類>） / 護符).
+function workshopResultMark(display) {
+  const mark = document.createElement('span');
+  mark.className = 'academy-workshop-result-mark';
+  mark.setAttribute('role', 'img');
+  mark.setAttribute('aria-label', workshopKindLabelFull(display));
+  mark.innerHTML = equipmentSlotIcon(display.kind, display);
+  return mark;
 }
 
 function workshopResultEffectRow(label, effectList) {
@@ -12207,50 +14442,49 @@ function acknowledgeWorkshopResult() {
   return refreshWorkshopScreen();
 }
 
-// 工房を出る: leave the stay-and-craft screen through the server-authoritative post_content_screen held from the
-// latest GET /api/workshop (routing-only → the routing hub) via the shared return over the place's art
-// (returnToRoutingHubFromPlace — never a bare enterRoutingHub under the still-visible workshop screen, which reads as
-// a freeze). A double press is guarded by the shared routingContentReturnInFlight flag so
-// it never starts two hub returns. A missing held screen is broken state — fail fast (never a fabricated
-// default); the workshop is reachable with zero crafts, so this is the always-available exit even when every
-// recipe is unaffordable.
-async function exitWorkshop() {
-  if (routingContentReturnInFlight) {
-    showProcessingToast();
-    return;
-  }
-  const nextScreen = workshopExitScreen;
-  if (typeof nextScreen !== 'string' || nextScreen === '') {
-    throw new Error('workshop exit: no post_content_screen held (工房の退出先が未取得 — broken arrival flow)');
-  }
-  routingContentReturnInFlight = true;
-  try {
-    await returnToRoutingHubFromContent(nextScreen);
-  } finally {
-    routingContentReturnInFlight = false;
-  }
+// 工房を出る: the shared stay-destination exit (exitStayDestination) — before this week's first craft or reforge the
+// week is given back (craft pins set here stay on the save), after one it is spent; a craft or reforge in flight holds
+// the exit (it may be recording this week's result). The workshop is reachable with zero crafts, so this is the
+// always-available exit even when every recipe is unaffordable.
+function exitWorkshop() {
+  return exitStayDestination({
+    screen: 'academy-workshop',
+    inFlight: workshopCraftInFlight,
+    exitScreen: workshopExitScreen,
+    contentEntered: workshopContentEntered,
+    beforeLeave: null
+  });
 }
 
 document.querySelector('#academy-workshop-result-close').addEventListener('click', () => acknowledgeWorkshopResult().catch(reportWorkshopScreenError));
 document.querySelector('#academy-workshop-exit').addEventListener('click', () => exitWorkshop().catch(reportWorkshopScreenError));
+for (const tab of document.querySelectorAll('#academy-workshop-mode .academy-workshop-mode-tab')) {
+  tab.addEventListener('click', () => {
+    try {
+      selectWorkshopMode(tab.dataset.mode);
+    } catch (error) {
+      reportWorkshopScreenError(error);
+    }
+  });
+}
 
 // ── 会場（闘技会・競売場・奏楽堂）で分け合う作り ─────────────────────────────────────────────────────────────────────────
 // 三つの会場は、催しが段を踏んで進む。画面は会場の絵いっぱいの一枚（地）に固定し、段ごとの面だけがその上で入れ替わる:
-// - 地: 会場の絵（hubTerrace.js の destinationArt = 入るときの待ちと同じ一枚）を画面いっぱいに敷く。
+// - 地: 会場の絵（hubTerrace.js の destinationArt = 入るときの待機幕と同じ一枚）を画面いっぱいに敷く。
 // - 左上の場所の名・上の中ほどの段の道（催しの段を星で結んだ道）・右上の出るアイコン（その段で出られるときだけ）。
-// - 段の道: 済んだ段の星は塗られ、いまの段の星は大きく灯り、先の段の星は輪郭だけ。失敗したときは、いまの段の星の先で道が途切れ、
+// - 段の進行線: 済んだ段の星は塗られ、いまの段の星は大きく光り、先の段の星は輪郭だけ。失敗したときは、いまの段の星の先で進行線が途切れ、
 //   製品の失敗のアイコン（ROUTING_FAILURE_GLYPH_SVG の途切れた星の道）と同じ形になり、その右に言い直しのアイコンが立つ。原因は console にだけ残す。
-// - 字のボタンはすべてアイコン（venueSigils.svg の symbol・露台の戻るアイコン）にし、名は読み上げの名（aria-label）にだけ持つ。
+// - 字のボタンはすべてアイコン（venueSigils.svg の symbol・ハブの戻るアイコン）にし、名は読み上げの名（aria-label）にだけ持つ。
 const VENUE_SIGILS_URL = '/venueSigils.svg';
 const VENUE_SVG_NS = 'http://www.w3.org/2000/svg';
-// 段の道の星（失敗のアイコンの星の形）と、星どうしの間（viewBox の単位）。
+// 段の進行線の星（失敗のアイコンの星の形）と、星どうしの間（viewBox の単位）。
 const VENUE_PATH_STAR = 'M5 4.5 6.1 8.9 10.5 10 6.1 11.1 5 15.5 3.9 11.1-.5 10 3.9 8.9z';
 const VENUE_PATH_STEP = 46;
 const VENUE_PATH_SCALE = 1.6;
 // 言い直しのアイコンの読み上げの名。
 const VENUE_RETRY_LABEL = 'もう一度';
 
-// venueSigils.svg の symbol を文書の置き場へ写す（露台の能力のアイコンと同じ理由: 静的配信の .svg は外から <use> で引けない）。
+// venueSigils.svg の symbol を文書の格納先へコピーする（ハブの能力アイコンと同じ理由: 静的配信の .svg は外から <use> で参照できない）。
 async function loadVenueSigils() {
   const response = await fetch(VENUE_SIGILS_URL);
   if (!response.ok) throw new Error(`venue sigils: ${VENUE_SIGILS_URL} answered ${response.status}`);
@@ -12300,14 +14534,14 @@ function dressVenueGround(screen, destinationId) {
   screen.style.setProperty('--venue-art', `url('${art}')`);
 }
 
-// 段の道を描く。names は段の名（読み上げの名にだけ使う）、current はいまの段の番号（names.length は全部済んだ）、failed は
-// いまの段で失敗したか。失敗の道は、いまの段の星から次の星へ向かう道が途切れた形（失敗のアイコン）で終わり、その先の星は描かない。
+// 段の進行線を描く。names は段の名（読み上げの名にだけ使う）、current はいまの段の番号（names.length は全部済んだ）、failed は
+// いまの段で失敗したか。失敗時の線は、いまの段の星から次の星へ向かう線が途切れた形（失敗のアイコン）で終わり、その先の星は描かない。
 function renderVenuePath(node, { names, current, failed = false }) {
   if (!Array.isArray(names) || names.length < 2) throw new Error('venue path: needs at least two stage names');
   if (!Number.isInteger(current) || current < 0 || current > names.length) throw new Error(`venue path: current ${current} is out of the ${names.length} stages`);
   if (failed && current >= names.length) throw new Error('venue path: a finished way cannot fail');
   const x = (index) => 11 + VENUE_PATH_STEP * index;
-  // 失敗の道は、途切れた道の向こうに次の星を一つだけ置く（最後の段の失敗なら、道の外に輪郭の星を一つ）。
+  // 失敗時の線は、途切れた線の向こうに次の星を一つだけ置く（最後の段の失敗なら、線の外に輪郭の星を一つ）。
   const lastStar = failed ? current + 1 : names.length - 1;
   const width = x(lastStar) + 11;
   const parts = [];
@@ -12335,7 +14569,7 @@ function renderVenuePath(node, { names, current, failed = false }) {
   node.setAttribute('aria-label', `${names.join('・')}（${where}）`);
 }
 
-// 言い直しのアイコン: 失敗した道の右に立つ（retry が null なら下ろす）。押すと一度だけ retry を呼ぶ。
+// 言い直しのアイコン: 失敗した進行線の右に立つ（retry が null なら下ろす）。押すと一度だけ retry を呼ぶ。
 function setVenueRetry(button, retry) {
   button.onclick = null;
   button.hidden = retry === null;
@@ -12377,8 +14611,8 @@ function venueFailureMark(label) {
 // workshop / library it is a STAY screen: the player writes a free-text wish, the 楽師 composes it through the
 // staged LM pipeline (S1 材料 → S2 方向 → S3 指南 → S4 骨子 → S5 節ごとの音符) whose stage outputs are read out on the
 // 語り面 as the PRE-PERFORMANCE narration while they arrive (in-screen busy, M-2026-07-06-001 stay-screen form),
-// the piece is performed by the screen's own Web Audio player (concertHallPlayer.js — its own AudioContext; the
-// screen-music controller and the BGM settings are never touched, the screen is a silent BGM screen), and it is
+// the piece is performed by concertHallPlayer.js through bgmController's shared single AudioContext and BGM
+// master gain (bgm_enabled / bgm_volume apply directly while the screen itself remains a silent BGM screen), and it is
 // already in the 収蔵 shelf when the performance ends (the backend commits on S5 success — no 「収蔵する」 button).
 // Any shelf row replays its saved score with its saved narration (no LM). Leaving is the explicit 「奏楽堂を出る」
 // to the server-authoritative post_content_screen (a performance still sounding is stopped first).
@@ -12391,7 +14625,6 @@ function venueFailureMark(label) {
 // 演奏・棚) runs across the top, and the faces change over it — the shelf with the 楽師's greeting, the narration coming
 // down line by line in front of the curtain between the piano and the harp (each stage's name is its sigil), the
 // performance with the piece's head and the lit section. The wish stays in the writing line at the bottom.
-const CONCERT_HALL_SAMPLE_BASE_URL = '/canonical/concert_hall/';
 const CONCERT_HALL_BUSY_LABEL = '楽師が譜を書いている';
 const CONCERT_HALL_WRITTEN_LABEL = '譜が書けた';
 // 段の道（願い・語り・演奏・棚）と、状態ごとのいまの段。
@@ -12400,16 +14633,13 @@ const CONCERT_HALL_WAY_STAGE = Object.freeze({ arrived: 0, typing: 0, composing:
 // 語りの段の名のアイコン（venueSigils.svg）。段の名はアイコンの読み上げの名だけ。
 const CONCERT_HALL_STAGE_SIGILS = Object.freeze({ materials: 'materials', direction: 'direction', guidance: 'guidance', skeleton: 'skeleton' });
 
-// The ONE player of the screen. Its AudioContext is created lazily inside the first 「演奏を始める」 click (autoplay
-// policy satisfied by this player alone); an environment without Web Audio fails fast there, never silently.
+// The ONE score player shared by concert hall performance/replay, conversation showcase, and star journey playback.
+// It shares bgmController's single AudioContext and routes into bgmController's BGM masterGain (bgm_enabled / bgm_volume).
 const concertHallPlayer = createConcertHallPlayer({
   fetchImpl: (url) => fetch(url),
-  audioContextFactory: () => {
-    const AudioContextCtor = window.AudioContext;
-    if (!AudioContextCtor) throw new Error('concert hall player: this runtime has no Web Audio (AudioContext)');
-    return new AudioContextCtor();
-  },
-  sampleBaseUrl: CONCERT_HALL_SAMPLE_BASE_URL
+  audioContextFactory: () => bgmController.bgmOutput().context,
+  sampleBaseUrl: CONCERT_HALL_SAMPLE_BASE_URL,
+  getDestination: () => bgmController.bgmOutput().destination
 });
 
 // The screen's state: the machine, the validated arrival (performer lines + shelf), the server-authoritative exit,
@@ -12417,6 +14647,10 @@ const concertHallPlayer = createConcertHallPlayer({
 let concertHallMachine = createConcertHallStateMachine();
 let concertHallArrival = null;
 let concertHallExitScreen = null;
+// Whether this week's first piece is already composed: from the latest GET /api/concert-hall of this visit
+// (content_entered — server-authoritative; the arrival is re-read after every composed piece) and null until the arrival
+// is read. Until a piece the exit gives the week back (returnToRoutingHubBeforeEntry); after one it spends the week.
+let concertHallContentEntered = null;
 let concertHallDraft = null;
 let concertHallStagePiece = null;
 // The entry highlighted on the 棚面 after a performance (演奏後: the piece just composed, on top).
@@ -12424,10 +14658,13 @@ let concertHallHighlightEntryId = null;
 // Single-flight guards: one compose stream, one perform / replay start at a time.
 let concertHallComposeInFlight = false;
 let concertHallStartInFlight = false;
-// 段の道が途切れているか（失敗のアイコンと言い直しのアイコンが立っている間）。
+// 段の進行線が途切れているか（失敗のアイコンと言い直しのアイコンが立っている間）。
 let concertHallWayFailed = false;
 // 指南を開いているか（題の三語を押すと全文が開く。新しい語りでは畳んだ姿から始まる）。
 let concertHallGuidanceOpen = false;
+// 楽師へ託す思い出（会話の栞か学院生との記憶を1件）: null か { kind, candidate }。思い出の選び場が開いているか。
+let concertHallPicked = null;
+let concertHallPickerOpen = false;
 
 function concertHallNode(selector) {
   const node = document.querySelector(selector);
@@ -12437,11 +14674,6 @@ function concertHallNode(selector) {
 
 const concertHallScreen = concertHallNode('#academy-concert-hall-screen');
 dressVenueGround(concertHallScreen, 'concert_hall');
-dressSigilButton(concertHallNode('#academy-concert-hall-exit'), 'back', '奏楽堂を出る');
-dressVenueSigilButton(concertHallNode('#academy-concert-hall-retry'), 'retry', VENUE_RETRY_LABEL);
-dressVenueSigilButton(concertHallNode('#academy-concert-hall-compose'), 'compose', '奏でてもらう');
-dressVenueSigilButton(concertHallNode('#academy-concert-hall-perform'), 'play', '演奏を始める');
-dressVenueSigilButton(concertHallNode('#academy-concert-hall-stop'), 'stop', '止める');
 
 function renderConcertHallWay() {
   renderVenuePath(concertHallNode('#academy-concert-hall-path'), {
@@ -12451,7 +14683,7 @@ function renderConcertHallWay() {
   });
 }
 
-// 奏楽堂の失敗: いまの段の星の先で道が途切れ、言い直しのアイコンが立つ。retry は失敗した手をもう一度行う（無ければアイコンは立たない）。
+// 奏楽堂の失敗: いまの段の星の先で進行線が途切れ、言い直しのアイコンが立つ。retry は失敗した手をもう一度行う（無ければアイコンは立たない）。
 // 原因は console にだけ残す。
 function reportConcertHallScreenError(error, retry = null) {
   console.error(error);
@@ -12463,7 +14695,7 @@ function reportConcertHallScreenError(error, retry = null) {
   });
 }
 
-// 到着の読み込みの言い直し（開発用の入口・読み直しで着いたとき。行き先から着いた失敗は露台へ戻る）。
+// 到着の読み込みの言い直し（開発用の入口・読み直しで着いたとき。行き先から着いた失敗はハブへ戻る）。
 function retryConcertHallArrival() {
   refreshConcertHallScreen().catch((error) => reportConcertHallScreenError(error, retryConcertHallArrival));
 }
@@ -12478,14 +14710,24 @@ function clearConcertHallWayFailure() {
 // 到着), any performance is stopped, and the whole payload is validated before any DOM mutation.
 async function refreshConcertHallScreen() {
   concertHallPlayer.stop();
+  concertHallContentEntered = null;
   concertHallMachine = createConcertHallStateMachine();
   concertHallDraft = null;
   concertHallStagePiece = null;
   concertHallHighlightEntryId = null;
+  concertHallPicked = null;
+  concertHallPickerOpen = false;
   clearConcertHallWayFailure();
-  concertHallNode('#academy-concert-hall-input').value = '';
+  const concertHallInputOnRefresh = concertHallNode('#academy-concert-hall-input');
+  concertHallInputOnRefresh.value = '';
+  syncBottomAlignedComposerHeight(concertHallInputOnRefresh);
   concertHallNode('#academy-concert-hall-shelf').replaceChildren();
-  const payload = await getJson('/api/concert-hall');
+  const [payload, bgmPayload] = await Promise.all([
+    getJson('/api/concert-hall'),
+    getJson('/api/concert-hall/bgm')
+  ]);
+  const validatedBgm = validateCustomBgmPayload(bgmPayload);
+  currentCustomBgm = validatedBgm;
   renderConcertHallArrival(payload);
 }
 
@@ -12493,10 +14735,117 @@ function renderConcertHallArrival(payload) {
   const arrival = validateConcertHallArrivalPayload(payload);
   concertHallArrival = arrival;
   concertHallExitScreen = arrival.postContentScreen;
+  concertHallContentEntered = arrival.contentEntered;
+  currentConcertHallPieces = arrival.pieces;
+  customBgmAvailable = true;
+  renderCustomBgmSetting();
   concertHallNode('#academy-concert-hall-greeting').textContent = arrival.performer.greeting;
   renderConcertHallShelf();
+  renderConcertHallMemoryPicker();
   setConcertHallFace('shelf');
   syncConcertHallControls();
+}
+
+// ── 託す思い出（会話の栞・学院生との記憶から1件） ──
+// 書く口の上の「思い出」を押すと選び場が開き、栞と記憶が新しい順に並ぶ。1件を選ぶと「思い出」の札がその由来の名になり、
+// 外すアイコンが添う。候補が1件も無い滞在では札ごと畳む。願いの文と思い出はどちらか片方でも、両方でも奏でてもらえる。
+
+function concertHallMemoryCandidates() {
+  return [
+    ...concertHallArrival.inspirations.bookmarks.map((candidate) => ({ kind: 'bookmark', candidate })),
+    ...concertHallArrival.inspirations.memories.map((candidate) => ({ kind: 'memory', candidate }))
+  ];
+}
+
+function isConcertHallPicked(kind, candidate) {
+  return concertHallPicked !== null
+    && concertHallPicked.kind === kind
+    && concertHallPicked.candidate.id === candidate.id
+    && concertHallPicked.candidate.character_id === candidate.character_id;
+}
+
+function concertHallPickedLabel() {
+  const { kind, candidate } = concertHallPicked;
+  return kind === 'bookmark' ? `${candidate.character_name}の栞` : `${candidate.character_name}との記憶`;
+}
+
+function buildConcertHallMemoryOption({ kind, candidate }) {
+  const item = document.createElement('li');
+  const option = document.createElement('button');
+  option.type = 'button';
+  option.className = 'academy-concert-hall-memory-option';
+  option.dataset.kind = kind;
+  option.setAttribute('aria-pressed', isConcertHallPicked(kind, candidate) ? 'true' : 'false');
+  const tag = document.createElement('span');
+  tag.className = 'academy-concert-hall-memory-kind';
+  tag.textContent = kind === 'bookmark' ? '栞' : '記憶';
+  const name = document.createElement('span');
+  name.className = 'academy-concert-hall-memory-name';
+  name.textContent = candidate.character_name;
+  const text = document.createElement('span');
+  text.className = 'academy-concert-hall-memory-text';
+  text.textContent = candidate.text;
+  option.append(tag, name, text);
+  if (kind === 'bookmark') {
+    const week = document.createElement('span');
+    week.className = 'academy-concert-hall-memory-week';
+    week.textContent = `第${candidate.week}週`;
+    option.append(week);
+  }
+  option.addEventListener('click', () => {
+    try {
+      pickConcertHallMemory(kind, candidate);
+    } catch (error) {
+      reportConcertHallScreenError(error);
+    }
+  });
+  item.append(option);
+  return item;
+}
+
+// 選び場と札を、候補・選んだ思い出・開閉から描き直す。
+function renderConcertHallMemoryPicker() {
+  const candidates = concertHallMemoryCandidates();
+  const row = concertHallNode('#academy-concert-hall-memory-row');
+  const toggle = concertHallNode('#academy-concert-hall-memory');
+  const clear = concertHallNode('#academy-concert-hall-memory-clear');
+  const picker = concertHallNode('#academy-concert-hall-memory-picker');
+  if (candidates.length === 0) {
+    if (concertHallPicked !== null) throw new Error('concert hall memory picker: a picked 由来 without any candidate');
+    concertHallPickerOpen = false;
+  }
+  row.hidden = candidates.length === 0;
+  toggle.textContent = concertHallPicked === null ? '思い出' : concertHallPickedLabel();
+  toggle.dataset.picked = concertHallPicked === null ? 'false' : 'true';
+  toggle.setAttribute('aria-expanded', concertHallPickerOpen ? 'true' : 'false');
+  clear.hidden = concertHallPicked === null;
+  picker.hidden = !concertHallPickerOpen;
+  concertHallNode('#academy-concert-hall-memory-list').replaceChildren(...candidates.map((entry) => buildConcertHallMemoryOption(entry)));
+}
+
+function setConcertHallPickerOpen(open) {
+  concertHallPickerOpen = open;
+  renderConcertHallMemoryPicker();
+}
+
+// 1件を選ぶ（選んである1件をもう一度押すと外す）。選び場は閉じる。
+function pickConcertHallMemory(kind, candidate) {
+  concertHallInspirationRequest(kind, candidate);
+  concertHallPicked = isConcertHallPicked(kind, candidate) ? null : { kind, candidate };
+  concertHallPickerOpen = false;
+  renderConcertHallMemoryPicker();
+  onConcertHallWishChange();
+}
+
+function clearConcertHallMemory() {
+  concertHallPicked = null;
+  concertHallPickerOpen = false;
+  renderConcertHallMemoryPicker();
+  onConcertHallWishChange();
+}
+
+function concertHallPickedRequest() {
+  return concertHallPicked === null ? null : concertHallInspirationRequest(concertHallPicked.kind, concertHallPicked.candidate);
 }
 
 // The shelf: newest first, one row button per piece with its 題 and 方向; the 演奏後 highlight marks the piece just
@@ -12519,7 +14868,7 @@ function buildConcertHallShelfRow(piece) {
   button.className = 'academy-concert-hall-shelf-button';
   button.dataset.entryId = piece.entry_id;
   if (piece.entry_id === concertHallHighlightEntryId) button.dataset.highlight = 'true';
-  const mark = venueSigil('written', 'academy-concert-hall-shelf-mark');
+  const mark = createDaySigilSvg('written', 'academy-concert-hall-shelf-mark');
   const title = document.createElement('span');
   title.className = 'academy-concert-hall-shelf-title';
   title.textContent = piece.title;
@@ -12527,10 +14876,38 @@ function buildConcertHallShelfRow(piece) {
   direction.className = 'academy-concert-hall-shelf-direction';
   direction.textContent = piece.direction_label;
   button.append(mark, title, direction);
+  const origin = concertHallInspirationLabel(piece.inspiration);
+  if (origin !== null) {
+    const originLine = document.createElement('span');
+    originLine.className = 'academy-concert-hall-shelf-origin';
+    originLine.textContent = origin;
+    button.append(originLine);
+  }
   const replay = () => replayConcertHallPiece(piece.entry_id, button).catch((error) => reportConcertHallScreenError(error, replay));
   button.addEventListener('click', replay);
-  item.append(button);
+  const bgmButton = document.createElement('button');
+  bgmButton.type = 'button';
+  bgmButton.className = 'academy-concert-hall-shelf-bgm-button';
+  bgmButton.dataset.entryId = piece.entry_id;
+  const isCustomBgm = currentCustomBgm.custom_bgm_piece_id === piece.entry_id;
+  bgmButton.dataset.active = isCustomBgm ? 'true' : 'false';
+  bgmButton.setAttribute('aria-pressed', isCustomBgm ? 'true' : 'false');
+  dressDaySigilButton(bgmButton, 'bell', isCustomBgm ? '学院の調べから外す' : '学院の調べにする');
+  const toggleBgm = () => toggleConcertHallCustomBgm(piece.entry_id, bgmButton).catch((error) => reportConcertHallScreenError(error, toggleBgm));
+  bgmButton.addEventListener('click', toggleBgm);
+  item.append(button, bgmButton);
   return item;
+}
+
+async function toggleConcertHallCustomBgm(entryId, button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const nextPieceId = currentCustomBgm.custom_bgm_piece_id === entryId ? null : entryId;
+    await setCustomBgmPiece(nextPieceId);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 // The three faces of the board: exactly one is visible; the board's data-face mirrors it for the CSS / harness.
@@ -12541,30 +14918,38 @@ function setConcertHallFace(face) {
   concertHallNode('.academy-concert-hall-board').dataset.face = face;
 }
 
-// The writing line follows the state: the input is dead while composing / performing, 「奏でてもらう」 needs text and a
-// state that accepts a new wish, the exit is always live. The way of the stages follows the state too.
+// A wish is the typed text, the picked 思い出, or both.
+function concertHallHasWish() {
+  return concertHallNode('#academy-concert-hall-input').value.trim() !== '' || concertHallPicked !== null;
+}
+
+// The writing line follows the state: the input and the 思い出 are dead while composing / performing, 「奏でてもらう」
+// needs a wish and a state that accepts a new one, the exit is always live. The way of the stages follows the state too.
 function syncConcertHallControls() {
   const state = concertHallMachine.state;
   const input = concertHallNode('#academy-concert-hall-input');
   const compose = concertHallNode('#academy-concert-hall-compose');
   input.disabled = state === 'composing' || state === 'playing' || state === 'replaying';
-  compose.disabled = input.disabled || state === 'arrived' || input.value.trim() === '';
+  concertHallNode('#academy-concert-hall-memory').disabled = input.disabled;
+  concertHallNode('#academy-concert-hall-memory-clear').disabled = input.disabled;
+  if (input.disabled && concertHallPickerOpen) setConcertHallPickerOpen(false);
+  compose.disabled = input.disabled || state === 'arrived' || !concertHallHasWish();
   concertHallScreen.dataset.state = state;
   renderConcertHallWay();
 }
 
-// Typing moves 到着 ⇄ 入力中 (and drops the 演奏後 / 棚 face back to 入力中); in 演奏前 / エラー the text simply
-// arms 「奏でてもらう」 for another piece (the 語り面 stays).
-function onConcertHallInput() {
-  const text = concertHallNode('#academy-concert-hall-input').value.trim();
+// A wish (text or 思い出) moves 到着 ⇄ 入力中 (and drops the 演奏後 / 棚 face back to 入力中); in 演奏前 / エラー it
+// simply arms 「奏でてもらう」 for another piece (the 語り面 stays).
+function onConcertHallWishChange() {
+  const hasWish = concertHallHasWish();
   const state = concertHallMachine.state;
-  if (text !== '' && (state === 'arrived' || state === 'played' || state === 'shelf')) {
+  if (hasWish && (state === 'arrived' || state === 'played' || state === 'shelf')) {
     concertHallMachine.transition('typing');
     if (state !== 'arrived') {
       concertHallHighlightEntryId = null;
       renderConcertHallShelf();
     }
-  } else if (text === '' && state === 'typing') {
+  } else if (!hasWish && state === 'typing') {
     concertHallMachine.transition('arrived');
   }
   syncConcertHallControls();
@@ -12581,12 +14966,13 @@ async function composeConcertHallPiece({ retry = false } = {}) {
     return;
   }
   const text = retry ? concertHallDraft.text : concertHallNode('#academy-concert-hall-input').value.trim();
-  if (text === '') throw new Error('concert hall compose: the wish text is empty');
+  const inspiration = retry ? concertHallDraft.inspiration : concertHallPickedRequest();
+  const body = concertHallComposeBody({ freeText: text, inspiration });
   // A wish typed before a replay is still in the input on the 棚面 (演奏後 / 棚): it is 入力中 by the board's
   // definition, so the machine passes through it on the way to 作曲中.
   if (concertHallMachine.state === 'played' || concertHallMachine.state === 'shelf') concertHallMachine.transition('typing');
   concertHallMachine.transition('composing', { stage: 'materials' });
-  concertHallDraft = { text, narration: {}, sections: [], written: new Set(), error: null };
+  concertHallDraft = { text, inspiration, narration: {}, sections: [], written: new Set(), error: null };
   concertHallStagePiece = null;
   concertHallHighlightEntryId = null;
   concertHallGuidanceOpen = false;
@@ -12597,7 +14983,7 @@ async function composeConcertHallPiece({ retry = false } = {}) {
   syncConcertHallControls();
   concertHallComposeInFlight = true;
   try {
-    await readConcertHallComposeStream(text);
+    await readConcertHallComposeStream(body);
   } catch (error) {
     // A stream that could not be opened (LM unconfigured → 503 before the stream, transport) or a malformed event:
     // the same LM エラー face, the way broken at 語り.
@@ -12608,12 +14994,12 @@ async function composeConcertHallPiece({ retry = false } = {}) {
   }
 }
 
-async function readConcertHallComposeStream(text) {
+async function readConcertHallComposeStream(body) {
   const endpoint = '/api/concert-hall/compose';
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ free_text: text })
+    body: JSON.stringify(body)
   });
   if (!response.ok) {
     const bodyText = await response.text();
@@ -12669,11 +15055,19 @@ function applyConcertHallStageEvent({ stage, index, payload, narration }) {
 // `done`: the piece is committed server-side; the shelf is refreshed from the arrival GET (LM-free) so 演奏後 can
 // show it on top, and the 語り面 lands 演奏前 with the play sigil lit on the stage floor.
 async function landConcertHallDone({ piece }) {
+  // The piece is shelved and recorded as this week's concert hall result: the exit now spends the week (also when the
+  // arrival re-read below fails).
+  concertHallContentEntered = true;
   concertHallStagePiece = piece;
   concertHallMachine.transition('narrated');
   const arrival = validateConcertHallArrivalPayload(await getJson('/api/concert-hall'));
   concertHallArrival = arrival;
   concertHallExitScreen = arrival.postContentScreen;
+  concertHallContentEntered = arrival.contentEntered;
+  currentConcertHallPieces = arrival.pieces;
+  customBgmAvailable = true;
+  renderCustomBgmSetting();
+  renderConcertHallMemoryPicker();
   renderConcertHallNarrationCards();
   concertHallNode('#academy-concert-hall-perform').hidden = false;
   syncConcertHallControls();
@@ -12716,7 +15110,7 @@ function buildConcertHallCards(view) {
     mark.className = 'academy-concert-hall-card-title';
     mark.setAttribute('role', 'img');
     mark.setAttribute('aria-label', title);
-    mark.append(venueSigil(CONCERT_HALL_STAGE_SIGILS[stage], 'academy-concert-hall-card-mark'));
+    mark.append(createDaySigilSvg(CONCERT_HALL_STAGE_SIGILS[stage], 'academy-concert-hall-card-mark'));
     card.append(mark);
     const body = document.createElement('div');
     body.className = 'academy-concert-hall-card-body';
@@ -12762,7 +15156,7 @@ function buildConcertHallGuidance(guidanceLines) {
   return nodes;
 }
 
-// 骨子 = 節の並び: 節の名・一行・譜が書けた印（譜の紙）。書いている節には待ちの印、演奏中はいまの節が灯る。
+// 骨子 = 節の並び: 節の名・一行・譜が書けた印（譜の紙）。書いている節には待機マーク、演奏中はいまの節が強調表示される。
 function buildConcertHallSections(view) {
   return view.sections.map((section, index) => {
     const row = document.createElement('div');
@@ -12781,7 +15175,7 @@ function buildConcertHallSections(view) {
       written.className = 'academy-concert-hall-written';
       written.setAttribute('role', 'img');
       written.setAttribute('aria-label', CONCERT_HALL_WRITTEN_LABEL);
-      written.append(venueSigil('written', 'academy-concert-hall-written-mark'));
+      written.append(createDaySigilSvg('written', 'academy-concert-hall-written-mark'));
       row.append(written);
     } else if (view.busyStage === 'section' && index === view.written.size) {
       row.append(venueBusyMark(CONCERT_HALL_BUSY_LABEL));
@@ -12836,6 +15230,10 @@ function renderConcertHallPerformanceCards(piece, currentSection) {
 function renderConcertHallHead(piece, progress) {
   concertHallNode('#academy-concert-hall-head-title').textContent = piece.title;
   concertHallNode('#academy-concert-hall-head-meta').textContent = concertHallScoreHeadline(piece.score);
+  const origin = concertHallInspirationLabel(piece.inspiration);
+  const originLine = concertHallNode('#academy-concert-hall-head-origin');
+  originLine.textContent = origin ?? '';
+  originLine.hidden = origin === null;
   const percent = Math.max(0, Math.min(100, Math.round(progress * 100)));
   concertHallNode('#academy-concert-hall-progress-bar').style.width = `${percent}%`;
   concertHallNode('.academy-concert-hall-progress').setAttribute('aria-valuenow', String(percent));
@@ -12894,7 +15292,11 @@ async function performConcertHallPiece() {
 function landConcertHallPlayed() {
   concertHallMachine.transition('played');
   concertHallHighlightEntryId = concertHallStagePiece.entry_id;
-  concertHallNode('#academy-concert-hall-input').value = '';
+  const concertHallInputOnPlayed = concertHallNode('#academy-concert-hall-input');
+  concertHallInputOnPlayed.value = '';
+  syncBottomAlignedComposerHeight(concertHallInputOnPlayed);
+  concertHallPicked = null;
+  renderConcertHallMemoryPicker();
   renderConcertHallShelf();
   setConcertHallFace('shelf');
   syncConcertHallControls();
@@ -12944,32 +15346,57 @@ function stopConcertHallPerformance() {
   else landConcertHallShelf();
 }
 
-// 「奏楽堂を出る」: stop any performance first, then the shared routing content return to the held
-// server-authoritative post_content_screen (never a frontend default).
-async function exitConcertHall() {
-  if (routingContentReturnInFlight) {
-    showProcessingToast();
-    return;
-  }
-  const nextScreen = concertHallExitScreen;
-  if (typeof nextScreen !== 'string' || nextScreen === '') {
-    throw new Error('concert hall exit: no post_content_screen held (奏楽堂の退出先が未取得 — broken arrival flow)');
-  }
-  concertHallPlayer.stop();
-  routingContentReturnInFlight = true;
-  try {
-    await returnToRoutingHubFromContent(nextScreen);
-  } finally {
-    routingContentReturnInFlight = false;
-  }
+// 「奏楽堂を出る」: the shared stay-destination exit (exitStayDestination) — before this week's first composed piece the
+// week is given back (the custom BGM chosen or cleared here stays on the save), after one it is spent. A composition in
+// flight holds the exit (it may be shelving this week's piece), as does a performance start in flight (it would begin
+// sounding after the stop); on either way out the performance is stopped first.
+function exitConcertHall() {
+  return exitStayDestination({
+    screen: 'academy-concert-hall',
+    inFlight: concertHallComposeInFlight || concertHallStartInFlight,
+    exitScreen: concertHallExitScreen,
+    contentEntered: concertHallContentEntered,
+    beforeLeave: () => concertHallPlayer.stop()
+  });
 }
 
-concertHallNode('#academy-concert-hall-input').addEventListener('input', () => {
+const concertHallInputElement = concertHallNode('#academy-concert-hall-input');
+let concertHallInputIsComposing = false;
+concertHallInputElement.addEventListener('compositionstart', () => { concertHallInputIsComposing = true; });
+concertHallInputElement.addEventListener('compositionend', () => { concertHallInputIsComposing = false; });
+concertHallInputElement.addEventListener('input', () => {
   try {
-    onConcertHallInput();
+    onConcertHallWishChange();
   } catch (error) {
     reportConcertHallScreenError(error);
   }
+});
+concertHallInputElement.addEventListener('keydown', (event) => {
+  if (enterShouldSubmit(event, concertHallInputIsComposing)) {
+    event.preventDefault();
+    if (!concertHallNode('#academy-concert-hall-compose').disabled) {
+      composeConcertHallPiece().catch((error) => reportConcertHallScreenError(error));
+    }
+  }
+});
+concertHallNode('#academy-concert-hall-memory').addEventListener('click', () => {
+  try {
+    setConcertHallPickerOpen(!concertHallPickerOpen);
+  } catch (error) {
+    reportConcertHallScreenError(error);
+  }
+});
+concertHallNode('#academy-concert-hall-memory-clear').addEventListener('click', () => {
+  try {
+    clearConcertHallMemory();
+  } catch (error) {
+    reportConcertHallScreenError(error);
+  }
+});
+concertHallScreen.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !concertHallPickerOpen) return;
+  setConcertHallPickerOpen(false);
+  concertHallNode('#academy-concert-hall-memory').focus();
 });
 concertHallNode('#academy-concert-hall-compose').addEventListener('click', () => composeConcertHallPiece().catch((error) => reportConcertHallScreenError(error)));
 const performConcertHallFromSigil = () => performConcertHallPiece().catch((error) => reportConcertHallScreenError(error, performConcertHallFromSigil));
@@ -12984,6 +15411,596 @@ concertHallNode('#academy-concert-hall-stop').addEventListener('click', () => {
 const exitConcertHallFromSigil = () => exitConcertHall().catch((error) => reportConcertHallScreenError(error, exitConcertHallFromSigil));
 concertHallNode('#academy-concert-hall-exit').addEventListener('click', exitConcertHallFromSigil);
 
+// ── 星の歩み (star-journey): a graduated save slot's fifty weeks, opened from the 足跡の広間 ───────────────────────────
+// A graduated slot's card (renderSlotCard) carries 「星の歩みを開く」; pressing it reads GET /api/slots/:slotId/star-journey
+// (read-only, no LM), validates the whole response before any DOM change, and shows #star-journey-screen: an index of the
+// seven fields (縁・出来事・栞・自作曲・一点物・うちの子・収蔵本) beside the page of the chosen one. A field the run never made stays
+// a dim, unpressable index entry — no empty page and no 「まだありません」 line. A 自作曲 row plays its piece in place
+// through the 奏楽堂's own player (GET …/star-journey/pieces/:entryId); the screen is a silent BGM screen like the
+// 奏楽堂, so the piece is the only voice. Leaving the screen (showScreen to anything else) stops the player and drops a
+// piece still loading. 「足跡の広間へ」 goes back through openLoadScreen.
+const STAR_JOURNEY_FIELDS = Object.freeze(['bonds', 'events', 'bookmarks', 'concert_pieces', 'equipment', 'homunculi', 'library_books']);
+const STAR_JOURNEY_PLAY_LABEL = '奏でる';
+const STAR_JOURNEY_STOP_LABEL = '止める';
+
+function starJourneyNode(selector) {
+  const node = document.querySelector(selector);
+  if (!node) throw new Error(`star journey screen node (${selector}) is missing (broken markup wiring)`);
+  return node;
+}
+
+function starJourneyObject(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`star journey ${label} must be an object`);
+  return value;
+}
+
+function starJourneyExactKeys(value, keys, label) {
+  starJourneyObject(value, label);
+  const actual = Object.keys(value).sort();
+  const expected = [...keys].sort();
+  if (actual.length !== expected.length || actual.some((key, index) => key !== expected[index])) {
+    throw new Error(`star journey ${label} must hold exactly ${expected.join(', ')} (got ${actual.join(', ')})`);
+  }
+  return value;
+}
+
+function starJourneyString(value, label) {
+  if (typeof value !== 'string' || value.trim() === '') throw new Error(`star journey ${label} must be a non-empty string`);
+  return value;
+}
+
+function starJourneyWeek(value, label) {
+  if (!Number.isInteger(value) || value < 0) throw new Error(`star journey ${label} must be a non-negative integer`);
+  return value;
+}
+
+function starJourneyAffinity(value, label) {
+  if (!Number.isInteger(value)) throw new Error(`star journey ${label} must be an integer`);
+  return value;
+}
+
+function starJourneyBoolean(value, label) {
+  if (typeof value !== 'boolean') throw new Error(`star journey ${label} must be a boolean`);
+  return value;
+}
+
+function starJourneyList(value, label) {
+  if (!Array.isArray(value)) throw new Error(`star journey ${label} must be an array`);
+  return value;
+}
+
+const STAR_JOURNEY_BOND_KEYS = ['character_id', 'kind', 'display_name', 'face_url', 'affinity', 'bookmarked_line'];
+
+// The one 栞 line a bond card carries: null, or exactly { text, week, location_name }.
+function validateStarJourneyBookmarkedLine(line, label) {
+  if (line === null) return null;
+  starJourneyExactKeys(line, ['text', 'week', 'location_name'], label);
+  starJourneyString(line.text, `${label}.text`);
+  starJourneyWeek(line.week, `${label}.week`);
+  starJourneyString(line.location_name, `${label}.location_name`);
+  return line;
+}
+
+function validateStarJourneyBond(bond, kinds, label) {
+  if (bond === null) return null;
+  starJourneyExactKeys(bond, STAR_JOURNEY_BOND_KEYS, label);
+  starJourneyString(bond.character_id, `${label}.character_id`);
+  if (!kinds.includes(bond.kind)) throw new Error(`star journey ${label}.kind is not in ${kinds.join('/')}: ${bond.kind}`);
+  starJourneyString(bond.display_name, `${label}.display_name`);
+  starJourneyString(bond.face_url, `${label}.face_url`);
+  if (bond.kind === 'guide') {
+    if (bond.affinity !== null) throw new Error(`star journey ${label}.affinity must be null for the guide`);
+  } else {
+    starJourneyAffinity(bond.affinity, `${label}.affinity`);
+  }
+  validateStarJourneyBookmarkedLine(bond.bookmarked_line, `${label}.bookmarked_line`);
+  return bond;
+}
+
+function validateStarJourneyBonds(bonds) {
+  starJourneyExactKeys(bonds, ['ending_partner', 'buddy', 'notable_students'], 'bonds');
+  validateStarJourneyBond(bonds.ending_partner, ['character', 'guide'], 'bonds.ending_partner');
+  validateStarJourneyBond(bonds.buddy, ['character', 'homunculus'], 'bonds.buddy');
+  starJourneyList(bonds.notable_students, 'bonds.notable_students').forEach((student, index) => {
+    const label = `bonds.notable_students[${index}]`;
+    starJourneyExactKeys(student, ['character_id', 'display_name', 'face_url', 'affinity', 'has_memory', 'has_conversation_history', 'bookmarked_line'], label);
+    starJourneyString(student.character_id, `${label}.character_id`);
+    starJourneyString(student.display_name, `${label}.display_name`);
+    starJourneyString(student.face_url, `${label}.face_url`);
+    starJourneyAffinity(student.affinity, `${label}.affinity`);
+    starJourneyBoolean(student.has_memory, `${label}.has_memory`);
+    starJourneyBoolean(student.has_conversation_history, `${label}.has_conversation_history`);
+    validateStarJourneyBookmarkedLine(student.bookmarked_line, `${label}.bookmarked_line`);
+  });
+}
+
+function validateStarJourneyBookmarks(bookmarks) {
+  starJourneyList(bookmarks, 'bookmarks').forEach((bookmark, index) => {
+    const label = `bookmarks[${index}]`;
+    starJourneyExactKeys(bookmark, ['id', 'character_id', 'character_name', 'text', 'location_name', 'week', 'conversation_id', 'turn_index', 'created_at'], label);
+    for (const key of ['id', 'character_id', 'character_name', 'text', 'location_name', 'conversation_id', 'created_at']) starJourneyString(bookmark[key], `${label}.${key}`);
+    starJourneyWeek(bookmark.week, `${label}.week`);
+    starJourneyWeek(bookmark.turn_index, `${label}.turn_index`);
+  });
+}
+
+function validateStarJourneyPieces(pieces) {
+  const ids = new Set();
+  starJourneyList(pieces, 'concert_pieces').forEach((piece, index) => {
+    const label = `concert_pieces[${index}]`;
+    starJourneyExactKeys(piece, ['entry_id', 'title', 'direction_id', 'direction_label', 'composed_week', 'inspiration'], label);
+    starJourneyString(piece.entry_id, `${label}.entry_id`);
+    if (ids.has(piece.entry_id)) throw new Error(`star journey ${label}.entry_id is duplicated: ${piece.entry_id}`);
+    ids.add(piece.entry_id);
+    for (const key of ['title', 'direction_id', 'direction_label']) starJourneyString(piece[key], `${label}.${key}`);
+    starJourneyWeek(piece.composed_week, `${label}.composed_week`);
+    validateConcertHallInspiration(piece.inspiration, `star journey ${label}.inspiration`);
+  });
+}
+
+function validateStarJourneyEquipment(equipment) {
+  starJourneyList(equipment, 'equipment').forEach((item, index) => {
+    const label = `equipment[${index}]`;
+    starJourneyObject(item, label);
+    if (!WORKSHOP_EQUIPMENT_KINDS.includes(item.kind)) throw new Error(`star journey ${label}.kind is not in the closed set: ${item.kind}`);
+    const keys = ['instance_id', 'name', 'flavor', 'kind', 'element', 'tier', 'quality', 'base_effects', 'bonus_effects', 'equipped_by'];
+    starJourneyExactKeys(item, item.kind === 'weapon' ? [...keys, 'weapon_type'] : keys, label);
+    starJourneyString(item.instance_id, `${label}.instance_id`);
+    starJourneyString(item.name, `${label}.name`);
+    if (typeof item.flavor !== 'string') throw new Error(`star journey ${label}.flavor must be a string`);
+    if (item.kind === 'weapon') workshopWeaponTypeLabel(item.weapon_type);
+    workshopElementLabel(item.element);
+    workshopQualityLabel(item.quality);
+    if (!Number.isInteger(item.tier) || item.tier < 1) throw new Error(`star journey ${label}.tier must be a positive integer`);
+    workshopEffectEntries(item.base_effects, `star journey ${label}.base_effects`);
+    workshopEffectEntries(item.bonus_effects, `star journey ${label}.bonus_effects`, { allowEmpty: true });
+    if (item.equipped_by !== null) {
+      starJourneyExactKeys(item.equipped_by, ['target', 'label'], `${label}.equipped_by`);
+      starJourneyString(item.equipped_by.target, `${label}.equipped_by.target`);
+      starJourneyString(item.equipped_by.label, `${label}.equipped_by.label`);
+    }
+  });
+}
+
+function validateStarJourneyHomunculi(homunculi) {
+  starJourneyExactKeys(homunculi, ['active', 'nameplates'], 'homunculi');
+  starJourneyList(homunculi.active, 'homunculi.active').forEach((entry, index) => {
+    const label = `homunculi.active[${index}]`;
+    starJourneyExactKeys(entry, ['homunculus_id', 'display_name', 'face_url', 'created_week', 'affinity', 'is_buddy'], label);
+    for (const key of ['homunculus_id', 'display_name', 'face_url']) starJourneyString(entry[key], `${label}.${key}`);
+    starJourneyWeek(entry.created_week, `${label}.created_week`);
+    starJourneyAffinity(entry.affinity, `${label}.affinity`);
+    starJourneyBoolean(entry.is_buddy, `${label}.is_buddy`);
+  });
+  starJourneyList(homunculi.nameplates, 'homunculi.nameplates').forEach((entry, index) => {
+    const label = `homunculi.nameplates[${index}]`;
+    starJourneyExactKeys(entry, ['homunculus_id', 'display_name', 'face_url', 'epitaph', 'farewell_week'], label);
+    for (const key of ['homunculus_id', 'display_name', 'face_url', 'epitaph']) starJourneyString(entry[key], `${label}.${key}`);
+    starJourneyWeek(entry.farewell_week, `${label}.farewell_week`);
+  });
+}
+
+function validateStarJourneyBooks(books) {
+  starJourneyList(books, 'library_books').forEach((book, index) => {
+    const label = `library_books[${index}]`;
+    starJourneyExactKeys(book, ['entry_id', 'book_id', 'title', 'category', 'layer', 'read_week', 'favorite'], label);
+    for (const key of ['entry_id', 'book_id', 'title', 'category', 'layer']) starJourneyString(book[key], `${label}.${key}`);
+    requireLibraryReadWeek(book.read_week, `star journey ${label}.read_week`);
+    starJourneyBoolean(book.favorite, `${label}.favorite`);
+  });
+}
+
+// The run's completed events, in completion order: each exactly { event_id, label, location_name, partner, memory_line },
+// the partner exactly { character_id, display_name, face_url }, memory_line null or a non-empty string.
+function validateStarJourneyEvents(events) {
+  starJourneyList(events, 'events').forEach((event, index) => {
+    const label = `events[${index}]`;
+    starJourneyExactKeys(event, ['event_id', 'label', 'location_name', 'partner', 'memory_line'], label);
+    for (const key of ['event_id', 'label', 'location_name']) starJourneyString(event[key], `${label}.${key}`);
+    starJourneyExactKeys(event.partner, ['character_id', 'display_name', 'face_url'], `${label}.partner`);
+    for (const key of ['character_id', 'display_name', 'face_url']) starJourneyString(event.partner[key], `${label}.partner.${key}`);
+    if (event.memory_line !== null) starJourneyString(event.memory_line, `${label}.memory_line`);
+  });
+}
+
+// GET /api/slots/:slotId/star-journey → the validated star_journey. Exact keys throughout; the slot must be the one asked.
+function validateStarJourneyPayload(payload, slotId) {
+  starJourneyExactKeys(payload, ['slot_id', 'label', 'star_journey'], 'payload');
+  if (payload.slot_id !== slotId) throw new Error(`star journey payload is for ${payload.slot_id}, not ${slotId}`);
+  starJourneyString(payload.label, 'payload.label');
+  const journey = starJourneyExactKeys(payload.star_journey, STAR_JOURNEY_FIELDS, 'star_journey');
+  validateStarJourneyBonds(journey.bonds);
+  validateStarJourneyEvents(journey.events);
+  validateStarJourneyBookmarks(journey.bookmarks);
+  validateStarJourneyPieces(journey.concert_pieces);
+  validateStarJourneyEquipment(journey.equipment);
+  validateStarJourneyHomunculi(journey.homunculi);
+  validateStarJourneyBooks(journey.library_books);
+  return journey;
+}
+
+// GET /api/slots/:slotId/star-journey/pieces/:entryId → the stored piece, whole.
+function validateStarJourneyPiecePayload(payload, slotId, entryId) {
+  starJourneyExactKeys(payload, ['slot_id', 'piece'], 'piece payload');
+  if (payload.slot_id !== slotId) throw new Error(`star journey piece payload is for ${payload.slot_id}, not ${slotId}`);
+  const piece = validateConcertHallPiece(payload.piece);
+  if (piece.entry_id !== entryId) throw new Error(`star journey piece payload is ${piece.entry_id}, not ${entryId}`);
+  return piece;
+}
+
+// The 縁 page: the graduation partner and the buddy side by side, then the students the run moved, warmest first —
+// without the partner and the buddy again.
+function starJourneyBondPeople(bonds) {
+  const featured = new Set([bonds.ending_partner?.character_id, bonds.buddy?.character_id].filter(Boolean));
+  return { featured, students: bonds.notable_students.filter((student) => !featured.has(student.character_id)) };
+}
+
+function starJourneyFieldCount(journey, field) {
+  if (field === 'bonds') {
+    const { featured, students } = starJourneyBondPeople(journey.bonds);
+    return featured.size + students.length;
+  }
+  if (field === 'homunculi') return journey.homunculi.active.length + journey.homunculi.nameplates.length;
+  return journey[field].length;
+}
+
+function starJourneyElement(tag, className, text = null) {
+  const element = document.createElement(tag);
+  element.className = className;
+  if (text !== null) element.textContent = text;
+  return element;
+}
+
+function starJourneyFace(url, className) {
+  const face = starJourneyElement('img', className);
+  face.src = url;
+  face.alt = '';
+  face.loading = 'lazy';
+  return face;
+}
+
+function starJourneyAffinityLine(affinity) {
+  return starJourneyElement('span', 'star-journey-affinity', `好感度 ${affinity}`);
+}
+
+// The person's 栞 line under the name, worded as on the 卒業の星の道; a card without one stays as it is.
+function appendStarJourneyBookmarkedLine(words, line) {
+  if (line !== null) words.append(starJourneyElement('blockquote', 'star-journey-bond-bookmark', `「${line.text}」`));
+}
+
+function renderStarJourneyBondCard(bond, role) {
+  const card = starJourneyElement('figure', 'star-journey-bond');
+  card.dataset.role = role;
+  card.dataset.characterId = bond.character_id;
+  const caption = starJourneyElement('figcaption', 'star-journey-bond-words');
+  caption.append(
+    starJourneyElement('span', 'star-journey-bond-role', role === 'partner' ? '卒業の相手' : 'バディ'),
+    starJourneyElement('strong', 'star-journey-bond-name', bond.display_name)
+  );
+  appendStarJourneyBookmarkedLine(caption, bond.bookmarked_line);
+  if (bond.affinity !== null) caption.append(starJourneyAffinityLine(bond.affinity));
+  card.append(starJourneyFace(bond.face_url, 'star-journey-bond-face'), caption);
+  return card;
+}
+
+function renderStarJourneyBonds(bonds) {
+  const pair = starJourneyNode('#star-journey-screen .star-journey-bonds-pair');
+  pair.replaceChildren(...[
+    bonds.ending_partner ? renderStarJourneyBondCard(bonds.ending_partner, 'partner') : null,
+    bonds.buddy ? renderStarJourneyBondCard(bonds.buddy, 'buddy') : null
+  ].filter(Boolean));
+  pair.hidden = pair.childElementCount === 0;
+  const list = starJourneyNode('#star-journey-screen .star-journey-students');
+  const { students } = starJourneyBondPeople(bonds);
+  list.replaceChildren(...students.map((student) => {
+    const item = starJourneyElement('li', 'star-journey-student');
+    item.dataset.characterId = student.character_id;
+    const words = starJourneyElement('div', 'star-journey-student-words');
+    words.append(starJourneyElement('strong', 'star-journey-student-name', student.display_name));
+    appendStarJourneyBookmarkedLine(words, student.bookmarked_line);
+    words.append(starJourneyAffinityLine(student.affinity));
+    item.append(starJourneyFace(student.face_url, 'star-journey-student-face'), words);
+    return item;
+  }));
+  list.hidden = students.length === 0;
+}
+
+// 出来事: the run's completed events in the order they were completed, each with the student who shared it — the event's
+// name, the student's memory of that conversation under it as a 縁 entry carries its 栞 line (a row without one stays
+// as it is), then the student's face and name and the stage, in the look of a 縁 student entry.
+function renderStarJourneyEvents(events) {
+  starJourneyNode('#star-journey-screen .star-journey-events').replaceChildren(...events.map((event) => {
+    const item = starJourneyElement('li', 'star-journey-event');
+    item.dataset.eventId = event.event_id;
+    item.dataset.characterId = event.partner.character_id;
+    const words = starJourneyElement('div', 'star-journey-event-words');
+    words.append(starJourneyElement('strong', 'star-journey-event-name', event.label));
+    if (event.memory_line !== null) words.append(starJourneyElement('blockquote', 'star-journey-event-memory', event.memory_line));
+    words.append(starJourneyElement('p', 'star-journey-meta', `${event.partner.display_name}・${event.location_name}`));
+    item.append(starJourneyFace(event.partner.face_url, 'star-journey-student-face'), words);
+    return item;
+  }));
+}
+
+// The 奏でる／止める button of one piece, shared by the 自作曲 page and the 栞 page (both drive the same その場再生).
+function starJourneyPlayButton(entryId) {
+  const play = starJourneyElement('button', 'star-journey-piece-play');
+  play.type = 'button';
+  dressSigilButton(play, 'play', STAR_JOURNEY_PLAY_LABEL);
+  play.addEventListener('click', () => toggleStarJourneyPiece(entryId));
+  return play;
+}
+
+// Each 栞 that became a piece (inspiration.kind 'bookmark' whose source_id is the 栞's id) carries one row per piece
+// under its words — the title and 奏でる／止める, in concert_pieces order. A 栞 no piece came from is drawn as before.
+function renderStarJourneyBookmarks(bookmarks, pieces) {
+  const piecesByBookmark = Map.groupBy(pieces.filter((piece) => piece.inspiration !== null && piece.inspiration.kind === 'bookmark'), (piece) => piece.inspiration.source_id);
+  starJourneyNode('#star-journey-screen .star-journey-bookmarks').replaceChildren(...bookmarks.map((bookmark) => {
+    const item = starJourneyElement('li', 'star-journey-bookmark');
+    item.dataset.bookmarkId = bookmark.id;
+    item.append(
+      starJourneyElement('blockquote', 'star-journey-bookmark-text', `「${bookmark.text}」`),
+      starJourneyElement('p', 'star-journey-meta', `${bookmark.character_name}・${bookmark.location_name}・第${bookmark.week}週`)
+    );
+    for (const piece of piecesByBookmark.get(bookmark.id) ?? []) {
+      const row = starJourneyElement('div', 'star-journey-bookmark-piece');
+      row.dataset.entryId = piece.entry_id;
+      row.dataset.playback = 'idle';
+      row.append(starJourneyElement('span', 'star-journey-bookmark-piece-title', piece.title), starJourneyPlayButton(piece.entry_id));
+      item.append(row);
+    }
+    return item;
+  }));
+}
+
+function renderStarJourneyPieces(pieces) {
+  starJourneyNode('#star-journey-screen .star-journey-pieces').replaceChildren(...pieces.map((piece) => {
+    const item = starJourneyElement('li', 'star-journey-piece');
+    item.dataset.entryId = piece.entry_id;
+    item.dataset.playback = 'idle';
+    const words = starJourneyElement('div', 'star-journey-piece-words');
+    words.append(
+      starJourneyElement('strong', 'star-journey-piece-title', piece.title),
+      starJourneyElement('p', 'star-journey-meta', `${piece.direction_label}・第${piece.composed_week}週`)
+    );
+    const origin = concertHallInspirationLabel(piece.inspiration);
+    if (origin !== null) words.append(starJourneyElement('p', 'star-journey-piece-origin', origin));
+    item.append(words, starJourneyPlayButton(piece.entry_id));
+    return item;
+  }));
+}
+
+// 効果の列（能力上昇の列）: 基礎の効果、続けて名の頭に「＋」の付いた上乗せ。一つの効果（名と値）は組の途中で折れない。
+function starJourneyEffectsLine(item) {
+  const base = workshopEffectEntries(item.base_effects, 'base_effects').map((entry) => ({ name: entry.label, amount: entry.value }));
+  const bonus = workshopEffectEntries(item.bonus_effects, 'bonus_effects', { allowEmpty: true }).map((entry) => ({ name: `＋${entry.label}`, amount: entry.value }));
+  const list = resultGainList([...base, ...bonus]);
+  list.classList.add('star-journey-item-effects');
+  return list;
+}
+
+// The holder mark of a worn equipment instance, shared by 『星の歩み』 and the workshop reforge row: the hero's label is
+// already 「装備中」; a companion's label is its name and reads 「<名前> 装備中」.
+function equipmentHolderText({ target, label }) {
+  return target === 'player' ? label : `${label} 装備中`;
+}
+
+function renderStarJourneyEquipment(equipment) {
+  starJourneyNode('#star-journey-screen .star-journey-equipment').replaceChildren(...equipment.map((item) => {
+    const card = starJourneyElement('li', 'star-journey-item');
+    card.dataset.instanceId = item.instance_id;
+    const head = starJourneyElement('div', 'star-journey-item-head');
+    head.append(starJourneyElement('strong', 'star-journey-item-name', item.name));
+    if (item.equipped_by !== null) head.append(starJourneyElement('span', 'star-journey-item-holder', equipmentHolderText(item.equipped_by)));
+    const kind = item.kind === 'weapon' ? workshopWeaponTypeLabel(item.weapon_type) : workshopKindLabel(item.kind);
+    card.append(
+      head,
+      starJourneyElement('p', 'star-journey-meta', `${kind}・${workshopElementLabel(item.element)}・T${item.tier}・${workshopQualityLabel(item.quality)}`),
+      starJourneyEffectsLine(item)
+    );
+    if (item.flavor.trim() !== '') card.append(starJourneyElement('p', 'star-journey-item-flavor', item.flavor));
+    return card;
+  }));
+}
+
+function renderStarJourneyHomunculi(homunculi) {
+  starJourneyNode('#star-journey-screen .star-journey-homunculi').replaceChildren(...homunculi.active.map((entry) => {
+    const card = starJourneyElement('li', 'star-journey-child');
+    card.dataset.homunculusId = entry.homunculus_id;
+    const words = starJourneyElement('div', 'star-journey-child-words');
+    const name = starJourneyElement('strong', 'star-journey-child-name', entry.display_name);
+    words.append(name);
+    if (entry.is_buddy) words.append(starJourneyElement('span', 'star-journey-bond-role', 'バディ'));
+    words.append(starJourneyElement('p', 'star-journey-meta', `第${entry.created_week}週に生まれた`), starJourneyAffinityLine(entry.affinity));
+    card.append(starJourneyFace(entry.face_url, 'star-journey-child-face'), words);
+    return card;
+  }));
+  starJourneyNode('#star-journey-screen .star-journey-homunculi').hidden = homunculi.active.length === 0;
+  const hasNameplates = homunculi.nameplates.length > 0;
+  starJourneyNode('#star-journey-screen .star-journey-nameplates-title').hidden = !hasNameplates;
+  const shelf = starJourneyNode('#star-journey-screen .star-journey-nameplates');
+  shelf.hidden = !hasNameplates;
+  shelf.replaceChildren(...homunculi.nameplates.map((entry) => {
+    const plate = starJourneyElement('li', 'star-journey-nameplate');
+    plate.dataset.homunculusId = entry.homunculus_id;
+    const words = starJourneyElement('div', 'star-journey-child-words');
+    words.append(
+      starJourneyElement('strong', 'star-journey-child-name', entry.display_name),
+      starJourneyElement('p', 'star-journey-nameplate-epitaph', entry.epitaph),
+      starJourneyElement('p', 'star-journey-meta', `第${entry.farewell_week}週に見送った`)
+    );
+    plate.append(starJourneyFace(entry.face_url, 'star-journey-child-face'), words);
+    return plate;
+  }));
+}
+
+function renderStarJourneyBooks(books) {
+  starJourneyNode('#star-journey-screen .star-journey-books').replaceChildren(...books.map((book) => {
+    const item = starJourneyElement('li', 'star-journey-book');
+    item.dataset.entryId = book.entry_id;
+    const head = starJourneyElement('div', 'star-journey-item-head');
+    head.append(starJourneyElement('strong', 'star-journey-book-title', book.title));
+    if (book.favorite) head.append(starJourneyElement('span', 'star-journey-item-holder', 'お気に入り'));
+    const readWeek = requireLibraryReadWeek(book.read_week, 'star journey library_books read_week');
+    item.append(head, starJourneyElement('p', 'star-journey-meta', `${book.category}・第${readWeek}週`));
+    return item;
+  }));
+}
+
+// The slot whose journey is on screen, and the その場再生: the entry loading or sounding (null when silent), its phase,
+// and a token that every stop bumps so a load resolving after a stop never starts the player.
+let starJourneySlotId = null;
+let starJourneyOpenInFlight = false;
+let starJourneyPlaybackEntryId = null;
+let starJourneyPlaybackPhase = null;
+let starJourneyPlaybackToken = 0;
+
+// Every row that plays a piece — the 自作曲 page's and the 栞 page's — follows the one その場再生 state.
+function syncStarJourneyPieceRows() {
+  for (const row of document.querySelectorAll('#star-journey-screen .star-journey-piece, #star-journey-screen .star-journey-bookmark-piece')) {
+    const current = row.dataset.entryId === starJourneyPlaybackEntryId;
+    const phase = current ? starJourneyPlaybackPhase : 'idle';
+    row.dataset.playback = phase;
+    const button = row.querySelector('.star-journey-piece-play');
+    if (phase === 'playing') dressSigilButton(button, 'stop', STAR_JOURNEY_STOP_LABEL);
+    else dressSigilButton(button, 'play', STAR_JOURNEY_PLAY_LABEL);
+    button.setAttribute('aria-pressed', String(phase === 'playing'));
+    button.setAttribute('aria-busy', String(phase === 'loading'));
+    button.disabled = phase === 'loading';
+  }
+}
+
+// Stops the その場再生 now (the player and any piece still loading). Called on 「止める」, before another piece, on a
+// switch to another page, and by showScreen whenever #star-journey-screen is left.
+function stopStarJourneyPlayback() {
+  starJourneyPlaybackToken += 1;
+  concertHallPlayer.stop();
+  starJourneyPlaybackEntryId = null;
+  starJourneyPlaybackPhase = null;
+  syncStarJourneyPieceRows();
+}
+
+async function playStarJourneyPiece(entryId) {
+  if (starJourneySlotId === null) throw new Error('star journey playback: no slot is open');
+  const slotId = starJourneySlotId;
+  stopStarJourneyPlayback();
+  const token = starJourneyPlaybackToken;
+  const current = () => token === starJourneyPlaybackToken;
+  starJourneyPlaybackEntryId = entryId;
+  starJourneyPlaybackPhase = 'loading';
+  syncStarJourneyPieceRows();
+  try {
+    const payload = await getJson(`/api/slots/${encodeURIComponent(slotId)}/star-journey/pieces/${encodeURIComponent(entryId)}`);
+    const piece = validateStarJourneyPiecePayload(payload, slotId, entryId);
+    if (!current()) return;
+    await concertHallPlayer.load(piece.score);
+    if (!current()) return;
+    await concertHallPlayer.play({
+      onEnded: () => {
+        if (!current()) return;
+        starJourneyPlaybackEntryId = null;
+        starJourneyPlaybackPhase = null;
+        syncStarJourneyPieceRows();
+      }
+    });
+    // A stop that came while the context was resuming found nothing playing yet: silence the piece it let start.
+    if (!current()) {
+      concertHallPlayer.stop();
+      return;
+    }
+    starJourneyPlaybackPhase = 'playing';
+    syncStarJourneyPieceRows();
+  } catch (error) {
+    if (current()) {
+      starJourneyPlaybackEntryId = null;
+      starJourneyPlaybackPhase = null;
+      syncStarJourneyPieceRows();
+    }
+    throw error;
+  }
+}
+
+function toggleStarJourneyPiece(entryId) {
+  if (starJourneyPlaybackEntryId === entryId && starJourneyPlaybackPhase === 'playing') {
+    playSe('ui-cancel');
+    stopStarJourneyPlayback();
+    return;
+  }
+  if (starJourneyPlaybackPhase === 'loading') {
+    showProcessingToast();
+    return;
+  }
+  playStarJourneyPiece(entryId).catch(reportError);
+}
+
+function selectStarJourneyField(field) {
+  if (!STAR_JOURNEY_FIELDS.includes(field)) throw new Error(`star journey: unknown field ${field}`);
+  for (const item of starJourneyNode('#star-journey-index').children) {
+    item.setAttribute('aria-current', String(item.dataset.field === field));
+  }
+  for (const page of document.querySelectorAll('#star-journey-screen .star-journey-page')) page.hidden = page.dataset.field !== field;
+  starJourneyNode('#star-journey-screen').dataset.field = field;
+}
+
+function renderStarJourney(journey) {
+  renderStarJourneyBonds(journey.bonds);
+  renderStarJourneyEvents(journey.events);
+  renderStarJourneyBookmarks(journey.bookmarks, journey.concert_pieces);
+  renderStarJourneyPieces(journey.concert_pieces);
+  renderStarJourneyEquipment(journey.equipment);
+  renderStarJourneyHomunculi(journey.homunculi);
+  renderStarJourneyBooks(journey.library_books);
+  let first = null;
+  for (const item of starJourneyNode('#star-journey-index').children) {
+    const count = starJourneyFieldCount(journey, item.dataset.field);
+    item.disabled = count === 0;
+    item.classList.toggle('is-empty', count === 0);
+    item.querySelector('.star-journey-index-count').textContent = count === 0 ? '' : String(count);
+    if (count > 0 && first === null) first = item.dataset.field;
+  }
+  const screen = starJourneyNode('#star-journey-screen');
+  if (first === null) {
+    for (const page of screen.querySelectorAll('.star-journey-page')) page.hidden = true;
+    for (const item of starJourneyNode('#star-journey-index').children) item.setAttribute('aria-current', 'false');
+    delete screen.dataset.field;
+    return;
+  }
+  selectStarJourneyField(first);
+}
+
+// 「星の歩みを開く」: read and validate the slot's journey, draw every field, then show the screen (a failed read leaves the
+// 足跡の広間 as it was and reports the error).
+async function openStarJourney(slotId) {
+  if (starJourneyOpenInFlight) {
+    showProcessingToast();
+    return;
+  }
+  starJourneyOpenInFlight = true;
+  try {
+    const payload = await getJson(`/api/slots/${encodeURIComponent(slotId)}/star-journey`);
+    const journey = validateStarJourneyPayload(payload, slotId);
+    stopStarJourneyPlayback();
+    starJourneySlotId = slotId;
+    renderStarJourney(journey);
+    starJourneyNode('#star-journey-screen').dataset.slotId = slotId;
+    showScreen('star-journey');
+  } finally {
+    starJourneyOpenInFlight = false;
+  }
+}
+
+starJourneyNode('#star-journey-index').addEventListener('click', (event) => {
+  const item = event.target.closest('.star-journey-index-item');
+  if (!item || item.disabled) return;
+  playSe('ui-select');
+  if (item.dataset.field !== starJourneyNode('#star-journey-screen').dataset.field) stopStarJourneyPlayback();
+  selectStarJourneyField(item.dataset.field);
+});
+starJourneyNode('#star-journey-back').addEventListener('click', () => {
+  playSe('ui-cancel');
+  openLoadScreen({ canResumePlay: slotLoadCanResumePlay }).catch(reportError);
+});
+
 // ── Great Library arrival screen (academy-library): the routing "大書庫" (library) destination lands here ────────
 // A routing dispatch to the library destination navigates to #academy-library-screen through the existing loading
 // interstitial (performRoutingTurnDispatch / navigateToPostContentScreen consume the dispatch, the mirror
@@ -12997,6 +16014,10 @@ concertHallNode('#academy-concert-hall-exit').addEventListener('click', exitConc
 // The server-authoritative exit screen from the latest GET /api/library, held so 「書庫を出る」 can navigate onward.
 // Never a fabricated default — set only from a validated arrival payload.
 let libraryExitScreen = null;
+// Whether this week's first book is already read: from the latest GET /api/library (content_entered — server-authoritative,
+// so a reload re-entry reads the save's record), set by a successful read, and null until the arrival is read. Until a
+// read the exit gives the week back (returnToRoutingHubBeforeEntry); after one it spends the week.
+let libraryContentEntered = null;
 // The routing arrival of the library entry in progress ({ destinationLabel } when a routing hub dispatch landed on it,
 // null otherwise; set by showScreen): a failed arrival fetch then returns to the hub rather than leaving the scene
 // stopped on its 請求票 line.
@@ -13013,7 +16034,10 @@ function validateLibraryArrivalPayload(payload) {
   if (typeof postContentScreen !== 'string' || postContentScreen === '') {
     throw new Error('library arrival: missing post_content_screen (server-authoritative exit)');
   }
-  return { week, postContentScreen };
+  if (typeof payload.content_entered !== 'boolean') {
+    throw new Error(`library arrival: content_entered must be a boolean (got ${JSON.stringify(payload.content_entered)})`);
+  }
+  return { week, contentEntered: payload.content_entered, postContentScreen };
 }
 
 function libraryString(value, label) {
@@ -13035,9 +16059,11 @@ function validateLibraryReadResult(response) {
 
 async function loadLibraryArrival() {
   libraryExitScreen = null;
+  libraryContentEntered = null;
   try {
-    const { postContentScreen } = validateLibraryArrivalPayload(await getJson('/api/library'));
+    const { contentEntered, postContentScreen } = validateLibraryArrivalPayload(await getJson('/api/library'));
     libraryExitScreen = postContentScreen;
+    libraryContentEntered = contentEntered;
   } catch (error) {
     // The scene redirects an LM config/connection failure itself (redirectRuntimeError); any other failure on the hub
     // dispatch's arrival returns to the hub.
@@ -13050,31 +16076,26 @@ async function readLibraryBook(target) {
   if (libraryReadInFlight) throw new Error('library read: a body read is already in flight (the scene must not ask twice)');
   libraryReadInFlight = true;
   try {
-    return await postJson('/api/library/read', target);
+    const result = await postJson('/api/library/read', target);
+    // The read is shelved and recorded as this week's library result: the exit now spends the week.
+    libraryContentEntered = true;
+    return result;
   } finally {
     libraryReadInFlight = false;
   }
 }
 
-// 書庫を出る: leave the stay screen through the server-authoritative post_content_screen held from the latest GET
-// /api/library (routing-only → the routing hub) via the shared return over the place's art
-// (returnToRoutingHubFromPlace). A double press is guarded by the shared routingContentReturnInFlight flag. A missing
-// held screen is broken state — fail fast (never a fabricated default).
-async function exitLibrary() {
-  if (routingContentReturnInFlight) {
-    showProcessingToast();
-    return;
-  }
-  const nextScreen = libraryExitScreen;
-  if (typeof nextScreen !== 'string' || nextScreen === '') {
-    throw new Error('library exit: no post_content_screen held (書庫の退出先が未取得 — broken arrival flow)');
-  }
-  routingContentReturnInFlight = true;
-  try {
-    await returnToRoutingHubFromContent(nextScreen);
-  } finally {
-    routingContentReturnInFlight = false;
-  }
+// 大書庫を出る: the shared stay-destination exit (exitStayDestination) — before this week's first read book the week is
+// given back (searches and footnotes write nothing), after one it is spent; a body read in flight holds the exit (it may
+// be shelving this week's read).
+function exitLibrary() {
+  return exitStayDestination({
+    screen: 'academy-library',
+    inFlight: libraryReadInFlight,
+    exitScreen: libraryExitScreen,
+    contentEntered: libraryContentEntered,
+    beforeLeave: null
+  });
 }
 
 const libraryScreen = createLibraryScreen({
@@ -13163,6 +16184,7 @@ async function loadAtelierArrival() {
   const view = validateAtelierArrivalPayload(payload);
   atelierArrivalView = view;
   atelierExitScreen = view.postContentScreen;
+  atelierContentEntered = view.contentEntered;
   renderAtelierSlots(view);
   renderAtelierNameplates(view.nameplates);
   updateAtelierSynthesizeOpen(view);
@@ -13217,15 +16239,15 @@ function renderAtelierSlots(view) {
     }
     const meta = document.createElement('p');
     meta.className = 'academy-atelier-slot-meta';
-    meta.textContent = `第${conversationStageWeek(entry.created_week)}週生まれ・好感度 ${entry.affinity}`;
+    meta.textContent = `第${conversationStageActiveWeek(entry.created_week)}週生まれ・好感度 ${entry.affinity}`;
     identity.append(nameRow, meta);
     const head = document.createElement('div');
     head.className = 'academy-atelier-slot-head';
     head.append(faceFrame, identity);
 
-    // The child's 11 parameters (magic 6 + abilities 5): the terrace ability sigil (the name read out only), a meter
-    // and the value, from the server-normalized shape.
-    const parameters = renderAtelierParameterList(entry.parameters, abilitySigilLabel);
+    // The child's 11 parameters as the shared two groups (魔法習熟度 / 基礎能力): the terrace ability sigil (the name read
+    // out only), the value and a thin meter.
+    const parameters = atelierParameterGroups(entry.parameters);
 
     const actions = document.createElement('div');
     actions.className = 'academy-atelier-slot-actions';
@@ -13253,16 +16275,16 @@ function atelierSigilButton(className, sigil, name) {
   return button;
 }
 
-// Build a child's 11 parameter rows (magic 6 + abilities 5): each row is the server label + a 0–100 meter + the value.
-// The label is the server-authoritative 日本語 name (atelierParameterRows) — never a frontend label map. Shared by the
-// active slot, the synthesis result view and the ホムンクルス window (all render into .academy-atelier-parameters lists).
-// createLabel(key, name) draws the name: the sigil alone (abilitySigilLabel) on the atelier slots and the night band,
-// words (parameterTextLabel) in the synthesis result view.
-function atelierParameterListItems(parameters, createLabel) {
-  return atelierParameterRows(parameters).map((row) => atelierParameterItem(row.key, row, createLabel));
+// A child's 11 parameters on the 錬成室 (the active slot and the synthesis result view): the shared two groups
+// (buildParameterGroups) with the terrace ability sigil and canonical name, inside one .academy-atelier-parameter-groups box.
+function atelierParameterGroups(parameters) {
+  const groups = document.createElement('div');
+  groups.className = 'academy-atelier-parameter-groups';
+  groups.append(...buildParameterGroups(parameters, nightNamedAbilitySigilLabel));
+  return groups;
 }
 
-// One parameter row: the stat's server label drawn by createLabel, its 0–100 meter and its value.
+// One parameter row of the ホムンクルス window: the stat's server label drawn by createLabel, its 0–100 meter and its value.
 function atelierParameterItem(key, stat, createLabel) {
   const item = document.createElement('li');
   item.className = 'academy-atelier-parameter';
@@ -13300,14 +16322,6 @@ function renderAtelierParameterGroups(parameters, createLabel) {
   });
 }
 
-// A standalone parameter list (its own .academy-atelier-parameters <ul>) for the active slot body.
-function renderAtelierParameterList(parameters, createLabel) {
-  const list = document.createElement('ul');
-  list.className = 'academy-atelier-parameters';
-  list.append(...atelierParameterListItems(parameters, createLabel));
-  return list;
-}
-
 // Render the persistent 銘棚 (nameplates of departed children). The empty line 「まだ銘はない。」 beside the 銘棚 name
 // toggles with the list so it shows only when no child has been seen off yet.
 function renderAtelierNameplates(nameplates) {
@@ -13326,7 +16340,7 @@ function renderAtelierNameplates(nameplates) {
     epitaph.textContent = entry.epitaph;
     const week = document.createElement('p');
     week.className = 'academy-atelier-nameplate-week';
-    week.textContent = `第${conversationStageWeek(entry.farewell_week)}週に見送った`;
+    week.textContent = `第${conversationStageActiveWeek(entry.farewell_week)}週に見送った`;
     item.append(name, epitaph, week);
     list.append(item);
   }
@@ -13506,7 +16520,9 @@ function openAtelierSynthesisForm() {
   const manual = document.querySelector('#academy-atelier-synthesis-form input[name="atelier-mode"][value="manual"]');
   if (manual) manual.checked = true;
   atelierNode('#academy-atelier-name-input').value = '';
-  atelierNode('#academy-atelier-skeleton-input').value = '';
+  const atelierSkeletonInputOnOpen = atelierNode('#academy-atelier-skeleton-input');
+  atelierSkeletonInputOnOpen.value = '';
+  syncBottomAlignedComposerHeight(atelierSkeletonInputOnOpen);
   setAtelierSynthesisStatus('');
   updateAtelierSkeletonFieldVisibility();
   atelierMaterialSelection = {};
@@ -13561,24 +16577,24 @@ function closeAtelierSynthesisConfirm() {
   if (popup) popup.hidden = true;
 }
 
-// ── 錬成する時の動き: 錬成室に居たまま、選んだ素材の残光が器へ注がれ、光が満ちて灯り、結果の窓が生まれる ──────────────
-// 読み込みの画面へは移らない。六こま（確定 → 注ぐ → 満ちる → 満ち続ける → 灯る → 生まれる）を、部屋の絵と同じ座標（絵の
+// ── 錬成する時の動き: 錬成室に居たまま、選んだ素材の残光が器へ注がれ、光が満ちて輝き、結果ダイアログが生まれる ──────────────
+// 読み込みの画面へは移らない。六こま（確定 → 注ぐ → 満ちる → 満ち続ける → 輝く → 生まれる）を、部屋の絵と同じ座標（絵の
 // 画素）の二枚の svg に requestAnimationFrame で描く: #academy-atelier-forge-dim は器の周りを残して部屋を沈める暗がり、
 // #academy-atelier-forge-light は光そのもので screen で重ねる（足すのは明るさだけ — 器の硝子と奥の絵は透けたまま。不透明な
 // 塗りは使わない）。満ちる段は応答が届くまで満ちきらずに上がり続け、残光の巡りは途切れない。応答が「注ぐ」より先に届いたら
-// 注ぎ終えてから灯る。失敗のときは光が引き、残光が席へ戻って消えてから、部屋の失敗の印を出す。視差を減らす設定では移動と
-// 拡大を外し、器の光が出て短く濃くなる → 結果の窓が不透明度で出る、の二段にする。
+// 注ぎ終えてから輝く。失敗のときは光が引き、残光が席へ戻って消えてから、部屋の失敗の印を出す。視差を減らす設定では移動と
+// 拡大を外し、器の光が出て短く濃くなる → 結果ダイアログが不透明度で出る、の二段にする。
 
 // 器の座標は錬成室の地の絵（/canonical/atelier/stage.jpg・2000×2000）の画素: 中央奥の大きな丸い硝子の器・その口・部屋の
-// 小さな硝子の灯（中心と半径）。地の絵は窓を覆う大きさで真ん中に敷かれる（.table-room の --place-art-size: cover・
-// --place-art-position: center・窓に固定）ので、二枚の svg の viewBox を同じ置き方で窓へ写す。
+// 小さな硝子の光点（中心と半径）。地の絵はビューポートを覆う大きさで真ん中に敷かれる（.table-room の --place-art-size: cover・
+// --place-art-position: center・ビューポートに固定）ので、二枚の svg の viewBox を同じ配置でビューポートへ写す。
 const ATELIER_STAGE_ART_SIZE = 2000;
 const ATELIER_VESSEL = Object.freeze({ x: 1206, y: 597, r: 150 });
 const ATELIER_VESSEL_MOUTH = Object.freeze({ x: 1206, y: 440 });
 const ATELIER_ROOM_LAMPS = Object.freeze([[496, 847, 47], [451, 1330, 56], [1618, 833, 42], [1833, 1472, 83], [1194, 854, 36]]);
-// 段の長さ（ms）。確定で表が退き（settle）、残光が一つずつ pourGap おきに pourFlight かけて器の口へ落ちる。灯る（kindle）・
-// 生まれる（birth・style.css の atelier-result-rise と同じ長さ）・失敗で光が引く（recede）と残光が席へ戻る（moteReturn ＋
-// moteFade）・結果の窓をとじて光が退く（standDown）。reduced は視差を減らす設定の二段の長さ。
+// 段の長さ（ms）。確定で表が退き（settle）、残光が一つずつ pourGap おきに pourFlight かけて器の口へ落ちる。発光（kindle）・
+// 生まれる（birth・styles/atelier.css の atelier-result-rise と同じ長さ）・失敗で光が引く（recede）と残光が席へ戻る（moteReturn ＋
+// moteFade）・結果ダイアログをとじて光が退く（standDown）。reduced は視差を減らす設定の二段の長さ。
 const ATELIER_FORGE_MS = Object.freeze({ settle: 300, pourGap: 90, pourFlight: 500, kindle: 1000, birth: 600, recede: 700, moteGap: 20, moteReturn: 500, moteFade: 200, standDown: 300 });
 const ATELIER_FORGE_REDUCED_MS = Object.freeze({ appear: 200, kindle: 400, deepen: 150, birth: 300, recede: 250, standDown: 150 });
 
@@ -13612,9 +16628,9 @@ function atelierArtPlacement(screen) {
   if (size !== 'cover' || position !== 'center') {
     throw new Error(`atelier forge: the room art is placed ${JSON.stringify(size)} / ${JSON.stringify(position)}, not cover / center (the vessel would not sit on the art)`);
   }
-  const scale = Math.max(window.innerWidth, window.innerHeight) / ATELIER_STAGE_ART_SIZE;
-  const left = (window.innerWidth - ATELIER_STAGE_ART_SIZE * scale) / 2;
-  const top = (window.innerHeight - ATELIER_STAGE_ART_SIZE * scale) / 2;
+  const scale = Math.max(STAGE_FRAME_WIDTH, STAGE_FRAME_HEIGHT) / ATELIER_STAGE_ART_SIZE;
+  const left = (STAGE_FRAME_WIDTH - ATELIER_STAGE_ART_SIZE * scale) / 2;
+  const top = (STAGE_FRAME_HEIGHT - ATELIER_STAGE_ART_SIZE * scale) / 2;
   return { scale, left, top, toArt: (x, y) => ({ x: (x - left) / scale, y: (y - top) / scale }) };
 }
 
@@ -13625,7 +16641,7 @@ function atelierForgeSeats(materials, placement) {
   return materials.flatMap(({ item_id: itemId, quantity }) => {
     const cell = grid.querySelector(`.academy-atelier-material[data-item-id="${CSS.escape(itemId)}"]`);
     if (!cell) throw new Error(`atelier forge: no material cell for ${itemId} in the synthesis box (broken picker wiring)`);
-    const rect = cell.getBoundingClientRect();
+    const rect = stageLocalRect(cell);
     const centre = placement.toArt(rect.left + rect.width / 2, rect.top + rect.height / 2);
     return Array.from({ length: quantity }, (_, index) => ({ x: centre.x + (index - (quantity - 1) / 2) * 19, y: centre.y + (index % 2) * 14 - 7 }));
   });
@@ -13663,7 +16679,7 @@ function startAtelierForge({ materials }) {
 
   const fitLayers = () => {
     const now = atelierArtPlacement(screen);
-    const rect = screen.getBoundingClientRect();
+    const rect = stageLocalRect(screen);
     const box = `${(rect.left - now.left) / now.scale} ${(rect.top - now.top) / now.scale} ${rect.width / now.scale} ${rect.height / now.scale}`;
     for (const layer of [dimLayer, lightLayer]) {
       layer.setAttribute('viewBox', box);
@@ -13885,7 +16901,7 @@ function startAtelierForge({ materials }) {
   const column = atelierNode('#academy-atelier-column');
   const exit = atelierNode('#academy-atelier-exit');
   const status = atelierNode('#academy-atelier-forge-status');
-  // The frame the forge stands in, on the screen (style.css steps the table and the exit aside while it is set):
+  // The frame the forge stands in, on the screen (styles/atelier.css steps the table and the exit aside while it is set):
   // appear (視差を減らす設定) / pour → fill → kindle → birth, or recede on a failure.
   screen.dataset.forge = reduced ? 'appear' : 'pour';
   column.inert = true;
@@ -13978,20 +16994,22 @@ async function submitAtelierSynthesis() {
       console.error(error);
       return;
     }
+    // The child is minted and this week's homunculus result recorded: the exit now spends the week.
+    atelierContentEntered = true;
     await forge.poured;
     // The synthesis box stepped aside with the table; the room it stood in is what the table brings back.
     closeAtelierSynthesisForm();
     await Promise.all([forge.kindle(), loadAtelierArrival().catch(reportAtelierScreenError)]);
     forge.birthId = result.homunculus.homunculus_id;
     openAtelierSynthesisResult(result);
-    await forge.birth(atelierNode('#academy-atelier-result-popup .academy-atelier-result-frame').getBoundingClientRect());
+    await forge.birth(stageLocalRect(atelierNode('#academy-atelier-result-popup .academy-atelier-result-frame')));
   } finally {
     atelierActionInFlight = false;
     atelierPendingSynthesis = null;
   }
 }
 
-// とじる on the 錬成結果ビュー: the forge stands down and the table returns, the newborn's slot filling with its birth
+// 迎える on the 錬成結果ビュー: the forge stands down and the table returns, the newborn's slot filling with its birth
 // afterglow once. The result window only ever stands over a forge, so a missing forge is a broken flow.
 async function closeAtelierBirth() {
   const forge = atelierForge;
@@ -14012,18 +17030,21 @@ function markAtelierBirth(homunculusId) {
   slot.classList.add('academy-atelier-slot--birthing');
 }
 
-// The 錬成結果ビュー: the freshly synthesized child's face + name, its 11 generated parameters (label + value from the
-// server-normalized shape), and the materials the synthesis consumed (display names + quantities). Closed by とじる,
+// The 錬成結果ビュー: the freshly synthesized child's face + name, its 11 generated parameters (the shared two groups
+// with the ability sigils), and the materials the synthesis consumed (display names + quantities). Closed by 迎える,
 // leaving the birthed slot (with its birth 演出) behind it; that slot's 会いに行く button enters the first conversation.
 // Result shape is validated already.
 function openAtelierSynthesisResult(result) {
   if (!result) return;
   atelierNode('#academy-atelier-result-name').textContent = result.homunculus.display_name;
   const face = atelierNode('#academy-atelier-result-face-img');
-  hideImageOnError(face);
-  face.src = result.homunculus.face_url;
   face.alt = `${result.homunculus.display_name}の顔`;
-  atelierNode('#academy-atelier-result-parameter-list').replaceChildren(...atelierParameterListItems(result.homunculus.parameters, parameterTextLabel));
+  // The face is drawn with its ground taken out (the conversation layer's mattedFace), so the slot stays empty until the
+  // matte is ready.
+  dressCharacterFigure(face, 'face');
+  setActorImageSource(face, '');
+  mattedFace(result.homunculus.face_url).then((matted) => setActorImageSource(face, matted));
+  atelierNode('#academy-atelier-result-parameter-list').replaceChildren(...buildParameterGroups(result.homunculus.parameters, nightNamedAbilitySigilLabel));
   const consumed = atelierNode('#academy-atelier-result-consumed-list');
   consumed.replaceChildren();
   for (const material of result.consumedMaterials) {
@@ -14060,7 +17081,7 @@ function closeAtelierFarewellConfirm() {
   if (popup) popup.hidden = true;
 }
 
-// Run the farewell behind the loading screen (生成待ちはロード被覆). On success return to the atelier (the re-fetch
+// Run the farewell behind the loading screen (生成待機はロード被覆). On success return to the atelier (the re-fetch
 // surfaces the new 銘板) and open the farewell-speech 見せ場 over it; on failure return with the structured error
 // surfaced (404 not-active / 503 LM). The child stays until the farewell fully succeeds (fail-fast, retriable).
 async function submitAtelierFarewell() {
@@ -14075,6 +17096,8 @@ async function submitAtelierFarewell() {
   let farewell = null;
   const readiness = (async () => {
     const payload = await postJson('/api/atelier/farewell', { homunculus_id: homunculusId });
+    // The farewell is recorded as this week's homunculus result: the exit now spends the week.
+    atelierContentEntered = true;
     farewell = validateAtelierFarewellResult(payload);
   })();
   try {
@@ -14167,34 +17190,38 @@ async function startAtelierConversation(homunculusId) {
   }
 }
 
-// 錬成室を出る: leave the stay screen through the server-authoritative post_content_screen held from the latest GET
-// /api/atelier (routing-only → the routing hub) via the shared return over the place's art, guarded by the shared
-// routingContentReturnInFlight flag. A missing held screen is broken state — fail fast (never a fabricated default).
-async function exitAtelier() {
-  if (routingContentReturnInFlight) {
-    showProcessingToast();
-    return;
-  }
-  const nextScreen = atelierExitScreen;
-  if (typeof nextScreen !== 'string' || nextScreen === '') {
-    throw new Error('atelier exit: no post_content_screen held (錬成室の退出先が未取得 — broken arrival flow)');
-  }
-  routingContentReturnInFlight = true;
-  try {
-    await returnToRoutingHubFromContent(nextScreen);
-  } finally {
-    routingContentReturnInFlight = false;
-  }
+// 錬成室を出る: the shared stay-destination exit (exitStayDestination) — before this visit's first synthesis, farewell
+// or conversation the week is given back (looking at the slots and the 銘棚 writes nothing), after one it is spent; a
+// synthesis or farewell in flight, or a conversation start in flight, holds the exit.
+function exitAtelier() {
+  return exitStayDestination({
+    screen: 'academy-atelier',
+    inFlight: atelierActionInFlight || conversationRequestInFlight,
+    exitScreen: atelierExitScreen,
+    contentEntered: atelierContentEntered,
+    beforeLeave: null
+  });
 }
 
 document.querySelector('#academy-atelier-synthesize-open').addEventListener('click', () => openAtelierSynthesisForm());
 document.querySelector('#academy-atelier-exit').addEventListener('click', () => exitAtelier().catch(reportAtelierScreenError));
-dressSigilButton(document.querySelector('#academy-atelier-synthesis-cancel'), 'back', 'やめる');
 document.querySelector('#academy-atelier-synthesis-cancel').addEventListener('click', () => closeAtelierSynthesisForm());
 document.querySelector('#academy-atelier-synthesis-form').addEventListener('submit', (event) => {
   event.preventDefault();
   submitAtelierSynthesisForm();
 });
+{
+  const atelierSkeletonInput = atelierNode('#academy-atelier-skeleton-input');
+  let atelierSkeletonIsComposing = false;
+  atelierSkeletonInput.addEventListener('compositionstart', () => { atelierSkeletonIsComposing = true; });
+  atelierSkeletonInput.addEventListener('compositionend', () => { atelierSkeletonIsComposing = false; });
+  atelierSkeletonInput.addEventListener('keydown', (event) => {
+    if (enterShouldSubmit(event, atelierSkeletonIsComposing)) {
+      event.preventDefault();
+      submitAtelierSynthesisForm();
+    }
+  });
+}
 for (const radio of document.querySelectorAll('#academy-atelier-synthesis-form input[name="atelier-mode"]')) {
   radio.addEventListener('change', () => updateAtelierSkeletonFieldVisibility());
 }
@@ -14205,18 +17232,20 @@ document.querySelector('#academy-atelier-farewell-confirm-cancel').addEventListe
 document.querySelector('#academy-atelier-farewell-confirm-accept').addEventListener('click', () => submitAtelierFarewell().catch(reportAtelierScreenError));
 document.querySelector('#academy-atelier-farewell-speech-close').addEventListener('click', () => closeAtelierFarewellSpeech());
 
-// ── 札の部屋（依頼の札 academy-errand・研究会の札 academy-study-circle）: 露台の行き先「依頼」「研究会」の着く画面 ─────────
-// 二つの画面は一つの作りを分け合い、違うのは地の絵・場所の名・札の値の形の三つだけ（ROOM_CARD_ROOMS の行）。部屋の絵（入り道の待ちと
+// ── 札の部屋（依頼の札 academy-errand・研究会の札 academy-study-circle）: ハブの行き先「依頼」「研究会」の着く画面 ─────────
+// 二つの画面は一つの構造を共有し、違うのは地の絵・場所の名・札の値の形の三つだけ（ROOM_CARD_ROOMS の行）。部屋の絵（入場時の待機幕と
 // 同じ一枚・hubTerrace.js の destinationArt）を画面いっぱいに敷き、左上に会話の層と同じ場所・同じ字で週と場所の
 // 名を置き、今週の三枚の札を画面の上半分の中ほどに横に並べる。札は部屋の掲示の紙と同じ生成りの紙。
-// - 入る: 今週の札の要求（GET）は、送り出しから続く場所の絵の上の待ち（placeVeilForArrival）の下で待ち、札が揃ったところで待ちが
-//   薄れて札の部屋が現れる。失敗は待ちが夜へ沈んでから、失敗の報せ（アイコンと行き先の名）ともう一度のアイコンのボタンを札の場所に出す。
-// - 選ぶ: 一枚を押すと、ほかの二枚は退き、押した一枚は舞台の光を帯びて息をしながら、その場で会話の始まり（POST・1回で会話と最初の
+// - 入る: 今週の札の要求（GET）は、送り出しから続く場所の絵の上の待機幕（placeVeilForArrival）の下で待ち、札が揃ったところで待機幕が
+//   薄れて札の部屋が現れる。失敗は待機幕が夜へ沈んでから、失敗通知（アイコンと行き先の名）ともう一度のアイコンのボタンを札の場所に出す。
+// - 選ぶ: 1 枚を押すと、ほかの二枚は退き、押した札は舞台の光を帯びて息をしながら、その場で会話の始まり（POST・1回で会話と最初の
 //   言葉）を待つ。始まったら同じ部屋の絵の会話の画面へ移り、札の列ごと会話の画面へ持ち込む（札は同じ場所に残る）。会話の層の
-//   相手が左下の隅に光の中から現れ、最初の言葉が出揃ったら残った札も退いて、いつもの会話の姿になる。研究会は選んだときに場所の名が
-//   札の集まる所へ移る（会話の画面の場所の名と同じ）。始まりに失敗したら、札は三枚に戻り、失敗の報せを出す（設定の画面への誘いは
-//   設定の画面へ）。
-// 戻る・飛ばす口は無い（行き先へ来た時点で週は使っていて、会話を終えるのがハブへ戻る唯一の道）。
+//   相手が左下の隅に光の中から現れて最初の言葉を出す。残った札は左上に留まり、依頼や題目を読み返せる。札が退くのは、プレイヤーが
+//   最初の返事を送った瞬間か、それより前に札そのものを押した瞬間（どちらも静かに退くだけ）。会話の画面を離れるときは留まった札を
+//   片づける。研究会は選んだときに場所の名が札の集まる所へ移る（会話の画面の場所の名と同じ）。始まりに失敗したら、札は三枚に戻り、
+//   失敗通知を出す（設定の画面への誘いは設定の画面へ）。
+// - 戻る: 札を選ぶまでは、右上の角の帰還ボタンで週を使わずにハブへ戻れる（returnToRoutingHubBeforeEntry・今週の三枚はサーバーが
+//   保つので、同じ週にまた来れば同じ札が並ぶ）。札を選ぶと帰還ボタンは隠れ、ハブへは会話を終えて戻る。
 const ROOM_CARDS_OFFER_COUNT = 3;
 const ROOM_CARDS_MOON_PHASE_COUNT = 8;
 // 依頼の札の値のアイコン: 会話の画面の左の印の列の「お金」の絵。
@@ -14239,12 +17268,17 @@ function errandClientFaceUrl(characterId) {
   return client.selection_icon_url ?? client.face_url ?? sourceSheetImageUrl({ characterId, view: 'face' });
 }
 
-// 依頼の札の値: 金のアイコンと額。
-function errandCardWorth(room, offer) {
-  const reward = offer.reward_money;
-  if (typeof reward !== 'number' || !Number.isFinite(reward) || reward <= 0) {
-    throw new Error(`errand offer: reward_money must be a positive number (got ${JSON.stringify(reward)})`);
+// 札の金の額（依頼の報酬・研究会の活動助成金）: 正の整数でなければ壊れた応答。
+function roomCardMoneyAmount(room, offer) {
+  const amount = offer.reward_money;
+  if (typeof amount !== 'number' || !Number.isInteger(amount) || amount <= 0) {
+    throw new Error(`${room.kind} offer: reward_money must be a positive integer (got ${JSON.stringify(amount)})`);
   }
+  return amount;
+}
+
+// 金のアイコンと額。札の額はもらえるお金なので、能力の上昇と同じく「+」を付けて払う額（値札）と分ける。
+function roomCardPurse(amount) {
   const coin = document.createElement('img');
   coin.className = 'room-card-coin';
   coin.src = ROOM_CARD_COIN_MARK_URL;
@@ -14252,17 +17286,22 @@ function errandCardWorth(room, offer) {
   coin.setAttribute('aria-hidden', 'true');
   const money = document.createElement('span');
   money.className = 'room-card-money';
-  money.textContent = moneyText(reward);
+  money.textContent = `+${moneyText(amount)}`;
   return [coin, money];
 }
 
-// 研究会の札の値: 伸びる値の名と幅の印（一つの値に一つの印）。
+// 依頼の札の値: 金のアイコンと額。
+function errandCardWorth(room, offer) {
+  return roomCardPurse(roomCardMoneyAmount(room, offer));
+}
+
+// 研究会の札の値: 伸びる値の名と幅の印（一つの値に一つの印）と、右寄せの活動助成金（金のアイコンと額）。
 function studyCircleCardWorth(room, offer) {
   const rewardParams = offer.reward_params;
   if (!Array.isArray(rewardParams) || rewardParams.length === 0) {
     throw new Error(`study-circle offer: reward_params must be a non-empty array (got ${JSON.stringify(rewardParams)})`);
   }
-  return rewardParams.map((reward) => {
+  const gains = rewardParams.map((reward) => {
     const label = assertRoomCardString(room, reward?.label, 'reward_params.label');
     const amount = reward?.amount;
     if (typeof amount !== 'number' || !Number.isInteger(amount) || amount <= 0) {
@@ -14273,6 +17312,10 @@ function studyCircleCardWorth(room, offer) {
     gain.textContent = `${label} +${amount}`;
     return gain;
   });
+  const purse = document.createElement('span');
+  purse.className = 'room-card-purse';
+  purse.append(...roomCardPurse(roomCardMoneyAmount(room, offer)));
+  return [...gains, purse];
 }
 
 // 部屋ごとの違い（地の絵・場所の名・札の値の形）と、部屋ごとの要求の口。prefix は画面の要素の id の頭（#<prefix>-screen など）。
@@ -14332,7 +17375,7 @@ function roomCardsNode(room, part) {
   return node;
 }
 
-// いま来ている訪問の露台からの到着（{ destinationLabel }・開発用の入口では null。showScreen が置く）。失敗の報せは行き先の名で呼ぶ。
+// いま来ている訪問のハブからの到着（{ destinationLabel }・開発用の入口では null。showScreen が置く）。失敗通知は行き先の名で呼ぶ。
 const roomCardsVisitArrivals = new Map();
 
 function roomCardsDestinationLabel(room) {
@@ -14347,16 +17390,16 @@ function clearRoomCardsTrouble(room) {
   roomCardsNode(room, 'retry').hidden = true;
 }
 
-// 失敗の報せ（アイコンと行き先の名）を札の場所に出す。retry は札の要求の失敗のときだけ（札が無いまま止まらないよう、もう一度のアイコンのボタン）。
+// 失敗通知（アイコンと行き先の名）を札の場所に出す。retry は札の要求の失敗のときだけ（札が無いまま止まらないよう、もう一度のアイコンのボタン）。
 function showRoomCardsTrouble(room, { retry }) {
   writeRoutingFailureNotice(roomCardsNode(room, 'status'), { destinationLabel: roomCardsDestinationLabel(room) });
   roomCardsNode(room, 'retry').hidden = !retry;
 }
 
-// 週の字と月相のアイコン: 会話の画面の左上と同じ字（第N週 / 50）と同じアイコン。週は会話の画面と同じく、いまの状態の elapsed_weeks から引く
-// （札の要求を待つ前に置くので、要求が失敗しても週は見えている）。
+// 週の字と月相のアイコン: 会話の画面の左上と同じ字（第N週 / 50）と同じアイコン。札の部屋は出発後の行動の中なので、週は会話の画面と同じく
+// いまの状態の elapsed_weeks そのもの（札の要求を待つ前に置くので、要求が失敗しても週は見えている）。
 function renderRoomCardsWeek(room) {
-  const week = conversationStageWeek(currentRuntimeState?.elapsed_weeks);
+  const week = conversationStageActiveWeek(currentRuntimeState?.elapsed_weeks);
   roomCardsNode(room, 'week').textContent = `第${week}週 / ${CONVERSATION_DAY_TOTAL_WEEKS}`;
   const phase = conversationStageMoonPhase(week, ROOM_CARDS_MOON_PHASE_COUNT);
   const moon = document.createElement('img');
@@ -14406,7 +17449,8 @@ function buildRoomCard(room, offer) {
   worth.className = 'room-card-worth';
   worth.append(...room.worth(room, offer));
   button.append(appeal, worth);
-  button.addEventListener('click', () => chooseRoomCard(room, card, item).catch(reportError));
+  // 会話の画面に留まった札を押すと札が退く。札の部屋で押すと、その札を選ぶ。
+  button.addEventListener('click', () => (heldRoomCard?.item === item ? dismissHeldRoomCard() : chooseRoomCard(room, card, item)).catch(reportError));
   item.append(button);
   return item;
 }
@@ -14422,8 +17466,8 @@ function renderRoomCards(room, payload) {
   roomCardsNode(room, 'offers').replaceChildren(...offers.map((offer) => buildRoomCard(room, offer)));
 }
 
-// 札の部屋に着く（showScreen）。地の絵・場所の名・舞台の光を置き、札を空にして、待ちの層の下で今週の札を要求する。札と光が揃ったら
-// 待ちが薄れる。失敗は待ちが夜へ沈んでから（awaitUnderPlaceVeil が報せの経路に通す）札の場所に報せともう一度を出す。設定の画面への
+// 札の部屋に着く（showScreen）。地の絵・場所の名・舞台の光を置き、札を空にして、待機幕の層の下で今週の札を要求する。札と光が揃ったら
+// 待機幕が薄れる。失敗は待機幕が夜へ沈んでから（awaitUnderPlaceVeil が通知経路へ渡す）札の場所に失敗通知ともう一度を出す。設定の画面への
 // 誘いは待ちごと設定の画面へ去る。
 async function enterRoomCards(room) {
   const screen = screens[room.screen];
@@ -14435,6 +17479,7 @@ async function enterRoomCards(room) {
   delete offers.dataset.step;
   offers.replaceChildren();
   clearRoomCardsTrouble(room);
+  roomCardsNode(room, 'exit').hidden = false;
   placeVeilForArrival(room.screen);
   try {
     await awaitUnderPlaceVeil((async () => {
@@ -14450,27 +17495,46 @@ async function enterRoomCards(room) {
   placeVeilArrived();
 }
 
-// 選んだ札が退く（最初の言葉が出揃い、相手が現れきったところ）。退ききったら札の列を札の部屋へ戻して空にする（動きを減らす設定
-// では待たない。画面が閉じて動きが止められたら、待つものは無い）。
-async function releaseHeldRoomCard(room) {
-  await partnerEmerged();
+// 札の列を札の部屋へ戻して空にする。
+function putAwayRoomCards(room) {
   const offers = roomCardsNode(room, 'offers');
-  offers.dataset.step = 'leaving';
-  const chosen = offers.querySelector('.room-card[data-chosen]');
-  void getComputedStyle(chosen).opacity;
-  for (const animation of chosen.getAnimations()) {
-    await animation.finished.catch((error) => {
-      if (error.name !== 'AbortError') throw error;
-    });
-  }
   delete screens['conversation-day'].dataset.roomCardHeld;
   screens[room.screen].append(offers);
   delete offers.dataset.step;
   offers.replaceChildren();
 }
 
-// 札を選んだ。ほかの二枚が退き、選んだ札が光を帯びて会話の始まりを待つ。始まったら札の列を会話の画面へ持ち込んで移り、最初の
-// 言葉を出し揃え、相手が現れきったら札を退かせる。conversationRequestInFlight は二度押しを止める（二度目は処理中の知らせ・札のボタンも押せなくなる）。
+// 留めた札が静かに退く（最初の返事を送った・札そのものを押した）。退ききったら札の列を札の部屋へ戻して空にする（動きを減らす
+// 設定では待たない。画面が閉じて動きが止められたら、待つものは無い）。札を留めていない・もう退きはじめているときは何もしない。
+async function dismissHeldRoomCard() {
+  const held = heldRoomCard;
+  if (held === null || held.leaving) return;
+  held.leaving = true;
+  const offers = roomCardsNode(held.room, 'offers');
+  offers.dataset.step = 'leaving';
+  held.item.querySelector('.room-card-button').disabled = true;
+  void getComputedStyle(held.item).opacity;
+  for (const animation of held.item.getAnimations()) {
+    await animation.finished.catch((error) => {
+      if (error.name !== 'AbortError') throw error;
+    });
+  }
+  // 退くあいだに会話の画面を離れた: 離れたときに片づけ済み。
+  if (heldRoomCard !== held) return;
+  heldRoomCard = null;
+  putAwayRoomCards(held.room);
+}
+
+// 会話の画面を離れる: 留めた札（退くさなかのものも）をその場で片づける。
+function clearHeldRoomCard() {
+  if (heldRoomCard === null) return;
+  const { room } = heldRoomCard;
+  heldRoomCard = null;
+  putAwayRoomCards(room);
+}
+
+// 札を選んだ。ほかの二枚が退き、選んだ札が光を帯びて会話の始まりを待つ。始まったら札の列を会話の画面へ持ち込んで移り、選んだ札を
+// 押せるようにして左上に留めたまま最初の言葉を出し揃える。conversationRequestInFlight は二重クリックを止める（二度目は処理中通知・札のボタンも押せなくなる）。
 async function chooseRoomCard(room, card, item) {
   if (conversationRequestInFlight) {
     showProcessingToast();
@@ -14485,17 +17549,19 @@ async function chooseRoomCard(room, card, item) {
   item.dataset.chosen = '';
   offers.dataset.step = 'chosen';
   for (const button of offers.querySelectorAll('.room-card-button')) button.disabled = true;
+  const exit = roomCardsNode(room, 'exit');
+  exit.hidden = true;
   if (card.venue !== null) place.textContent = card.venue;
-  let held = false;
   try {
     let result;
     try {
       result = await room.start(card);
     } catch (error) {
-      // 始まりに失敗した: 札を三枚に戻す。設定の画面への誘いはそちらへ、ほかは札の場所に失敗の報せ（会話の画面へは移らない）。
+      // 始まりに失敗した: 札を三枚に戻す。設定の画面への誘いはそちらへ、ほかは札の場所に失敗通知（会話の画面へは移らない）。
       delete item.dataset.chosen;
       delete offers.dataset.step;
       for (const button of offers.querySelectorAll('.room-card-button')) button.disabled = false;
+      exit.hidden = false;
       place.textContent = room.placeName;
       if (!handleRuntimeApiError(error, { allowSettingsRedirect: true })) showRoomCardsTrouble(room, { retry: false });
       throw error;
@@ -14504,7 +17570,8 @@ async function chooseRoomCard(room, card, item) {
     offers.dataset.step = 'held';
     screens['conversation-day'].dataset.roomCardHeld = '';
     screens['conversation-day'].append(offers);
-    held = true;
+    heldRoomCard = { room, item, leaving: false };
+    item.querySelector('.room-card-button').disabled = false;
     showScreen('conversation-day');
     renderConversationDayStage();
     await revealResultSequentially(conversationDayStage.surface, result);
@@ -14512,11 +17579,10 @@ async function chooseRoomCard(room, card, item) {
     conversationRequestInFlight = false;
     conversationDayStage.setControlsDisabled(false);
     focusConversationDayInputIfContinuing();
-    if (held) releaseHeldRoomCard(room).catch(reportError);
   }
 }
 
-// 依頼の始まり: POST /api/errand/start は会話と最初の言葉を1回で返す（/api/interaction/start は通らない）。応答の形を確かめてから
+// 依頼の始まり: POST /api/errand/start は会話と最初の言葉を1回で返す（/api/interaction/start は経由しない）。応答の形を確認してから
 // 状態を採る — 相手は応答の依頼主に結ぶ（id を決め打ちしない）・会話を消してから依頼の会話 id と場面を持つ（昼の会話のターンは
 // この id を運び、舞台の詳細はこの場面を読む）。形が欠けた応答は状態に触れる前に落ちる。
 async function startErrandConversation(errandId) {
@@ -14535,7 +17601,7 @@ async function startErrandConversation(errandId) {
   if (typeof clientCharacterId !== 'string' || clientCharacterId.trim() === '') {
     throw new Error(`errand start: response is missing the client character id (got ${JSON.stringify(clientCharacterId)})`);
   }
-  // 依頼の題と様子は舞台の詳細の小窓（依頼の現場）に出る。欠けた題・様子は壊れた状態。
+  // 依頼の題と様子は舞台の詳細の小窓（依頼）に出る。欠けた題・様子は壊れた状態。
   if (typeof errand.title !== 'string' || errand.title.trim() === '') {
     throw new Error(`errand start: response errand is missing a title (got ${JSON.stringify(errand.title)})`);
   }
@@ -14598,8 +17664,25 @@ async function startStudyCircleConversation(themeId) {
   return result;
 }
 
+// 札を選ぶ前の帰還（右上の角の帰還ボタン）: 週を返してハブへ戻る。返すあいだは札を押せない（選ぶ始まりと帰還が重ならない）。週を返せ
+// なかったら札は元どおり押せる。札の始まりを待っているあいだは処理中のトーストを出す。
+async function leaveRoomCards(room) {
+  if (conversationRequestInFlight) {
+    showProcessingToast();
+    return;
+  }
+  const buttons = [...roomCardsNode(room, 'offers').querySelectorAll('.room-card-button'), roomCardsNode(room, 'exit')];
+  for (const button of buttons) button.disabled = true;
+  try {
+    await returnToRoutingHubBeforeEntry(room.screen);
+  } finally {
+    for (const button of buttons) button.disabled = false;
+  }
+}
+
 for (const room of Object.values(ROOM_CARD_ROOMS)) {
   roomCardsNode(room, 'retry').addEventListener('click', () => enterRoomCards(room).catch(reportError));
+  roomCardsNode(room, 'exit').addEventListener('click', () => leaveRoomCards(room).catch(reportError));
 }
 
 async function editUserMessageAtIndex(messageIndex) {
@@ -14805,13 +17888,19 @@ async function endRoutingConversation() {
     setConversationControlsDisabled(false);
     writeDebugLog(result);
     if (hubStartFailure) {
-      // The conversationless hub's end: the server has no conversation to end and answers exactly with the skip
-      // (reason no_active_conversation, no dispatch). Anything else is a contract violation and fails fast. There is
-      // nothing to drain, so the exit goes straight on to the title gate like the wrap-up.
-      if (result.skipped !== true || result.reason !== 'no_active_conversation' || result.routing_dispatch != null) {
-        throw new Error(`routing hub end without a conversation: expected the no_active_conversation skip, got ${JSON.stringify({ skipped: result.skipped, reason: result.reason, routing_dispatch: result.routing_dispatch })}`);
+      // The conversationless hub's end: the server has no conversation to end and answers with either skip reason
+      // (no_active_conversation, or already_finalized when leaving a failure landing right after an already-finalized
+      // activity conversation), with no dispatch. Anything else is a contract violation and fails fast. There is
+      // nothing to drain, so clear both the failure state and the hub/reward state and go straight on to the title gate
+      // like the wrap-up.
+      const expectedSkip = result.skipped === true
+        && (result.reason === 'no_active_conversation' || result.reason === 'already_finalized')
+        && result.routing_dispatch == null;
+      if (!expectedSkip) {
+        throw new Error(`routing hub end without a conversation: expected the no_active_conversation or already_finalized skip, got ${JSON.stringify({ skipped: result.skipped, reason: result.reason, routing_dispatch: result.routing_dispatch })}`);
       }
       clearRoutingHubStartFailure();
+      clearRoutingHubConversation();
       await showRoutingWrapUpTitleTransition();
       return;
     }
@@ -14927,6 +18016,8 @@ async function endRoutingConversation() {
         showScreen('routing-hub');
         routingHubStage.setStatus('');
         showRoutingFinalizeBlockedNotice(endRoutingConversation);
+      } else if (hubActive && isRoutingTurnContextMismatchError(error)) {
+        leaveStaleRoutingHubToTitle(error);
       } else if (hubActive) {
         showScreen('routing-hub');
         routingHubStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
@@ -15002,6 +18093,7 @@ async function performRoutingTurnDispatch({ result, dispatch, overSendoff }) {
     await showRoutingWrapUpTitleTransition();
     return;
   }
+  if (!overSendoff) playSe('hub-depart');
   if (overSendoff && !placeVeilWaiting()) raiseSendoffPlaceVeil(dispatch.destination_id);
   if (!overSendoff && currentActiveScreenName() === 'routing-hub') await hubTerrace.sinkForLoadingBox();
   if (dispatchScreen === 'academy-map') {
@@ -15129,8 +18221,8 @@ async function endConversation({ allowDuringInFlight = false } = {}) {
 
 
 // 卒業の会話を終える（POST /api/conversation/end）。卒業の会話は締めず（LM を呼ばず記録も作らない）、サーバはこの要求で卒業の印を
-// 立てる。卒業の終わりで終える要求を送るのはここ一箇所で、会話が終わった時点（道の材料を読んだ直後）に送る。返す約束は要求が済む
-// （失敗は reportError で知らせて済む）と解ける。
+// 立てる。卒業の終わりで終える要求を送るのはここ一箇所で、会話が終わった時点（星路の材料を読んだ直後）に送る。返す約束は要求が済む
+// （失敗は reportError で通知して済む）と解ける。
 function endGraduationConversation() {
   const characterId = activeCharacterId;
   conversationFinalizationInFlight = true;
@@ -15156,10 +18248,10 @@ function endGraduationConversation() {
   return finalization;
 }
 
-// routing の卒業の終わり（学院の人の昼の会話・案内人の露台。終えるのボタンと相手が切り上げた自動の終わりの両方がここへ来る）:
-// 最後の一言が残り、場所が暮れて（露台は沈んで）星の道になり、一年に出会った人が灯って道の終わりで相手が迎え、タイトルへ戻る
-// （夜の道行きの層の walkGraduationRoad）。道の人と最後の一言を読んでから会話を終える（終えたあとは道を読めない）。道も終える要求も
-// LM を呼ばない。終える要求は道と並んで走り、道の終わりの場面で、それが済むのを待ってからタイトルへ移る。「卒業しました。」の箱は出さない。
+// routing の卒業の終わり（学院の人の昼の会話・案内人のハブ。終えるのボタンと相手が切り上げた自動の終わりの両方がここへ来る）:
+// 最後の一言が残り、場所が暮れて（ハブは沈んで）星路になり、一年に出会った人が現れて終端で相手が迎え、タイトルへ戻る
+// （夜の道行きの層の walkGraduationRoad）。星路の人と最後の一言を読んでから会話を終える（終えたあとは星路を読めない）。星路も終える要求も
+// LM を呼ばない。終える要求は星路と並行して走り、終端の場面で、それが済むのを待ってからタイトルへ移る。「卒業しました。」の箱は出さない。
 async function walkGraduationRoadToTitle({ allowDuringInFlight }) {
   if (conversationRequestInFlight && !allowDuringInFlight) {
     showProcessingToast();
@@ -15183,7 +18275,7 @@ async function walkGraduationRoadToTitle({ allowDuringInFlight }) {
       onStarLit: playGraduationRoadNote
     });
     document.body.classList.remove('play-mode');
-    // 案内人の卒業は露台の会話の id を持ったまま進んだので、タイトルの終わりで外す。
+    // 案内人の卒業はハブの会話の id を持ったまま進んだので、タイトルの終わりで外す。
     clearRoutingHubConversation();
     graduationRoadMusic = false;
     showScreen('title');
@@ -15225,6 +18317,134 @@ function resolvePlayModeEntryRoute(result, source) {
 // (the 3 play entries, training / content return) omits it and keeps the in-flight guard as a re-entry block.
 // failedArrivalScreen is the screen of a destination reached without a dispatch whose load failed and sent the player
 // back: the hub start names that destination by id, and this resolves to its name in routing_destinations (null otherwise).
+// 森のお礼の品の判定（POST /api/routing/forest-thanks/check）の応答から、ハブの行の中身を読む。届かない週は null。届いた週の
+// 記録は status 'delivered'・granted true で、情景のひと言・品の id と名と絵・個数を持つ。形が違えば止まる。
+function readRoutingForestThanks(result) {
+  const thanks = result?.forest_thanks;
+  if (thanks === null) return null;
+  if (!thanks || typeof thanks !== 'object' || Array.isArray(thanks)) {
+    throw new Error(`forest thanks check: forest_thanks must be null or a delivered record, got ${JSON.stringify(thanks)}`);
+  }
+  if (thanks.status !== 'delivered' || thanks.granted !== true) {
+    throw new Error(`forest thanks check: forest_thanks must be a granted delivered record, got ${JSON.stringify(thanks)}`);
+  }
+  for (const key of ['scene', 'item_id', 'item_name', 'item_icon']) {
+    if (typeof thanks[key] !== 'string' || thanks[key].trim() === '') {
+      throw new Error(`forest thanks check: forest_thanks.${key} must be a non-empty string, got ${JSON.stringify(thanks)}`);
+    }
+  }
+  if (!Number.isInteger(thanks.quantity) || thanks.quantity < 1) {
+    throw new Error(`forest thanks check: forest_thanks.quantity must be a positive integer, got ${JSON.stringify(thanks)}`);
+  }
+  return { scene: thanks.scene, itemId: thanks.item_id, itemName: thanks.item_name, itemIcon: thanks.item_icon, quantity: thanks.quantity, kindled: false };
+}
+
+// 届いた週のハブの言葉の列の先頭の行: 情景のひと言と、その下の品の札（品の印・品名・個数）。案内人の地の文の行と同じ形で、
+// 最初に描かれたときだけ表示演出される。届かない週は行を置かない。
+function routingHubForestThanksRows() {
+  const thanks = routingHubForestThanks;
+  if (thanks === null) return [];
+  const row = document.createElement('article');
+  row.className = 'chat-message narration-message routing-hub-forest-thanks';
+  if (!thanks.kindled) {
+    row.classList.add('pop-in');
+    thanks.kindled = true;
+  }
+  const bubble = document.createElement('div');
+  bubble.className = 'message-bubble';
+  const scene = document.createElement('p');
+  scene.textContent = thanks.scene;
+  const tag = document.createElement('p');
+  tag.className = 'routing-hub-forest-thanks-tag';
+  const name = document.createElement('span');
+  name.textContent = thanks.itemName;
+  const count = document.createElement('span');
+  count.textContent = `×${thanks.quantity.toLocaleString('ja-JP')}`;
+  // お礼の品の印: 持ち物の欄と同じ品の印（shelfItemMarks）で、絵は応答が添える品の絵。
+  tag.append(...shelfItemMarks({ item_id: thanks.itemId, icon: thanks.itemIcon }), name, count);
+  bubble.append(scene, tag);
+  row.append(bubble);
+  return [row];
+}
+
+// 達成の報酬の金の額: 払われた額で、正の整数でなければ壊れた完了の応答。
+function achievementRewardMoney(amount, source) {
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error(`${source} achievement reward: reward_money must be a positive integer, got ${JSON.stringify(amount)}`);
+  }
+  return amount;
+}
+
+// 依頼の達成の完了（errand_result）から報酬の行の中身を読む: 達成した記録で、払われた額だけを持つ。形が違えば止まる。
+function readErrandAchievementReward(errandResult) {
+  if (errandResult?.achieved !== true) {
+    throw new Error(`errand achievement reward: errand_result must be an achieved completion, got ${JSON.stringify(errandResult)}`);
+  }
+  return { gains: [], money: achievementRewardMoney(errandResult.reward_money, 'errand'), kindled: false };
+}
+
+// 研究会の達成の完了（study_circle_result）から報酬の行の中身を読む: 記録の parameter_deltas（{ magic, abilities }）の全項目を
+// 能力の名と上がった値の組にし（魔法・能力の順、各組の中は記録の順）、記録の活動助成金の額を添える。達成していない記録・知らない能力・
+// 上がった値が正の整数でない記録・上がった能力が一つも無い記録は壊れた完了の応答として止まる。
+const ACHIEVEMENT_REWARD_PARAMETER_LABELS = Object.freeze({
+  magic: new Map(magicParameterDefinitions),
+  abilities: new Map(abilityParameterDefinitions)
+});
+function readStudyCircleAchievementReward(studyCircleResult) {
+  const detail = studyCircleResult?.record?.detail;
+  if (detail?.achieved !== true) {
+    throw new Error(`study circle achievement reward: study_circle_result.record must be an achieved record, got ${JSON.stringify(studyCircleResult)}`);
+  }
+  const deltas = detail.parameter_deltas;
+  const groups = Object.keys(ACHIEVEMENT_REWARD_PARAMETER_LABELS);
+  if (!deltas || typeof deltas !== 'object' || Array.isArray(deltas) || Object.keys(deltas).sort().join() !== [...groups].sort().join()) {
+    throw new Error(`study circle achievement reward: parameter_deltas must be a { magic, abilities } object, got ${JSON.stringify(deltas)}`);
+  }
+  const gains = [];
+  for (const group of groups) {
+    const groupDeltas = deltas[group];
+    if (!groupDeltas || typeof groupDeltas !== 'object' || Array.isArray(groupDeltas)) {
+      throw new Error(`study circle achievement reward: parameter_deltas.${group} must be an object, got ${JSON.stringify(groupDeltas)}`);
+    }
+    for (const [key, amount] of Object.entries(groupDeltas)) {
+      const name = ACHIEVEMENT_REWARD_PARAMETER_LABELS[group].get(key);
+      if (name === undefined) throw new Error(`study circle achievement reward: unknown ${group} parameter ${JSON.stringify(key)}`);
+      if (!Number.isInteger(amount) || amount <= 0) {
+        throw new Error(`study circle achievement reward: parameter_deltas.${group}.${key} must be a positive integer, got ${JSON.stringify(amount)}`);
+      }
+      gains.push({ name, amount });
+    }
+  }
+  if (gains.length === 0) throw new Error('study circle achievement reward: an achieved record must carry at least one parameter delta');
+  return { gains, money: achievementRewardMoney(detail.reward_money, 'study circle'), kindled: false };
+}
+
+// 達成で戻った着地のハブの言葉の列の先頭の行: 伸びた能力の名と値（結果の部品の能力上昇の列・研究会だけ）と、金のアイコンと額（札の
+// 金の表し方）を一行に並べる。見出しも文も持たない。金のアイコンは目に見えない読み上げの名「お金」を持つ。最初に描かれたときだけ表示演出される。
+// ハブの開始が失敗した会話の無いハブでも同じ行がフェードイン表示され、やり直しでハブが開いた着地では表示済みの行のまま先頭に残る。
+function routingHubAchievementRewardRows() {
+  const reward = routingHubAchievementReward;
+  if (reward === null) return [];
+  const row = document.createElement('article');
+  row.className = 'chat-message narration-message routing-hub-achievement-reward';
+  if (!reward.kindled) {
+    row.classList.add('pop-in');
+    reward.kindled = true;
+  }
+  const bubble = document.createElement('div');
+  bubble.className = 'message-bubble';
+  const tag = document.createElement('div');
+  tag.className = 'routing-hub-achievement-reward-tag';
+  if (reward.gains.length > 0) tag.append(resultGainList(reward.gains));
+  const [coin, money] = roomCardPurse(reward.money);
+  coin.alt = 'お金';
+  coin.removeAttribute('aria-hidden');
+  tag.append(coin, money);
+  bubble.append(tag);
+  row.append(bubble);
+  return [row];
+}
+
 async function enterRoutingHub({ allowDuringInFlight = false, failedArrivalScreen = null } = {}) {
   if (conversationRequestInFlight && !allowDuringInFlight) {
     showProcessingToast();
@@ -15234,6 +18454,12 @@ async function enterRoutingHub({ allowDuringInFlight = false, failedArrivalScree
   setConversationControlsDisabled(true);
   hideRoutingFinalizeBlockedNotice();
   try {
+    if (failedArrivalScreen === null) {
+      // 会話の無いハブからのやり直しでは、判定が同じ週の届いた記録をもう一度答える。失敗の着地で表示済みの手元の行があればそれを使い、
+      // お礼の行は一回の届けで一つ・フェードイン表示は一回にする。
+      const thanks = readRoutingForestThanks(await postJson('/api/routing/forest-thanks/check', {}));
+      routingHubForestThanks = thanks !== null && routingHubForestThanks !== null ? routingHubForestThanks : thanks;
+    }
     // Drain-on-exit owns post-processing: the exit that returned to the hub fully drained the queue
     // before transitioning here, so the hub opening starts immediately with no entry pre-drain wait.
     const result = await postJson('/api/routing/hub/start', failedArrivalScreen === null ? {} : { failed_arrival_screen: failedArrivalScreen });
@@ -15255,11 +18481,16 @@ async function enterRoutingHub({ allowDuringInFlight = false, failedArrivalScree
     // model + deterministic turn continuation. Fail-fast if the response is not a routing hub.
     enterRoutingHubConversation(result.conversation);
     clearRoutingHubStartFailure();
+    // Every hub entry opens a new conversation, so the previous conversation's error line and unsent text do not
+    // carry into it.
+    routingHubStage.setStatus('');
+    const hubInput = document.querySelector('#routing-hub-input');
+    hubInput.value = '';
+    syncBottomAlignedComposerHeight(hubInput);
     // Register ルミ's non-selectable visual (the effective routing_lumi_<variant> set) so her face /
     // standee / speaker icon render her own art. Fail-fast if the response omits it — no blank / roster-head fallback.
     registerRoutingPersonaVisual(result.routing_persona_visual);
     clearVisibleConversation();
-    routingHubStage.surface.setHistory([]);
     writeDebugLog({ started_routing_hub: true, character_id: activeCharacterId, state: result.state });
     await refresh();
     markTerraceGraduation(isRoutingGraduationGuideActive());
@@ -15267,6 +18498,11 @@ async function enterRoutingHub({ allowDuringInFlight = false, failedArrivalScree
     // A return wait shows the hub only once it has held its minimum (and its rise has settled).
     await placeVeilReturnHeld();
     showScreen('routing-hub');
+    // 達成の報酬・森のお礼の品の行がある着地は、ハブを出した描画（空の履歴の列）でその行が先にフェードイン表示され、一拍の間を置いて
+    // 案内人の迎えが続く。
+    if (routingHubAchievementReward !== null || routingHubForestThanks !== null) {
+      await sleep(conversationPopupCooldownMs());
+    }
     await revealResultSequentially(routingHubStage.surface, result);
     await Promise.all([refreshPrompt(), refreshRecordStatus()]);
     return failedArrivalLabel;
@@ -15305,6 +18541,11 @@ async function enterRoutingHubFromPlayEntry(originScreen) {
   try {
     await enterRoutingHub();
   } catch (error) {
+    if (isPendingFinalizationsBlockedError(error)) {
+      console.error(error);
+      showRoutingHubStartFinalizeBlocked({ destinationLabel: null }, () => enterRoutingHubFromPlayEntry(originScreen));
+      return;
+    }
     if (document.querySelector('#academy-loading-screen')?.classList.contains('active')) {
       showScreen(originScreen);
     }
@@ -15312,11 +18553,11 @@ async function enterRoutingHubFromPlayEntry(originScreen) {
   }
 }
 
-// ── 帰りの入り口: 行き先から帰る道（ハブへ・錬成室の会話から錬成室へ）は、どれもここから待ちに入る ─────────────────────────────
-// 待ちがまだ無ければ、いた場所の絵（place() が返す { art, screen }: 絵と、置き方を読む画面）を地にした帰り道の待ちを上げる。送り出しの
-// 幕の夜が満ちていればその夜から絵が浮かび（fromNight）、夜が無ければ層全体がいまの画面の上で浮かぶ（riseOverScreen）。待ちが既に
-// 上がっていれば（帰りの要求の前に上げた待ち・送り出しの層の下で着けなかった道）、その待ちを帰り道の待ちにして続ける。place が null の
-// 呼び手は待ちが上がっている前提で、無ければ throw する。行き先の画面は「出る」と言うだけで、自前の暗転を持たない。
+// ── 帰りの入り口: 行き先から帰る経路（ハブへ・錬成室の会話から錬成室へ）は、どれもここから待機幕に入る ─────────────────────────────
+// 待機幕がまだ無ければ、いた場所の絵（place() が返す { art, screen }: 絵と、置き方を読む画面）を地にした帰り道の待機幕を上げる。送り出しの
+// 幕の夜が満ちていればその夜から絵が浮かび（fromNight）、夜が無ければ層全体がいまの画面の上で浮かぶ（riseOverScreen）。待機幕が既に
+// 上がっていれば（帰りの要求の前に上げた待機幕・送り出しの層の下で着けなかった経路）、その待機幕を帰り道の待機幕にして続ける。place が null の
+// 呼び手は待機幕が上がっている前提で、無ければ throw する。行き先の画面は「出る」と言うだけで、自前の暗転を持たない。
 const PLACE_RETURN_DESTINATIONS = new Set(['routing-hub', 'academy-atelier']);
 function beginPlaceReturn({ until, place }) {
   if (!PLACE_RETURN_DESTINATIONS.has(until)) throw new Error(`place return: unknown return destination ${JSON.stringify(until)}`);
@@ -15342,9 +18583,9 @@ function destinationScreenPlace(screen) {
   return { art: destinationArt(destinationId), screen };
 }
 
-// ハブへ帰る: 帰りの入り口から待ちに入り、その下でハブの開始を待つ。待ちは最短（placeVeilReturnHeld）とハブの開始の両方を待ってから、
+// ハブへ帰る: 帰りの入り口から待機幕に入り、その下でハブの開始を待つ。待機幕は最短（placeVeilReturnHeld）とハブの開始の両方を待ってから、
 // 違う絵のハブへ暗がりを掛けたまま薄れる。failedArrival（routingFailedArrival の { destinationLabel } か { screen }）は着けなかった行き先で、
-// ハブが開けたら失敗の報せがその名を出す（{ screen } はハブの開始が答える名で）。ハブの開始が失敗したら会話の無いハブへ着く
+// ハブが開けたら失敗通知がその名を出す（{ screen } はハブの開始が答える名で）。ハブの開始が失敗したら会話の無いハブへ着く
 // （openRoutingHubUnderCover）。allowDuringInFlight は依頼・研究会の達成の自動の帰り道が、まだ終わっていない昼のターンの中から渡す。
 async function returnToRoutingHub({ place, allowDuringInFlight = false, failedArrival = null }) {
   if (failedArrival !== null && (typeof failedArrival !== 'object' || (!Object.hasOwn(failedArrival, 'screen') && !Object.hasOwn(failedArrival, 'destinationLabel')))) {
@@ -15362,12 +18603,74 @@ async function returnToRoutingHub({ place, allowDuringInFlight = false, failedAr
   }
 }
 
-// Return to the routing hub from the place the player went this week (週を締める・実践から戻る・達成で自動に終わる会話): through the
+// Return to the routing hub from the place the player went this week (週を締める・ダンジョンから戻る・達成で自動に終わる会話): through the
 // return entry, the wait stands on that place's art (returnedPlaceArt) WHILE the non-streaming hub start runs, or continues the wait
 // already standing on the place (the drain of an exit or an achievement auto-end raised it). allowDuringInFlight is the errand /
 // study circle achievement auto-return's opt-in.
 async function returnToRoutingHubFromPlace({ allowDuringInFlight = false } = {}) {
   await returnToRoutingHub({ place: thisWeeksPlace, allowDuringInFlight });
+}
+
+// The server gives back the week the dispatch spent on a destination whose content was not entered yet, and answers the
+// state it wrote (current_screen 'interaction').
+async function givePreEntryWeekBack() {
+  const result = await postJson('/api/routing/pre-entry/return', {});
+  if (result === null || typeof result !== 'object' || result.state === null || typeof result.state !== 'object') {
+    throw new Error(`pre-entry return answered no state: ${JSON.stringify(result)}`);
+  }
+  currentRuntimeState = result.state;
+}
+
+// Return to the routing hub from a destination screen before its content was entered (the academy map, the dungeon's
+// preparation, the arena's participate-form selection, the errand / study circle card rooms before a card is taken, the
+// stay destinations before this week's content through exitStayDestination; the lounge's invitation entrance goes through
+// leaveLoungeInvite):
+// the week is given back, then the return entry stands on the destination screen's art while the hub start runs.
+async function returnToRoutingHubBeforeEntry(screen) {
+  if (routingContentReturnInFlight) {
+    showProcessingToast();
+    return;
+  }
+  routingContentReturnInFlight = true;
+  try {
+    await givePreEntryWeekBack();
+    await returnToRoutingHub({ place: () => destinationScreenPlace(screen) });
+  } finally {
+    routingContentReturnInFlight = false;
+  }
+}
+
+// Leave a stay destination (工房・調合室・大書庫・奏楽堂・錬成室) by its exit sigil. A hub return already running, or the
+// screen's own request in flight (inFlight — a craft, a read, a composition, a synthesis that may be recording this
+// week's result), holds the exit behind the processing toast. The exit screen and whether this week's content was
+// entered are the server-authoritative values held from the screen's latest arrival GET (content_entered) and set by
+// its own successful writes; either missing is broken arrival wiring and throws. beforeLeave (a function, or null) runs
+// on both ways out — before the week is given back (returnToRoutingHubBeforeEntry) when nothing was entered, before the
+// return over the place's art that spends the week (returnToRoutingHubFromContent) otherwise.
+async function exitStayDestination({ screen, inFlight, exitScreen, contentEntered, beforeLeave }) {
+  if (typeof inFlight !== 'boolean') throw new Error(`stay exit (${screen}): inFlight must be a boolean, got ${JSON.stringify(inFlight)}`);
+  if (beforeLeave !== null && typeof beforeLeave !== 'function') throw new Error(`stay exit (${screen}): beforeLeave must be a function or null`);
+  if (routingContentReturnInFlight || inFlight) {
+    showProcessingToast();
+    return;
+  }
+  if (typeof exitScreen !== 'string' || exitScreen === '') {
+    throw new Error(`stay exit (${screen}): no post_content_screen held (退出先が未取得 — broken arrival flow)`);
+  }
+  if (typeof contentEntered !== 'boolean') {
+    throw new Error(`stay exit (${screen}): this week's content state is not held (今週の行いの有無が未取得 — broken arrival flow)`);
+  }
+  if (beforeLeave !== null) beforeLeave();
+  if (!contentEntered) {
+    await returnToRoutingHubBeforeEntry(screen);
+    return;
+  }
+  routingContentReturnInFlight = true;
+  try {
+    await returnToRoutingHubFromContent(exitScreen);
+  } finally {
+    routingContentReturnInFlight = false;
+  }
 }
 
 // Return to the routing hub after a destination's arrival / entry / exit failed: the same return entry, over the art of the
@@ -15394,6 +18697,10 @@ async function openRoutingHubUnderCover({ allowDuringInFlight, failedArrivalScre
     if (placeVeilWait.holdUntil === null) await stopPlaceVeil();
     else await placeVeilReturnHeld();
     console.error(error);
+    if (isPendingFinalizationsBlockedError(error)) {
+      showRoutingHubStartFinalizeBlocked(startFailure, retryRoutingHubStart);
+      return { opened: false, failedArrivalLabel: null };
+    }
     showRoutingHubStartFailure(startFailure);
     return { opened: false, failedArrivalLabel: null };
   }
@@ -15494,6 +18801,34 @@ function showRoutingHubStartFailure(startFailure) {
   document.querySelector('#routing-hub-send').disabled = true;
 }
 
+// The hub start was refused because a failed job blocks pending_finalizations: land on the conversationless hub
+// with the finalize-blocked notice so 「もう一度」 retries the failed job before re-running the hub start.
+function showRoutingHubStartFinalizeBlocked(startFailure, resumeStart) {
+  routingHubStartFailure = startFailure;
+  showScreen('routing-hub');
+  routingHubStage.setStatus('');
+  document.querySelector('#routing-hub-start-retry').hidden = true;
+  showRoutingFinalizeBlockedNotice(resumeStart);
+}
+
+// Another window loaded this slot and started a newer hub conversation, so this window's hub exit was refused
+// with 409 ROUTING_TURN_CONTEXT_MISMATCH. Return cleanly to the title screen without touching server state.
+const ROUTING_TURN_CONTEXT_MISMATCH_ERROR_CODE = 'ROUTING_TURN_CONTEXT_MISMATCH';
+const ROUTING_HUB_STALE_WINDOW_TITLE_LINE = '別の画面で進行が進んだため、この画面の会話は終了しました。';
+
+function isRoutingTurnContextMismatchError(error) {
+  return error?.errorCode === ROUTING_TURN_CONTEXT_MISMATCH_ERROR_CODE;
+}
+
+function leaveStaleRoutingHubToTitle(error) {
+  console.error(error);
+  clearRoutingHubStartFailure();
+  clearRoutingHubConversation();
+  document.body.classList.remove('play-mode');
+  showScreen('title');
+  setTitleActionStatus(ROUTING_HUB_STALE_WINDOW_TITLE_LINE, { tone: 'error' });
+}
+
 // The hub conversation is open again (or the conversationless hub is left for the title): drop the landing, its
 // notice and its retry button, and reopen the send unless the post-processing notice keeps it stopped.
 function clearRoutingHubStartFailure() {
@@ -15512,7 +18847,7 @@ async function retryRoutingHubStart() {
     return;
   }
   document.querySelector('#routing-hub-start-retry').disabled = true;
-  // 露台の上でやり直す: 露台の姿のまま待ち、ハブが出たらそのまま続ける（露台から露台への薄れ替わりは無い）。
+  // ハブの上でやり直す: ハブの姿のまま待機し、ハブが出たらそのまま続ける（ハブからハブへの薄れ替わりは無い）。
   raisePlaceVeil({ art: null, dim: false, until: 'routing-hub', ending: 'cut' });
   await openRoutingHubUnderCover({ allowDuringInFlight: false, failedArrivalScreen: null, startFailure });
 }
@@ -15523,7 +18858,7 @@ let routingContentReturnInFlight = false;
 
 // 調合の受け取り / 工房の退出はどちらも routing content の終了で、両画面とも routing 専用（backend が非 routing を
 // 409）なので post_content_screen は常にハブ（'interaction'）。不明値は fail-fast（default 画面へ落とさない）で、
-// ハブ復帰は鍛錬終了と同一の共有経路 returnToRoutingHubFromPlace（行ってきた場所の絵の上で待ち、露台の月夜へ薄れ替わる）を
+// ハブ復帰は鍛錬終了と同一の共有経路 returnToRoutingHubFromPlace（行ってきた場所の絵の上で待機し、ハブの月夜へ薄れ替わる）を
 // 流用する。専用の並行遷移機構は新設しない。
 async function returnToRoutingHubFromContent(postContentScreen) {
   if (postContentScreen !== 'interaction') {
@@ -15632,8 +18967,9 @@ async function navigateToPostContentScreen(nextScreen, { loadingCopy = null, cop
 // while it (1) holds the minimum display and STRICTLY refreshes the week-progressed server field (the routing
 // content-arrival contract — a failed /api/field fail-fasts, returns to the hub, never renders a stale
 // field), then (2) fresh-scans pending events over GET /api/event-flags (never from stale client state). A
-// startable pending event — an event flag carrying an interaction location + source character, the same
-// predicate the loop 鍛錬→学院マップ route uses — keeps the loading screen up and hands off to the loading-aware
+// startable pending event — an event flag carrying an interaction location + source character (the predicate the
+// loop 鍛錬→学院マップ route uses), or an interaction location + interaction.partner 'stage_occupant', whose
+// counterpart is taken from this arrival's rerolled line-up at its stage — keeps the loading screen up and hands off to the loading-aware
 // event start (academy-conversation-session); the academy map is never shown, and its end returns to the hub
 // through the unchanged routing content-return contract. With no pending event the reroll'd academy map is
 // shown, byte-equivalent to the plain routing arrival. The event scan runs AFTER the strict field refresh so
@@ -15652,6 +18988,7 @@ async function arriveAtRoutingAcademyMap({ loadingCopy = null, copyKey = null, a
   }
   const minimumDisplay = new Promise((resolve) => setTimeout(resolve, ACADEMY_LOADING_MINIMUM_MS));
   let autoStartFlag = null;
+  let partnerCharacterId = null;
   try {
     // (1) Hold the loading screen through the minimum display, then the STRICT week-progressed field refresh
     // (a failed /api/field throws — the map is never rendered on a stale field). (2) The dispatch contract is
@@ -15663,7 +19000,25 @@ async function arriveAtRoutingAcademyMap({ loadingCopy = null, copyKey = null, a
     notifyAcademyLoadingProgress();
     const status = await refreshEventFlagStatus();
     notifyAcademyLoadingProgress();
-    autoStartFlag = (status.pending_events ?? []).find((flag) => flag.interaction?.location_id && flag.character_id);
+    autoStartFlag = (status.pending_events ?? []).find((flag) => flag.interaction?.location_id && (flag.character_id || flag.interaction.partner === 'stage_occupant'));
+    if (autoStartFlag?.interaction.partner === 'stage_occupant') {
+      // The counterpart is one student at the event's stage on THIS arrival: reroll the map's line-up first (the same
+      // reroll the plain arrival shows), then pick by priority:
+      // (1) occupant with >=1 memory (memory_count desc -> latest_memory_mtime_ms desc -> character_id asc),
+      // (2) first occupant in the shuffled stage list.
+      // An empty stage or failed memory-index fetch throws into the arrival failure below (never a silent swap).
+      rerollAcademyMapCharacterAssignments();
+      const locationId = autoStartFlag.interaction.location_id;
+      const occupantCharacterIds = assignedAcademyMapCharactersFor(locationId).map((character) => character.character_id);
+      if (occupantCharacterIds.length === 0) {
+        throw new Error(`event ${autoStartFlag.id} has no student at its stage ${locationId} on this arrival`);
+      }
+      const memoryIndexEntries = await fetchStageOccupantMemoryIndex();
+      partnerCharacterId = selectStageOccupantEventPartner({
+        occupantCharacterIds,
+        memoryIndexEntries
+      });
+    }
   } catch (error) {
     // A failed strict field refresh or pending-event scan must not render the map on a stale field and must
     // not silently drop onto the map: surface it (LM config → settings) and return to the hub, opened anew because
@@ -15683,7 +19038,7 @@ async function arriveAtRoutingAcademyMap({ loadingCopy = null, copyKey = null, a
     // A startable pending event: hand off to the loading-aware event start (opening stream 開始まで loading で覆う) — it
     // takes over the loading screen that is up, or raises its own conversation passage over the wait on the send-off
     // curtain; the academy map is never shown.
-    await startAcademyConversationSessionFromPendingEvent(autoStartFlag.id, { loadingAlreadyVisible: !overSendoff, allowDuringInFlight });
+    await startAcademyConversationSessionFromPendingEvent(autoStartFlag.id, { loadingAlreadyVisible: !overSendoff, allowDuringInFlight, partnerCharacterId });
   } catch (error) {
     // The event start already surfaced the cause through its own reportLoadingError; for a non-settings-redirect
     // failure return to the hub, opened anew like the failures above (never a silent map drop).
@@ -15832,12 +19187,16 @@ async function resumeRoutingHubSendoffDispatch() {
     // A failure before the loading box came up leaves the terrace sunk under the curtain: lift it with the hub.
     hubTerrace.abortSendoff();
     if (settingsRedirectErrorMessage(error) == null) {
-      showScreen('routing-hub');
-      if (isPendingFinalizationsBlockedError(error)) {
-        routingHubStage.setStatus('');
-        showRoutingFinalizeBlockedNotice(resumeRoutingHubSendoffDispatch);
+      if (isRoutingTurnContextMismatchError(error)) {
+        leaveStaleRoutingHubToTitle(error);
       } else {
-        routingHubStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
+        showScreen('routing-hub');
+        if (isPendingFinalizationsBlockedError(error)) {
+          routingHubStage.setStatus('');
+          showRoutingFinalizeBlockedNotice(resumeRoutingHubSendoffDispatch);
+        } else {
+          routingHubStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
+        }
       }
     }
   } finally {
@@ -15854,10 +19213,8 @@ async function startNewGame() {
     const result = await postJson('/api/new-game', {});
     const route = resolvePlayModeEntryRoute(result, '/api/new-game');
     writeDebugLog(result);
-    academyMapSelectedLocationId = null;
     academyCompanionLocationId = null;
     academyMapCharacterAssignments = {};
-    academyMapAssignmentSignature = '';
     // Entering play resets the routing hub state before refresh()/mode branch: a routing entry
     // re-adopts it via enterRoutingHub, a loop entry must not inherit a stale hub id (and its actor /
     // stage / turn-id behavior) from a prior in-run routing session.
@@ -15888,6 +19245,13 @@ async function openLoadScreen({ canResumePlay = false } = {}) {
   showScreen('slot-load');
 }
 
+function parseArenaResume(payload, source) {
+  if (typeof payload?.arena_resume !== 'boolean') {
+    throw new Error(`${source}: arena_resume must be a boolean`);
+  }
+  return payload.arena_resume;
+}
+
 async function loadSpecificSlot(slotId) {
   if (conversationFinalizationInFlight) {
     showProcessingToast();
@@ -15895,10 +19259,11 @@ async function loadSpecificSlot(slotId) {
   }
   const result = await postJson('/api/slots/load', { slot_id: slotId });
   const route = resolvePlayModeEntryRoute(result, '/api/slots/load');
+  const arenaResume = parseArenaResume(result, '/api/slots/load');
   writeDebugLog(result);
-  // Loading a slot resets the routing hub state before refresh()/mode branch: a routing slot re-adopts
-  // it via enterRoutingHub (which re-opens/resumes the persisted hub), a loop slot must not inherit a
-  // stale hub id from a prior in-run routing session.
+  // Loading a slot resets the routing hub state before refresh()/mode branch: a routing slot opens a new
+  // hub conversation and its 迎え through enterRoutingHub (POST /api/routing/hub/start), a loop slot must
+  // not inherit a stale hub id from a prior in-run routing session.
   clearRoutingHubConversation();
   // A mid-phase-2 graduation slot re-enters the phase-2 conversation in place (the routing 案内人 on the terrace, a
   // routing / loop candidate in the daytime conversation, never the hub start / academy-room). This never calls
@@ -15913,6 +19278,10 @@ async function loadSpecificSlot(slotId) {
   await refreshSaveSlots();
   document.body.classList.add('play-mode');
   if (route.mode === 'routing') {
+    if (arenaResume) {
+      showScreen('academy-arena');
+      return;
+    }
     await enterRoutingHubFromPlayEntry('slot-load');
     return;
   }
@@ -15940,6 +19309,11 @@ async function resumePlayFromSlotLoad() {
     return;
   }
   if (slotLoadEntryRoute.mode === 'routing') {
+    if (slotLoadArenaResume) {
+      await refresh();
+      showScreen('academy-arena');
+      return;
+    }
     await enterRoutingHubFromPlayEntry('slot-load');
     return;
   }
@@ -16000,10 +19374,11 @@ function reportLoadingError(error) {
   reportError(error);
 }
 
-// 最初から始める支度を待つあいだ: 状態の行に字の代わりに画面の中の待ちの印を置く（右下で待ちのアイコンが回る）。
+// 最初から始める支度を待つあいだ: 状態の行に文字の代わりに画面の中の待機マークを置く（右下で待機アイコンが回る）。
 function showTitleActionStatusWait() {
   const status = document.querySelector('#title-status');
   if (!status) return;
+  titleLineRefreshTimeouts.clear();
   status.hidden = false;
   status.replaceChildren(screenWaitMark());
   status.dataset.tone = 'info';
@@ -16012,6 +19387,7 @@ function showTitleActionStatusWait() {
 function setTitleActionStatus(message, options = {}) {
   const status = document.querySelector('#title-status');
   if (!status) return;
+  titleLineRefreshTimeouts.clear();
   const text = String(message ?? '').trim();
   if (!text) {
     status.hidden = true;
@@ -16026,9 +19402,10 @@ function setTitleActionStatus(message, options = {}) {
   else delete status.dataset.tone;
 }
 
-function errorDisplayMessage(error) {
-  const message = error?.payload?.error ?? error?.message ?? '';
-  return String(message).trim() || '最初から始める処理に失敗しました。ゲームデータ配置と起動ログを確認してください。';
+// The on-screen line for a failure: the player copy of a classified error (the LM settings-redirect codes),
+// otherwise the caller's context line, with the error logged (playerErrorDisplay.js).
+function errorDisplayMessage(error, failureLine) {
+  return settingsRedirectErrorMessage(error) ?? playerFailureLine(error, failureLine);
 }
 
 function reportConversationError(error) {
@@ -16038,11 +19415,14 @@ function reportConversationError(error) {
   console.error(error);
 }
 
-function reportError(error) {
+const TITLE_FAILURE_LINE = '読み込みに失敗しました。';
+
+function reportError(error, { titleFailureLine = TITLE_FAILURE_LINE } = {}) {
   setStreamStatus('error');
   if (handleRuntimeApiError(error)) return;
   if (document.querySelector('#title-screen')?.classList.contains('active')) {
-    setTitleActionStatus(errorDisplayMessage(error), { tone: 'error' });
+    setTitleActionStatus(errorDisplayMessage(error, titleFailureLine), { tone: 'error' });
+    return;
   }
   console.error(error);
 }
@@ -16060,7 +19440,6 @@ document.querySelector('#field-current-location-button').addEventListener('click
 document.querySelector('#selected-character-name-button').addEventListener('click', openFieldCharacterDetail);
 document.querySelector('#field-location-detail-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
 document.querySelector('#field-character-detail-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
-document.querySelector('#academy-map-location-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
 document.querySelector('#academy-conversation-session-location-detail-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
 document.querySelector('#academy-conversation-session-character-detail-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
 document.querySelector('#llm-request-detail-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
@@ -16079,8 +19458,6 @@ document.querySelector('#clear-debug-enemies').addEventListener('click', () => c
 document.querySelector('#set-debug-weeks').addEventListener('click', () => setDebugElapsedWeeks().catch(reportError));
 document.querySelector('#set-all-event-flags-on').addEventListener('click', () => setAllEventFlagsOn().catch(reportError));
 document.querySelector('#set-all-event-flags-off').addEventListener('click', () => setAllEventFlagsOff().catch(reportError));
-document.querySelector('#academy-map-go-button').addEventListener('click', () => goToAcademyMapLocation().catch(reportError));
-document.querySelector('#academy-map-close-button').addEventListener('click', () => { academyMapSelectedLocationId = null; });
 for (const regionButton of document.querySelectorAll('.academy-map-region-button')) {
   regionButton.addEventListener('click', () => setActiveMapRegion(regionButton.dataset.mapRegion));
 }
@@ -16091,22 +19468,24 @@ for (const categoryButton of document.querySelectorAll('.academy-map-category-bu
     try { openAcademyMapInfo(categoryButton.dataset.amCategory); } catch (error) { reportError(error); }
   });
 }
-// ドロワーの閉じ操作（閉じるボタン + 薄い backdrop クリック）。
+// ドロワーを閉じる操作（閉じるボタン + 薄い backdrop クリック）。
 for (const closer of document.querySelectorAll('#academy-map-info-popup [data-am-popup-close]')) {
   closer.addEventListener('click', () => closeAcademyMapInfo());
 }
-// 会話相手ポップアップの閉じ操作（閉じるボタン + 薄い backdrop クリック）。閉じてもマップに留まる（move は確定済み）。
+// 会話相手ポップアップを閉じる操作（閉じるボタン + 薄い backdrop クリック）。閉じてもマップに留まる（move は確定済み）。
 for (const closer of document.querySelectorAll('#academy-map-companion-popup [data-am-companion-close]')) {
   closer.addEventListener('click', () => closeAcademyMapCompanionPopup());
 }
-// 棚の画面の地は、入るときの待ちと同じ絵を一か所から取る（購買・採取は学院マップ・山林マップの覗きの窓の絵、鍛錬は行き先の絵 = destinationArt）。
+// 棚の画面の地は、入口と同じ絵を一か所から取る（購買は学院マップの購買の絵、採取は山林マップの採取の絵、鍛錬は行き先の絵 = destinationArt）。
 document.querySelector('#shop-screen .shelf-ground').src = ACADEMY_SHOP_BACKGROUND_URL;
 document.querySelector('#gathering-screen .shelf-ground').src = SANRIN_GATHERING_BACKGROUND_URL;
 document.querySelector('#academy-training-screen .shelf-ground').src = destinationArt('training');
 document.querySelector('#shop-satchel .shop-satchel-icon').src = SHOP_SATCHEL_ICON_URL;
-dressSigilButton(document.querySelector('#shop-back-to-map'), 'back', '学院マップに戻る')
+document.querySelector('#academy-map-return-hub')
+  .addEventListener('click', () => returnToRoutingHubBeforeEntry('academy-map').catch(reportError));
+document.querySelector('#shop-back-to-map')
   .addEventListener('click', () => showScreen('academy-map', { rerollAcademyMap: false }));
-dressSigilButton(document.querySelector('#gathering-back-to-map'), 'back', '山林マップに戻る')
+document.querySelector('#gathering-back-to-map')
   .addEventListener('click', () => showScreen('academy-map', { rerollAcademyMap: false }));
 document.querySelector('#academy-conversation-session-location-name-button').addEventListener('click', () => openAcademyConversationSessionLocationDetail());
 document.querySelector('#academy-conversation-session-character-name-button').addEventListener('click', () => openAcademyConversationSessionCharacterDetail());
@@ -16127,6 +19506,69 @@ function enterShouldSubmit(event, composing) {
 function shouldSubmitPlayerInput(event) {
   return enterShouldSubmit(event, playerInputIsComposing);
 }
+
+// Bottom-aligned 1-to-2-line autogrow for the underlined composer textareas:
+// `#routing-hub-input`, `#conversation-day-input` (only when `data-conversation-kind` is set),
+// `#academy-lounge-input`, `#academy-concert-hall-input`, `#academy-atelier-skeleton-input`,
+// and `#dungeon-talk-input`. Empty / 1-line stays at CSS 1-line height (`min-height`);
+// wrapping or newline grows up to CSS `max-height` (2 lines); 3+ lines scroll internally.
+function isBottomAlignedComposerActive(textarea) {
+  if (!textarea) return false;
+  if (textarea.id === 'conversation-day-input') {
+    const screen = document.querySelector('#conversation-day-screen');
+    return Boolean(screen && screen.hasAttribute('data-conversation-kind'));
+  }
+  return true;
+}
+
+function syncBottomAlignedComposerHeight(textarea) {
+  if (!textarea) return;
+  if (!isBottomAlignedComposerActive(textarea)) {
+    textarea.style.removeProperty('height');
+    return;
+  }
+  const prevScrollTop = textarea.scrollTop;
+  textarea.style.removeProperty('height');
+  if (!textarea.value) {
+    textarea.scrollTop = 0;
+    return;
+  }
+  if (textarea.clientWidth === 0) return;
+  const style = getComputedStyle(textarea);
+  const borderY = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
+  const minHeight = parseFloat(style.minHeight) || 0;
+  const maxHeight = parseFloat(style.maxHeight);
+  const contentHeight = textarea.scrollHeight + borderY;
+  if (contentHeight <= minHeight) {
+    textarea.scrollTop = 0;
+    return;
+  }
+  const nextHeight = Number.isFinite(maxHeight) ? Math.min(contentHeight, maxHeight) : contentHeight;
+  textarea.style.height = `${nextHeight}px`;
+  if (textarea.scrollHeight <= textarea.clientHeight) {
+    textarea.scrollTop = 0;
+  } else {
+    textarea.scrollTop = prevScrollTop;
+  }
+}
+
+function bindBottomAlignedComposerAutogrow(textarea) {
+  if (!textarea) return;
+  const sync = () => syncBottomAlignedComposerHeight(textarea);
+  textarea.addEventListener('input', sync);
+  textarea.addEventListener('compositionstart', sync);
+  textarea.addEventListener('compositionupdate', sync);
+  textarea.addEventListener('compositionend', sync);
+  window.addEventListener('resize', sync);
+}
+
+function bindStageAutogrowTextareas() {
+  for (const textarea of document.querySelectorAll('textarea.stage-underline-input[data-autogrow]')) {
+    bindBottomAlignedComposerAutogrow(textarea);
+  }
+}
+
+bindStageAutogrowTextareas();
 
 const academyConversationSessionInputElement = document.querySelector('#academy-conversation-session-player-input');
 for (const inputElement of [academyConversationSessionInputElement]) {
@@ -16149,6 +19591,7 @@ for (const inputElement of [academyConversationSessionInputElement]) {
 }
 document.querySelector('#academy-conversation-session-end-conversation').addEventListener('click', () => endConversation().catch(reportError));
 // Routing hub dedicated chat controls (separate from the academy session chat).
+dressSigilButton(document.querySelector('#routing-hub-send'), 'go', '送信');
 document.querySelector('#routing-hub-send').addEventListener('click', () => runRoutingHubConversation().catch(reportError));
 document.querySelector('#routing-hub-finalize-retry').addEventListener('click', () => retryBlockedRoutingFinalizations().catch(reportError));
 document.querySelector('#routing-hub-start-retry').addEventListener('click', () => retryRoutingHubStart().catch(reportError));
@@ -16170,11 +19613,20 @@ routingHubInputElement.addEventListener('keydown', (event) => {
 // reportError (same catch→reportError 流儀 as the character-popup open), never leave it uncaught.
 for (const button of document.querySelectorAll('.routing-hub-category-button')) {
   button.addEventListener('click', () => {
-    try { routingHubStage.openInfo(button.dataset.routingCategory); } catch (error) { reportError(error); }
+    try {
+      const outcome = routingHubStage.openInfo(button.dataset.routingCategory);
+      if (outcome === 'opened') playSe('ui-open');
+      else if (outcome === 'switched') playSe('ui-select');
+    } catch (error) { reportError(error); }
   });
 }
 for (const closer of document.querySelectorAll('#routing-hub-info-popup [data-routing-popup-close]')) {
-  closer.addEventListener('click', () => routingHubStage.closeInfo());
+  closer.addEventListener('click', () => {
+    const popup = document.querySelector('#routing-hub-info-popup');
+    const shouldPlay = Boolean(popup) && !popup.hidden && popup.dataset.silentClose !== 'true';
+    routingHubStage.closeInfo();
+    if (shouldPlay) playSe('ui-close');
+  });
 }
 // A confirmation (処分 / 渡す) covers the drawer CARD; a category switch and a drawer close both invalidate it
 // (closeNightBandConfirm), the same way a view change invalidates a pending footnote answer.
@@ -16193,15 +19645,33 @@ document.querySelector('#routing-hub-message-stream').addEventListener('click', 
   if (!event.target.closest('.message-speaker')) return;
   try { openRoutingHubCharacterPopup(); } catch (error) { reportError(error); }
 });
+// 言葉の列の上端の薄れの帯は、上へ送られた行があるあいだ（列が先頭から下へ送られているあいだ）だけ掛ける
+// （hubTerrace.css の [data-lines-above]）。入った直後の先頭の行は帯の下に沈まない。
+{
+  const routingHubStream = document.querySelector('#routing-hub-message-stream');
+  routingHubStream.addEventListener('scroll', () => {
+    routingHubStream.toggleAttribute('data-lines-above', routingHubStream.scrollTop > 0);
+  });
+}
 for (const closer of document.querySelectorAll('#routing-hub-character-popup [data-routing-popup-close]')) {
-  closer.addEventListener('click', () => closeRoutingHubCharacterPopup());
+  closer.addEventListener('click', () => {
+    const popup = document.querySelector('#routing-hub-character-popup');
+    const shouldPlay = Boolean(popup) && !popup.hidden;
+    closeRoutingHubCharacterPopup();
+    if (shouldPlay) playSe('ui-close');
+  });
 }
 // The 装備 detail popup (opened from an equipped card body / an owned 未装備 row): its close button + backdrop
 // dismiss it (the same [hidden]-toggle modal流儀 as the info / character drawers). closeRoutingHubEquipmentPopup
 // fail-fasts on broken markup, surfaced via reportError.
 for (const closer of document.querySelectorAll('#routing-hub-equipment-popup [data-routing-popup-close]')) {
   closer.addEventListener('click', () => {
-    try { closeRoutingHubEquipmentPopup(); } catch (error) { reportError(error); }
+    try {
+      const popup = document.querySelector('#routing-hub-equipment-popup');
+      const shouldPlay = Boolean(popup) && !popup.hidden && popup.dataset.silentClose !== 'true';
+      closeRoutingHubEquipmentPopup();
+      if (shouldPlay) playSe('ui-close');
+    } catch (error) { reportError(error); }
   });
 }
 // The 星の揺り籠 entrance (the drifting 天球儀 decor promoted to a clickable button) opens the garden overlay; its
@@ -16245,11 +19715,20 @@ conversationDayInputElement.addEventListener('keydown', (event) => {
 // to reportError instead of leaving the click handler's throw uncaught.
 for (const button of document.querySelectorAll('.conversation-day-category-button')) {
   button.addEventListener('click', () => {
-    try { conversationDayStage.openInfo(button.dataset.dayCategory); } catch (error) { reportError(error); }
+    try {
+      const outcome = conversationDayStage.openInfo(button.dataset.dayCategory);
+      if (outcome === 'opened') playSe('ui-open');
+      else if (outcome === 'switched') playSe('ui-select');
+    } catch (error) { reportError(error); }
   });
 }
 for (const closer of document.querySelectorAll('#conversation-day-info-popup [data-day-popup-close]')) {
-  closer.addEventListener('click', () => conversationDayStage.closeInfo());
+  closer.addEventListener('click', () => {
+    const popup = document.querySelector('#conversation-day-info-popup');
+    const shouldPlay = Boolean(popup) && !popup.hidden;
+    conversationDayStage.closeInfo();
+    if (shouldPlay) playSe('ui-close');
+  });
 }
 // The 渡す confirmation covers the day drawer CARD; a category switch and a drawer close both invalidate it.
 for (const button of document.querySelectorAll('.conversation-day-category-button')) {
@@ -16263,7 +19742,29 @@ for (const closer of document.querySelectorAll('#conversation-day-info-popup [da
 // the category openInfo does — no swallowing catch.
 document.querySelector('#conversation-day-stage-image').addEventListener('click', () => openConversationDayStagePopup());
 for (const closer of document.querySelectorAll('#conversation-day-stage-popup [data-day-popup-close]')) {
-  closer.addEventListener('click', () => closeConversationDayStagePopup());
+  closer.addEventListener('click', () => {
+    const popup = document.querySelector('#conversation-day-stage-popup');
+    const shouldPlay = Boolean(popup) && !popup.hidden;
+    closeConversationDayStagePopup();
+    if (shouldPlay) playSe('ui-close');
+  });
+}
+document.querySelector('#conversation-day-showcase-open').addEventListener('click', () => {
+  openConversationDayShowcasePopup().catch(reportError);
+});
+for (const closer of document.querySelectorAll('#conversation-day-showcase-popup [data-day-showcase-close]')) {
+  closer.addEventListener('click', () => {
+    const popup = document.querySelector('#conversation-day-showcase-popup');
+    const shouldPlay = Boolean(popup) && !popup.hidden;
+    closeConversationDayShowcasePopup();
+    if (shouldPlay) playSe('ui-close');
+  });
+}
+for (const tabButton of document.querySelectorAll('#conversation-day-showcase-popup .conversation-day-showcase-tab')) {
+  tabButton.addEventListener('click', () => {
+    selectConversationDayShowcaseTab(tabButton.dataset.showcaseTab);
+    playSe('ui-select');
+  });
 }
 // The daytime speaker name opens the 相手's detail popup; close via its button + backdrop, the same流儀 as the
 // stage / info popups. Delegated on the message stream (survives re-render); only the 相手側 bubble carries a
@@ -16279,31 +19780,112 @@ document.querySelector('#conversation-day-message-stream').addEventListener('cli
   } catch (error) { reportError(error); }
 });
 for (const closer of document.querySelectorAll('#conversation-day-character-popup [data-day-popup-close]')) {
-  closer.addEventListener('click', () => closeConversationDayCharacterPopup());
+  closer.addEventListener('click', () => {
+    const popup = document.querySelector('#conversation-day-character-popup');
+    const shouldPlay = Boolean(popup) && !popup.hidden;
+    closeConversationDayCharacterPopup();
+    if (shouldPlay) playSe('ui-close');
+  });
 }
 for (const closer of document.querySelectorAll('#conversation-day-homunculus-popup [data-day-popup-close]')) {
-  closer.addEventListener('click', () => closeConversationDayHomunculusPopup());
+  closer.addEventListener('click', () => {
+    const popup = document.querySelector('#conversation-day-homunculus-popup');
+    const shouldPlay = Boolean(popup) && !popup.hidden;
+    closeConversationDayHomunculusPopup();
+    if (shouldPlay) playSe('ui-close');
+  });
 }
 for (const closer of document.querySelectorAll('#arena-actor-detail [data-arena-actor-detail-close]')) {
-  closer.addEventListener('click', () => closeArenaActorDetail());
+  closer.addEventListener('click', () => {
+    const popup = document.querySelector('#arena-actor-detail');
+    const shouldPlay = Boolean(popup) && !popup.hidden;
+    closeArenaActorDetail();
+    if (shouldPlay) playSe('ui-close');
+  });
 }
 document.querySelector('#academy-room-start-training').addEventListener('click', () => openAcademyRoomTraining().catch(reportError));
 document.querySelector('#academy-room-skip-training').addEventListener('click', () => openAcademyRoomSkipTraining().catch(reportError));
 document.querySelector('#academy-room-open-load').addEventListener('click', () => openLoadScreen({ canResumePlay: true }).catch(reportError));
 
-document.querySelector('#start-new-game').addEventListener('click', () => startNewGame().catch(reportError));
-document.querySelector('#open-load-screen').addEventListener('click', () => openLoadScreen({ canResumePlay: false }).catch(reportError));
+document.querySelector('#start-new-game').addEventListener('click', () => {
+  playSe('ui-confirm');
+  startNewGame().catch((error) => reportError(error, { titleFailureLine: '最初から始められませんでした。' }));
+});
+document.querySelector('#open-load-screen').addEventListener('click', () => {
+  playSe('ui-confirm');
+  openLoadScreen({ canResumePlay: false }).catch((error) => reportError(error, { titleFailureLine: 'セーブを開けませんでした。' }));
+});
 document.querySelector('#open-settings-screen').addEventListener('click', () => {
+  playSe('ui-confirm');
   openSettingsScreen();
 });
-document.querySelector('#conv-popup-cooldown-preset').addEventListener('change', () => saveConversationPopupSettings().catch(reportError));
-// Audio (BGM) settings apply on change like the other categories (no save button): the toggle PATCHes bgm_enabled,
-// the slider PATCHes bgm_volume; each response is applied to the controller without restarting the playing source.
+document.querySelector('#conv-popup-cooldown-preset').addEventListener('change', () => {
+  playConversationPopupPreview();
+  saveConversationPopupSettings().catch(reportError);
+});
+document.querySelector('#conv-popup-preview-replay').addEventListener('click', () => {
+  playSe('ui-select');
+  playConversationPopupPreview();
+});
+for (const roomBackButton of document.querySelectorAll('#settings-screen [data-journey-action="room-back"]')) {
+  roomBackButton.addEventListener('click', () => stopConversationPopupPreview());
+}
+new MutationObserver(() => {
+  if (!document.body.classList.contains('settings-screen-active') && !document.body.classList.contains('journey-room-lit')) {
+    stopConversationPopupPreview();
+  }
+}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+// Audio (BGM + SE) settings apply on change like the other categories (no save button): each toggle/slider PATCHes
+// its single key; the persisted response is applied to the controller without restarting playing sources. Changing
+// SE settings plays a single confirmation click when SE is enabled with non-zero volume.
 document.querySelector('#audio-bgm-enabled').addEventListener('change', (event) => saveAudioSettings({ bgm_enabled: event.target.checked }).catch(reportError));
-document.querySelector('#audio-bgm-volume').addEventListener('change', (event) => saveAudioSettings({ bgm_volume: Number(event.target.value) }).catch(reportError));
-document.querySelector('#settings-back-to-title').addEventListener('click', () => showScreen('title'));
+document.querySelector('#audio-bgm-volume').addEventListener('input', (event) => {
+  renderAudioVolumeValue(audioSettingsElements().bgmVolumeValue, Number(event.target.value));
+});
+document.querySelector('#audio-bgm-volume').addEventListener('change', (event) => {
+  const volume = Number(event.target.value);
+  renderAudioVolumeValue(audioSettingsElements().bgmVolumeValue, volume);
+  saveAudioSettings({ bgm_volume: volume }).catch(reportError);
+});
+document.querySelector('#audio-se-enabled').addEventListener('change', (event) => {
+  saveAudioSettings({ se_enabled: event.target.checked })
+    .then((saved) => {
+      if (saved.se_enabled && saved.se_volume > 0) playSe('ui-select');
+    })
+    .catch(reportError);
+});
+document.querySelector('#audio-se-volume').addEventListener('input', (event) => {
+  renderAudioVolumeValue(audioSettingsElements().seVolumeValue, Number(event.target.value));
+});
+document.querySelector('#audio-se-volume').addEventListener('change', (event) => {
+  const volume = Number(event.target.value);
+  renderAudioVolumeValue(audioSettingsElements().seVolumeValue, volume);
+  saveAudioSettings({ se_volume: volume })
+    .then((saved) => {
+      if (saved.se_enabled && saved.se_volume > 0) playSe('ui-select');
+    })
+    .catch(reportError);
+});
+document.querySelector('#audio-custom-bgm').addEventListener('change', (event) => {
+  const value = event.target.value;
+  saveCustomBgmSetting(value === '' ? null : value).catch(reportError);
+});
+document.querySelector('#settings-back-to-title').addEventListener('click', () => {
+  playSe('ui-cancel');
+  showScreen('title');
+});
 for (const tab of document.querySelectorAll('.settings-category-tab')) {
-  tab.addEventListener('click', () => selectSettingsCategory(tab.dataset.settingsCategory));
+  tab.addEventListener('click', () => {
+    selectSettingsCategory(tab.dataset.settingsCategory);
+    playSe('ui-select');
+  });
+}
+document.querySelector('#lmstudio-settings-form').addEventListener('submit', (event) => event.preventDefault());
+for (const button of document.querySelectorAll('.settings-provider-option')) {
+  button.addEventListener('click', () => {
+    playSe('ui-select');
+    selectSettingsProvider(button.dataset.llmProvider).catch(reportError);
+  });
 }
 for (const input of [document.querySelector('#lmstudio-host'), document.querySelector('#lmstudio-port')]) {
   // No save button: a committed host/port edit applies on change (blur, or Enter which blurs).
@@ -16318,23 +19900,37 @@ for (const input of [document.querySelector('#lmstudio-host'), document.querySel
 document.querySelector('#lmstudio-model').addEventListener('change', () => saveLmStudioSettings().catch(reportError));
 document.querySelector('#lmstudio-thinking-effort').addEventListener('change', () => saveLmStudioSettings().catch(reportError));
 document.querySelector('#fetch-lmstudio-models').addEventListener('click', () => fetchLmStudioModels().catch(reportError));
+const geminiApiKeyInput = document.querySelector('#gemini-api-key');
+geminiApiKeyInput.addEventListener('change', () => saveGeminiSettings().catch(reportError));
+geminiApiKeyInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    geminiApiKeyInput.blur();
+  }
+});
+document.querySelector('#gemini-model').addEventListener('change', () => saveGeminiSettings().catch(reportError));
+document.querySelector('#fetch-gemini-models').addEventListener('click', () => fetchGeminiModels().catch(reportError));
 document.querySelector('#slot-load-resume-play').addEventListener('click', () => resumePlayFromSlotLoad().catch(reportError));
-document.querySelector('#back-to-title-screen').addEventListener('click', () => showScreen('title'));
-document.querySelector('#slot-load-delete-confirm-submit').addEventListener('click', () => confirmDeleteSlot().catch(reportError));
+document.querySelector('#back-to-title-screen').addEventListener('click', () => {
+  playSe('ui-cancel');
+  showScreen('title');
+});
 document.querySelector('#slot-load-delete-confirm-cancel').addEventListener('click', () => closeDeleteSlotDialog());
+document.querySelector('#slot-load-delete-confirm-submit').addEventListener('click', () => confirmDeleteSlot().catch(reportError));
 document.querySelector('#delete-character-memory').addEventListener('click', () => deleteCharacterRecords('memory').catch(reportError));
 document.querySelector('#delete-character-skills').addEventListener('click', () => deleteCharacterRecords('skills').catch(reportError));
 document.querySelector('#delete-character-work-records').addEventListener('click', () => deleteCharacterRecords('work_records').catch(reportError));
 
-// ===== Practical dungeon (実践) =====
+// ===== Dungeon =====
 // 盤が画面の主役で、右の細い柱に階と手目・主人公と同行者の札・会話とこれまでの出来事の記録・魔法と持ち物が並ぶ。入る前は盤と同じ
-// 敷石と灯りの間に、誰と潜るかと何を持って潜るかが並ぶ。決まり（/api/dungeon/*）・操作（方向キー・スペース・エンター・Esc）・照準と
+// 敷石と光源の間に、誰と探索するかと何を持って探索するかが並ぶ。規則（/api/dungeon/*）・操作（方向キー・スペース・エンター・Esc）・照準と
 // 対象選びの手順・同行者との会話の仕組み（共有の runAssistantSseStream と createMessageRows）はそのままで、見た目と動きと配置だけを
 // この区画が持つ。盤の 1 マスの大きさ・追従・端止めは /dungeonCamera.js の純関数、盤の印は /dungeonMarks.js の SVG。
 //
-// 画面の状態は #academy-dungeon-screen の data-scene（entry / play / result）・data-companion（none / present）・data-motion に出す。
+// 画面の状態は #academy-dungeon-screen の data-scene（entry / play / result）・data-companion（none / present）・data-motion・
+// data-depth-tier（盤が出ている間の層: shallow＝1〜5 階 / deep＝6 階から下）・data-overview（階の全体を引いて見ている間 on / off）に出す。
 // data-turn は描き直しを終えた手番、data-render は描き直しの通し番号（手番が進まなかった応答でも進む）、data-fx-folded は直前の
-// 手番の入れ替わりで畳んだ演出の数（撮影道具が読む）。
+// 手番の入れ替わりで畳んだ演出の数（撮影ツールが読む）。
 let currentDungeonView = null;
 let dungeonActionInFlight = false;
 // A companion run end defers its finalize -> bank -> clear so the exit returns to the room at once; the finalize runs in
@@ -16359,6 +19955,29 @@ let dungeonEntryConsumables = [];
 // The companion reply is streaming (sent, not yet settled): the journal shows the waiting dots and the board keeps
 // the speaker in the window.
 let dungeonTalkPending = false;
+// The companion's milestone callout (POST /api/dungeon/companion/callout) in flight, as a promise that always settles
+// without throwing; null when none is in flight.
+let dungeonCalloutInFlight = null;
+// 盤の上の離れた敵を押したときに撃つ攻撃魔法（6 属性のどれか・貫通）。探索ごとに主人公のいちばん強い属性から始まり、札か数字キーで
+// 攻撃魔法を撃つたびにその魔法へ替わる。{ run_id, kind: 'cast' | 'pierce_spell', element（貫通は null） }。
+let dungeonAimSpell = null;
+// 柱の魔法の札の並び（数字キー 1〜9 がこの順に撃つ）。[{ action }]。
+let dungeonSpellSlots = [];
+// 手番の要求が飛んでいる間（会話や入場の待機は含まない）。この間に来た次の一手は最後の一つだけを持ち、応答のすぐ後に撃つ。
+let dungeonTurnInFlight = false;
+let dungeonBufferedAction = null;
+// 離れた升目へ一歩ずつ歩いている間の印（歩きごとに新しい object）。null なら歩いていない。null に戻すと次の一歩を出さずに止まる。
+let dungeonAutoMove = null;
+// 歩きを止めた pointerdown に続く click は、止めるだけで終わらせる。
+let dungeonStopClick = false;
+// 階の全体を引いて見ている間（縮小地図・M・Tab で入り、もう一度押すか Esc・行動で戻る）。
+let dungeonOverview = false;
+// 深層（冷たい石と深層の曲）が始まる階。
+const DUNGEON_DEEP_FLOOR = 6;
+// 自動移動の一歩の間隔（要求を出してから次の要求を出すまで）。歩く音の間引き（120ms）より少し長く取り、一歩ごとに音が鳴る。
+const DUNGEON_AUTO_MOVE_STEP_MS = 130;
+// 引いた盤が追従の位置へ戻りきるまでの長さ（styles/dungeon.css の .dn-board の移ろいより少し長い）。
+const DUNGEON_OVERVIEW_RETURN_MS = 180;
 
 const DN_CELL_MIN = 44;
 const DN_CELL_MAX = 72;
@@ -16368,13 +19987,9 @@ const DN_TARGET_CELLS = 8;
 const DN_LIGHT_MS = 200;
 const DN_LIGHT_MIN_MS = 60;
 
-// 大きな画面ではダンジョンの画面が CSS の zoom で大きく描かれる（style.css の大きな画面の節）。getBoundingClientRect は
-// 描かれた px を返すので、盤の中の位置（zoom の内側の px）として使う矩形はその倍率で割って返す。
+// 単一舞台フレームの CSS zoom で描かれた要素の矩形を舞台論理座標（1440×900）の px へ変換して返す。
 function dungeonLocalRect(node) {
-  const zoom = node.currentCSSZoom;
-  if (!(zoom > 0)) throw new Error('dungeon: currentCSSZoom must be a positive number');
-  const r = node.getBoundingClientRect();
-  return { left: r.left / zoom, top: r.top / zoom, right: r.right / zoom, bottom: r.bottom / zoom, width: r.width / zoom, height: r.height / zoom };
+  return stageLocalRect(node);
 }
 
 const DUNGEON_MAGIC_LABELS = { light: '光', dark: '闇', fire: '火', water: '水', earth: '土', wind: '風' };
@@ -16382,10 +19997,14 @@ const DUNGEON_ABILITY_LABELS = { strength: '筋力', agility: '瞬発力', acade
 const DUNGEON_ASSET_BASE = '/canonical/dungeon';
 const DUNGEON_PLAYER_NAME = '主人公';
 const DUNGEON_HELP_KEYS = [
-  ['方向キー', '移動'],
-  ['スペース', '待機'],
-  ['エンター', '階段を降りる'],
-  ['Esc', '会話の欄・記録から盤へ戻る・照準をやめる']
+  ['WASD / 矢印', '移動'],
+  ['1〜9', '魔法'],
+  ['M / Tab', '全体を見る'],
+  ['Space', '待機'],
+  ['Enter', '階段を降りる'],
+  ['隣のマスを押す', '移動・攻撃'],
+  ['自分のマスを押す', '待機・階段を降りる'],
+  ['Esc', '閉じる']
 ];
 const DUNGEON_RESULT_HEADINGS = { retreated: '撤退しました', cleared: 'ダンジョン制覇', dead: '力尽きました' };
 // Element events (cast / enemy_attack) play per-element asset sprites (a traveling bolt + a hit burst); melee
@@ -16399,14 +20018,12 @@ const DUNGEON_DESCENT_DARK_HOLD_MS = 200;
 const DUNGEON_EXIT_LOADING_COPY = { title: '自室へ戻ります', status: '探索の後片付けを続けながら自室を開いています。' };
 // Where the prep screen was reached from, by global play mode: routing reaches it from the hub (a hub dispatch), loop
 // from the academy map. A failed enter lands where the player can act again — routing back on the prep screen, loop in
-// the room. The way back leads to the origin: loop always offers it; routing offers it only on the prep screen a failed
-// enter landed on (from the hub the player only dives, and the exit keeps repeated failures from shutting them in).
+// the room. The way back leads to the origin: loop to the academy map; routing to the hub without spending the week (no
+// run is held on the prep screen, so the dispatch's week is given back).
 const DUNGEON_ENTRY_ORIGINS = {
-  loop: { backLabel: '学院マップに戻る', back: async () => showScreen('academy-map'), backOnlyAfterEnterFailure: false, enterFailedScreen: 'academy-room' },
-  routing: { backLabel: 'ハブへ戻る', back: () => returnToRoutingHubFromPlace(), backOnlyAfterEnterFailure: true, enterFailedScreen: 'academy-dungeon' }
+  loop: { backLabel: '学院マップへ戻る', back: async () => showScreen('academy-map'), enterFailedScreen: 'academy-room' },
+  routing: { backLabel: '案内人の部屋へ戻る', back: () => returnToRoutingHubBeforeEntry('academy-dungeon'), enterFailedScreen: 'academy-dungeon' }
 };
-// Set by a failed enter and consumed by the next dungeon screen refresh — the landing of that failure.
-let dungeonEnterFailed = false;
 function dungeonEntryOrigin() {
   if (!Object.hasOwn(DUNGEON_ENTRY_ORIGINS, currentPlayMode)) throw new Error(`dungeon entry: unknown play mode ${JSON.stringify(currentPlayMode)}`);
   return DUNGEON_ENTRY_ORIGINS[currentPlayMode];
@@ -16444,19 +20061,26 @@ const dn = {
   entities: dungeonNode('#dungeon-entities'),
   effects: dungeonNode('#dungeon-effects'),
   voices: dungeonNode('#dungeon-voices'),
+  guide: dungeonNode('#dungeon-guide'),
+  minimap: dungeonNode('#dungeon-minimap'),
+  minimapMap: dungeonNode('#dungeon-minimap-map'),
   veil: dungeonNode('#dungeon-veil'),
   floorMark: dungeonNode('#dungeon-floor-mark'),
   hurt: dungeonNode('#dungeon-hurt'),
+  entry: dungeonNode('#dungeon-entry'),
   entryParty: dungeonNode('#dungeon-entry-party'),
   entryCompanion: dungeonNode('#dungeon-entry-companion'),
   entryCompanionToggle: dungeonNode('#dungeon-entry-companion-toggle'),
   entryCompanionName: dungeonNode('#dungeon-entry-companion-name'),
+  entryCompanionHint: dungeonNode('#dungeon-entry-companion-hint'),
   entryTether: dungeonNode('#dungeon-entry-tether'),
   entryApart: dungeonNode('#dungeon-entry-apart'),
   entryApartMark: dungeonNode('#dungeon-entry-apart-mark'),
+  entryApartHint: dungeonNode('#dungeon-entry-apart-hint'),
   entryKit: dungeonNode('#dungeon-entry-kit'),
   entryFace: dungeonNode('#dungeon-entry-face'),
   dive: dungeonNode('#dungeon-dive'),
+  diveFloor6: dungeonNode('#dungeon-dive-floor6'),
   entryBack: dungeonNode('#dungeon-back-to-map'),
   result: dungeonNode('#dungeon-result'),
   resultTitle: dungeonNode('#dungeon-result-title'),
@@ -16469,6 +20093,9 @@ const dn = {
   help: dungeonNode('#dungeon-help-button'),
   party: dungeonNode('#dungeon-party'),
   journal: dungeonNode('#dungeon-journal'),
+  battle: dungeonNode('#dungeon-battle'),
+  battleToggle: dungeonNode('#dungeon-battle-toggle'),
+  battleLog: dungeonNode('#dungeon-battle-log'),
   talkInput: dungeonNode('#dungeon-talk-input'),
   talkSend: dungeonNode('#dungeon-talk-send'),
   targeting: dungeonNode('#dungeon-targeting'),
@@ -16477,7 +20104,6 @@ const dn = {
   helpModal: dungeonNode('#dungeon-help-modal'),
   helpBody: dungeonNode('#dungeon-help-body'),
   retreatModal: dungeonNode('#dungeon-retreat-modal'),
-  retreatMessage: dungeonNode('#dungeon-retreat-message'),
   retreatYes: dungeonNode('#dungeon-retreat-yes'),
   detailModal: dungeonNode('#dungeon-detail-modal'),
   detailTitle: dungeonNode('#dungeon-detail-title'),
@@ -16487,19 +20113,54 @@ const dn = {
 // The dungeon windows that make the board keyboard-inert (help, retreat confirm, actor detail, equipment).
 const DUNGEON_MODALS = [dn.helpModal, dn.retreatModal, dn.detailModal, dn.equipModal];
 
+// 盤の効果音（歩く・打ちかかる・唱える・着弾・かわす・傷を負う・階を下りる・拾う）。出口は共通の SE の出口で、SE の入切と音量に従う。
+const dungeonSe = createDungeonSePlayer({
+  getOutput: () => bgmController.seOutput()?.destination ?? null,
+  nowImpl: () => performance.now()
+});
+
 const dungeonReducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 const dungeonReducedMotion = () => dungeonReducedMotionQuery.matches;
 const syncDungeonMotion = () => { dungeonRoot.dataset.motion = dungeonReducedMotion() ? 'reduced' : 'full'; };
 syncDungeonMotion();
 dungeonReducedMotionQuery.addEventListener('change', syncDungeonMotion);
 
-for (const node of document.querySelectorAll('#academy-dungeon-screen [data-crest]')) node.innerHTML = heroCrestSvg();
-// 入る前の画面の地は実践の行き先の絵（入るときの待ちと同じ一枚 = destinationArt）。潜るのアイコンは盤の下り階段と同じ印、
+for (const node of document.querySelectorAll('#academy-dungeon-screen [data-crest]')) node.innerHTML = dungeonIcon('crest');
+// 入る前の画面の地はダンジョンの行き先の絵（入場の待機画面と同じ一枚 = destinationArt）。入場のアイコンは石の門の口へ降りる絵、
 // 同行の印は相棒の札の右下と、同行できないときの印の二か所に置く。
 dungeonRoot.style.setProperty('--dungeon-entry-art', `url('${destinationArt('dungeon')}')`);
-dn.dive.innerHTML = stairsDownSvg();
+// 5 階の主を倒したセーブでは、入場のアイコンが段の上り口に二つ並ぶ（1 階から・6 階から）。どちらも同じ入場の絵で、
+// 二つ並んだときだけ右下に階の数を小さく添える。読み上げの名とホバー案内は並び方に合わせて入れ替える。
+const DUNGEON_DIVE_LABELS = { single: '潜る', floor1: '1 階から潜る', floor6: '6 階から潜る' };
+for (const [button, depth] of [[dn.dive, '1'], [dn.diveFloor6, '6']]) {
+  const label = button.getAttribute('aria-label');
+  if (typeof label !== 'string' || label === '') throw new Error(`dungeon entry: #${button.id} is missing aria-label`);
+  button.innerHTML = dungeonIcon('dive');
+  const mark = document.createElement('span');
+  mark.className = 'dn-entry-dive-depth';
+  mark.setAttribute('aria-hidden', 'true');
+  mark.textContent = depth;
+  const hint = document.createElement('span');
+  hint.className = 'dn-entry-hint dn-entry-ellipse';
+  hint.setAttribute('aria-hidden', 'true');
+  hint.textContent = label;
+  button.append(mark, hint);
+}
+function labelDungeonDive(button, label) {
+  button.setAttribute('aria-label', label);
+  button.querySelector('.dn-entry-hint').textContent = label;
+}
 dn.entryTether.innerHTML = companyTetherSvg();
 dn.entryApartMark.innerHTML = companyTetherSvg();
+// 右の柱の操作のうち操作案内・戦況の記録は、ダンジョンの柱の印を持つ字の無いアイコンのボタン。読み上げの名は markup の aria-label で、
+// 寄せたときに出る名（data-hint）も同じ語にする。撤退と会話を送るは昼の標準アイコン（.day-sigil-button）。
+for (const [button, kind] of [[dn.help, 'guide'], [dn.battleToggle, 'history']]) {
+  const label = button.getAttribute('aria-label');
+  if (typeof label !== 'string' || label === '') throw new Error(`dungeon rail: #${button.id} is missing aria-label`);
+  button.innerHTML = dungeonControlSigilSvg(kind);
+  button.dataset.hint = label;
+}
+dn.retreat.dataset.hint = dn.retreat.getAttribute('aria-label');
 
 // server の応答に必ずある field を取る。欠けていれば client と server の食い違いなので止める（空の値で続けない）。
 function requiredDungeonField(payload, key, label) {
@@ -16535,8 +20196,6 @@ async function refreshDungeonScreen() {
   // reachable, so this is a no-op in the normal flow; ensuring it here makes the screen self-sufficient. A fetch
   // failure throws (fail-fast) — an explicit precondition load, not a silent fallback.
   if (!selectableCharacters.length) await refreshCharacters();
-  const afterEnterFailure = dungeonEnterFailed;
-  dungeonEnterFailed = false;
   const view = await getJson('/api/dungeon/state');
   if (view && view.pending_finalize) {
     // A run is held awaiting its deferred finalize (reloaded mid-exit, or a prior background finalize failed). Resume
@@ -16550,13 +20209,13 @@ async function refreshDungeonScreen() {
     renderDungeonPlay(view);
     return;
   }
-  await renderDungeonEntry({ afterEnterFailure });
+  await renderDungeonEntry();
 }
 
-// ── 入る前: 潜る支度。場所の絵（地下へ降りる黒い石のアーチ）を画面いっぱいに敷き、アーチの奥の段の上り口に潜るのアイコンが灯る。段の
-// 手前の床に誰と潜るか（主人公の紋と相棒の札。札を押すと同行とひとりが切り替わる）が立ち、足もとに何を持って潜るか（台の一列）が
+// ── 入る前: 探索支度。場所の絵（地下へ降りる黒い石のアーチ）を画面いっぱいに敷き、アーチの奥の段の上り口に探索アイコンが表示される。段の
+// 手前の床に誰と探索するか（主人公の紋と相棒の札。札を押すと同行とひとりが切り替わる）が立ち、足もとに何を持って探索するか（台の一列）が
 // 並ぶ。字は場所の名・人の名・品の名と個数だけで、説明の地の文も字のボタンも置かない ─────────────────────────────────────────────
-async function renderDungeonEntry({ afterEnterFailure }) {
+async function renderDungeonEntry() {
   currentDungeonView = null;
   dungeonChatMessages = [];
   dungeonBoard.signature = null;
@@ -16564,7 +20223,9 @@ async function renderDungeonEntry({ afterEnterFailure }) {
   foldDungeonEffects();
   clearDungeonVoice();
   for (const modal of DUNGEON_MODALS) modal.hidden = true;
+  resetDungeonBoardModes();
   dungeonRoot.dataset.scene = 'entry';
+  delete dungeonRoot.dataset.depthTier;
   dungeonRoot.dataset.companion = 'none';
   delete dungeonRoot.dataset.outcome;
   dn.result.hidden = true;
@@ -16576,27 +20237,40 @@ async function renderDungeonEntry({ afterEnterFailure }) {
   clearDungeonJournal();
   dungeonPartyCast = null;
   dn.dive.disabled = true;
+  dn.diveFloor6.disabled = true;
   const origin = dungeonEntryOrigin();
-  dressSigilButton(dn.entryBack, 'back', origin.backLabel);
-  dn.entryBack.hidden = origin.backOnlyAfterEnterFailure && !afterEnterFailure;
+  dn.entryBack.setAttribute('aria-label', origin.backLabel);
+  dn.entryBack.hidden = false;
   dungeonEquipmentTarget = 'player';
   setDungeonEquipmentStatus('');
   clearDungeonEquipment();
+  requestEquipmentHistoryRewrite();
   const [availability, snapshot, entry] = await Promise.all([
     getJson('/api/dungeon/availability'),
     getJson('/api/equipment'),
     getJson('/api/dungeon/entry-consumables')
   ]);
   dungeonEntryConsumables = requiredDungeonField(entry, 'consumables', '/api/dungeon/entry-consumables');
+  const floor6Unlocked = availability.floor6_entry_unlocked;
+  if (typeof floor6Unlocked !== 'boolean') {
+    throw new Error(`dungeon availability: floor6_entry_unlocked must be a boolean, got ${JSON.stringify(floor6Unlocked)}`);
+  }
+  dn.entry.dataset.dive = floor6Unlocked ? 'choice' : 'single';
+  labelDungeonDive(dn.dive, floor6Unlocked ? DUNGEON_DIVE_LABELS.floor1 : DUNGEON_DIVE_LABELS.single);
+  dn.diveFloor6.hidden = !floor6Unlocked;
   const companion = availability.available ? dungeonEntryCompanion(snapshot) : null;
   dungeonWithCompanion = availability.available;
-  // 同行できないとき（LM 未設定・片づけ中）は、相棒の札の代わりに離れた輪の印だけを薄く置く。理由は印の読み上げの名に持つ。
+  // 同行できないとき（LM 未設定・片づけ中）は、相棒の札の代わりに離れた輪の印だけを薄く置く。理由は印の読み上げの名とホバー案内に持つ。
+  const apartLabel = availability.available ? '' : dungeonUnavailableText(availability.reason);
   dn.entryCompanion.hidden = !availability.available;
   dn.entryApart.hidden = availability.available;
-  dn.entryApartMark.setAttribute('aria-label', availability.available ? '' : dungeonUnavailableText(availability.reason));
-  // 相棒がいなければ、誰が来るかは潜るまで決まらないので、顔も名も無い影の札。
+  dn.entryApartMark.setAttribute('aria-label', apartLabel);
+  dn.entryApartHint.textContent = apartLabel;
+  // 相棒がいなければ、誰が来るかは探索開始まで決まらないので、顔も名も無い影の札。
+  const companionLabel = companion ? `${companion.name}と潜る` : '同行者と潜る';
   dn.entryCompanionToggle.classList.toggle('is-unknown', availability.available && !companion);
-  dn.entryCompanionToggle.setAttribute('aria-label', companion ? `${companion.name}と潜る` : '同行者と潜る');
+  dn.entryCompanionToggle.setAttribute('aria-label', companionLabel);
+  dn.entryCompanionHint.textContent = companionLabel;
   dn.entryFace.hidden = !companion;
   if (companion) dn.entryFace.src = companion.faceUrl;
   else dn.entryFace.removeAttribute('src');
@@ -16605,6 +20279,7 @@ async function renderDungeonEntry({ afterEnterFailure }) {
   syncDungeonCompanyChoice();
   renderDungeonEquipment(snapshot);
   dn.dive.disabled = false;
+  dn.diveFloor6.disabled = !floor6Unlocked;
   dn.dive.focus({ preventScroll: true });
 }
 
@@ -16646,30 +20321,28 @@ dn.entryCompanionToggle.addEventListener('click', () => {
   syncDungeonCompanyChoice();
 });
 
-// 持っていくもの: 足もとの台の一列（左に武器と護符、間を空けて消耗品）。持っている物は琥珀の縁の台に絵が灯って品の名が添い、
+// 持っていくもの: 足もとの台の一列（左に武器と護符、間を空けて消耗品）。持っている物は琥珀の縁の台に絵が表示されて品の名が添い、
 // 持っていない台は破線の縁に絵の影だけが残る（字は置かない）。種類は台の絵が示す: 武器の絵は武器の種類から、護符は護符の絵、
-// 消耗品は属性の色の小瓶に数を添える。武器と護符の台は押すと付け替えの窓が開く（付け替えの手順と API は装備の区画のまま）。
-const DUNGEON_WEAPON_MARKS = { sword: swordSvg, staff: staffSvg, short_rod: wandSvg };
-function dungeonKitItem({ kind, svg = null, vial = false, element = null, label, name = null, count = null, onOpen = null }) {
+// 消耗品は小瓶の絵に属性の色の滲みと数を添える。武器と護符の台は押すと付け替えのダイアログが開く（付け替えの手順と API は装備の区画のまま）。
+function dungeonKitItem({ kind, icon, element = null, label, name = null, count = null, onOpen = null }) {
   const item = document.createElement('li');
   item.className = `dn-kit dn-kit--${kind}${name === null ? ' is-empty' : ''}${element ? ` dn-el-${element}` : ''}`;
   const plate = document.createElement(onOpen ? 'button' : 'span');
   plate.className = 'dn-kit-plate';
+  let plateLabel;
   if (onOpen) {
     plate.type = 'button';
     plate.setAttribute('aria-haspopup', 'dialog');
-    plate.setAttribute('aria-label', `${label}を付け替える`);
+    plateLabel = `${label}を付け替える`;
+    plate.setAttribute('aria-label', plateLabel);
     plate.addEventListener('click', () => { plate.blur(); onOpen(); });
   } else {
     plate.setAttribute('role', 'img');
-    plate.setAttribute('aria-label', name === null ? `${label}なし` : `${label} ${name}${count === null ? '' : ` ${count}個`}`);
+    plate.tabIndex = 0;
+    plateLabel = name === null ? `${label}なし` : `${label} ${name}${count === null ? '' : ` ${count}個`}`;
+    plate.setAttribute('aria-label', plateLabel);
   }
-  if (svg) plate.insertAdjacentHTML('beforeend', svg);
-  if (vial) {
-    const drawn = document.createElement('span');
-    drawn.className = 'dn-kit-vial';
-    plate.append(drawn);
-  }
+  plate.insertAdjacentHTML('beforeend', dungeonIcon(icon));
   if (count !== null) {
     const badge = document.createElement('span');
     badge.className = 'dn-kit-count';
@@ -16683,6 +20356,11 @@ function dungeonKitItem({ kind, svg = null, vial = false, element = null, label,
     body.textContent = name;
     item.append(body);
   }
+  const hint = document.createElement('span');
+  hint.className = 'dn-entry-hint dn-entry-ellipse';
+  hint.setAttribute('aria-hidden', 'true');
+  hint.textContent = plateLabel;
+  item.append(hint);
   return item;
 }
 
@@ -16691,18 +20369,18 @@ function dungeonKitItem({ kind, svg = null, vial = false, element = null, label,
 function renderDungeonEntryKit(view) {
   const weapon = view.slots.weapon?.instance ?? null;
   const amulet = view.slots.amulet?.instance ?? null;
-  if (weapon && !(weapon.weapon_type in DUNGEON_WEAPON_MARKS)) throw new Error(`entry kit: unknown weapon_type ${JSON.stringify(weapon.weapon_type)}`);
+  if (weapon && !(weapon.weapon_type in DUNGEON_WEAPON_ICONS)) throw new Error(`entry kit: unknown weapon_type ${JSON.stringify(weapon.weapon_type)}`);
   const kit = [
-    dungeonKitItem({ kind: 'gear', svg: (weapon ? DUNGEON_WEAPON_MARKS[weapon.weapon_type] : wandSvg)(), label: '武器', name: weapon ? weapon.name : null, onOpen: openDungeonEquipment }),
-    dungeonKitItem({ kind: 'gear', svg: charmSvg(), label: '護符', name: amulet ? amulet.name : null, onOpen: openDungeonEquipment })
+    dungeonKitItem({ kind: 'gear', icon: weapon ? DUNGEON_WEAPON_ICONS[weapon.weapon_type] : 'wand', label: '武器', name: weapon ? weapon.name : null, onOpen: openDungeonEquipment }),
+    dungeonKitItem({ kind: 'gear', icon: 'charm', label: '護符', name: amulet ? amulet.name : null, onOpen: openDungeonEquipment })
   ];
-  if (!dungeonEntryConsumables.length) kit.push(dungeonKitItem({ kind: 'carry', vial: true, label: '消耗品' }));
-  for (const row of dungeonEntryConsumables) kit.push(dungeonKitItem({ kind: 'carry', vial: true, element: row.element ?? null, label: '消耗品', name: row.name, count: row.quantity }));
+  if (!dungeonEntryConsumables.length) kit.push(dungeonKitItem({ kind: 'carry', icon: 'vial', label: '消耗品' }));
+  for (const row of dungeonEntryConsumables) kit.push(dungeonKitItem({ kind: 'carry', icon: 'vial', element: row.element ?? null, label: '消耗品', name: row.name, count: row.quantity }));
   dn.entryKit.replaceChildren(...kit);
 }
 
 function openDungeonEquipment() {
-  dn.equipModal.hidden = false;
+  showDungeonPopup(dn.equipModal);
 }
 
 // ── Practical-dungeon entry equipment (the kit window #dungeon-equip-modal → #dungeon-equipment) ─────────────────────────
@@ -16949,7 +20627,7 @@ function dungeonEquipmentBuddyName(buddy) {
 function buildDungeonEquipmentTargetTab(target, label, activeTarget) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'dungeon-equipment-target';
+  button.className = 'dungeon-equip-target';
   button.dataset.target = target;
   button.setAttribute('role', 'tab');
   const active = target === activeTarget;
@@ -16968,68 +20646,95 @@ function selectDungeonEquipmentTarget(target) {
   if (dungeonLastEquipmentSnapshot) renderDungeonEquipment(dungeonLastEquipmentSnapshot);
 }
 
+// The two slots, side by side: each the slot's mark and, under it, the equipped piece or the candidates of its kind.
 function renderDungeonEquipmentSlots(target, slots, instances) {
   const container = document.querySelector('#dungeon-equipment-slots');
-  const cards = WORKSHOP_EQUIPMENT_KINDS.map((slot) => buildDungeonEquipmentSlotCard(target, slot, slots[slot], instances));
+  const cards = WORKSHOP_EQUIPMENT_KINDS.map((slot) => buildDungeonEquipSlot(target, slot, slots[slot], instances));
   container.replaceChildren(...cards);
 }
 
-// One slot card: an occupied slot shows the equipped instance + a 解除 (unequip) button; an empty slot shows a
-// quiet 未装備 note and — from the owned instances of this kind — the 装備 candidates (a click equips it). A slot
-// with no owned candidate of its kind shows only the quiet empty state (an optional workshop nudge, no new導線).
-function buildDungeonEquipmentSlotCard(target, slot, equippedView, instances) {
+// One slot: its name heading (武器 / 護符), the slot's mark, then — for an occupied slot — the equipped instance detail +
+// the 解除 button, or — for an empty slot — the 未装備 state and, when owned instances of this kind exist, the 手持ちの装備
+// list of candidate buttons (a click equips it).
+function buildDungeonEquipSlot(target, slot, equippedView, instances) {
   const card = document.createElement('div');
-  card.className = 'dungeon-equipment-slot';
+  card.className = 'dungeon-equip-slot';
   card.dataset.slot = slot;
-  const head = document.createElement('p');
-  head.className = 'dungeon-equipment-slot-head';
-  head.textContent = `${workshopKindLabel(slot)}スロット`;
-  card.append(head);
+  const name = document.createElement('p');
+  name.className = 'dungeon-equip-slot-name';
+  name.textContent = workshopKindLabel(slot);
+  card.append(name, dungeonEquipSlotMark(slot, equippedView?.instance ?? null));
   if (equippedView) {
-    card.append(buildDungeonEquipmentEquipped(target, slot, equippedView));
+    card.append(buildDungeonEquipEquipped(target, slot, equippedView));
   } else {
-    card.append(buildDungeonEquipmentEmpty(target, slot, instances.filter((view) => view.instance.kind === slot)));
+    const state = document.createElement('p');
+    state.className = 'dungeon-equip-slot-state';
+    state.textContent = '未装備';
+    card.append(state);
+    const candidates = instances.filter((view) => view.instance.kind === slot);
+    if (candidates.length > 0) card.append(buildDungeonEquipCandidates(target, slot, candidates));
   }
   return card;
 }
 
-function buildDungeonEquipmentEquipped(target, slot, view) {
+// The slot's mark: the hub's picture of the kind (equipmentSlotIcon — the equipped weapon's own type, a wand for an
+// empty weapon slot, the charm), lit when occupied and its shadow on a dashed base when empty. The slot name and state
+// are visible words beside it, so the mark itself is decoration (aria-hidden).
+function dungeonEquipSlotMark(slot, instance) {
+  const mark = document.createElement('span');
+  mark.className = `dungeon-equip-slot-mark${instance ? '' : ' is-empty'}`;
+  mark.setAttribute('aria-hidden', 'true');
+  mark.innerHTML = equipmentSlotIcon(slot, instance);
+  return mark;
+}
+
+// An occupied slot: the equipped instance detail + the 外す button (day standard sigil button) that clears this owner's slot.
+function buildDungeonEquipEquipped(target, slot, view) {
   const wrap = document.createElement('div');
-  wrap.className = 'dungeon-equipment-equipped';
-  wrap.append(buildDungeonEquipmentInstanceDetail(view));
+  wrap.className = 'dungeon-equip-equipped';
+  wrap.append(buildDungeonEquipInstance(view));
   const unequip = document.createElement('button');
   unequip.type = 'button';
-  unequip.className = 'dungeon-equipment-action';
+  unequip.className = 'dungeon-equip-action';
   unequip.dataset.action = 'unequip';
   unequip.dataset.slot = slot;
-  unequip.textContent = '解除';
+  dressDaySigilButton(unequip, 'unequip', '外す');
   unequip.addEventListener('click', () => dungeonUnequip(target, slot).catch(reportDungeonEquipmentError));
   wrap.append(unequip);
   return wrap;
 }
 
-// The full display of an equipped instance: its LLM-authored name, the confirmed identity (種別・属性・階級・出来栄え
-// using the shared closed-set labels), and the base + roll-derived bonus effects (both from the shared effect-entry
-// helper; an empty set reads an honest 「なし」).
-function buildDungeonEquipmentInstanceDetail(view) {
-  const { instance, baseEffects, bonusEffects } = view;
+// The equipped instance detail: its LLM-authored name, the confirmed identity line (dungeonEquipmentInstanceMetaText),
+// and the base / bonus effect rows — each row its chips alone, named for reading only; an empty set shows no row.
+function buildDungeonEquipInstance({ instance, baseEffects, bonusEffects }) {
   const detail = document.createElement('div');
-  detail.className = 'dungeon-equipment-instance';
+  detail.className = 'dungeon-equip-instance';
   detail.dataset.element = instance.element;
   const name = document.createElement('p');
-  name.className = 'dungeon-equipment-instance-name';
+  name.className = 'dungeon-equip-instance-name';
   name.textContent = instance.name;
   const meta = document.createElement('p');
-  meta.className = 'dungeon-equipment-instance-meta';
+  meta.className = 'dungeon-equip-instance-meta';
   meta.textContent = dungeonEquipmentInstanceMetaText(instance);
   const effects = document.createElement('div');
-  effects.className = 'dungeon-equipment-instance-effects';
-  effects.append(
-    buildDungeonEquipmentEffectRow('基礎性能', baseEffects),
-    buildDungeonEquipmentEffectRow('付加性能', bonusEffects)
-  );
+  effects.className = 'dungeon-equip-effects';
+  if (baseEffects.length > 0) effects.append(buildDungeonEquipEffectRow('基礎性能', baseEffects));
+  if (bonusEffects.length > 0) effects.append(buildDungeonEquipEffectRow('付加性能', bonusEffects));
   detail.append(name, meta, effects);
   return detail;
+}
+
+function buildDungeonEquipEffectRow(name, entries) {
+  const row = document.createElement('div');
+  row.className = 'dungeon-equip-effect-row';
+  row.setAttribute('aria-label', name);
+  for (const entry of entries) {
+    const chip = document.createElement('span');
+    chip.className = 'dungeon-equip-effect';
+    chip.textContent = `${entry.label}+${entry.value}`;
+    row.append(chip);
+  }
+  return row;
 }
 
 // The identity line shared by the equipped detail and the candidate row: 種別（武器は weapon_type 併記）・属性・
@@ -17038,90 +20743,57 @@ function dungeonEquipmentInstanceMetaText(instance) {
   return `${workshopKindLabelFull(instance)}・属性${workshopElementLabel(instance.element)}・階級T${instance.tier}・出来栄え${workshopQualityLabel(instance.quality)}`;
 }
 
-function buildDungeonEquipmentEffectRow(label, entries) {
-  const row = document.createElement('div');
-  row.className = 'dungeon-equipment-effect-row';
-  const rowLabel = document.createElement('span');
-  rowLabel.className = 'dungeon-equipment-effect-label';
-  rowLabel.textContent = label;
-  const chips = document.createElement('span');
-  chips.className = 'dungeon-equipment-effect-chips';
-  if (entries.length === 0) {
-    const none = document.createElement('span');
-    none.className = 'dungeon-equipment-effect-none';
-    none.textContent = 'なし';
-    chips.append(none);
-  } else {
-    for (const entry of entries) chips.append(dungeonEquipmentEffectChip(entry));
-  }
-  row.append(rowLabel, chips);
-  return row;
-}
-
-function dungeonEquipmentEffectChip(effect) {
-  const chip = document.createElement('span');
-  chip.className = 'dungeon-equipment-effect';
-  chip.textContent = `${effect.label}+${effect.value}`;
-  return chip;
-}
-
-function buildDungeonEquipmentEmpty(target, slot, candidates) {
-  const wrap = document.createElement('div');
-  wrap.className = 'dungeon-equipment-empty';
-  const note = document.createElement('p');
-  note.className = 'dungeon-equipment-empty-note';
-  note.textContent = '未装備';
-  wrap.append(note);
-  if (candidates.length === 0) {
-    const hint = document.createElement('p');
-    hint.className = 'dungeon-equipment-empty-hint';
-    hint.textContent = 'この種別の装備はまだありません。工房で仕立てられます。';
-    wrap.append(hint);
-    return wrap;
-  }
+// The empty slot's owned instances of its kind under the heading 手持ちの装備 (the list is named by it for reading).
+function buildDungeonEquipCandidates(target, slot, candidates) {
   const list = document.createElement('div');
-  list.className = 'dungeon-equipment-candidates';
-  for (const candidate of candidates) list.append(buildDungeonEquipmentCandidate(target, slot, candidate));
-  wrap.append(list);
-  return wrap;
+  list.className = 'dungeon-equip-candidates';
+  list.setAttribute('role', 'group');
+  const title = document.createElement('p');
+  title.className = 'dungeon-equip-candidates-title';
+  title.id = `dungeon-equip-candidates-title-${slot}`;
+  title.textContent = '手持ちの装備';
+  list.setAttribute('aria-labelledby', title.id);
+  list.append(title, ...candidates.map((view) => buildDungeonEquipCandidate(target, slot, view.instance)));
+  return list;
 }
 
-function buildDungeonEquipmentCandidate(target, slot, view) {
-  const { instance } = view;
+// One candidate button: the instance name + the identity line. A click equips this owned instance into this owner's
+// slot; a failure (e.g. the 一点物排他 error) rejects to the status line.
+function buildDungeonEquipCandidate(target, slot, instance) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'dungeon-equipment-candidate';
+  button.className = 'dungeon-equip-candidate';
   button.dataset.instanceId = instance.instance_id;
   button.dataset.element = instance.element;
   const name = document.createElement('span');
-  name.className = 'dungeon-equipment-candidate-name';
+  name.className = 'dungeon-equip-candidate-name';
   name.textContent = instance.name;
   const meta = document.createElement('span');
-  meta.className = 'dungeon-equipment-candidate-meta';
+  meta.className = 'dungeon-equip-candidate-meta';
   meta.textContent = dungeonEquipmentInstanceMetaText(instance);
   button.append(name, meta);
   button.addEventListener('click', () => dungeonEquip(target, slot, instance.instance_id).catch(reportDungeonEquipmentError));
   return button;
 }
 
-// The run-correction breakdown: the aggregated effects that WILL fold into the run at enter. Scalar effects are
-// listed (in the shared effect-key order) only when non-zero; element_spell_power expands to one row per element
-// (属性別). A null run_equipment — nothing equipped — reads 補正なし (not an empty panel).
+// The run-correction breakdown: the aggregated effects that WILL fold into the run at enter, under the heading 装備補正.
+// Scalar effects are listed (in the shared effect-key order) only when non-zero; element_spell_power expands to one row
+// per element (属性別). A null run_equipment — nothing equipped — reads 補正なし (not an empty list).
 function renderDungeonEquipmentRun(runEffects) {
   const container = document.querySelector('#dungeon-equipment-run');
   const title = document.createElement('p');
-  title.className = 'dungeon-equipment-run-title';
-  title.textContent = 'この潜りに効く補正';
+  title.className = 'dungeon-equip-run-title';
+  title.textContent = '装備補正';
   const body = document.createElement('div');
-  body.className = 'dungeon-equipment-run-body';
+  body.className = 'dungeon-equip-run-body';
   const rows = runEffects ? dungeonRunEquipmentRows(runEffects) : [];
   if (rows.length === 0) {
     const none = document.createElement('p');
-    none.className = 'dungeon-equipment-run-none';
+    none.className = 'dungeon-equip-run-none';
     none.textContent = '補正なし';
     body.append(none);
   } else {
-    for (const row of rows) body.append(buildDungeonEquipmentRunRow(row));
+    for (const row of rows) body.append(buildDungeonEquipRunRow(row));
   }
   container.replaceChildren(title, body);
 }
@@ -17145,14 +20817,14 @@ function dungeonRunEquipmentRows(effects) {
   return rows;
 }
 
-function buildDungeonEquipmentRunRow(row) {
+function buildDungeonEquipRunRow(row) {
   const el = document.createElement('div');
-  el.className = 'dungeon-equipment-run-row';
+  el.className = 'dungeon-equip-run-row';
   const label = document.createElement('span');
-  label.className = 'dungeon-equipment-run-label';
+  label.className = 'dungeon-equip-run-label';
   label.textContent = row.label;
   const value = document.createElement('span');
-  value.className = 'dungeon-equipment-run-value';
+  value.className = 'dungeon-equip-run-value';
   value.textContent = `+${row.value}`;
   el.append(label, value);
   return el;
@@ -17232,31 +20904,29 @@ function dungeonFloorBounds(view) {
   return { minX, minY, maxX, maxY };
 }
 
-// 地物は印の SVG（/dungeonMarks.js）か、落ちている物の絵。
-function dungeonFeatureNode(className, { svg = null, imageUrl = null, label }) {
-  if ((svg === null) === (imageUrl === null)) throw new Error(`dungeon feature ${className} needs exactly one of svg / imageUrl`);
+// 地物は絵一枚: 階段と宝箱は印の絵（/dungeonMarks.js の dungeonIconUrl）、落ちている物は品の絵。
+function dungeonFeatureNode(className, { imageUrl, label }) {
   const node = document.createElement('div');
   node.className = `dn-feature ${className}`;
   node.title = label;
-  if (svg) {
-    node.innerHTML = svg;
-  } else {
-    const img = document.createElement('img');
-    img.alt = '';
-    img.src = imageUrl;
-    node.append(img);
-  }
+  const img = document.createElement('img');
+  img.alt = '';
+  img.src = imageUrl;
+  node.append(img);
   return node;
 }
 
-// 宝箱には絵が無いので、印の宝箱（真上から見た蓋）にする。
-function dungeonItemFeature(item) {
-  if (item.kind === 'treasure_chest') return dungeonFeatureNode('dn-feature--item dn-feature--chest', { svg: chestSvg(), label: item.name });
-  return dungeonFeatureNode('dn-feature--item', { imageUrl: `${DUNGEON_ASSET_BASE}/items/${item.kind}.png`, label: item.name });
+// 宝箱は品の絵の格納先に絵を持たないので、印の宝箱の絵にする（持ち物の行も同じ絵）。
+function dungeonItemImageUrl(kind) {
+  return kind === 'treasure_chest' ? dungeonIconUrl('chest') : `${DUNGEON_ASSET_BASE}/items/${kind}.png`;
 }
 
-// 升目の形は階ごとに 1 回だけ決める: 床は石の割り方（位置から決まる 4 通り）と、北・西・東の壁が落とす影。壁は床に接する所だけが
-// 石組みで、下が床なら手前の面を見せ、床に面した辺に灯りの縁を持つ。床に接しない壁は岩の中（dn-rock）で描かない。
+function dungeonItemFeature(item) {
+  return dungeonFeatureNode(`dn-feature--item${item.kind === 'treasure_chest' ? ' dn-feature--chest' : ''}`, { imageUrl: dungeonItemImageUrl(item.kind), label: item.name });
+}
+
+// 升目の形は階ごとに 1 回だけ決める: 床は石の目地パターン（位置から決まる 4 通り）と、北・西・東の壁が落とす影。壁は床に接する所だけが
+// 石組みで、下が床なら手前の面を見せ、床に面した辺に光の縁を持つ。床に接しない壁は岩の中（dn-rock）で描かない。
 function dungeonCellClass(floorAt, x, y) {
   const variant = ((x * 73856093) ^ (y * 19349663)) >>> 0;
   if (floorAt(x, y)) {
@@ -17278,16 +20948,22 @@ function buildDungeonFloor(view) {
   dungeonBoard.itemNodes.clear();
   dn.tiles.style.setProperty('--dn-cols', view.width);
   dn.tiles.style.setProperty('--dn-rows', view.height);
+  dn.guide.style.setProperty('--dn-cols', view.width);
+  dn.guide.style.setProperty('--dn-rows', view.height);
+  dn.guide.setAttribute('viewBox', `0 0 ${view.width} ${view.height}`);
   const cells = [];
   const floorAt = (x, y) => view.tiles[y]?.[x] === 'floor';
   for (let y = 0; y < view.height; y += 1) {
     for (let x = 0; x < view.width; x += 1) {
       const cell = document.createElement('div');
-      cell.className = dungeonCellClass(floorAt, x, y);
+      // 石の絵は 2×2 升で一枚なので、升目の位置の偶奇（dn-tx / dn-ty）で絵のどの四半分を見せるかを決める。
+      cell.className = `${dungeonCellClass(floorAt, x, y)} dn-tx${x % 2} dn-ty${y % 2}`;
+      cell.dataset.x = String(x);
+      cell.dataset.y = String(y);
       if (view.stairs.x === x && view.stairs.y === y) {
-        cell.append(dungeonFeatureNode('dn-feature--stairs', { svg: stairsDownSvg(), label: '下り階段' }));
+        cell.append(dungeonFeatureNode('dn-feature--stairs', { imageUrl: dungeonIconUrl('stairs-down'), label: '下り階段' }));
       } else if (view.entrance.x === x && view.entrance.y === y) {
-        cell.append(dungeonFeatureNode('dn-feature--entrance', { svg: stairsUpSvg(), label: '入場地点（撤退可）' }));
+        cell.append(dungeonFeatureNode('dn-feature--entrance', { imageUrl: dungeonIconUrl('stairs-up'), label: '入場地点（撤退可）' }));
       }
       cells.push(cell);
     }
@@ -17296,7 +20972,7 @@ function buildDungeonFloor(view) {
   dungeonBoard.cells = cells;
 }
 
-// 灯りの移ろい: 前の移ろいが走っている間に次の手番が来たら、前のものを終わりの姿へ畳んでから次を始める。押し続けで手番が詰まると
+// 照明の移ろい: 前の移ろいが走っている間に次の手番が来たら、前のものを終わりの姿へ畳んでから次を始める。押し続けで手番が詰まると
 // 移ろいの長さも手番の間隔まで縮め、最後の手番の位置に遅れず揃う。
 function updateDungeonLight(view) {
   const now = performance.now();
@@ -17314,7 +20990,7 @@ function updateDungeonLight(view) {
     const visibleRow = view.visible[y];
     for (let x = 0; x < view.width; x += 1) {
       const index = y * view.width + x;
-      // 照らされる升目は、主人公からの距離で灯りの段（0＝足元〜4＝灯りの縁）を持つ。状態＝濃さ×段で比べ、変わった升目だけ書く。
+      // 照らされる升目は、主人公からの距離で明るさの段（0＝足元〜4＝光の縁）を持つ。状態＝濃さ×段で比べ、変わった升目だけ書く。
       const next = visibleRow[x] ? 2 + dungeonLightStep(Math.hypot(x - px, y - py)) : (exploredRow[x] ? 1 : 0);
       const prev = dungeonBoard.light[index];
       if (prev === next) continue;
@@ -17394,7 +21070,7 @@ function dungeonTokenNode({ role, element = null, imageUrl = null, glyph = '', c
   const face = document.createElement('div');
   face.className = 'dn-token-face';
   if (crest) {
-    face.innerHTML = heroCrestSvg();
+    face.innerHTML = dungeonIcon('crest');
   } else if (imageUrl) {
     const img = document.createElement('img');
     img.alt = '';
@@ -17430,6 +21106,8 @@ function upsertDungeonEntity(key, live, x, y, actor, build, { appear }) {
   if (!node) {
     node = document.createElement('div');
     node.className = `dn-entity dn-entity--${key.split(':')[0]}`;
+    node.dataset.x = String(x);
+    node.dataset.y = String(y);
     node.style.transform = transform;
     node.append(build());
     dungeonEntityNodes.set(key, node);
@@ -17438,6 +21116,8 @@ function upsertDungeonEntity(key, live, x, y, actor, build, { appear }) {
     if (appear) dungeonFx.animate(node.firstChild, [{ opacity: 0, filter: 'brightness(0.3)' }, { opacity: 1, filter: 'brightness(1)' }], { duration: 260, easing: 'ease-out' });
     return;
   }
+  node.dataset.x = String(x);
+  node.dataset.y = String(y);
   node.style.transform = transform;
   updateDungeonTokenGauges(node.firstChild, actor);
 }
@@ -17514,6 +21194,9 @@ function layoutDungeonBoard(view, { mode }) {
   const viewH = dn.viewport.clientHeight;
   if (viewW === 0 || viewH === 0) return;
   if (mode === 'reframe' && viewW === dungeonViewportSize.w && viewH === dungeonViewportSize.h) return;
+  // 引いて見ている間にビューポートの大きさが変わったら、追従の位置は主人公を中央に置き直して持つ（引いた盤の上では駒の実測が追従の位置に
+  // ならない）。
+  if (mode === 'reframe' && dungeonOverview) mode = 'center';
   const anchor = mode === 'reframe' ? measureDungeonReframeAnchor() : null;
   const style = getComputedStyle(dn.viewport);
   const fromCell = mode === 'reframe' ? parseFloat(style.getPropertyValue('--dn-cell')) : null;
@@ -17527,8 +21210,8 @@ function layoutDungeonBoard(view, { mode }) {
   const r = view.player_stats.vision_radius;
   const marginX = computeFollowMargin({ visionRadius: r, step, cell, viewSize: viewW });
   const marginY = computeFollowMargin({ visionRadius: r, step, cell, viewSize: viewH });
-  // 端止めは「どの床の升目に立っても主人公を窓の中央に置ける広さ」で取り、灯りをいつも窓の中ほどに置く（床の外接矩形で止めると、
-  // 床の端にいると灯りが窓の隅へ寄る）。
+  // 端止めは「どの床の升目に立っても主人公をビューポートの中央に置ける広さ」で取り、光源をいつもビューポートの中ほどに置く（床の外接矩形で止めると、
+  // 床の端にいると光源がビューポートの隅へ寄る）。
   const bounds = dungeonFloorBounds(view);
   const contentMinX = bounds.minX * step + cell / 2 - viewW / 2;
   const contentMinY = bounds.minY * step + cell / 2 - viewH / 2;
@@ -17551,7 +21234,10 @@ function layoutDungeonBoard(view, { mode }) {
   dungeonCamera = next;
   dungeonViewportSize = { w: viewW, h: viewH };
   const transform = `translate(${-next.x}px, ${-next.y}px)`;
-  if (mode === 'follow') {
+  if (dungeonOverview) {
+    // 引いて見ている間は、追従の位置だけを持ち、盤は一度見た所の全体へ合わせ直す。
+    fitDungeonExploredBoard(view);
+  } else if (mode === 'follow') {
     dn.board.style.transition = '';
     dn.board.style.transform = transform;
   } else {
@@ -17802,7 +21488,7 @@ function spawnCombatWhiff(stage, event, at) {
   ], { duration: COMBAT_FX.whiffMs, easing: 'ease-out' }, () => node.remove());
 }
 
-// 打ち合いの一つ: 当たりは着弾・身を引く動き・浮く数・縁の赤、外れは弾が駒をかすめて抜け駒が身をかわす、空振りは空きの升で散る。
+// 打ち合いの一つ: 命中時は着弾・身を引く動き・浮く数・縁の赤、外れは弾が駒をかすめて抜け駒が身をかわす、空振りは空きの升で散る。
 function playCombatStrike(stage, strike) {
   const { event } = strike;
   const from = stage.tileCenter(event.from.x, event.from.y);
@@ -17929,7 +21615,7 @@ function combatBeatLandMs(stage, index) {
   return combatStrikeDelayMs(index) + stage.flightMs;
 }
 
-// 一つの応答の出来事を、解いた順に strikeStaggerMs ずつ（上限 strikeStaggerCapMs）ずらして流す。beats は
+// 一つの応答の出来事を、解いた順に strikeStaggerMs ずつ（上限 strikeStaggerCapMs）ずらして再生する。beats は
 // [{ event, damage（null なら数を出さない）, onPlayer, crit }]（damage・onPlayer・crit は打ち合いの kind だけが持つ）。
 function playCombatEvents(stage, beats) {
   const painters = beats.map((beat) => {
@@ -18081,12 +21767,39 @@ function readDungeonTurn(prev, next, lines) {
   const pickedItems = prev.floor === next.floor
     ? prev.items.filter((item) => !next.items.some((left) => left.uid === item.uid) && item.x === next.player.x && item.y === next.player.y)
     : [];
-  return { beats, kills, materials, pickedItems, descended: prev.run_id === next.run_id && next.floor !== prev.floor };
+  const moved = prev.floor === next.floor && (prev.player.x !== next.player.x || prev.player.y !== next.player.y);
+  return { beats, kills, materials, pickedItems, moved, descended: prev.run_id === next.run_id && next.floor !== prev.floor };
 }
 
-// 潜りが終わる手番の応答は盤を持たないので、直前の盤の上で出来事だけを読む。
+// 探索が終わる手番の応答は盤を持たないので、直前の盤の上で出来事だけを読む。
 function readDungeonEndedTurn(last, events, lines) {
-  return { beats: readDungeonBeats(last, last, events, lines), kills: [], materials: [], pickedItems: [], descended: false };
+  return { beats: readDungeonBeats(last, last, events, lines), kills: [], materials: [], pickedItems: [], moved: false, descended: false };
+}
+
+// 手番の音: 歩いたら足音、打ち合いは放つ時に（近接と敵の打ちかかりは風を切る音・魔法は属性ごとの唱える音）、着く時に（当たれば
+// 着弾、主人公が受ければ傷の音、外れれば身をかわす音）、拾ったら鈴、階を下りたら下る音。一度の魔法が続けて何体にも当たる（貫通・
+// 範囲）ときは、唱える音は初めの一つだけ。時刻は弾の演出と同じ値で、演出と一緒に畳む。
+function playDungeonTurnSe(reading, stage) {
+  if (reading.moved) dungeonSe.play('step');
+  const reduce = stage.reduced();
+  let lastCast = null;
+  reading.beats.forEach((beat, index) => {
+    const { event } = beat;
+    if (!COMBAT_STRIKE_KINDS.has(event.kind)) return;
+    const launchAt = reduce ? 0 : combatStrikeDelayMs(index);
+    const sameCast = event.kind === 'cast' && lastCast !== null && lastCast.element === event.element && lastCast.from.x === event.from.x && lastCast.from.y === event.from.y;
+    lastCast = event.kind === 'cast' ? event : null;
+    if (!sameCast) {
+      dungeonFx.later(launchAt, () => {
+        if (event.kind === 'cast') dungeonSe.play('cast', { element: event.element });
+        else dungeonSe.play('melee');
+      });
+    }
+    if (event.whiff) return;
+    dungeonFx.later(reduce ? 0 : launchAt + stage.flightMs, () => dungeonSe.play(event.hit ? (beat.onPlayer ? 'hurt' : 'impact') : 'evade'));
+  });
+  if (reading.pickedItems.length) dungeonSe.play('pickup');
+  if (reading.descended) dungeonSe.play('descend');
 }
 
 function playDungeonTurn(reading, next) {
@@ -18106,6 +21819,7 @@ function playDungeonTurn(reading, next) {
   };
   const lastLand = combatBeatLandMs(stage, Math.max(0, reading.beats.findLastIndex((beat) => COMBAT_STRIKE_KINDS.has(beat.event.kind))));
   playCombatEvents(stage, reading.beats);
+  playDungeonTurnSe(reading, stage);
   const killAt = new Map();
   reading.kills.forEach((enemy) => {
     killAt.set(enemy.uid, dungeonTileCenter(enemy.x, enemy.y));
@@ -18124,7 +21838,7 @@ function playDungeonTurn(reading, next) {
 }
 
 // ── 柱: 上（階と手番・主人公と同行者の札）・中（会話とこれまでの出来事）・下（魔法の札・持ち物） ──────────────────────
-// 札は駒と同じ顔（主人公は紋章）に、駒と同じ金の縁と黒い地の目盛りを添える。札は潜りの顔ぶれが変わったときだけ作り、手番ごとには
+// 札は駒と同じ顔（主人公は紋章）に、駒と同じ金の縁と黒い地の目盛りを添える。札は探索の顔ぶれが変わったときだけ作り、手番ごとには
 // 目盛りと数だけを動かす。
 function dungeonPartyCard(key, name, { crest = false, imageUrl = null, onOpen }) {
   const card = document.createElement('div');
@@ -18159,7 +21873,7 @@ function updateDungeonPartyCard(card, name, actor, down) {
   for (const kind of ['hp', 'mp']) {
     const wrap = card.querySelector(`.dn-member-gauge--${kind}`);
     setCombatGauge(wrap.querySelector('.dn-gauge'), actor[kind], actor[`max_${kind}`]);
-    const text = String(actor[kind]);
+    const text = `${actor[kind]} / ${actor[`max_${kind}`]}`;
     const value = wrap.querySelector('.dn-member-value');
     if (value.textContent !== text) value.textContent = text;
   }
@@ -18175,7 +21889,7 @@ function renderDungeonPartyAndDepth(view) {
     const cards = [dungeonPartyCard('player', DUNGEON_PLAYER_NAME, { crest: true, onOpen: () => openDungeonHeroDetail() })];
     if (view.companion) {
       const companion = view.companion;
-      cards.push(dungeonPartyCard('companion', companion.name, { imageUrl: dungeonCompanionFaceUrl(companion), onOpen: () => openDungeonCompanionDetail(currentDungeonView.companion) }));
+      cards.push(dungeonPartyCard('companion', companion.name, { imageUrl: dungeonCompanionFaceUrl(companion), onOpen: () => openDungeonCompanionDetail() }));
     }
     dn.party.replaceChildren(...cards);
   }
@@ -18183,23 +21897,18 @@ function renderDungeonPartyAndDepth(view) {
   if (view.companion) updateDungeonPartyCard(dn.party.querySelector('.dn-member--companion'), view.companion.name, view.companion, view.companion.down);
 }
 
-// 札を押したあとは focus を body へ返す（押した直後の方向キーがそのまま歩きになる）。
-function dungeonActButton({ className, label, cost, title, disabled, onPress }) {
+// 魔法の札: 字を持たないアイコンの札。左上に数字キーの番号、右下に MP の消費、寄せると名（data-hint）が出る。読み上げの名は名と MP と
+// キーの番号。札を押したあとは focus を body へ返す（押した直後の方向キーがそのまま歩きになる）。
+function dungeonSpellCard({ sigil, className, hint, cost, key, disabled, onPress }) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = className;
-  button.title = title;
   button.disabled = disabled;
-  const name = document.createElement('span');
-  name.className = 'dn-card-name';
-  name.textContent = label;
-  button.append(name);
-  if (cost !== null) {
-    const mp = document.createElement('span');
-    mp.className = 'dn-card-cost';
-    mp.textContent = cost;
-    button.append(mp);
-  }
+  button.dataset.hint = hint;
+  button.setAttribute('aria-label', `${hint}・MP${cost}・キー${key}`);
+  button.innerHTML = `${dungeonSpellSigilSvg(sigil)}<span class="dn-card-key" aria-hidden="true"></span><span class="dn-card-cost" aria-hidden="true"></span>`;
+  button.querySelector('.dn-card-key').textContent = String(key);
+  button.querySelector('.dn-card-cost').textContent = String(cost);
   button.addEventListener('click', () => {
     button.blur();
     onPress();
@@ -18216,33 +21925,68 @@ function renderDungeonSpells(view) {
   if (!pierce || pierce.action_type !== 'pierce_spell' || typeof pierce.can_use !== 'boolean') throw new Error('dungeon view is missing pierce_spell');
   if (!evasion || evasion.action_type !== 'evasion_spell' || typeof evasion.can_use !== 'boolean' || typeof evasion.active !== 'boolean') throw new Error('dungeon view is missing evasion_spell');
   const signature = JSON.stringify([view.player.mp, view.castable_elements, healing, pierce, evasion]);
-  if (signature === dungeonSpellSignature) return;
+  if (signature === dungeonSpellSignature) {
+    markDungeonAimSpell();
+    return;
+  }
   dungeonSpellSignature = signature;
+  // 札は配置順の番号で撃つ（数字キー 1〜9 と同じ口）。
+  const slots = [];
+  const slot = (action) => {
+    const index = slots.length;
+    slots.push({ action });
+    return () => fireDungeonSpellSlot(index);
+  };
+  const card = (spec, action) => dungeonSpellCard({ ...spec, key: slots.length + 1, onPress: slot(action) });
   const buttons = view.castable_elements.map((spell) => {
-    const button = dungeonActButton({
+    const button = card({
+      sigil: spell.element,
       className: `dn-card dn-el-${spell.element}`,
-      label: DUNGEON_MAGIC_LABELS[spell.element] ?? spell.element,
-      cost: `${spell.mp_cost}`,
-      title: `${spell.label} 威力${spell.power} / MP${spell.mp_cost}`,
-      disabled: view.player.mp < spell.mp_cost,
-      onPress: () => dungeonDo({ type: 'cast', element: spell.element }).catch(reportError)
-    });
+      hint: `${DUNGEON_MAGIC_LABELS[spell.element]} 威力${spell.power}`,
+      cost: spell.mp_cost,
+      disabled: view.player.mp < spell.mp_cost
+    }, { type: 'cast', element: spell.element });
     button.dataset.element = spell.element;
     return button;
   });
-  buttons.push(dungeonActButton({ className: 'dn-card dn-card--craft', label: '回復', cost: `${healing.mp_cost}`, title: `自己回復 +${healing.heal_amount} / MP${healing.mp_cost}`, disabled: !healing.can_use, onPress: () => dungeonDo({ type: 'heal_spell' }).catch(reportError) }));
-  buttons.push(dungeonActButton({ className: 'dn-card dn-card--craft', label: '貫通', cost: `${pierce.mp_cost}`, title: `貫通魔法（防御無視）威力${pierce.power} / MP${pierce.mp_cost}`, disabled: !pierce.can_use, onPress: () => dungeonDo({ type: 'pierce_spell' }).catch(reportError) }));
-  buttons.push(dungeonActButton({
+  buttons.push(card({ sigil: 'heal', className: 'dn-card dn-card--craft', hint: `回復 +${healing.heal_amount}`, cost: healing.mp_cost, disabled: !healing.can_use }, { type: 'heal_spell' }));
+  buttons.push(card({ sigil: 'pierce', className: 'dn-card dn-card--craft', hint: `貫通 威力${pierce.power}`, cost: pierce.mp_cost, disabled: !pierce.can_use }, { type: 'pierce_spell' }));
+  buttons.push(card({
+    sigil: 'evasion',
     className: `dn-card dn-card--craft${evasion.active ? ' is-active' : ''}`,
-    label: evasion.active ? `回避 残${evasion.turns_remaining}` : '回避',
-    cost: `${evasion.mp_cost}`,
-    title: evasion.active
-      ? `回避魔法（発動中・残り${evasion.turns_remaining}ターン）回避+${evasion.evasion_bonus} / MP${evasion.mp_cost}`
-      : `回避魔法（${evasion.duration}ターン）回避+${evasion.evasion_bonus} / MP${evasion.mp_cost}`,
-    disabled: !evasion.can_use,
-    onPress: () => dungeonDo({ type: 'evasion_spell' }).catch(reportError)
-  }));
+    hint: evasion.active ? `回避 +${evasion.evasion_bonus} 残${evasion.turns_remaining}` : `回避 +${evasion.evasion_bonus}`,
+    cost: evasion.mp_cost,
+    disabled: !evasion.can_use
+  }, { type: 'evasion_spell' }));
+  dungeonSpellSlots = slots;
   dn.spells.replaceChildren(...buttons);
+  markDungeonAimSpell();
+}
+
+// 探索の始めに、盤の敵を押して撃つ魔法を主人公のいちばん強い属性（威力が同じなら配列の先頭）に置く。
+function syncDungeonAimSpell(view) {
+  if (dungeonAimSpell?.run_id === view.run_id) return;
+  if (!Array.isArray(view.castable_elements) || view.castable_elements.length === 0) throw new Error('dungeon view is missing castable_elements');
+  const strongest = view.castable_elements.reduce((best, spell) => (spell.power > best.power ? spell : best));
+  dungeonAimSpell = { run_id: view.run_id, kind: 'cast', element: strongest.element };
+}
+
+// 盤の敵を押して撃つ魔法の札に印（is-aim）を付ける。
+function markDungeonAimSpell() {
+  dungeonSpellSlots.forEach(({ action }, index) => {
+    const aimed = action.type === dungeonAimSpell.kind && (action.type !== 'cast' || action.element === dungeonAimSpell.element);
+    dn.spells.children[index].classList.toggle('is-aim', aimed);
+  });
+}
+
+// 札か数字キーで魔法を撃つ。攻撃魔法（6 属性・貫通）なら、盤の敵を押して撃つ魔法もその魔法に替える。対象はいちばん近い見えている敵。
+function fireDungeonSpellSlot(index) {
+  const slot = dungeonSpellSlots[index];
+  if (!slot || !currentDungeonView) return;
+  if (slot.action.type === 'cast') dungeonAimSpell = { run_id: currentDungeonView.run_id, kind: 'cast', element: slot.action.element };
+  else if (slot.action.type === 'pierce_spell') dungeonAimSpell = { run_id: currentDungeonView.run_id, kind: 'pierce_spell', element: null };
+  markDungeonAimSpell();
+  requestDungeonAction(slot.action);
 }
 
 // The compact effect summary shown on a consumable chip. effect_kind is a closed engine set — an unknown
@@ -18313,10 +22057,8 @@ function renderDungeonCarry(view) {
     button.type = 'button';
     button.className = 'dn-carry-row dn-carry-row--use';
     button.dataset.key = `item:${item.kind}`;
-    button.innerHTML = item.kind === 'treasure_chest'
-      ? `<span class="dn-carry-icon">${chestSvg()}</span><span class="dn-carry-name"></span><span class="dn-carry-count"></span>`
-      : '<img class="dn-carry-icon" alt=""><span class="dn-carry-name"></span><span class="dn-carry-count"></span>';
-    if (item.kind !== 'treasure_chest') button.querySelector('.dn-carry-icon').src = `${DUNGEON_ASSET_BASE}/items/${item.kind}.png`;
+    button.innerHTML = '<img class="dn-carry-icon" alt=""><span class="dn-carry-name"></span><span class="dn-carry-count"></span>';
+    button.querySelector('.dn-carry-icon').src = dungeonItemImageUrl(item.kind);
     button.querySelector('.dn-carry-name').textContent = item.name;
     button.querySelector('.dn-carry-count').textContent = `×${item.count}`;
     button.addEventListener('click', () => { button.blur(); dungeonDo({ type: 'use_item', item_kind: item.kind }).catch(reportError); });
@@ -18338,17 +22080,31 @@ function renderDungeonCarry(view) {
   dn.carry.hidden = rows.length === 0;
 }
 
-// 記録: 柱の中ほどは、この潜りの会話と出来事が起きた順に並ぶ 1 本の記録で、札のすぐ下から書き始め、溢れたら上へ遡れる。出来事の
-// 行は手番ごとに末尾へ足すだけで、読み返している間（末尾から離れている間）は位置を奪わない。
+// 柱の中ほどは二つに分かれる。上の対話の領域（#dungeon-journal）には同行者との会話・節目の声かけ・階の区切り・探索の始まりの地の文だけが残り、手番ごとの
+// 出来事（与えた傷・受けた傷・拾った物・できなかった手）は下の戦況の帯（#dungeon-battle-log）へ書く。帯は畳んでいる間は末尾の 2 行
+// だけを見せ、帯かアイコンを押すと履歴が開いて上へ遡れる。ひとりで探索するときは対話の領域が無く、帯が柱の中ほどを埋めて履歴を見せる。
 const dungeonJournal = { talkCommitted: 0, live: null };
 
-function dungeonJournalAtEnd() {
-  return dn.journal.scrollHeight - dn.journal.scrollTop - dn.journal.clientHeight < 8;
+function dungeonScrollAtEnd(node) {
+  return node.scrollHeight - node.scrollTop - node.clientHeight < 8;
+}
+
+function dungeonFloorMarkNode(floor) {
+  const mark = document.createElement('p');
+  mark.className = 'dn-event dn-event--floor';
+  mark.textContent = `${floor} 階`;
+  return mark;
+}
+
+// 帯の末尾へ足す。履歴を読み返している間（末尾から離れている間）は位置を奪わない。
+function appendDungeonBattleRows(rows) {
+  const stick = dungeonScrollAtEnd(dn.battleLog);
+  dn.battleLog.append(...rows);
+  if (stick) dn.battleLog.scrollTop = dn.battleLog.scrollHeight;
 }
 
 function appendDungeonRecord(lines, errorText) {
   if (!lines.length && !errorText) return;
-  const stick = dungeonJournalAtEnd();
   const rows = lines.map((line) => {
     const p = document.createElement('p');
     p.className = 'dn-event';
@@ -18361,32 +22117,55 @@ function appendDungeonRecord(lines, errorText) {
     p.textContent = errorText;
     rows.push(p);
   }
-  dn.journal.append(...rows);
+  appendDungeonBattleRows(rows);
+}
+
+function setDungeonBattleOpen(open) {
+  dn.battle.dataset.open = open ? 'true' : 'false';
+  dn.battleToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  dn.battleLog.scrollTop = dn.battleLog.scrollHeight;
+}
+dn.battleToggle.addEventListener('click', () => { dn.battleToggle.blur(); setDungeonBattleOpen(dn.battle.dataset.open !== 'true'); });
+dn.battleLog.addEventListener('click', () => { if (dn.battle.dataset.open !== 'true') setDungeonBattleOpen(true); });
+
+for (const node of [dn.journal, dn.battleLog]) {
+  node.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); node.blur(); } });
+  node.addEventListener('scroll', () => { node.classList.toggle('is-scrolled', node.scrollTop > 0); }, { passive: true });
+}
+
+// 探索の始まりを告げる地の文（同行者との合流の一文）は、手番の出来事ではなく探索の節目なので、対話の領域へ階の区切りに続けて置き、
+// 折って全文を見せる。どの行がそれかは文面でなく view の形で決まる: 探索が初めて届いた手番 0 の view の記録は、まだどの手番も
+// 解かれていないので、すべて始まりの地の文である（renderDungeonPlay）。
+function appendDungeonPassage(lines) {
+  const stick = dungeonScrollAtEnd(dn.journal);
+  dn.journal.append(...lines.map((line) => {
+    const p = document.createElement('p');
+    p.className = 'dn-event dn-event--passage';
+    p.textContent = line;
+    return p;
+  }));
   if (stick) dn.journal.scrollTop = dn.journal.scrollHeight;
 }
 
-dn.journal.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); dn.journal.blur(); } });
-dn.journal.addEventListener('scroll', () => { dn.journal.classList.toggle('is-scrolled', dn.journal.scrollTop > 0); }, { passive: true });
-
-// 階が変わるたびに、記録に階の区切りを置く（遡るときの目印）。
+// 階が変わるたびに、対話の領域と戦況の帯の両方に階の区切りを置く（遡るときの目印）。
 function appendDungeonFloorMark(floor) {
-  const stick = dungeonJournalAtEnd();
-  const mark = document.createElement('p');
-  mark.className = 'dn-event dn-event--floor';
-  mark.textContent = `${floor} 階`;
-  dn.journal.append(mark);
+  const stick = dungeonScrollAtEnd(dn.journal);
+  dn.journal.append(dungeonFloorMarkNode(floor));
   if (stick) dn.journal.scrollTop = dn.journal.scrollHeight;
+  appendDungeonBattleRows([dungeonFloorMarkNode(floor)]);
 }
 
 function clearDungeonJournal() {
   dungeonJournal.talkCommitted = 0;
   dungeonJournal.live = null;
   dn.journal.replaceChildren();
+  dn.battleLog.replaceChildren();
+  setDungeonBattleOpen(false);
 }
 
 // ── 同行者との会話: 共有の runAssistantSseStream が返事を吹き出しごとに cooldown を挟んで揃え、共有の createMessageRows が行を
-// 作る。この区画が持つのは置き場だけ — 会話は記録の末尾に一続きとして書き、書き直すのはまだ確定していない一続き（送った行・流れて
-// いる返事・待ちの点）だけで、commitState で確定する（確定した行は以後の手番の出来事の行より前に残る）。会話の間は手番が進まない
+// 作る。この区画が持つのはコンテナだけ — 会話は記録の末尾に一続きとして書き、書き直すのはまだ確定していない一続き（送った行・流れて
+// いる返事・待機ドット）だけで、commitState で確定する（確定した行は以後の手番の出来事の行より前に残る）。会話の間は手番が進まない
 // ので、一続きはいつも記録の末尾にある。
 let dungeonVoiceSpoken = false;
 
@@ -18516,10 +22295,14 @@ async function dungeonTalk() {
   dungeonBoardKeyPressedSinceTalk = false;
   dn.talkInput.disabled = true;
   dn.talkSend.disabled = true;
+  // A milestone callout in flight holds the companion conversation; the player's line follows it, so the callout lands
+  // in the history first and this turn continues from it.
+  if (dungeonCalloutInFlight) await dungeonCalloutInFlight;
   // Snapshot the committed history so a failed send can roll the optimistic line back out.
   const previousMessages = dungeonChatMessages;
   try {
     dn.talkInput.value = '';
+    syncBottomAlignedComposerHeight(dn.talkInput);
     beginDungeonTalk();
     // Show the player's line immediately, then stream the companion reply through the shared controller (tokens,
     // per-message expression, cooldown-paced reveal).
@@ -18539,6 +22322,7 @@ async function dungeonTalk() {
     dungeonTalkPending = false;
     syncDungeonSpeaking();
     dn.talkInput.value = text;
+    syncBottomAlignedComposerHeight(dn.talkInput);
     renderDungeonTalkLog(previousMessages, { settle: true });
     reportError(error);
   } finally {
@@ -18546,6 +22330,27 @@ async function dungeonTalk() {
     if (currentDungeonView) renderDungeonTalkAvailability(currentDungeonView);
     focusDungeonTalkInputIfContinuing();
   }
+}
+
+// ── 節目の声かけ: 手番が節目（主が見えた・体力が 3 分の 1 を切った・主を倒した）を返したとき、同行者のひと言を裏で要求し、届いたら
+// 会話の記録へ足す。盤の操作は待たせない。会話が送られている間・前の声かけが届く前に来た節目は見送り、要求が失敗しても黙って見送る。
+function startDungeonMilestoneCallout(milestone) {
+  if (dungeonCalloutInFlight || dungeonTalkPending) return;
+  const runId = currentDungeonView.run_id;
+  const callout = (async () => {
+    try {
+      const result = await postJson('/api/dungeon/companion/callout', { milestone: milestone.key });
+      if (currentDungeonView?.run_id !== runId || dungeonRoot.dataset.scene !== 'play') return;
+      const messages = dungeonMessagesFromConversation(result.conversation);
+      dungeonVoiceSpoken = false;
+      renderDungeonTalkLog(messages, { popFromDisplayIndex: displayMessages(messages).length - 1, settle: true });
+    } catch (error) {
+      console.warn('dungeon milestone callout skipped', error);
+    } finally {
+      if (dungeonCalloutInFlight === callout) dungeonCalloutInFlight = null;
+    }
+  })();
+  dungeonCalloutInFlight = callout;
 }
 
 let dungeonTalkIsComposing = false;
@@ -18581,22 +22386,10 @@ function useDungeonConsumable(itemId, extra = {}) {
   dungeonDo({ type: 'use_consumable', item_id: itemId, ...extra }).catch(reportError);
 }
 
-function dungeonHasLineOfSight(view, from, to) {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const steps = Math.max(Math.abs(dx), Math.abs(dy));
-  for (let step = 1; step < steps; step += 1) {
-    const x = Math.round(from.x + (dx * step) / steps);
-    const y = Math.round(from.y + (dy * step) / steps);
-    if (x < 0 || y < 0 || x >= view.width || y >= view.height || view.tiles[y][x] !== 'floor') return false;
-  }
-  return true;
-}
-
 function dungeonAimTileValid(view, x, y) {
   if (x < 0 || y < 0 || x >= view.width || y >= view.height) return false;
   if (!view.explored[y][x] || view.tiles[y][x] !== 'floor') return false;
-  return dungeonHasLineOfSight(view, view.player, { x, y });
+  return hasDungeonLineOfSight(view, view.player, { x, y });
 }
 
 function showDungeonTargeting(text, actions) {
@@ -18620,6 +22413,7 @@ function showDungeonTargeting(text, actions) {
 
 function enterDungeonAimMode(row) {
   const view = currentDungeonView;
+  clearDungeonDirectHover();
   dungeonConsumableTargeting = { item_id: row.item_id, mode: 'aim' };
   const layer = document.createElement('div');
   layer.className = 'dn-aim';
@@ -18639,7 +22433,7 @@ function enterDungeonAimMode(row) {
   }
   layer.replaceChildren(...cells);
   // 巻き込む範囲は一度でも見た床だけに取り、その外周の辺を data-edge（t・r・b・l）で持たせる。CSS は升目を塗らずに外周の線と
-  // 着弾の点の印だけを描くので、照準の間も灯りと闇の濃さは盤のまま見える。
+  // 着弾の点の印だけを描くので、照準の間も明るさと闇の濃さは盤のまま見える。
   const clearBlast = () => {
     for (const cell of layer.querySelectorAll('.is-blast, .is-point')) {
       cell.classList.remove('is-blast', 'is-point');
@@ -18679,6 +22473,7 @@ function enterDungeonAimMode(row) {
 
 function openDungeonAllyTargetPrompt(row) {
   const view = currentDungeonView;
+  clearDungeonDirectHover();
   dungeonConsumableTargeting = { item_id: row.item_id, mode: 'ally' };
   const usable = !!view.companion && !view.companion.down;
   showDungeonTargeting(`「${row.name}」を誰に使いますか？`, [
@@ -18713,17 +22508,18 @@ function cancelDungeonConsumableTargeting() {
 }
 
 // ── unified actor-detail shell ───────────────────────────────────────────────────────────────────────────
-// The section grammar for a run-time actor detail (the arena's actor detail): an optional image slot (companion
-// only — selectable standee / homunculus face; the hero has none), the 11-value parameters, the read-only equipment,
-// and an optional 獲得予定 section. The structural class names (actor-detail-*) are scoped by the host container's
-// token layer. The caller builds each section's inner nodes with its own builders; this shell only lays out the
-// section grammar. A null image / acquisition node omits that section.
-function buildActorDetailBody({ imageNode = null, parameterNodes, equipmentNode, acquisitionNode = null }) {
+// The section grammar for a run-time actor detail (the arena's and the dungeon's actor detail): an optional image slot (companion
+// only — selectable standee / homunculus face; the hero has none), the 11-value parameters, the read-only equipment
+// (omitted only for an arena opponent, who never carries any), and an optional 獲得予定 section. The structural class
+// names (actor-detail-*) are scoped by the host container's token layer. The caller builds each section's inner nodes
+// with its own builders; this shell only lays out the section grammar. A null image / equipment / acquisition node
+// omits that section.
+function buildActorDetailBody({ imageNode = null, parameterNodes, equipmentNode = null, acquisitionNode = null }) {
   const sections = document.createElement('div');
   sections.className = 'actor-detail-sections';
   if (imageNode) sections.append(buildActorDetailSection(null, [imageNode], 'actor-detail-image-section'));
   sections.append(buildActorDetailSection('能力値', parameterNodes, 'actor-detail-parameters-section'));
-  sections.append(buildActorDetailSection('装備', [equipmentNode], 'actor-detail-equipment-section'));
+  if (equipmentNode) sections.append(buildActorDetailSection('装備', [equipmentNode], 'actor-detail-equipment-section'));
   if (acquisitionNode) sections.append(buildActorDetailSection('獲得予定', [acquisitionNode], 'actor-detail-acquisition-section'));
   return sections;
 }
@@ -18741,20 +22537,102 @@ function buildActorDetailSection(heading, nodes, modifierClass) {
   return section;
 }
 
-// The companion image slot: a selectable companion's scene standee (portrait aspect) or a homunculus's face
-// (1:1), shaped by the modifier. A missing/broken source hides the image (the shared error handler) rather than
-// showing a broken-image icon.
+// The read-only equipment section shared by both actor details (arena / dungeon), in the hub 装備欄's form: per slot
+// (weapon, amulet) the slot's mark — the dungeon kit picture, lit when occupied, its shadow on a dashed base when empty,
+// the slot name (and 未装備) read out only — then, for an occupied slot, the instance's name, the shared identity line
+// and the base / bonus effect chips (each row named for reading only; an empty set shows no row). runEquipment is the
+// entry-snapshot run-equipment (null when nothing is equipped, else {slots:{weapon,amulet}, effects}); its slots are
+// validated fail-fast before the DOM is touched (label names the caller in the error).
+function buildActorDetailEquipment(runEquipment, label) {
+  if (runEquipment === undefined) throw new Error(`${label} is required (null when nothing is equipped)`);
+  const slots = runEquipment === null ? { weapon: null, amulet: null } : validateDungeonEquipmentSlots(runEquipment.slots, label);
+  const wrap = document.createElement('div');
+  wrap.className = 'actor-detail-equipment';
+  for (const slot of WORKSHOP_EQUIPMENT_KINDS) {
+    const view = slots[slot];
+    const card = document.createElement('div');
+    card.className = 'actor-detail-equipment-slot';
+    card.dataset.slot = slot;
+    card.append(actorDetailEquipmentSlotMark(slot, view?.instance ?? null));
+    if (view) card.append(actorDetailEquipmentInstance(view));
+    wrap.append(card);
+  }
+  return wrap;
+}
+
+function actorDetailEquipmentSlotMark(slot, instance) {
+  const slotName = `${workshopKindLabel(slot)}スロット`;
+  const mark = document.createElement('span');
+  mark.className = `actor-detail-equipment-slot-mark${instance ? '' : ' is-empty'}`;
+  mark.setAttribute('role', 'img');
+  mark.setAttribute('aria-label', instance ? slotName : `${slotName}・未装備`);
+  mark.innerHTML = equipmentSlotIcon(slot, instance);
+  return mark;
+}
+
+function actorDetailEquipmentInstance({ instance, baseEffects, bonusEffects }) {
+  const detail = document.createElement('div');
+  detail.className = 'actor-detail-equipment-instance';
+  detail.dataset.element = instance.element;
+  const name = document.createElement('p');
+  name.className = 'actor-detail-equipment-instance-name';
+  name.textContent = instance.name;
+  const meta = document.createElement('p');
+  meta.className = 'actor-detail-equipment-instance-meta';
+  meta.textContent = dungeonEquipmentInstanceMetaText(instance);
+  const effects = document.createElement('div');
+  effects.className = 'actor-detail-equipment-effects';
+  if (baseEffects.length > 0) effects.append(actorDetailEquipmentEffectRow('基礎性能', baseEffects));
+  if (bonusEffects.length > 0) effects.append(actorDetailEquipmentEffectRow('付加性能', bonusEffects));
+  detail.append(name, meta, effects);
+  return detail;
+}
+
+function actorDetailEquipmentEffectRow(name, entries) {
+  const row = document.createElement('div');
+  row.className = 'actor-detail-equipment-effect-row';
+  row.setAttribute('aria-label', name);
+  for (const entry of entries) {
+    const chip = document.createElement('span');
+    chip.className = 'actor-detail-equipment-effect';
+    chip.textContent = `${entry.label}+${entry.value}`;
+    row.append(chip);
+  }
+  return row;
+}
+
+// The companion image slot: a selectable companion's scene standee or a homunculus's face (shape 'standee' | 'face'),
+// shown as the shared character figure (characterFigure.css). A homunculus face is drawn with its ground taken out
+// (the conversation layer's mattedFace), so the slot stays empty until the matte is ready. A missing/broken source
+// hides the image (the shared error handler) rather than showing a broken-image icon.
 function buildActorDetailImage({ src, alt, shape }) {
   const figure = document.createElement('figure');
-  figure.className = `actor-detail-image-frame actor-detail-image-frame--${shape}`;
   const img = document.createElement('img');
   img.className = 'actor-detail-image';
   img.alt = alt;
-  hideImageOnError(img);
-  img.style.visibility = '';
-  setActorImageSource(img, src);
   figure.append(img);
+  dressCharacterFigure(img, shape);
+  if (shape === 'face' && src) {
+    setActorImageSource(img, '');
+    mattedFace(src).then((matted) => setActorImageSource(img, matted));
+  } else {
+    setActorImageSource(img, src);
+  }
   return figure;
+}
+
+// Dress an image and the <figure> that holds it as the shared character figure (characterFigure.css
+// .character-figure): frameless, as large as its place allows, its four edges dissolving into the haze. kind is
+// 'standee' (a scene standee, square) or 'face'. The place passes the haze and ground colours in its own CSS.
+function dressCharacterFigure(image, kind) {
+  if (kind !== 'standee' && kind !== 'face') throw new Error(`character figure kind must be standee or face, got ${JSON.stringify(kind)}`);
+  const figure = image.parentElement;
+  if (!(figure instanceof HTMLElement) || figure.tagName !== 'FIGURE') {
+    throw new Error('character figure image must sit directly in a <figure> (broken markup wiring)');
+  }
+  figure.classList.add('character-figure');
+  figure.dataset.figure = kind;
+  image.classList.add('character-figure-art');
 }
 
 // ── 手番 ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -18762,27 +22640,39 @@ function renderDungeonPlay(next) {
   const prev = currentDungeonView;
   currentDungeonView = next;
   // A fresh view invalidates any in-progress consumable targeting (its tile coords / armed item may no longer hold).
+  clearDungeonDirectHover();
   teardownDungeonConsumableTargeting();
   foldDungeonEffects({ keepVeil: Boolean(prev) && prev.run_id === next.run_id && prev.floor !== next.floor });
   dn.result.hidden = true;
   dn.equipModal.hidden = true;
+  // 浅層（1〜5 階）と深層（6 階から下）で盤の石と照明と曲を替える。盤が出た時と層が替わった時だけ、曲を選び直す。
+  const depthTier = next.floor >= DUNGEON_DEEP_FLOOR ? 'deep' : 'shallow';
+  const musicChanged = dungeonRoot.dataset.scene !== 'play' || dungeonRoot.dataset.depthTier !== depthTier;
   dungeonRoot.dataset.scene = 'play';
+  dungeonRoot.dataset.depthTier = depthTier;
   dungeonRoot.dataset.companion = next.companion ? 'present' : 'none';
+  syncDungeonAimSpell(next);
   renderDungeonPartyAndDepth(next);
+  syncDungeonRetreatSigil(next);
   renderDungeonSpells(next);
   renderDungeonCarry(next);
   renderDungeonTalkAvailability(next);
   if (!dungeonCompanionSpeaking()) clearDungeonVoice();
   const lines = newDungeonLogLines(prev?.run_id === next.run_id ? prev.log : null, next.log);
-  if (!prev || prev.run_id !== next.run_id || prev.floor !== next.floor) appendDungeonFloorMark(next.floor);
-  appendDungeonRecord(lines, next.action_error ? dungeonActionErrorText(next.action_error) : null);
+  const runArrived = !prev || prev.run_id !== next.run_id;
+  if (runArrived || prev.floor !== next.floor) appendDungeonFloorMark(next.floor);
+  // 同行者と探索を始めた手番 0 の記録は始まりの地の文だけなので、対話の領域へ置く。ひとりのときは対話の領域が無く、帯に残す。
+  if (runArrived && next.turn === 0 && next.companion) appendDungeonPassage(lines);
+  else appendDungeonRecord(lines, next.action_error ? dungeonActionErrorText(next.action_error) : null);
   renderDungeonBoard(next);
+  renderDungeonMinimap(next);
   // 回避の魔法がかかっている間は、主人公の駒に静かな印が残る（view から描く状態で、演出の畳みでは消えない）。
   dungeonEntityNodes.get('player').classList.toggle('dn-entity--warded', next.evasion_spell.active);
   if (prev && prev.run_id === next.run_id) playDungeonTurn(readDungeonTurn(prev, next, lines), next);
   placeDungeonVoice();
   dungeonRoot.dataset.turn = String(next.turn);
   dungeonRoot.dataset.render = String(Number(dungeonRoot.dataset.render ?? 0) + 1);
+  if (musicChanged) syncBgmForUiState();
 }
 
 function dungeonActionErrorText(code) {
@@ -18790,7 +22680,7 @@ function dungeonActionErrorText(code) {
   return DUNGEON_ACTION_ERROR_MESSAGES[code];
 }
 
-// 階段の上に立ち、下にまだ階があるとき（最下層の階段を降りると踏破で潜りが終わる）。
+// 階段の上に立ち、下にまだ階があるとき（最下層の階段を降りると踏破で探索が終わる）。
 function dungeonDescentLeadsDown(view) {
   return view.player.x === view.stairs.x && view.player.y === view.stairs.y && view.floor < view.max_floors;
 }
@@ -18801,12 +22691,19 @@ function darkenDungeonForDescent() {
   return Promise.all(dn.veil.getAnimations().map((animation) => animation.finished));
 }
 
-// 要求が飛んでいる間に来た入力は捨てる。下の階へ降りる手は押した瞬間に盤を暗くし、応答と暗くなりきるのを両方待ってから
-// 下の階を描く。要求が失敗したら、暗いまま止めずにいまの階へ明ける。
+// 手番を一つ送り、応答（盤の view か、探索の終わりの結果）を返す。ほかの要求（会話・入場・前の手番）が飛んでいる間は送らずに null を
+// 返す。下の階へ降りる手は押した瞬間に盤を暗くし、応答と暗くなりきるのを両方待ってから下の階を描く。要求が失敗したら、暗いまま
+// 止めずにいまの階へ明ける。手番が飛んでいる間に来た次の一手（dungeonBufferedAction）は、応答が同じ階の進んだ手番で、ダイアログが開いて
+// おらず、歩きの途中でもないときだけ、応答のすぐ後に撃つ。それ以外（失敗・action_error・階が替わった・探索の終わり）では捨てる。
 async function dungeonDo(action) {
-  if (dungeonActionInFlight || !currentDungeonView) return;
+  if (dungeonActionInFlight || !currentDungeonView) return null;
+  clearDungeonDirectHover();
+  if (dungeonOverview) setDungeonOverview(false, { snap: true });
   dungeonActionInFlight = true;
+  dungeonTurnInFlight = true;
+  const before = currentDungeonView;
   const veiled = action.type === 'descend' && dungeonDescentLeadsDown(currentDungeonView) ? darkenDungeonForDescent() : null;
+  let keepBuffered = false;
   try {
     const request = postJson('/api/dungeon/action', { action });
     const result = veiled ? (await Promise.all([request, veiled]))[0] : await request;
@@ -18822,22 +22719,41 @@ async function dungeonDo(action) {
       await showDungeonResult(result);
     } else {
       renderDungeonPlay(result);
+      if (result.milestone_callout === undefined) throw new Error('dungeon action view is missing milestone_callout');
+      if (result.milestone_callout) startDungeonMilestoneCallout(result.milestone_callout);
+      keepBuffered = result.action_error === undefined && result.floor === before.floor;
     }
+    return result;
   } catch (error) {
     if (veiled) dn.veil.classList.remove('is-dark');
     throw error;
   } finally {
     dungeonActionInFlight = false;
+    dungeonTurnInFlight = false;
+    const buffered = dungeonBufferedAction;
+    dungeonBufferedAction = null;
+    if (buffered && keepBuffered && !isDungeonModalOpen() && !dungeonAutoMove) dungeonDo(buffered).catch(reportError);
   }
 }
 
-// ── 盤の上の声: 同行者が話している間（返事が流れている間と、最初の一言が出ている間）は、盤の追従がその人を窓の内側に保ち、
+// 盤のキーと魔法の札からの一手。手番が飛んでいる間に来たら、最後の一つだけを持って応答のすぐ後に撃つ（溜めない）。
+function requestDungeonAction(action) {
+  dungeonBoardKeyPressedSinceTalk = true;
+  if (dungeonTurnInFlight) {
+    dungeonBufferedAction = action;
+    return;
+  }
+  dungeonDo(action).catch(reportError);
+}
+
+// ── 盤の上の声: 同行者が話している間（返事が流れている間と、最初の一言が出ている間）は、盤の追従がその人をビューポートの内側に保ち、
 // 最初の一言がその人の駒のそばから立ちのぼって消える。一言は敵・階段・主人公の升目を隠さない側に置く。 ─────────────────────
 let dungeonVoice = null;
 const DUNGEON_VOICE_LIFE_MS = 3200;
 
+// 一言目は、頭の三点リーダ（「……あれが」の「……」）を言葉の前置きとして含めてから、最初の区切りまでを取る。
 function dungeonFirstPhrase(content) {
-  const match = content.match(/^[^。！？!?…]*[。！？!?…]*/);
+  const match = content.match(/^[…\s]*[^。！？!?…]*[。！？!?…]*/);
   const phrase = (match?.[0] ?? content).trim() || content.trim();
   return [...phrase].length > 28 ? `${[...phrase].slice(0, 27).join('')}…` : phrase;
 }
@@ -18885,13 +22801,13 @@ function speakDungeonVoice(content) {
   };
 }
 
-// 話している間の盤の置き方。駒の箱（目盛りを含む）と一言の箱を盤の px で取り、窓の縁から余白を空けて収める。盤はいまの位置から
+// 話している間の盤の置き方。駒の箱（目盛りを含む）と一言の箱を盤の px で取り、ビューポートの縁から余白を空けて収める。盤はいまの位置から
 // 収まる範囲までのいちばん小さな動きで置く（収まっていれば動かさない）:
 // 1. 同行者と一言・主人公・見えている敵（主人公の先の危険）がそろって収まるなら、その組を収める。一言の分だけ収まらないなら、
 //    駒の組を収め、一言は駒の横か下の空いた側に出す。
-// 2. 同行者の駒も収まらない向きでは、主人公と先の危険を先に取って窓に収め、同行者はその向きで窓の外へ出す（縁で切れない所まで押し出す）。
-//    そのとき一言は、同行者のいる向きの窓の縁から余白を空けた内側に、同行者の小さな顔を添えて出し、尾は同行者のいる向きを指す。
-// 向き（横・縦）ごとに独立に決める。返す afar は、同行者が窓の外に出た向き（null なら窓の中）。
+// 2. 同行者の駒も収まらない向きでは、主人公と先の危険を先に取ってビューポートに収め、同行者はその向きでビューポートの外へ出す（縁で切れない所まで押し出す）。
+//    そのとき一言は、同行者のいる向きのビューポートの縁から余白を空けた内側に、同行者の小さな顔を添えて出し、尾は同行者のいる向きを指す。
+// 向き（横・縦）ごとに独立に決める。返す afar は、同行者がビューポートの外に出た向き（null ならビューポートの中）。
 const DUNGEON_VOICE_EST = { w: 230, h: 34 };
 const DUNGEON_VOICE_TAIL = 12;
 let dungeonSpeakerFrame = { afar: null };
@@ -18923,7 +22839,7 @@ function holdDungeonSpeaker(next, { cell, step, viewW, viewH }) {
     if (withToken) return { at: within(withToken, from), afar: null };
     const kept = range(danger, lowKey, highKey, size) ?? range(danger.slice(0, 1), lowKey, highKey, size);
     if (!kept) return { at: from, afar: null };
-    // 危険の組を収め、同行者の駒が縁にかかるなら窓の外へ出し切る位置まで押す（危険の組は窓に残る範囲で）。
+    // 危険の組を収め、同行者の駒が縁にかかるならビューポートの外へ出し切る位置まで押す（危険の組はビューポートに残る範囲で）。
     const beyondHigh = token[lowKey] > (danger[0][lowKey] + danger[0][highKey]) / 2;
     const outAt = beyondHigh ? token[lowKey] - size - 1 : token[highKey] + 1;
     let at = within(kept, from);
@@ -18975,7 +22891,7 @@ function placeDungeonVoice() {
   const h = node.offsetHeight;
   const edge = Math.max(24, cell * 0.5);
   if (dungeonSpeakerFrame.afar !== null) {
-    // 同行者が窓の外: 一言はその向きの縁から余白を空けた内側に、同行者の駒の位置へ寄せて置く（尾が同行者の向きを指す）。
+    // 同行者がビューポートの外: 一言はその向きの縁から余白を空けた内側に、同行者の駒の位置へ寄せて置く（尾が同行者の向きを指す）。
     const at = dungeonTokenBox(view.companion, { cell, step });
     const cx = (at.left + at.right) / 2 - dungeonCamera.x;
     const cy = (at.top + at.bottom) / 2 - dungeonCamera.y;
@@ -19023,6 +22939,11 @@ for (const modal of DUNGEON_MODALS) {
   modal.addEventListener('click', (event) => { if (event.target === modal || event.target.closest('[data-close]')) modal.hidden = true; });
 }
 
+// 四つとも昼の枠のない小窓（.quiet-popup data-tone="day"）で、隅の閉じるは標準記号「×」。
+function showDungeonPopup(modal) {
+  modal.hidden = false;
+}
+
 function openDungeonHelp() {
   const keys = document.createElement('dl');
   keys.className = 'dn-help-keys';
@@ -19034,123 +22955,510 @@ function openDungeonHelp() {
     keys.append(dt, dd);
   }
   dn.helpBody.replaceChildren(keys);
-  dn.helpModal.hidden = false;
+  showDungeonPopup(dn.helpModal);
 }
 
-// The retreat confirm: the confirm is disabled off the entrance/stairs (can_retreat 契約 unchanged), and the one line
-// said there is what the player is told on the spot.
-function openDungeonRetreatConfirm() {
-  dn.retreatMessage.textContent = currentDungeonView?.can_retreat
-    ? '撤退して、道中で得た経験を能力として持ち帰りますか？'
-    : 'ここでは撤退できません。各階の入口か階段の上まで戻ってください。';
-  dn.retreatYes.disabled = !currentDungeonView?.can_retreat;
-  dn.retreatModal.hidden = false;
+// 撤退の印は、いま撤退できるか（view の can_retreat）をそのまま示す。入口か階段の上では静かに点灯して押せ、ほかの升では沈んで押せず、
+// 寄せると撤退できる所の案内が出る。押せない間も寄せて案内を読めるよう、disabled ではなく aria-disabled で沈める。
+const DUNGEON_RETREAT_BLOCKED_HINT = '入口か階段の上で撤退できます';
+function syncDungeonRetreatSigil(view) {
+  if (typeof view.can_retreat !== 'boolean') throw new Error('dungeon view is missing can_retreat');
+  dn.retreat.setAttribute('aria-disabled', String(!view.can_retreat));
+  dn.retreat.dataset.hint = view.can_retreat ? dn.retreat.getAttribute('aria-label') : DUNGEON_RETREAT_BLOCKED_HINT;
+  if (view.can_retreat) dn.retreat.removeAttribute('aria-description');
+  else dn.retreat.setAttribute('aria-description', DUNGEON_RETREAT_BLOCKED_HINT);
 }
 
 dn.help.addEventListener('click', () => { dn.help.blur(); openDungeonHelp(); });
-dn.retreat.addEventListener('click', () => { dn.retreat.blur(); openDungeonRetreatConfirm(); });
+dn.retreat.addEventListener('click', () => {
+  if (!currentDungeonView.can_retreat) return;
+  dn.retreat.blur();
+  showDungeonPopup(dn.retreatModal);
+});
 dn.retreatYes.addEventListener('click', () => {
-  if (!currentDungeonView?.can_retreat) return;
   dn.retreatModal.hidden = true;
   dungeonDo({ type: 'retreat' }).catch(reportError);
 });
 
-// The run equipment of the hero or the companion: null is nothing equipped (both slots empty); anything else is the
-// validated two-slot shape (a malformed slot throws).
-function dungeonEquipmentList(runEquipment) {
-  if (runEquipment === undefined) throw new Error('dungeon detail equipment is required (null when nothing is equipped)');
-  const slots = runEquipment === null ? { weapon: null, amulet: null } : validateDungeonEquipmentSlots(runEquipment.slots, 'dungeon detail equipment');
-  const list = document.createElement('dl');
-  list.className = 'dn-detail-list';
-  for (const slot of WORKSHOP_EQUIPMENT_KINDS) {
-    const dt = document.createElement('dt');
-    dt.textContent = workshopKindLabel(slot);
-    const dd = document.createElement('dd');
-    dd.textContent = slots[slot] ? slots[slot].instance.name : '未装備';
-    list.append(dt, dd);
+// ── 人物の詳細の窓（#dungeon-detail-modal）: 闘技会の詳細（#arena-actor-detail）と同じ組み（buildActorDetailBody — 絵・能力値・装備・
+// 獲得予定）を、ダンジョンの黒曜と琥珀の token で描く。能力値は入場のときに主人公と同行者を同じ時点で写した view.player_parameters・
+// view.companion_parameters を読む（いまの world や roster から引き直さない）。中身はダイアログを開く前に組み、契約の欠けはダイアログを開かずに throw。
+
+// 入場のときに写した 11 の能力値（魔法 6・基礎 5）。欠けていれば throw。
+function requiredDungeonParameters(view, key) {
+  const parameters = view[key];
+  if (parameters === null || typeof parameters !== 'object' || typeof parameters.magic !== 'object' || parameters.magic === null || typeof parameters.abilities !== 'object' || parameters.abilities === null) {
+    throw new Error(`dungeon view is missing ${key} (the entry snapshot of the 11 parameters)`);
   }
-  return list;
+  return parameters;
 }
 
-function dungeonDetailSection(title, ...nodes) {
-  const wrap = document.createElement('section');
-  wrap.className = 'dn-detail-section';
-  const h = document.createElement('h3');
-  h.textContent = title;
-  wrap.append(h, ...nodes);
+// 獲得予定の一行: 見出しの語と、品ごとの札（無ければ「なし」）。
+function buildDungeonDetailGainRow(label, texts) {
+  const row = document.createElement('div');
+  row.className = 'dungeon-equipment-effect-row';
+  const rowLabel = document.createElement('span');
+  rowLabel.className = 'dungeon-equipment-effect-label';
+  rowLabel.textContent = label;
+  const chips = document.createElement('span');
+  chips.className = 'dungeon-equipment-effect-chips';
+  if (texts.length === 0) {
+    const none = document.createElement('span');
+    none.className = 'dungeon-equipment-effect-none';
+    none.textContent = 'なし';
+    chips.append(none);
+  } else {
+    for (const text of texts) {
+      const chip = document.createElement('span');
+      chip.className = 'dungeon-equipment-effect';
+      chip.textContent = text;
+      chips.append(chip);
+    }
+  }
+  row.append(rowLabel, chips);
+  return row;
+}
+
+// 主人公がこの探索から持ち帰る見込み: 能力の上昇と、手に入れた装備。
+function buildDungeonDetailAcquisition(view) {
+  const preview = requiredDungeonField(view, 'pending_gains_preview', 'dungeon view');
+  if (!Array.isArray(view.equipment_buffer)) throw new Error('dungeon view is missing equipment_buffer');
+  const gains = [
+    ...Object.entries(preview.magic).map(([key, value]) => `${DUNGEON_MAGIC_LABELS[key] ?? key}+${value}`),
+    ...Object.entries(preview.abilities).map(([key, value]) => `${DUNGEON_ABILITY_LABELS[key] ?? key}+${value}`)
+  ];
+  const wrap = document.createElement('div');
+  wrap.className = 'actor-detail-acquisition';
+  wrap.append(
+    buildDungeonDetailGainRow('能力', gains),
+    buildDungeonDetailGainRow('装備', view.equipment_buffer.map((item) => requiredDungeonItemName(item, 'dungeon equipment_buffer item')))
+  );
   return wrap;
+}
+
+// 同行者の絵: ホムンクルスは入場のときに写した顔（1:1）、学院の人は roster から引いた一枚絵（縦長）。roster に居なければ throw。
+function dungeonCompanionDetailImage(companion) {
+  if (dungeonCompanionIsHomunculus(companion)) return buildActorDetailImage({ src: companion.face_url, alt: `${companion.name}の顔`, shape: 'face' });
+  const character = selectableCharacters.find((entry) => entry.character_id === companion.character_id);
+  if (!character) throw new Error(`dungeon companion not found in character roster: ${companion.character_id}`);
+  return buildActorDetailImage({ src: characterSceneStandeeUrl(character), alt: `${companion.name}の一枚絵`, shape: 'standee' });
+}
+
+function openDungeonDetailShell(title, bodyNode) {
+  dn.detailTitle.textContent = title;
+  dn.detailBody.replaceChildren(bodyNode);
+  dn.detailBody.scrollTop = 0;
+  showDungeonPopup(dn.detailModal);
 }
 
 function openDungeonHeroDetail() {
   const view = currentDungeonView;
   if (!view) return;
-  const preview = requiredDungeonField(view, 'pending_gains_preview', 'dungeon view');
-  const gains = [
-    ...Object.entries(preview.magic).map(([key, value]) => `${DUNGEON_MAGIC_LABELS[key] ?? key}+${value}`),
-    ...Object.entries(preview.abilities).map(([key, value]) => `${DUNGEON_ABILITY_LABELS[key] ?? key}+${value}`)
-  ];
-  if (!Array.isArray(view.equipment_buffer)) throw new Error('dungeon view is missing equipment_buffer');
-  const gainText = document.createElement('p');
-  gainText.textContent = gains.length ? gains.join('、') : 'まだ持ち帰る能力上昇はありません。';
-  const gearText = document.createElement('p');
-  gearText.textContent = view.equipment_buffer.length ? view.equipment_buffer.map((item) => requiredDungeonItemName(item, 'dungeon equipment_buffer item')).join('、') : 'まだ手に入れた装備はありません。';
-  dn.detailTitle.textContent = DUNGEON_PLAYER_NAME;
-  dn.detailBody.replaceChildren(dungeonDetailSection('装備', dungeonEquipmentList(view.equipment)), dungeonDetailSection('上昇能力', gainText), dungeonDetailSection('獲得予定装備', gearText));
-  dn.detailModal.hidden = false;
+  openDungeonDetailShell(DUNGEON_PLAYER_NAME, buildActorDetailBody({
+    imageNode: null,
+    parameterNodes: buildParameterGroups(requiredDungeonParameters(view, 'player_parameters'), parameterTextLabel),
+    equipmentNode: buildActorDetailEquipment(view.equipment, 'dungeon detail equipment'),
+    acquisitionNode: buildDungeonDetailAcquisition(view)
+  }));
 }
 
-function openDungeonCompanionDetail(companion) {
-  const face = document.createElement('img');
-  face.className = 'dn-detail-face';
-  face.alt = `${companion.name}の顔`;
-  face.src = dungeonCompanionFaceUrl(companion);
-  dn.detailTitle.textContent = companion.name;
-  dn.detailBody.replaceChildren(face, dungeonDetailSection('装備', dungeonEquipmentList(companion.equipment)));
-  dn.detailModal.hidden = false;
+function openDungeonCompanionDetail() {
+  const view = currentDungeonView;
+  if (!view?.companion) return;
+  openDungeonDetailShell(view.companion.name, buildActorDetailBody({
+    imageNode: dungeonCompanionDetailImage(view.companion),
+    parameterNodes: buildParameterGroups(requiredDungeonParameters(view, 'companion_parameters'), parameterTextLabel),
+    equipmentNode: buildActorDetailEquipment(view.companion.equipment, 'dungeon detail equipment'),
+    acquisitionNode: null
+  }));
 }
 
-// ── 盤のキー: 方向キーで移動・スペースで待機・エンターで降りる。開いた窓・照準中・入力欄や札や記録に focus があるときは盤に渡さない ──
+// ── 盤のキー: 方向キーか WASD で移動（敵へは近接・同行者とは入れ替わり）・スペースで待機・エンターで降りる・数字キー 1〜9 で魔法の札・
+// M か Tab で階の全体を見る。Esc は開いているダイアログを閉じて、引いた盤を戻す。開いたダイアログ・照準中・入力欄や札や記録に focus があるときは盤に
+// 渡さない。歩いている間のキーは、歩きを止めるだけで終わる ──────────────────────────────────────────────────────────────
 const DUNGEON_ARROW_DIRS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+// WASD と数字は、文字ではなくキーの位置（event.code）で読む（配列や入力方式が違っても同じ位置で反応する）。
+const DUNGEON_WASD_DIRS = { KeyW: 'up', KeyA: 'left', KeyS: 'down', KeyD: 'right' };
+const DUNGEON_SPELL_KEY = /^Digit([1-9])$/;
 window.addEventListener('keydown', (event) => {
   if (!screens['academy-dungeon'].classList.contains('active')) return;
+  if (event.key === 'Escape' && !event.isComposing && isDungeonModalOpen()) {
+    event.preventDefault();
+    for (const modal of DUNGEON_MODALS) modal.hidden = true;
+    return;
+  }
   if (dungeonRoot.dataset.scene !== 'play' || !currentDungeonView) return;
   if (isDungeonModalOpen()) return;
+  const active = document.activeElement;
+  const typing = event.target === dn.talkInput || (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName));
+  if (dungeonAutoMove) {
+    stopDungeonAutoMove();
+    if (!typing) event.preventDefault();
+    return;
+  }
   // While a consumable is being targeted (an aim tile or an ally pick), the board is a target picker, not a movement
   // surface: Escape cancels, and no key drives a move / 待機 / 階段.
   if (dungeonConsumableTargeting) {
     if (event.key === 'Escape') { event.preventDefault(); cancelDungeonConsumableTargeting(); }
     return;
   }
-  // Never steal keys from a focused control (the talk input, a card, a button) or from the focused journal.
-  const active = document.activeElement;
-  if (active && (active === dn.journal || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(active.tagName))) return;
-  // The Enter that sends a talk line disables the input mid-dispatch, so focus may already be on the body here; it is
-  // still the input's key, not a board key.
-  if (event.target === dn.talkInput) return;
-  const direction = DUNGEON_ARROW_DIRS[event.key];
+  // Never steal keys from a focused control (the talk input, a card, a button) or from the focused journal. The Enter
+  // that sends a talk line disables the input mid-dispatch, so focus may already be on the body then; it is still the
+  // input's key, not a board key.
+  // Arrow keys and Space still walk / wait from the talk input while it is empty (no IME composition), from the sunken
+  // retreat sigil, and from the send button — the places a talk reply or a press leaves focus.
+  const boardKeyFromControl = Boolean(DUNGEON_ARROW_DIRS[event.key] || event.key === ' ' || event.code === 'Space')
+    && !event.isComposing && !dungeonTalkIsComposing
+    && ((event.target === dn.talkInput && dn.talkInput.value === '')
+      || (active === dn.retreat && dn.retreat.getAttribute('aria-disabled') === 'true') || active === dn.talkSend);
+  if (!boardKeyFromControl && (typing || (active && (active === dn.journal || active === dn.battleLog || active.tagName === 'BUTTON')))) return;
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.code === 'KeyM' || event.key === 'Tab') {
+    event.preventDefault();
+    if (!event.repeat) setDungeonOverview(!dungeonOverview);
+    return;
+  }
+  if (event.key === 'Escape') {
+    if (dungeonOverview) { event.preventDefault(); setDungeonOverview(false); }
+    return;
+  }
+  const direction = DUNGEON_ARROW_DIRS[event.key] ?? DUNGEON_WASD_DIRS[event.code];
   if (direction) {
     event.preventDefault();
-    dungeonBoardKeyPressedSinceTalk = true;
-    dungeonDo({ type: 'move', direction }).catch(reportError);
+    requestDungeonAction({ type: 'move', direction });
     return;
   }
   if (event.key === ' ' || event.code === 'Space') {
     event.preventDefault();
-    dungeonBoardKeyPressedSinceTalk = true;
-    dungeonDo({ type: 'wait' }).catch(reportError);
+    requestDungeonAction({ type: 'wait' });
     return;
   }
   if (event.key === 'Enter') {
     // Descend; off the stairs the engine returns a clear "stairs only" message in the journal.
     event.preventDefault();
-    dungeonBoardKeyPressedSinceTalk = true;
-    dungeonDo({ type: 'descend' }).catch(reportError);
+    requestDungeonAction({ type: 'descend' });
+    return;
+  }
+  const spellKey = DUNGEON_SPELL_KEY.exec(event.code);
+  if (spellKey) {
+    event.preventDefault();
+    fireDungeonSpellSlot(Number(spellKey[1]) - 1);
   }
 });
 
-// ── 潜る: 入場は入る前の画面と同じ場所の絵（destinationArt・置き方は画面の宣言）を地にした待ち（raisePlaceVeil）の下で流れ、
-// 盤は入場の盤が届いて同行者の第一声が流れ始めた瞬間（ひとりなら待ちの最短のあと）に出て、待ちは薄れて終わる ─────────────────
-async function enterDungeon() {
+// ── 盤の直接クリック: 主人公の上下左右の隣は、空き床で移動・敵で近接攻撃・同行者で入れ替わり、主人公マスで待機（階段上なら階段下り／
+// 踏破）。離れた見えている敵は、選んである攻撃魔法をその敵へ撃つ（寄せると射線を琥珀の細い線で出す。貫通は壁まで延びる線と巻き込む
+// 敵）。離れた床・階段・落ちている物は、そこまでの最短経路を足跡で出し、押すと一歩ずつ歩く。照準モードや入力ロック中は反応しない ───
+let dungeonDirectHoverCell = null;
+let dungeonDirectHoverKey = null;
+
+function dungeonSvgNode(tag, attributes) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
+  return node;
+}
+
+function clearDungeonGuide() {
+  dn.guide.replaceChildren();
+}
+
+function clearDungeonDirectHover() {
+  if (dungeonDirectHoverCell) {
+    dungeonDirectHoverCell.classList.remove('is-direct-hover');
+    dungeonDirectHoverCell = null;
+  }
+  dungeonDirectHoverKey = null;
+  dn.board.classList.remove('is-direct-hover');
+  clearDungeonGuide();
+}
+
+function canDungeonDirectClick() {
+  return screens['academy-dungeon'].classList.contains('active')
+    && dungeonRoot.dataset.scene === 'play'
+    && Boolean(currentDungeonView)
+    && !dungeonActionInFlight
+    && !isDungeonModalOpen()
+    && !dungeonConsumableTargeting;
+}
+
+function readDungeonBoardTileCoords(target) {
+  const host = target.closest('.dn-entity, .dn-cell');
+  if (!host || !dn.board.contains(host)) return null;
+  const x = Number(host.dataset.x);
+  const y = Number(host.dataset.y);
+  if (!Number.isInteger(x) || !Number.isInteger(y)) {
+    throw new Error(`dungeon board direct-click target is missing integer tile coords: x=${host.dataset.x}, y=${host.dataset.y}`);
+  }
+  return { x, y };
+}
+
+function dungeonStepDirection(from, to) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (Math.abs(dx) + Math.abs(dy) !== 1) throw new Error(`dungeon step is not a cardinal neighbour: (${from.x}, ${from.y}) -> (${to.x}, ${to.y})`);
+  return dx === 1 ? 'right' : dx === -1 ? 'left' : dy === 1 ? 'down' : 'up';
+}
+
+function resolveDungeonDirectClickAction(view, x, y) {
+  if (x < 0 || y < 0 || x >= view.width || y >= view.height) return null;
+  const dx = x - view.player.x;
+  const dy = y - view.player.y;
+  if (dx === 0 && dy === 0) {
+    if (view.player.x === view.stairs.x && view.player.y === view.stairs.y) return { type: 'descend' };
+    return { type: 'wait' };
+  }
+  if (Math.abs(dx) + Math.abs(dy) !== 1) return null;
+  const direction = dungeonStepDirection(view.player, { x, y });
+  if (view.enemies.some((enemy) => enemy.x === x && enemy.y === y)) return { type: 'move', direction };
+  if (view.companion && !view.companion.down && view.companion.x === x && view.companion.y === y) return { type: 'move', direction };
+  if (view.tiles[y][x] !== 'floor') return null;
+  return { type: 'move', direction };
+}
+
+// 選んである攻撃魔法が、その敵に届くか（server が対象に取る条件と同じ: 主人公の視界の半径の内で、壁に遮られない）。
+function dungeonSpellReaches(view, enemy) {
+  const reach = Math.max(Math.abs(enemy.x - view.player.x), Math.abs(enemy.y - view.player.y));
+  return reach <= view.player_stats.vision_radius && hasDungeonLineOfSight(view, view.player, enemy);
+}
+
+// 盤の升目 (x, y) を押したときに起きること: { kind: 'action', action }（その場の一手）・{ kind: 'spell', action, line }（離れた敵へ
+// 選んである攻撃魔法）・{ kind: 'path', path }（そこまで歩く）・null（何も起きない）。
+function resolveDungeonBoardIntent(view, x, y) {
+  const action = resolveDungeonDirectClickAction(view, x, y);
+  if (action) return { kind: 'action', action };
+  const enemy = view.enemies.find((candidate) => candidate.x === x && candidate.y === y);
+  if (enemy) {
+    if (!dungeonSpellReaches(view, enemy)) return null;
+    const line = computeDungeonSpellLine(view, enemy.uid, { kind: dungeonAimSpell.kind });
+    const spell = dungeonAimSpell.kind === 'cast'
+      ? { type: 'cast', element: dungeonAimSpell.element, target_uid: enemy.uid }
+      : { type: 'pierce_spell', target_uid: enemy.uid };
+    return { kind: 'spell', action: spell, line };
+  }
+  const path = findDungeonPath(view, x, y);
+  return path ? { kind: 'path', path } : null;
+}
+
+// 経路の足跡: 一歩ごとに進む向きへ向けた小さな足の形を、左右交互に置く。行き先の升目は細い縁で囲む。
+const DUNGEON_PRINT_TURNS = { up: 0, right: 90, down: 180, left: 270 };
+function drawDungeonPathGuide(view, path) {
+  const nodes = [];
+  let from = view.player;
+  path.forEach((cell, index) => {
+    const turn = DUNGEON_PRINT_TURNS[dungeonStepDirection(from, cell)];
+    const print = dungeonSvgNode('g', { class: 'dn-trail-print', transform: `translate(${cell.x + 0.5} ${cell.y + 0.5}) rotate(${turn}) translate(${index % 2 ? 0.1 : -0.1} 0)` });
+    print.append(dungeonSvgNode('ellipse', { cx: 0, cy: -0.035, rx: 0.06, ry: 0.095 }), dungeonSvgNode('circle', { cx: 0, cy: 0.105, r: 0.042 }));
+    nodes.push(print);
+    from = cell;
+  });
+  const goal = path[path.length - 1];
+  nodes.push(dungeonSvgNode('rect', { class: 'dn-trail-goal', x: goal.x + 0.06, y: goal.y + 0.06, width: 0.88, height: 0.88, rx: 0.08 }));
+  dn.guide.replaceChildren(...nodes);
+}
+
+// 魔法の射線: 主人公の駒の縁から線の升目の中心を結ぶ細い線と、当たる敵を囲む輪。貫通の線は壁まで延びるが、描くのは照明の中か
+// 一度見た升目まで（まだ見ていない先の形を線で明かさない）。
+function drawDungeonSpellGuide(view, line) {
+  const first = line.cells[0];
+  const start = { x: view.player.x + (first.x - view.player.x) * 0.45, y: view.player.y + (first.y - view.player.y) * 0.45 };
+  const unknownAt = line.cells.findIndex((cell) => !view.visible[cell.y][cell.x] && !view.explored[cell.y][cell.x]);
+  const cells = unknownAt === -1 ? line.cells : line.cells.slice(0, unknownAt);
+  const points = [start, ...cells].map((cell) => `${cell.x + 0.5},${cell.y + 0.5}`).join(' ');
+  const nodes = [dungeonSvgNode('polyline', { class: 'dn-spell-line', points })];
+  for (const uid of line.hit_uids) {
+    const enemy = view.enemies.find((candidate) => candidate.uid === uid);
+    nodes.push(dungeonSvgNode('circle', { class: 'dn-spell-mark', cx: enemy.x + 0.5, cy: enemy.y + 0.5, r: 0.46 }));
+  }
+  dn.guide.replaceChildren(...nodes);
+}
+
+dn.board.addEventListener('pointermove', (event) => {
+  if (dungeonAutoMove) return;
+  if (!canDungeonDirectClick()) { clearDungeonDirectHover(); return; }
+  const coords = readDungeonBoardTileCoords(event.target);
+  if (!coords) { clearDungeonDirectHover(); return; }
+  const key = `${coords.x},${coords.y}`;
+  if (key === dungeonDirectHoverKey) return;
+  clearDungeonDirectHover();
+  dungeonDirectHoverKey = key;
+  const view = currentDungeonView;
+  const intent = resolveDungeonBoardIntent(view, coords.x, coords.y);
+  if (!intent) return;
+  if (intent.kind === 'action') {
+    const cell = dungeonBoard.cells[coords.y * view.width + coords.x];
+    if (!cell) throw new Error(`dungeon board cell missing at (${coords.x}, ${coords.y})`);
+    cell.classList.add('is-direct-hover');
+    dungeonDirectHoverCell = cell;
+  } else if (intent.kind === 'spell') {
+    drawDungeonSpellGuide(view, intent.line);
+  } else {
+    drawDungeonPathGuide(view, intent.path);
+  }
+  dn.board.classList.add('is-direct-hover');
+});
+dn.board.addEventListener('pointerleave', () => { if (!dungeonAutoMove) clearDungeonDirectHover(); });
+dn.board.addEventListener('click', (event) => {
+  if (!canDungeonDirectClick()) return;
+  const coords = readDungeonBoardTileCoords(event.target);
+  if (!coords) return;
+  const intent = resolveDungeonBoardIntent(currentDungeonView, coords.x, coords.y);
+  if (!intent) return;
+  clearDungeonDirectHover();
+  dungeonBoardKeyPressedSinceTalk = true;
+  if (intent.kind === 'path') {
+    const goal = intent.path[intent.path.length - 1];
+    startDungeonAutoMove(goal.x, goal.y).catch(reportError);
+    return;
+  }
+  dungeonDo(intent.action).catch(reportError);
+});
+
+// ── 自動移動: 行き先までの経路を一歩ごとに引き直し（敵が経路をふさげば回り道をする）、一歩ずつ送る。止まるのは、着いた・経路が無くなった・
+// shouldStopDungeonAutoMove が止めた（新しい敵が見えた・傷を負った・節目の声かけ・階が替わった・action_error・探索の終わり）・ほかの
+// 要求が飛んでいた・押すか打つかで止められた（stopDungeonAutoMove）とき。歩いている間は残りの経路の足跡を出しておく ─────────────
+function stopDungeonAutoMove() {
+  dungeonAutoMove = null;
+  dungeonBufferedAction = null;
+  clearDungeonGuide();
+}
+
+async function startDungeonAutoMove(x, y) {
+  const walk = {};
+  dungeonAutoMove = walk;
+  try {
+    if (dungeonOverview) {
+      setDungeonOverview(false);
+      if (!dungeonReducedMotion()) await sleep(DUNGEON_OVERVIEW_RETURN_MS);
+    }
+    let view = currentDungeonView;
+    let path = dungeonAutoMove === walk && view ? findDungeonPath(view, x, y) : null;
+    while (path && dungeonAutoMove === walk) {
+      const sentAt = performance.now();
+      const turn = dungeonDo({ type: 'move', direction: dungeonStepDirection(view.player, path[0]) });
+      drawDungeonPathGuide(view, path);
+      const result = await turn;
+      if (dungeonAutoMove !== walk || !result) break;
+      if (shouldStopDungeonAutoMove(view, result) || path.length === 1) break;
+      view = result;
+      path = findDungeonPath(view, x, y);
+      if (!path) break;
+      drawDungeonPathGuide(view, path);
+      await sleep(Math.max(0, DUNGEON_AUTO_MOVE_STEP_MS - (performance.now() - sentAt)));
+    }
+  } finally {
+    if (dungeonAutoMove === walk) stopDungeonAutoMove();
+  }
+}
+
+// 歩いている間に押されたら止める。止めた pointerdown に続く click は、ダンジョンの画面の中ではそれ以上何も起こさない。
+window.addEventListener('pointerdown', () => {
+  dungeonStopClick = false;
+  if (!dungeonAutoMove) return;
+  stopDungeonAutoMove();
+  dungeonStopClick = true;
+}, true);
+window.addEventListener('click', (event) => {
+  if (!dungeonStopClick) return;
+  dungeonStopClick = false;
+  if (dungeonRoot.contains(event.target)) {
+    event.stopPropagation();
+    event.preventDefault();
+  }
+}, true);
+
+// ── 縮小地図と全体の俯瞰: 盤の左上に、一度見た床の輪郭（青灰）と、見つけた入口（青灰）・下り階段（琥珀）・同行者（青灰）・主人公
+// （琥珀）だけを細い線で描く。押すか M・Tab で、盤を一度見た所の全体が収まるまで引く（fitDungeonExploredBoard）。引いている間に
+// 縮小地図か盤の行ける升目を押すと、そこへ歩き始めて盤が戻る ──────────────────────────────────────────────────────────
+function renderDungeonMinimap(view) {
+  const floor = (x, y) => x >= 0 && y >= 0 && x < view.width && y < view.height && view.tiles[y][x] === 'floor';
+  const known = (x, y) => view.explored[y][x] === true || view.visible[y][x] === true;
+  let outline = '';
+  for (let y = 0; y < view.height; y += 1) {
+    for (let x = 0; x < view.width; x += 1) {
+      if (!floor(x, y) || !known(x, y)) continue;
+      if (!floor(x, y - 1)) outline += `M${x} ${y}h1`;
+      if (!floor(x, y + 1)) outline += `M${x} ${y + 1}h1`;
+      if (!floor(x - 1, y)) outline += `M${x} ${y}v1`;
+      if (!floor(x + 1, y)) outline += `M${x + 1} ${y}v1`;
+    }
+  }
+  const nodes = [dungeonSvgNode('path', { class: 'dn-minimap-outline', d: outline })];
+  const square = (cell, half) => ({ x: cell.x + 0.5 - half, y: cell.y + 0.5 - half, width: half * 2, height: half * 2 });
+  if (known(view.entrance.x, view.entrance.y)) nodes.push(dungeonSvgNode('rect', { class: 'dn-minimap-mark dn-minimap-mark--entrance', ...square(view.entrance, 0.7) }));
+  if (known(view.stairs.x, view.stairs.y)) nodes.push(dungeonSvgNode('rect', { class: 'dn-minimap-mark dn-minimap-mark--stairs', ...square(view.stairs, 0.7) }));
+  if (view.companion && !view.companion.down) nodes.push(dungeonSvgNode('circle', { class: 'dn-minimap-mark dn-minimap-mark--companion', cx: view.companion.x + 0.5, cy: view.companion.y + 0.5, r: 0.75 }));
+  const { x: px, y: py } = view.player;
+  nodes.push(dungeonSvgNode('path', { class: 'dn-minimap-mark dn-minimap-mark--player', d: `M${px + 0.5} ${py - 0.6}L${px + 1.6} ${py + 0.5}L${px + 0.5} ${py + 1.6}L${px - 0.6} ${py + 0.5}Z` }));
+  dn.minimapMap.setAttribute('viewBox', `0 0 ${view.width} ${view.height}`);
+  dn.minimapMap.replaceChildren(...nodes);
+}
+
+function canDungeonOverview() {
+  return screens['academy-dungeon'].classList.contains('active')
+    && dungeonRoot.dataset.scene === 'play'
+    && Boolean(currentDungeonView)
+    && !isDungeonModalOpen()
+    && !dungeonConsumableTargeting;
+}
+
+// 引いて見る／戻す。戻すときは追従の位置へ移ろう（snap: 手番を送る直前に戻すときは、演出の位置の実測が狂わないよう移ろわせない）。
+// 動きを減らす設定では盤の拡縮の移ろいが無いので、切り替わりを短い不透明度の変化で示す。
+function setDungeonOverview(on, { snap = false } = {}) {
+  if (dungeonOverview === on) return;
+  if (on && !canDungeonOverview()) return;
+  dungeonOverview = on;
+  dungeonRoot.dataset.overview = on ? 'on' : 'off';
+  dn.minimap.setAttribute('aria-pressed', String(on));
+  clearDungeonDirectHover();
+  if (!currentDungeonView) return;
+  if (on) {
+    fitDungeonExploredBoard(currentDungeonView);
+  } else {
+    if (snap) dn.board.style.transition = 'none';
+    dn.board.style.transform = `translate(${-dungeonCamera.x}px, ${-dungeonCamera.y}px)`;
+    if (snap) {
+      void dn.board.offsetWidth;
+      dn.board.style.transition = '';
+    }
+  }
+  if (!snap && dungeonReducedMotion()) dn.board.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 140, easing: 'linear' });
+  placeDungeonVoice();
+}
+
+// 盤が play を離れる時（入る前・終わりの並び）に、歩き・持っている次の一手・引いた盤を始めの姿へ戻す。盤の transform には触れない。
+function resetDungeonBoardModes() {
+  dungeonAutoMove = null;
+  dungeonBufferedAction = null;
+  dungeonOverview = false;
+  dungeonRoot.dataset.overview = 'off';
+  dn.minimap.setAttribute('aria-pressed', 'false');
+  clearDungeonDirectHover();
+}
+
+dn.minimap.addEventListener('click', (event) => {
+  dn.minimap.blur();
+  if (!canDungeonOverview()) return;
+  if (!dungeonOverview) {
+    setDungeonOverview(true);
+    return;
+  }
+  const view = currentDungeonView;
+  const rect = dn.minimapMap.getBoundingClientRect();
+  const x = Math.floor(((event.clientX - rect.left) / rect.width) * view.width);
+  const y = Math.floor(((event.clientY - rect.top) / rect.height) * view.height);
+  const onMap = x >= 0 && y >= 0 && x < view.width && y < view.height;
+  if (!onMap || !canDungeonDirectClick() || !findDungeonPath(view, x, y)) {
+    setDungeonOverview(false);
+    return;
+  }
+  dungeonBoardKeyPressedSinceTalk = true;
+  startDungeonAutoMove(x, y).catch(reportError);
+});
+
+// ── 探索開始: 入場は入る前の画面と同じ場所の絵（destinationArt・置き方は画面の宣言）を地にした待機幕（raisePlaceVeil）の下で進み、
+// 盤は入場の盤が届いて同行者の第一声が流れ始めた瞬間（ひとりなら待機幕の最短時間のあと）に出て、待機幕は薄れて終わる ─────────────────
+// startFloor: 1（単一入口／1 階から開始）か 6（6 階から開始）。enter の要求の start_floor にそのまま載せる。
+async function enterDungeon(startFloor) {
   if (dungeonActionInFlight) return;
   if (dungeonFinalizationInFlight) {
     // A prior run's finalize is still landing; the run is held server-side, so block re-entry.
@@ -19179,7 +23487,7 @@ async function enterDungeon() {
     await runAssistantSseStream({
       surface: dungeonChatSurface,
       endpoint: '/api/dungeon/enter',
-      body: { with_companion: dungeonWithCompanion },
+      body: { with_companion: dungeonWithCompanion, start_floor: startFloor },
       statusPrefix: 'dungeon-enter',
       finalAssistantMode: 'first',
       refreshAfter: false,
@@ -19195,7 +23503,6 @@ async function enterDungeon() {
     // error — never a silent drop into a solo run under the wait.
     if (placeVeilWaiting()) await stopPlaceVeil();
     dungeonTalkPending = false;
-    dungeonEnterFailed = true;
     showScreen(dungeonEntryOrigin().enterFailedScreen);
     reportError(error);
   } finally {
@@ -19203,12 +23510,14 @@ async function enterDungeon() {
   }
 }
 
-dn.dive.addEventListener('click', () => enterDungeon().catch(reportError));
+dn.dive.addEventListener('click', () => enterDungeon(1).catch(reportError));
+dn.diveFloor6.addEventListener('click', () => enterDungeon(6).catch(reportError));
 document.querySelector('#academy-training-open-dungeon').addEventListener('click', () => showScreen('academy-dungeon'));
 dn.entryBack.addEventListener('click', () => dungeonEntryOrigin().back().catch(reportError));
 
-// ── 終わり: 持ち帰って終わる潜り（踏破・撤退）は灯りが戻る中に持ち帰るものが並び、力尽きた潜りは灯りが落ちた中に失ったものが薄く
-// 並ぶ。並びが出揃ってから「戻る」が出て、押すとこの画面の戻り先（loop は自室・routing は案内人）へ進む ────────────────────
+// ── 終わり: 持ち帰って終わる探索（踏破・撤退）は光が戻る中に持ち帰るものが並び、力尽きた探索は光が落ちた中に失ったものが薄く
+// 並ぶ。一覧が出揃ってから「戻る」が出て、押すとこの画面の戻り先（loop は自室・routing は案内人）へ進む。能力上昇の列・品の行・
+// ゆかりの品の段の字の組みは結果の部品（resultType.js）が持つ ────────────────────
 function dungeonResultLine(text, className = '') {
   const p = document.createElement('p');
   p.className = `dn-result-line ${className}`.trim();
@@ -19216,40 +23525,83 @@ function dungeonResultLine(text, className = '') {
   return p;
 }
 
+function dungeonResultItemLine(item) {
+  const row = resultItemRow(item);
+  row.classList.add('dn-result-line', 'is-item');
+  return row;
+}
+
 function dungeonResultLines(result) {
   const lines = [];
   const kept = result.status !== 'dead';
   const applied = requiredDungeonField(result, 'applied_gains', 'dungeon result');
-  const parts = [
-    ...Object.entries(applied.magic).map(([key, value]) => `${DUNGEON_MAGIC_LABELS[key] ?? key}+${value}`),
-    ...Object.entries(applied.abilities).map(([key, value]) => `${DUNGEON_ABILITY_LABELS[key] ?? key}+${value}`)
+  const gains = [
+    ...Object.entries(applied.magic).map(([key, amount]) => ({ name: DUNGEON_MAGIC_LABELS[key] ?? key, amount })),
+    ...Object.entries(applied.abilities).map(([key, amount]) => ({ name: DUNGEON_ABILITY_LABELS[key] ?? key, amount }))
   ];
-  lines.push(dungeonResultLine(kept ? (parts.length ? `能力上昇: ${parts.join('、')}` : '今回は能力上昇はありませんでした。') : '道中の経験は失われました。', 'is-gain'));
+  if (!kept) lines.push(dungeonResultLine('道中の経験は失われました。', 'is-gain'));
+  else if (!gains.length) lines.push(dungeonResultLine('今回は能力上昇はありませんでした。', 'is-gain'));
+  else {
+    lines.push(dungeonResultLine('能力上昇', 'is-head'));
+    const list = resultGainList(gains);
+    list.classList.add('dn-result-gains');
+    lines.push(list);
+  }
   const materials = result.materials;
   if (!materials || typeof materials.retained !== 'boolean' || !Array.isArray(materials.items)) throw new Error('dungeon result requires a materials manifest');
   if (materials.items.length) {
     lines.push(dungeonResultLine(materials.retained ? '持ち帰った素材' : '失った素材', 'is-head'));
     for (const item of materials.items) {
-      requiredDungeonItemName(item, 'dungeon result material', 'display_name');
-      requiredDungeonItemCount(item, 'dungeon result material', 'quantity');
-      const row = dungeonResultLine(`${item.display_name} ×${item.quantity}`, 'is-item');
-      const icon = document.createElement('img');
-      icon.alt = '';
-      icon.src = `${DUNGEON_ASSET_BASE}/material-icons/${item.item_id}.png`;
-      row.prepend(icon);
-      lines.push(row);
+      lines.push(dungeonResultItemLine({
+        name: requiredDungeonItemName(item, 'dungeon result material', 'display_name'),
+        quantity: requiredDungeonItemCount(item, 'dungeon result material', 'quantity'),
+        icon: `${DUNGEON_ASSET_BASE}/material-icons/${item.item_id}.png`
+      }));
     }
   }
   const equipment = result.equipment;
   if (!equipment || typeof equipment.retained !== 'boolean' || !Array.isArray(equipment.items)) throw new Error('dungeon result requires an equipment manifest');
   if (equipment.items.length) {
     lines.push(dungeonResultLine(equipment.retained ? '手に入れた装備' : '失った装備', 'is-head'));
-    for (const item of equipment.items) lines.push(dungeonResultLine(requiredDungeonItemName(item, 'dungeon result equipment'), 'is-item'));
+    for (const item of equipment.items) lines.push(dungeonResultItemLine({ name: requiredDungeonItemName(item, 'dungeon result equipment') }));
   }
+  const { keepsake } = dungeonResultKeepsake(result);
+  if (keepsake) lines.push(dungeonKeepsakeLine(keepsake));
   return lines;
 }
 
-// 持ち帰って終わる潜りの盤: 一度見た所の全体が窓に収まるまで引き、歩いた所の地図として見せる（盤の追従は終わっている）。
+// 持ち帰ったゆかりの品の段: ほかの品の行と分けて一覧の最後に置く特別な報酬の段（品の絵・品の名・「を持ち帰った」）。一覧が出揃って
+// から表示演出する。
+function dungeonKeepsakeLine(keepsake) {
+  const section = resultSpecialReward({ name: keepsake.name, icon: keepsake.icon, note: 'を持ち帰った' });
+  section.classList.add('dn-result-keepsake');
+  return section;
+}
+
+// The keepsake side of a run-end result, exact per shape. A committed end (pending_finalize false) carries keepsake:
+// { item_id, name, icon } when one was handed out, null otherwise, and no keepsake_pending. A held end (pending_finalize
+// true) has not drawn yet: it carries keepsake_pending (the finalize's roll hits) and no keepsake. Any other shape throws.
+// Returns { pending, keepsake }.
+const DUNGEON_RESULT_KEEPSAKE_KEYS = ['icon', 'item_id', 'name'];
+function dungeonResultKeepsake(result) {
+  if (typeof result.pending_finalize !== 'boolean') throw new Error(`dungeon result requires a boolean pending_finalize, got ${JSON.stringify(result.pending_finalize)}`);
+  if (result.pending_finalize) {
+    if (Object.hasOwn(result, 'keepsake')) throw new Error('dungeon held result must not carry a keepsake');
+    if (typeof result.keepsake_pending !== 'boolean') throw new Error(`dungeon held result requires a boolean keepsake_pending, got ${JSON.stringify(result.keepsake_pending)}`);
+    return { pending: result.keepsake_pending, keepsake: null };
+  }
+  if (Object.hasOwn(result, 'keepsake_pending')) throw new Error('dungeon committed result must not carry keepsake_pending');
+  if (!Object.hasOwn(result, 'keepsake')) throw new Error('dungeon result requires a keepsake (null when none was brought back)');
+  const keepsake = result.keepsake;
+  if (keepsake !== null && (typeof keepsake !== 'object' || Array.isArray(keepsake)
+    || Object.keys(keepsake).sort().join(',') !== DUNGEON_RESULT_KEEPSAKE_KEYS.join(',')
+    || DUNGEON_RESULT_KEEPSAKE_KEYS.some((key) => typeof keepsake[key] !== 'string' || keepsake[key] === ''))) {
+    throw new Error(`dungeon result keepsake must be null or exactly { item_id, name, icon } with non-empty strings, got ${JSON.stringify(keepsake)}`);
+  }
+  return { pending: false, keepsake };
+}
+
+// 持ち帰って終わる探索の盤: 一度見た所の全体がビューポートに収まるまで引き、歩いた所の地図として見せる（盤の追従は終わっている）。
 function fitDungeonExploredBoard(view) {
   let minX = Infinity;
   let minY = Infinity;
@@ -19284,9 +23636,11 @@ let dungeonEndedResult = null;
 async function showDungeonResult(result) {
   if (!(result.status in DUNGEON_RESULT_HEADINGS)) throw new Error(`unknown dungeon result status: ${result.status}`);
   const kept = result.status !== 'dead';
+  clearDungeonDirectHover();
   teardownDungeonConsumableTargeting();
   for (const modal of DUNGEON_MODALS) modal.hidden = true;
   clearDungeonVoice();
+  resetDungeonBoardModes();
   if (kept && currentDungeonView) fitDungeonExploredBoard(currentDungeonView);
   currentDungeonView = null;
   dungeonChatMessages = [];
@@ -19297,6 +23651,7 @@ async function showDungeonResult(result) {
   dn.resultTitle.dataset.status = result.status;
   dn.resultReach.textContent = `到達 ${result.floor_reached} / ${result.max_floors} 階`;
   const lines = dungeonResultLines(result);
+  const keepsakePending = dungeonResultKeepsake(result).pending;
   dn.resultLines.replaceChildren(...lines);
   dn.resultBack.hidden = true;
   dn.result.hidden = false;
@@ -19308,11 +23663,24 @@ async function showDungeonResult(result) {
     renderPlayerParametersEditor(result.world.player_parameters);
   }
   if (currentRuntimeState) currentRuntimeState = result.state ?? currentRuntimeState;
-  if (result.pending_finalize) startDungeonBackgroundFinalize();
+  const finalization = result.pending_finalize ? startDungeonBackgroundFinalize({ keepsakePending }) : null;
+  requestEquipmentHistoryRewrite();
   const reduce = dungeonReducedMotion();
-  const entrances = lines.map((line, index) => line.animate([{ opacity: 0, translate: '0 6px' }, { opacity: kept ? 1 : 0.5, translate: '0 0' }], { duration: reduce ? 1 : 420, delay: reduce ? 0 : 1000 + index * 140, easing: 'ease-out', fill: 'both' }).finished);
-  // 「戻る」は並びが出揃ってから、並びの最後に出す。
-  await Promise.all(entrances);
+  const lineEntrance = (line, delay) => line.animate([{ opacity: 0, translate: '0 6px' }, { opacity: kept ? 1 : 0.5, translate: '0 0' }], { duration: reduce ? 1 : 420, delay: reduce ? 0 : delay, easing: 'ease-out', fill: 'both' }).finished;
+  // 「戻る」は一覧が出揃ってから、一覧の最後に出す。
+  await Promise.all(lines.map((line, index) => lineEntrance(line, 1000 + index * 140)));
+  for (const line of lines) if (line.classList.contains('result-special')) lightResultSpecial(line);
+  // 確定でゆかりの品を引き当てる探索は、確定が着いて品の一行が一覧の最後に表示されてから「戻る」を出す（候補が無く品を足さなかった場合と、
+  // 確定がエラーで返った場合は、着いた時点で「戻る」を出す）。
+  if (keepsakePending) {
+    const keepsake = await finalization;
+    if (keepsake && dungeonEndedResult === result) {
+      const row = dungeonKeepsakeLine(keepsake);
+      dn.resultLines.append(row);
+      await lineEntrance(row, 0);
+      lightResultSpecial(row);
+    }
+  }
   dn.resultBack.hidden = false;
 }
 
@@ -19360,12 +23728,16 @@ dn.resultBack.addEventListener('click', () => {
 
 // Runs the deferred companion finalize -> bank -> clear in the background. The server holds the
 // LLM busy gate for the request's duration, so re-entering the dungeon meanwhile sees llm_busy.
-// A failure surfaces (reportError) and leaves the run held server-side for a later retry.
-function startDungeonBackgroundFinalize() {
-  if (dungeonFinalizationInFlight) return;
+// A failure surfaces (reportError) and leaves the run held server-side for a later retry. The returned promise resolves
+// to the keepsake the finalize brought back ({ item_id, name, icon } or null), or null when it failed; it never rejects.
+// keepsakePending is the held result's foresight: a keepsake brought back on a run it did not foresee is a failure.
+function startDungeonBackgroundFinalize({ keepsakePending }) {
+  if (dungeonFinalizationInFlight) return activeDungeonFinalizationPromise;
   dungeonFinalizationInFlight = true;
   const finalization = (async () => {
     try {
+      // A milestone callout still writing the companion conversation lands before the finalize reads it.
+      if (dungeonCalloutInFlight) await dungeonCalloutInFlight;
       const result = await postJson('/api/dungeon/finalize', {});
       if (result.world?.player_parameters) {
         currentWorld = { ...(currentWorld ?? {}), player_parameters: result.world.player_parameters };
@@ -19373,8 +23745,12 @@ function startDungeonBackgroundFinalize() {
       currentRuntimeState = result.state ?? currentRuntimeState;
       await refresh();
       if (screens['academy-room']?.classList.contains('active')) renderAcademyRoomScreen();
+      const { keepsake } = dungeonResultKeepsake(result);
+      if (keepsake && !keepsakePending) throw new Error(`dungeon finalize brought back a keepsake the held result did not foresee: ${keepsake.item_id}`);
+      return keepsake;
     } catch (error) {
       reportError(error);
+      return null;
     } finally {
       dungeonFinalizationInFlight = false;
       if (activeDungeonFinalizationPromise === finalization) activeDungeonFinalizationPromise = null;
@@ -19437,7 +23813,7 @@ const ARENA_REPLAY_SPEED_LABELS = { low: '低速', mid: '中速', high: '高速'
 // 入り（ms）: 相手の側→自陣の側の順に、足もとの輪が開き（ring）、その輪から駒が立つ（rise）。settle で輪がほどけ、会場が試合の濃さへ
 // 明け、客席の灯が点り、呪文の欄と始まりの一声が出る。
 const ARENA_ENTRANCE_MS = Object.freeze({ firstRing: 120, ring: 260, rise: 260, settle: 1000 });
-// 番の受け渡し（ms）: 一つの応答の出来事（打ち合い・回復・蘇生）を手の主ごとの区切りで流す。輪は縮んで消えてから次の手の主の足もとに
+// 番の受け渡し（ms）: 一つの応答の出来事（打ち合い・回復・蘇生）を手の主ごとの区切りで再生する。輪は縮んで消えてから次の手の主の足もとに
 // 開き（各 handoff）、その手の出来事は区切りの始まりから strike（輪が移らない区切りは firstStrike）で流れ出す。区切りの長さは、輪が
 // 移らない区切り first・輪が移る区切り slot・出来事の無い区切り（動いただけ）quiet。番が主人公へ戻ると呪文の欄の光の筋が一度走る（streak）。
 const ARENA_TURN_MS = Object.freeze({ handoff: 160, firstStrike: 100, strike: 220, first: 600, slot: 400, quiet: 400, streak: 520 });
@@ -19452,7 +23828,7 @@ const ARENA_VOICE_MS = Object.freeze({ opening: 4200, edge: 3400, failure: 2200,
 const ARENA_REACTION_ENTRY_HEAT = 0.25;
 const ARENA_DECISIVE_IMPACT_SCALE = 1.5;
 const ARENA_MARK_LABELS = Object.freeze({ advance: '勝ち上がり', champion: '優勝', eliminated: '敗退' });
-// 表の明かし（勝って戻った回戦）と見届け（敗退の後の残りの回戦）の時割り（ms）。一組の明かしは step の長さで、節が灯り、勝者の
+// 表の明かし（勝って戻った回戦）と観戦継続（敗退の後の残りの回戦）の時間配分（ms）。一組の明かしは step の長さで、節が光り、勝者の
 // 線が節から次の節へ伸びる。主人公の組（と決勝）は lead の長さで先に明かし、残りは stagger ずつずらす。
 const ARENA_REVEAL_PACES = {
   advance: { step: 400, stagger: 200, roundGap: 0 },
@@ -19463,7 +23839,7 @@ let arenaReveal = null;             // { timers, foldOnClick } while the bracket
 // 観戦の明かし: 入場した観戦の大会で、バディーの試合を見返し終えた（見ずに先へで進めた）回戦の数。画面だけが持ち、読み直すと
 // null に戻って結果の段で出る（サーバは入場で大会を全部解いている）。
 let arenaSpectate = null;           // { revealed } while a freshly entered 観戦 is being walked through
-// 観戦の入り（バディーの名が灯り、バディーの組の目が金の輪で開く）の時割り（ms）。押せば落ち着いた姿まで畳む。
+// 観戦の入り（バディーの名が光り、バディーの組の目が金の輪で開く）の時間配分（ms）。押せば落ち着いた姿まで畳む。
 const ARENA_SPECTATE_ENTRANCE_MS = { heroName: 300, eye: 700, settle: 1000 };
 
 // 段の道（選ぶ・勝ち上がりの表・試合・結果）。いまの段は見えている面とトーナメントの終わりで決まる（arenaWayStage）。
@@ -19479,7 +23855,7 @@ const arenaReactionLayer = createArenaReactionLayer({
   side: arenaScreen.querySelector('.arena-side')
 });
 const arenaReactionSound = createArenaReactionSound({
-  output: bgmController.effectOutput,
+  output: bgmController.seOutput,
   veilTracks: bgmController.veilTracks,
   liftTrackVeil: bgmController.liftTrackVeil
 });
@@ -19490,15 +23866,15 @@ function arenaWayStage() {
   return 0;
 }
 
-// 段の道と出るアイコンを、いまの面に合わせる。出るアイコンは結果の段（トーナメントの終わり）だけ。
+// 段の表示と出るアイコンを、いまの面に合わせる。出るアイコンは参加の形を選ぶ段（まだ出場していない）と結果の段（トーナメントの終わり）だけ。
 function renderArenaWay() {
   const stage = arenaWayStage();
   arenaScreen.dataset.stage = ['selection', 'bracket', 'match', 'result'][stage];
   renderVenuePath(document.querySelector('#arena-path'), { names: ARENA_WAY, current: stage, failed: arenaWayFailed });
-  document.querySelector('#arena-exit').hidden = stage !== 3;
+  document.querySelector('#arena-exit').hidden = stage !== 0 && stage !== 3;
 }
 
-// 闘技会の失敗（400/404/409 の already_entered・no_buddy・concluded など）: いまの段の星の先で道が途切れ、言い直しのアイコンが立つ。
+// 闘技会の失敗（400/404/409 の already_entered・no_buddy・concluded など）: いまの段の星の先で進行線が途切れ、言い直しのアイコンが立つ。
 // 言い直しは闘技会を読み直す（GET /api/arena/state）。原因は console にだけ残す。闘技会は LM を使わないので設定の画面への誘いは無い。
 function reportArenaScreenError(error) {
   console.error(error);
@@ -19528,7 +23904,7 @@ function showArenaSurface(name) {
   stopArenaReveal();
   // Leaving the match surface forgets the drawn board, so the next match drawn there — even the same replay watched again —
   // starts as a fresh board (no mark, venue light or fallen tokens carried over).
-  if (name !== 'match') { resetArenaBoardScale(); endArenaReaction(); arenaBoardSignature = null; }
+  if (name !== 'match') { stopArenaAutoMove(); resetArenaBoardScale(); endArenaReaction(); arenaBoardSignature = null; }
   document.querySelector('#arena-selection').hidden = name !== 'selection';
   document.querySelector('#arena-bracket').hidden = name !== 'bracket';
   document.querySelector('#arena-match').hidden = name !== 'match';
@@ -19543,14 +23919,14 @@ function showArenaSurface(name) {
 // だけで、場の反応・決着・結果は止まらない。動きを減らす設定では層を出さず、一声は短い不透明度の変化だけで出入りする。
 
 function arenaBoardCenter() {
-  const r = document.querySelector('#arena-grid').getBoundingClientRect();
+  const r = stageLocalRect(document.querySelector('#arena-grid'));
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }
 
-// 升目の、窓の座標での中心（着弾の場所）。
+// 升目の、舞台論理座標での中心（着弾の場所）。
 function arenaTilePoint(tile) {
   const centre = arenaCombatStage(COMBAT_FX.boltMs).tileCenter(tile.x, tile.y);
-  const board = document.querySelector('#arena-grid .an-board').getBoundingClientRect();
+  const board = stageLocalRect(document.querySelector('#arena-grid .an-board'));
   return { x: board.left + centre.x, y: board.top + centre.y };
 }
 
@@ -19598,6 +23974,11 @@ function showArenaVoice(kind, { text, side, holdMs }) {
 // 声の鍵の側（east = team a の組・west = team b の組）。左右に映した見返しは盤の a / b が入れ替わっている。
 function arenaVoiceSide(reaction, team) {
   return (team === 'a') !== reaction.mirrored ? 'east' : 'west';
+}
+
+// 声が names の誰かの名を呼んでいるか。声は名を略さず書く約束だが、名の一部（・で切った語）だけで呼んでも呼んだと読む。
+function arenaVoiceCallsAny(text, names) {
+  return names.some((name) => [name, ...name.split('・')].some((part) => part.length >= 2 && text.includes(part)));
 }
 
 // 場の様子: 主人公の側（観戦はバディーの側）が追い詰められていれば静まり、相手が追い詰められていれば高まり。主人公もバディーも
@@ -19701,9 +24082,11 @@ function fireArenaReaction(reaction, { beat, event }, { quiet }) {
       arenaReactionLayer.swell(arenaTilePoint(event.to), moment.kind === 'fall' ? 1 : Math.min(1, moment.ratio * 1.6));
       arenaReactionSound.play('swell');
     } else if (moment.kind === 'edge' && !reaction.edgeVoiced && reaction.voices) {
-      // 追い詰めの一声は一試合に一度。
+      // 追い詰めの一声は一試合に一度。声は試合の前に書かれているので、その時に倒れている者の名を呼ぶ声は出さない（後の追い詰めに残す）。
+      const text = reaction.voices[`${arenaVoiceSide(reaction, moment.team)}_edge`];
+      if (arenaVoiceCallsAny(text, moment.fallen)) continue;
       reaction.edgeVoiced = true;
-      showArenaVoice('edge', { text: reaction.voices[`${arenaVoiceSide(reaction, moment.team)}_edge`], side: moment.team === reaction.hero ? 'self' : 'foe', holdMs: ARENA_VOICE_MS.edge });
+      showArenaVoice('edge', { text, side: moment.team === reaction.hero ? 'self' : 'foe', holdMs: ARENA_VOICE_MS.edge });
     }
   }
   settleArenaReactionMood(reaction);
@@ -19795,6 +24178,8 @@ async function arenaEnsureResultFlavor() {
   } finally {
     arenaResultFlavorState.pending = false;
     refreshArenaResultFlavorDom();
+    // The result line's request has come back (either way), so the model is free for the champion's pieces.
+    requestEquipmentHistoryRewrite();
   }
 }
 
@@ -19826,8 +24211,19 @@ function renderArenaState(view) {
 
 // ----- phase 1: participate-form selection -----
 
-// 選ぶ段: 床の魔法陣に三つの立ち位置（一人・二人・バディーの観戦）。形のアイコンが床に灯る輪の上に立ち、名は読み上げの名だけ。
-// 選べない立ち位置は沈んで押せず（隠さない）、二人と観戦の後ろの姿（バディー）は、バディーがいなければ破線の空いた輪郭になる。
+// 闘技会の描き込みのアイコン（arenaClient.js の arenaIconUrl）を <img> で。読み上げは置く側が持つので alt は空。
+function arenaIcon(name, className) {
+  const img = document.createElement('img');
+  img.className = className;
+  img.src = arenaIconUrl(name);
+  img.alt = '';
+  img.draggable = false;
+  img.decoding = 'async';
+  return img;
+}
+
+// 選ぶ段: 床の魔法陣に三つの立ち位置（単独・バディーと・バディーの試合の観戦）。形の紋が床に光る輪の上に立ち、足元に主の名と小さな字の
+// 補いの名（バディーの名か、いないこと）を常に出す。読み上げの名も同じ二段の字。選べない立ち位置は沈んで押せない（隠さない）。
 function renderArenaSelection(view) {
   teardownArenaConsumableTargeting();
   currentArenaMatchView = null;
@@ -19837,28 +24233,35 @@ function renderArenaSelection(view) {
   container.replaceChildren();
   const buddyName = view.buddy ? view.buddy.display_name : null;
   for (const mode of view.modes) {
+    const slot = document.createElement('div');
+    slot.className = 'arena-floor-slot';
+    slot.dataset.mode = mode.mode;
+    slot.dataset.disabled = String(!mode.available);
     const spot = document.createElement('button');
     spot.type = 'button';
     spot.className = 'arena-floor-spot';
     spot.dataset.mode = mode.mode;
     spot.disabled = !mode.available;
-    const withBuddy = mode.mode === 'pair' || mode.mode === 'spectate';
-    const reason = !mode.available && mode.reason ? arenaModeUnavailableReasonText(mode.reason) : null;
-    const buddy = withBuddy && buddyName ? `バディー：${buddyName}` : null;
-    const detail = [buddy, reason].filter(Boolean).join('・');
-    spot.setAttribute('aria-label', detail ? `${ARENA_MODE_LABELS[mode.mode]}（${detail}）` : ARENA_MODE_LABELS[mode.mode]);
+    const main = ARENA_MODE_LABELS[mode.mode];
+    const sub = arenaModeSubLabel(mode.mode, buddyName);
+    spot.setAttribute('aria-label', `${main}（${sub}）`);
     const ring = document.createElement('span');
     ring.className = 'arena-floor-ring';
     ring.setAttribute('aria-hidden', 'true');
-    const holder = document.createElement('span');
-    holder.innerHTML = ARENA_MODE_SIGILS[mode.mode];
-    const sigil = holder.firstElementChild;
-    sigil.setAttribute('class', 'arena-floor-sigil');
-    // 二人・観戦のアイコンの後ろの姿（頭の円と胴の二つ）がバディー。いないときは破線の空いた輪郭。
-    if (withBuddy && !view.buddy) for (const part of [...sigil.children].slice(-2)) part.dataset.buddy = 'absent';
-    spot.append(ring, sigil);
+    spot.append(ring, arenaIcon(`mode-${mode.mode}`, 'arena-floor-sigil'));
     spot.addEventListener('click', () => arenaEnter(mode.mode).catch(reportArenaScreenError));
-    container.append(spot);
+    const label = document.createElement('span');
+    label.className = 'arena-floor-label';
+    label.setAttribute('aria-hidden', 'true');
+    const mainLine = document.createElement('span');
+    mainLine.className = 'arena-floor-label-main';
+    mainLine.textContent = main;
+    const subLine = document.createElement('span');
+    subLine.className = 'arena-floor-label-sub';
+    subLine.textContent = sub;
+    label.append(mainLine, subLine);
+    slot.append(spot, label);
+    container.append(slot);
   }
 }
 
@@ -19899,7 +24302,7 @@ function renderArenaBracket(view, { revealFrom = null } = {}) {
 }
 
 // 表が結果を見せてよい回戦の数: 主人公の試合が解けた回戦まで（その回戦のほかの組も、そこで明かす）。大会が終われば全部（敗退の後は
-// 見届けで決勝まで明かす。観戦は入場で終わった大会）。主人公の解けた試合は一回戦から続く回戦にしか無い — 飛びがあれば表の食い違い。
+// 観戦継続で決勝まで明かす。観戦は入場で終わった大会）。主人公の解けた試合は一回戦から続く回戦にしか無い — 飛びがあれば表の食い違い。
 // 観戦の明かしの間は、バディーの試合を見終えた（見ずに先へで進めた）回戦まで。
 function arenaRevealedRounds(view) {
   const rounds = view.bracket.rounds;
@@ -19933,7 +24336,7 @@ function arenaHeroMatch(view, match) {
   return match.team_a_unit_id === view.player_unit_id || match.team_b_unit_id === view.player_unit_id;
 }
 
-// 観戦で、まだ結果を見せずに見返しの目を金の輪で灯すバディーの次の組（明かし終えていれば無い）。revealed は表が結果を見せている
+// 観戦で、まだ結果を見せずに見返しの目を金の輪で光らせるバディーの次の組（明かし終えていれば無い）。revealed は表が結果を見せている
 // 回戦の数（既定は明かし終わりの数。明かしの初めの表は、明かす前の数で描く）。
 function arenaSpectateEntryMatch(view, revealed = arenaSpectate?.revealed) {
   if (view.mode !== 'spectate' || !arenaSpectate || revealed >= view.bracket.rounds.length) return null;
@@ -19942,7 +24345,7 @@ function arenaSpectateEntryMatch(view, revealed = arenaSpectate?.revealed) {
   return match;
 }
 
-// 観戦で一つの回戦を明かす（バディーの試合を見終えた・見ずに先へを押した）。バディーが負けた回戦か決勝なら、決勝まで見届ける。
+// 観戦で一つの回戦を明かす（バディーの試合を見終えた・見ずに先へを押した）。バディーが負けた回戦か決勝なら、決勝まで結果を確認する。
 function arenaSpectateAdvance(view) {
   const entry = arenaSpectateEntryMatch(view);
   if (!entry) throw new Error('arena: spectate has nothing left to reveal');
@@ -19962,15 +24365,15 @@ function arenaRevealOrder(view, round) {
   return [...first, ...round.filter((match) => !first.includes(match))];
 }
 
-// 明かしの流れ: 戻る前の姿を描き、明かす試合ごとに 節が灯る→勝者の線が次の節へ伸びる を時割りどおりに流す。勝って戻ったときは
-// advance の速さ、敗退の後の見届けは watch の速さで回戦の間に短い間を置く。表のどこを押しても、明かし終わりの姿まで畳む。
+// 明かしの流れ: 戻る前の姿を描き、明かす試合ごとに 節が光る→勝者の線が次の節へ伸びる を時間配分どおりに再生する。勝って戻ったときは
+// advance の速さ、敗退の後の観戦継続は watch の速さで回戦の間に短い間を置く。表のどこを押しても、明かし終わりの姿まで畳む。
 function startArenaReveal(view, fromRounds, toRounds) {
   const shown = arenaShownResults(view, fromRounds);
   const ring = renderArenaRing(view, shown, arenaSpectateEntryMatch(view, fromRounds));
   document.querySelector('#arena-bracket-actions').replaceChildren();
   hideArenaResult();
   const lastRound = view.bracket.rounds.length - 1;
-  // 見立てた組（主人公・観戦ではバディー）が明かす回戦で負けていれば、敗退の後の見届けの速さ。
+  // 見立てた組（主人公・観戦ではバディー）が明かす回戦で負けていれば、敗退の後の観戦継続の速さ。
   const heroLost = view.bracket.rounds.slice(fromRounds, toRounds)
     .some((round) => round.some((match) => arenaHeroMatch(view, match) && match.winner_unit_id !== view.player_unit_id));
   const pace = ARENA_REVEAL_PACES[heroLost ? 'watch' : 'advance'];
@@ -20018,9 +24421,9 @@ function stopArenaReveal() {
   arenaReveal = null;
 }
 
-// 一組の明かし（step の長さ）: 節が灯り（解けた自動の組は見返しの目が開く）、負けた名が半分の濃さへ沈み、勝者の線が節から次の節へ
-// 伸びて、伸びる先に光の頭が付く。主人公が進むときは主人公の名の後ろに金の楕円の板が灯って消える。決勝は頂に星が灯り、優勝者の道が
-// 金で中心まで通り、優勝者の名の後ろに板が灯る。
+// 一組の明かし（step の長さ）: 節が光り（解けた自動の組は見返しの目が開く）、負けた名が半分の濃さへ沈み、勝者の線が節から次の節へ
+// 伸びて、伸びる先に光の頭が付く。主人公が進むときは主人公の名の後ろに金の楕円の板が光って消える。決勝は頂に星が光り、優勝者の経路が
+// 金で中心まで届き、優勝者の名の後ろに板が光る。
 function arenaRingRevealMatch(ring, match, shown, step) {
   const last = ring.view.bracket.rounds.length - 1;
   const ms = `${step}ms`;
@@ -20087,10 +24490,10 @@ function arenaUnitMap(view) {
   return map;
 }
 
-// 円の表の寸法（px・どの窓でも同じ）。名は円の左右に段で一度だけ置く: 段の高さ rowH、一回戦の組の間は段の matchGapRatio ぶん空け、
-// 段は画面の上 top から下 bottomReserve の手前まで。円の半径は、横の余地（窓の端から marginX・名の札から円まで labelGap・いちばん
+// 円の表の寸法（px・どのビューポートでも同じ）。名は円の左右に段で一度だけ置く: 段の高さ rowH、一回戦の組の間は段の matchGapRatio ぶん空け、
+// 段は画面の上 top から下 bottomReserve の手前まで。円の半径は、横の余地（ビューポートの端から marginX・名の札から円まで labelGap・いちばん
 // 広い名の札）と、段の半分の高さ ÷ rowSpan の小さい方。回戦ごとの輪は半径の rings 倍（一回戦・準々決勝・準決勝・決勝 = 中心の輪）。
-// 道が輪へ乗る・輪から節へ降りる四分円の半径は bendMax まで、かつその輪でいちばん短い回りの bendShare 倍まで。eye は見返しの目の
+// 経路が輪へ乗る・輪から節へ降りる四分円の半径は bendMax まで、かつその輪でいちばん短い回りの bendShare 倍まで。eye は見返しの目の
 // ボタンの一辺、finalEyeDrop は決勝の目を頂から下へずらす長さ。
 const ARENA_RING = Object.freeze({
   top: 92, bottomReserve: 98, marginX: 28, labelGap: 12, rowH: 40, matchGapRatio: 0.45, rowSpan: 0.80,
@@ -20105,9 +24508,9 @@ function arenaParentMatch(view, match) {
 }
 
 // 円の表を描く: 一回戦の 16 の名を円の左右に 8 段ずつ一度だけ置き（左は一回戦の組 0..3、右は 4..7 を上から）、名の端から線が内へ
-// 入って回戦ごとの同心の輪を一つずつ渡り、中心の輪の真上（頂）で決勝になる。名は押せないただの字（名の窓は HUD の名からだけ開く）。
-// 部品を作り（renderArenaRing）、窓の寸法から置き（layoutArenaRing）、見せている結果で灯す（applyArenaRingState）。
-// shown は結果を見せる試合（match_id の集合）、entry は観戦でバディーの次の組（見返しの目を金の輪で灯す・無ければ null）。
+// 入って回戦ごとの同心の輪を一つずつ渡り、中心の輪の真上（頂）で決勝になる。各出場者名は押せるボタンで、既存の人物詳細モーダルを開く。
+// 部品を作り（renderArenaRing）、ビューポートの寸法から置き（layoutArenaRing）、見せている結果で発光させる（applyArenaRingState）。
+// shown は結果を見せる試合（match_id の集合）、entry は観戦でバディーの次の組（見返しの目を金の輪で光らせる・無ければ null）。
 function renderArenaRing(view, shown, entry) {
   const host = document.querySelector('#arena-bracket-ring');
   host.replaceChildren();
@@ -20137,7 +24540,7 @@ function renderArenaRing(view, shown, entry) {
     parent.append(p);
     return p;
   };
-  // 四つの輪（一回戦・準々決勝・準決勝・決勝 = 中心の輪）を全周まで引く（まだの線より淡い）。道はこの輪の上を回る。
+  // 四つの輪（一回戦・準々決勝・準決勝・決勝 = 中心の輪）を全周まで引く（まだの線より淡い）。経路はこの輪の上を回る。
   const guides = ARENA_RING.rings.map(() => {
     const c = document.createElementNS(VENUE_SVG_NS, 'circle');
     c.setAttribute('class', 'arena-ring-guide');
@@ -20145,7 +24548,7 @@ function renderArenaRing(view, shown, entry) {
     layers.skeleton.append(c);
     return c;
   });
-  // 線: まだの線（skeleton）の上に、灯った線（lit・pathLength 1 で伸びる長さを割合で持つ）を重ねる。自分のこの先の道は route。
+  // 線: まだの線（skeleton）の上に、発光した線（lit・pathLength 1 で伸びる長さを割合で持つ）を重ねる。自分のこの先の経路は route。
   const litPath = () => {
     const p = path(layers.lit, 'arena-ring-lit');
     p.setAttribute('pathLength', '1');
@@ -20167,10 +24570,12 @@ function renderArenaRing(view, shown, entry) {
       plate.className = 'arena-ring-plate';
       label.append(plate);
       for (const actor of unit.actors) {
-        const line = document.createElement('div');
+        const line = document.createElement('button');
+        line.type = 'button';
         line.className = 'arena-ring-name-line';
         line.dataset.actorId = actor.actor_id;
         line.textContent = actor.name;
+        line.addEventListener('click', () => { try { openArenaActorDetail(actor); } catch (error) { reportArenaScreenError(error); } });
         label.append(line);
       }
       host.append(label);
@@ -20195,7 +24600,7 @@ function renderArenaRing(view, shown, entry) {
       dots.set(match.match_id, dot);
     }
   }
-  // 頂（決勝の節・中心の輪の真上）: 細い輪、決勝が自分の次の組なら深紅、明かしたら金で灯り、星が付く。
+  // 頂（決勝の節・中心の輪の真上）: 細い輪、決勝が自分の次の組なら深紅、明かしたら金で光り、星が付く。
   const crown = document.createElementNS(VENUE_SVG_NS, 'circle');
   crown.setAttribute('class', 'arena-ring-crown');
   crown.setAttribute('r', '16');
@@ -20212,10 +24617,10 @@ function renderArenaRing(view, shown, entry) {
   return ring;
 }
 
-// 円の表を窓の寸法から置く（描いたときと、窓の寸法が変わるたび）。表が隠れている間は測れないので置かず、出たときに置き直す
+// 円の表をビューポートの寸法から置く（描いたときと、ビューポートの寸法が変わるたび）。表が隠れている間は測れないので置かず、出たときに置き直す
 // （#arena-bracket-ring の ResizeObserver）。
 function layoutArenaRing(ring) {
-  const { width: W, height: H } = ring.host.getBoundingClientRect();
+  const { width: W, height: H } = stageLocalRect(ring.host);
   if (W === 0 || H === 0) return;
   const A = ARENA_RING;
   const rounds = ring.view.bracket.rounds;
@@ -20228,7 +24633,7 @@ function layoutArenaRing(ring) {
   const ys = Array.from({ length: rows }, (_, k) => top + k * unit + Math.floor(k / 2) * unit * A.matchGapRatio);
   const cx = W / 2;
   const cy = (top + bottom) / 2;
-  const labelWidth = Math.max(...[...ring.labels.values()].map((label) => label.getBoundingClientRect().width));
+  const labelWidth = Math.max(...[...ring.labels.values()].map((label) => stageLocalRect(label).width));
   const r = Math.min(cx - A.marginX - A.labelGap - labelWidth, (bottom - top) / 2 / A.rowSpan);
   const pt = (radius, angle) => [cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)];
   // 名の端（円の上）と角度。左は 90°〜270° の続いた角度で持つ。
@@ -20242,7 +24647,7 @@ function layoutArenaRing(ring) {
     anchors.set(unitId, { R: r, a, left, x: cx + (left ? -dx : dx), y });
   });
   // 節: k 回戦の線は輪 k に乗って回り、節は輪の少し内（輪 − 曲がりの半径）。一回戦の節は組の二つの名のうち横の軸に近い名の角度
-  // （近い名は真っ直ぐ内へ入り、遠い名は輪を回って寄る — どちらの道も上下の向きが反転しない）、以後は前の二つの節の中ほど。決勝の
+  // （近い名は真っ直ぐ内へ入り、遠い名は輪を回って寄る — どちらの経路も上下の向きが反転しない）、以後は前の二つの節の中ほど。決勝の
   // 節は中心の輪の頂（真上）。
   const nodes = new Map();
   rounds.forEach((round, ri) => {
@@ -20335,7 +24740,7 @@ function layoutArenaRing(ring) {
   // 名の札: 名の端から labelGap 外、円の外側へ揃える（左の名は右揃え・右の名は左揃え）。
   for (const [unitId, label] of ring.labels) {
     const an = anchors.get(unitId);
-    const box = label.getBoundingClientRect();
+    const box = stageLocalRect(label);
     label.classList.toggle('arena-ring-name--left', an.left);
     label.style.top = `${an.y - box.height / 2}px`;
     label.style.left = `${an.left ? an.x - A.labelGap - box.width : an.x + A.labelGap}px`;
@@ -20355,9 +24760,9 @@ function placeArenaRingEye(ring, matchId, eye) {
   eye.style.top = `${y - ARENA_RING.eye / 2}px`;
 }
 
-// 見せている結果で円の表を灯す（何度呼んでも同じ姿になる）。
-// - 線: 自分（観戦はバディー）の名から一回戦の節までは常に金。勝った組の線は白く灯り、自分の道は金、自分が負けた後の自分の道は半分の
-//   濃さの金、優勝が明かされたら優勝者の道は名から頂まで強い金。自分のまだ明かしていない組から先の道は金の点線で頂まで。
+// 見せている結果で円の表を発光させる（何度呼んでも同じ姿になる）。
+// - 線: 自分（観戦はバディー）の名から一回戦の節までは常に金。勝った組の線は白く光り、自分の経路は金、自分が負けた後の自分の経路は半分の
+//   濃さの金、優勝が明かされたら優勝者の経路は名から頂まで強い金。自分のまだ明かしていない組から先の経路は金の点線で頂まで。
 // - 節: 明かした自動の組は見返しの目、観戦のバディーの次の組は金の輪の目、自分の次の組は深紅の輪、明かした組は灯（自分が勝った組は
 //   金）、まだの組は小さな点。決勝は頂が担う。
 // - 名: 自分は強い字、負けが明かされた名は半分の濃さ、勝ち上がった名は少し強い字、優勝者は強い字と星一つ。
@@ -20442,7 +24847,7 @@ function applyArenaRingState(ring, shown, entry) {
   }
 }
 
-// 結果の段: 板の下の円を溶かして消し（線が結果の字に重ならない）、板に重なる見返しの目を隠す。板の箱は transform の前の置き場から取る
+// 結果の段: 板の下の円を溶かして消し（線が結果の字に重ならない）、板に重なる見返しの目を隠す。板の箱は transform の前の配置から取る
 // （立ち上がりの動きでずれない）。板が出ていなければ溶かさない。
 function fitArenaRingResultMask() {
   if (!arenaRing?.layout) return;
@@ -20453,7 +24858,7 @@ function fitArenaRingResultMask() {
     for (const eye of arenaRing.eyes.values()) eye.classList.remove('arena-ring-eye--under-result');
     return;
   }
-  const bracket = document.querySelector('#arena-bracket').getBoundingClientRect();
+  const bracket = stageLocalRect(document.querySelector('#arena-bracket'));
   const box = {
     left: bracket.left + panel.offsetLeft - panel.offsetWidth / 2,
     top: bracket.top + panel.offsetTop - panel.offsetHeight / 2,
@@ -20481,7 +24886,7 @@ new ResizeObserver(() => {
 }).observe(document.querySelector('#arena-bracket-ring'));
 new ResizeObserver(fitArenaRingResultMask).observe(document.querySelector('#arena-result'));
 
-// 観戦の入り: 一回戦の名だけの表で、バディーの名が灯り（0.3 秒）、バディーの組の目が金の輪で開き（0.7 秒）、落ち着いた所で
+// 観戦の入り: 一回戦の名だけの表で、バディーの名が光り（0.3 秒）、バディーの組の目が金の輪で開き（0.7 秒）、落ち着いた所で
 // 見ずに先へ進むアイコンが出る（1 秒）。表のどこを押しても落ち着いた姿まで畳む。
 function startArenaSpectateEntrance(view) {
   renderArenaBracket(view);
@@ -20527,7 +24932,13 @@ function renderArenaBracketActions(view) {
   }
   if (view.terminal) return;
   if (arenaFindStartablePlayerMatch(view)) {
-    actions.append(venueSigilButton('fight', '試合開始', () => arenaStartMatch().catch(reportArenaScreenError), 'arena-fight'));
+    const fight = document.createElement('button');
+    fight.type = 'button';
+    fight.className = 'venue-sigil-button arena-fight';
+    fight.setAttribute('aria-label', '試合開始');
+    fight.append(arenaIcon('fight', 'venue-sigil-mark'));
+    fight.addEventListener('click', () => arenaStartMatch().catch(reportArenaScreenError));
+    actions.append(fight);
   }
 }
 
@@ -20589,7 +25000,7 @@ function buildArenaResultBoutNodes(view) {
   return [bout, champion];
 }
 
-// 一つの組の顔と名。主人公は顔の絵を持たないので、盤の駒と同じ ★ の印。頂の星は組の先頭の顔に付ける。
+// 一つの組の顔と名。主人公は顔の絵を持たないので、盤の駒と同じ主人公の紋。頂の星は組の先頭の顔に付ける。
 function arenaResultUnitNodes(unit, { crowned }) {
   const faces = document.createElement('div');
   faces.className = 'arena-result-faces';
@@ -20600,7 +25011,7 @@ function arenaResultUnitNodes(unit, { crowned }) {
     face.className = 'arena-result-face';
     if (actor.kind === 'protagonist') {
       face.classList.add('arena-result-face--emblem');
-      face.textContent = '★';
+      face.insertAdjacentHTML('beforeend', dungeonIcon('crest'));
     } else {
       face.style.backgroundImage = `url("${arenaActorFaceUrl(actor)}")`;
     }
@@ -20644,7 +25055,7 @@ function arenaResultStavesMark() {
   return svg;
 }
 
-// 結果: 優勝・敗退の名と勝ち抜いた数、賞金（賞金の印と額）と素材（素材の結晶の印と名・数）。見出しの字は置かない。
+// 結果: 優勝・敗退の名と勝ち抜いた数、賞金（金貨の絵と額）と素材（素材の結晶の絵と名・数）。見出しの字は置かない。
 function buildArenaResultNodes(detail) {
   const title = document.createElement('h3');
   title.className = 'arena-result-title';
@@ -20656,13 +25067,9 @@ function buildArenaResultNodes(detail) {
   const prize = document.createElement('p');
   prize.className = 'arena-result-prize';
   prize.setAttribute('aria-label', '賞金');
-  const coins = document.querySelector('#arena-selection .arena-stake-prize .arena-stake-coins').closest('svg').cloneNode(true);
-  coins.setAttribute('class', 'arena-stake-art arena-result-prize-mark');
-  coins.querySelector('.arena-stake-crystals').remove();
-  coins.setAttribute('viewBox', '0 0 72 40');
   const amount = document.createElement('span');
   amount.textContent = `${detail.prize_money.toLocaleString('ja-JP')} G`;
-  prize.append(coins, amount);
+  prize.append(arenaIcon('prize-money', 'arena-result-prize-mark'), amount);
   const nodes = [title, summary, prize];
   if (detail.materials.length) {
     const list = document.createElement('ul');
@@ -20671,17 +25078,13 @@ function buildArenaResultNodes(detail) {
     for (const item of detail.materials) {
       const row = document.createElement('li');
       row.className = 'arena-result-materials-row';
-      const crystal = document.querySelector('#arena-selection .arena-stake-prize .arena-stake-crystals').closest('svg').cloneNode(true);
-      crystal.setAttribute('class', 'arena-stake-art arena-result-material-mark');
-      crystal.setAttribute('viewBox', '78 6 34 34');
-      for (const part of crystal.querySelectorAll('.arena-stake-coins, .arena-stake-rise')) part.remove();
       const name = document.createElement('span');
       name.className = 'arena-result-materials-name';
       name.textContent = item.display_name;
       const qty = document.createElement('span');
       qty.className = 'arena-result-materials-quantity';
       qty.textContent = `×${item.quantity.toLocaleString('ja-JP')}`;
-      row.append(crystal, name, qty);
+      row.append(arenaIcon('reward-material', 'arena-result-material-mark'), name, qty);
       list.append(row);
     }
     nodes.push(list);
@@ -20705,12 +25108,18 @@ async function arenaStartMatch() {
   }
 }
 
-// 闘技会を出る is a routing content completion whose return is always the hub (the arena is a routing-only
-// destination, so the post-content screen is invariably 'interaction'): return through the shared hub return over the
-// arena's art (returnToRoutingHubFromPlace), the same primitive 鍛錬 / 調合 / 工房 use, so the hub-start wait is never a
-// bare enterRoutingHub under the still-visible arena screen (a freeze). The wait is never terminal (a failed hub start
-// lands on the hub without a conversation).
+// 闘技会を出る. On the participate-form selection no tournament is entered yet, so the player goes back to the hub
+// without spending the week (returnToRoutingHubBeforeEntry). On the result it is a routing content completion whose
+// return is always the hub (the arena is a routing-only destination, so the post-content screen is invariably
+// 'interaction'): return through the shared hub return over the arena's art (returnToRoutingHubFromPlace), the same
+// primitive 鍛錬 / 調合 / 工房 use, so the hub-start wait is never a bare enterRoutingHub under the still-visible arena
+// screen (a freeze). The wait is never terminal (a failed hub start lands on the hub without a conversation).
 async function arenaExit() {
+  if (arenaWayStage() === 0) {
+    if (arenaActionInFlight) { showProcessingToast(); return; } // an enter in flight may be building the tournament
+    await returnToRoutingHubBeforeEntry('academy-arena');
+    return;
+  }
   stopArenaReplay();
   await returnToRoutingHubFromPlace();
 }
@@ -20720,6 +25129,7 @@ async function arenaExit() {
 function renderArenaMatch(view, tournamentView, { replay = false } = {}) {
   currentArenaMatchView = view;
   if (tournamentView) currentArenaState = tournamentView;
+  clearArenaDirectHover();
   teardownArenaConsumableTargeting();
   showArenaSurface('match');
   // Interactive controls are live only when a living player controller is up (the view carries the player block)
@@ -20733,6 +25143,7 @@ function renderArenaMatch(view, tournamentView, { replay = false } = {}) {
   renderArenaLog(view);
   if (replay) renderArenaReplayControls();
   if (interactive) {
+    syncArenaAimSpell(view);
     renderArenaDock(view);
     renderArenaConsumables(view);
     arenaDockMatchId = view.match_id;
@@ -20740,6 +25151,7 @@ function renderArenaMatch(view, tournamentView, { replay = false } = {}) {
     // A read-only frame of a match the dock never drew (resumed after the player fell) shows it empty, not another match's.
     if (arenaDockMatchId !== view.match_id) {
       for (const slot of ['#arena-spells', '#arena-heal', '#arena-consumables-list']) document.querySelector(slot).replaceChildren();
+      arenaSpellSlots = [];
       arenaDockMatchId = view.match_id;
     }
     for (const button of document.querySelectorAll('#arena-dock-main button, #arena-items button')) button.disabled = true;
@@ -20748,7 +25160,8 @@ function renderArenaMatch(view, tournamentView, { replay = false } = {}) {
 }
 
 async function arenaDo(action) {
-  if (arenaActionInFlight || !currentArenaMatchView) return;
+  if (arenaActionInFlight || !currentArenaMatchView) return null;
+  clearArenaDirectHover();
   arenaActionInFlight = true;
   const before = currentArenaState; // the bracket as it stood before this exchange (what the table had revealed)
   try {
@@ -20762,18 +25175,19 @@ async function arenaDo(action) {
     const previous = currentArenaMatchView;
     foldArenaEffects();
     renderArenaMatch(view, tournament, { replay: false });
-    if (view.action_error) return;
+    if (view.action_error) return view;
     const ending = view.active ? null : arenaPlayerEnding(view, tournament);
     // 一つの応答（全員が一度ずつ動く一巡）の内に解ける追い詰めは拾わない。
     const beats = arenaReactionBeats(previous, view, events, arenaReaction.memory);
     dropBriefArenaEdges([beats], 0);
     const decided = playArenaFlow(previous, view, events, { slotted: true, ending, beats });
-    if (view.active) return;
+    if (view.active) return view;
     // The player's match resolved: the 決着 plays on the still-visible board, the board fades, then the (advanced) bracket
     // takes over — terminal reflects the result + 闘技会を出る there.
     await decided;
     await fadeArenaMatch();
     renderArenaBracket(tournament, { revealFrom: arenaRevealedRounds(before) });
+    return view;
   } finally {
     arenaActionInFlight = false;
   }
@@ -20887,7 +25301,7 @@ function renderArenaHud(view) {
     const roundChip = arenaChipEl('ラウンド', '');
     roundChip.classList.add('arena-round-chip');
     const cards = new Map(view.actors.map((actor) => [actor.actor_id, arenaActorCard(actor)]));
-    // 自陣は主人公の側（盤が近い側に塗る側と同じ読み — 主人公のいない観戦の再生では team a）、もう一方が相手。列の並びは a・b。
+    // 自陣は主人公の側（盤が近い側に塗る側と同じ読み — 主人公のいない観戦の再生では team a）、もう一方が相手。列の順序は a・b。
     const near = friendly ?? 'a';
     const party = document.createElement('div');
     party.className = 'an-hud-party';
@@ -20896,24 +25310,66 @@ function renderArenaHud(view) {
     node.replaceChildren(roundChip, party);
     arenaHud = { signature, round: roundChip.querySelector('strong'), cards };
   }
-  arenaHud.round.textContent = String(view.round + 1);
+  arenaHud.round.textContent = String(view.round);
   for (const actor of view.actors) updateArenaActorCard(arenaHud.cards.get(actor.actor_id), actor);
 }
 
 // ----- dock (spells + heal) + log -----
 
+// Selected attack spell for enemy-click targeting (unified with dungeonAimSpell: defaults to strongest element
+// at match start, updated whenever a spell sigil is clicked or fired by Digit1..Digit6).
+let arenaAimSpell = null;
+let arenaSpellSlots = [];
+
+function syncArenaAimSpell(view) {
+  if (!Object.prototype.hasOwnProperty.call(view, 'player_actor_id')) return;
+  if (arenaAimSpell?.match_id === view.match_id) return;
+  if (!Array.isArray(view.castable_elements) || view.castable_elements.length === 0) {
+    throw new Error('arena view is missing castable_elements');
+  }
+  const strongest = view.castable_elements.reduce((best, spell) => (spell.power > best.power ? spell : best));
+  arenaAimSpell = { match_id: view.match_id, element: strongest.element };
+}
+
+function markArenaAimSpell() {
+  for (const slot of arenaSpellSlots) {
+    if (slot.action.type !== 'cast') continue;
+    const aimed = arenaAimSpell?.element === slot.action.element;
+    slot.button.classList.toggle('is-aim', aimed);
+    slot.button.setAttribute('aria-pressed', String(aimed));
+    slot.button.style.color = aimed ? 'var(--arena-gold-bright)' : '';
+    slot.button.style.outline = aimed ? '1px solid var(--arena-sigil-ring)' : '';
+    slot.button.style.outlineOffset = aimed ? '2px' : '';
+  }
+}
+
+function fireArenaSpellSlot(index) {
+  const slot = arenaSpellSlots[index];
+  if (!slot || !currentArenaMatchView || !currentArenaMatchView.active) return;
+  if (!Object.prototype.hasOwnProperty.call(currentArenaMatchView, 'player_actor_id')) return;
+  if (slot.action.type === 'cast') {
+    arenaAimSpell = { match_id: currentArenaMatchView.match_id, element: slot.action.element };
+    markArenaAimSpell();
+  }
+  if (slot.button.disabled) return;
+  arenaDo(slot.action).catch(reportError);
+}
+
 function renderArenaDock(view) {
   const spells = document.querySelector('#arena-spells');
   spells.replaceChildren();
+  const slots = [];
   const player = view.actors.find((actor) => actor.actor_id === view.player_actor_id);
   for (const spell of view.castable_elements ?? []) {
-    // 属性のアイコン（露台の能力のアイコンの属性）と消費 MP の数。名は読み上げの名。
+    // 属性の印（昼の線画の印の属性）と消費 MP の数。名は読み上げの名。
     if (!Object.hasOwn(DUNGEON_MAGIC_LABELS, spell.element)) throw new Error(`arena castable element ${JSON.stringify(spell.element)} is not one of the six attributes`);
+    const slotIndex = slots.length;
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `arena-spell an-el-${spell.element}`;
-    button.setAttribute('aria-label', `${spell.label ?? DUNGEON_MAGIC_LABELS[spell.element]}（威力${spell.power ?? ''}・MP${spell.mp_cost}）`);
-    const sigil = abilitySigilLabel(spell.element, DUNGEON_MAGIC_LABELS[spell.element]);
+    button.dataset.element = spell.element;
+    button.setAttribute('aria-label', `${spell.label ?? DUNGEON_MAGIC_LABELS[spell.element]}（威力${spell.power ?? ''}・MP${spell.mp_cost}・キー${slotIndex + 1}）`);
+    const sigil = dayAbilitySigilLabel(spell.element, DUNGEON_MAGIC_LABELS[spell.element]);
     sigil.removeAttribute('role');
     sigil.removeAttribute('aria-label');
     sigil.className = 'arena-spell-sigil';
@@ -20922,7 +25378,11 @@ function renderArenaDock(view) {
     cost.textContent = String(spell.mp_cost);
     button.append(sigil, cost);
     button.disabled = !player || player.mp < spell.mp_cost;
-    button.addEventListener('click', () => arenaDo({ type: 'cast', element: spell.element }).catch(reportError));
+    slots.push({ action: { type: 'cast', element: spell.element }, button });
+    button.addEventListener('click', () => {
+      button.blur();
+      fireArenaSpellSlot(slotIndex);
+    });
     spells.append(button);
   }
   // Self-heal on its own row below the attack spells — label + enabled state come straight from the engine
@@ -20935,17 +25395,27 @@ function renderArenaDock(view) {
   if (action_type !== 'heal_spell' || typeof mp_cost !== 'number' || typeof heal_amount !== 'number' || typeof can_use !== 'boolean') {
     throw new Error('arena healing_spell is missing required fields');
   }
+  const healIndex = slots.length;
   const healButton = document.createElement('button');
   healButton.type = 'button';
   healButton.className = 'arena-spell arena-spell-heal';
-  healButton.setAttribute('aria-label', `自己回復 +${heal_amount}（MP${mp_cost}）`);
+  healButton.setAttribute('aria-label', `自己回復 +${heal_amount}（MP${mp_cost}・キー${healIndex + 1}）`);
   const healCost = document.createElement('span');
   healCost.className = 'arena-spell-mp';
   healCost.textContent = String(mp_cost);
-  healButton.append(venueSigil('heal'), healCost);
+  const healSigil = document.createElement('span');
+  healSigil.className = 'arena-spell-sigil';
+  healSigil.append(createDaySigilSvg('heal', 'arena-spell-heal-sigil'));
+  healButton.append(healSigil, healCost);
   healButton.disabled = !can_use;
-  healButton.addEventListener('click', () => arenaDo({ type: action_type }).catch(reportError));
+  slots.push({ action: { type: action_type }, button: healButton });
+  healButton.addEventListener('click', () => {
+    healButton.blur();
+    fireArenaSpellSlot(healIndex);
+  });
   healSlot.append(healButton);
+  arenaSpellSlots = slots;
+  markArenaAimSpell();
 }
 
 // 試合の記録の一行（試合の記録 view.log の一件から組む）: 打ち合い・外れ・会心は「属性の一字　手の主 → 相手　数」（殴りは「打」）、
@@ -21014,7 +25484,7 @@ function renderArenaConsumables(view) {
   const list = document.querySelector('#arena-consumables-list');
   if (!list) return;
   if (!Array.isArray(view.consumables)) throw new Error('arena view is missing consumables');
-  // 持ち込んだ品が無ければ、欄の題「持ち込み」と、空を知らせる一文を置く。
+  // 持ち込んだ品が無ければ、欄の題「持ち込み」と、空を通知する一文を置く。
   if (view.consumables.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'arena-consumables-empty';
@@ -21094,6 +25564,7 @@ function useArenaConsumable(itemId, extra = {}) {
 // heal / MP / revive pick: the target is an actor_id from the player's team (living for heal/MP, downed for
 // revive). The pick sends target:<actor_id>.
 function openArenaAllyTargetPrompt(view, row, { downed }) {
+  clearArenaDirectHover();
   arenaConsumableTargeting = { item_id: row.item_id, mode: downed ? 'revive' : 'ally', name: row.name };
   const targets = downed ? arenaDownedTeammates(view) : arenaLivingTeammates(view);
   const actions = targets.map((actor) => ({
@@ -21107,6 +25578,7 @@ function openArenaAllyTargetPrompt(view, row, { downed }) {
 // ----- attack_area aim mode (all-visible board: in-bounds + floor + line of sight, no fog gate) -----
 
 function enterArenaAimMode(view, row) {
+  clearArenaDirectHover();
   arenaConsumableTargeting = { item_id: row.item_id, mode: 'aim', radius: row.radius, element: row.element, name: row.name };
   buildArenaAimOverlay(view, row);
   document.querySelector('#arena-grid')?.classList.add('an-aiming');
@@ -21210,7 +25682,12 @@ function showArenaConsumablePrompt(itemName, actions) {
     button.addEventListener('click', () => { try { action.onClick(); } catch (error) { reportError(error); } });
     actionRow.append(button);
   }
-  actionRow.append(venueSigilButton('cancel', '中止', () => cancelArenaConsumableTargeting(), 'arena-consumable-prompt-cancel'));
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'arena-consumable-prompt-cancel';
+  dressDaySigilButton(cancel, 'reset-selection', '選択をやり直す');
+  cancel.addEventListener('click', () => cancelArenaConsumableTargeting());
+  actionRow.append(cancel);
   prompt.replaceChildren(message, actionRow);
   prompt.hidden = false;
 }
@@ -21263,16 +25740,29 @@ function arenaNameButton(actor) {
 // Opens an actor's detail in the unified actor-detail shell (arena token scope): the same section grammar as the
 // dungeon (image / 能力値 / 装備 — no 獲得予定 in the arena). The protagonist has no image; a roster character shows
 // its scene standee; a homunculus shows its enriched face. The 能力値 + 装備 read the projection's entry-snapshot
-// values (actor.parameters / actor.equipment — snapshot strict, no roster / current-world re-resolve). A roster
-// miss (image resolution) is a real desync → throw; the equipment contract is validated before the DOM is touched.
+// values (actor.parameters / actor.equipment — snapshot strict, no roster / current-world re-resolve). An actor of an
+// opponent unit with no equipment (the engine gives every NPC null) has no 装備 section at all — its slots could never
+// fill; the player's own unit keeps the section, empty slots included. A roster miss (image resolution) or an actor
+// absent from the tournament's units is a real desync → throw; the equipment contract is validated before the DOM is
+// touched.
 function openArenaActorDetail(actor) {
+  const opponentWithoutEquipment = !arenaActorUnit(actor).is_player_unit && actor.equipment === null;
   const body = buildActorDetailBody({
     imageNode: arenaActorDetailImage(actor),
     parameterNodes: buildParameterGroups(actor.parameters, parameterTextLabel),
-    equipmentNode: buildArenaDetailEquipment(actor.equipment ?? null),
+    equipmentNode: opponentWithoutEquipment ? null : buildActorDetailEquipment(actor.equipment ?? null, 'arena detail equipment'),
     acquisitionNode: null
   });
   openArenaActorDetailShell(actor.name, body);
+}
+
+// The tournament unit an arena actor (a bracket name or a match HUD name) belongs to, from the current tournament view.
+function arenaActorUnit(actor) {
+  const units = currentArenaState?.units;
+  if (!units) throw new Error(`arena actor detail: no tournament view for actor ${actor.actor_id}`);
+  const unit = units.find((candidate) => candidate.actors.some((member) => member.actor_id === actor.actor_id));
+  if (!unit) throw new Error(`arena actor detail: actor ${actor.actor_id} is not in any tournament unit`);
+  return unit;
 }
 
 // The detail image slot: none for the protagonist, the scene standee (portrait) for a roster character (resolved
@@ -21291,86 +25781,6 @@ function arenaActorDetailImage(actor) {
   });
 }
 
-// The arena read-only equipment section: weapon + amulet slots (shared .actor-detail-equipment* grammar), each an
-// equipped-instance detail (arena-scoped card — NO 解除 button) or a quiet 未装備 note. runEquipment is the
-// entry-snapshot run-equipment (null when nothing is equipped, else {slots:{weapon,amulet}, effects}); its slots
-// are validated fail-fast (a malformed slot throws before the DOM is touched).
-function buildArenaDetailEquipment(runEquipment) {
-  const slots = runEquipment === null
-    ? { weapon: null, amulet: null }
-    : validateDungeonEquipmentSlots(runEquipment.slots, 'arena detail equipment');
-  const wrap = document.createElement('div');
-  wrap.className = 'actor-detail-equipment';
-  for (const slot of WORKSHOP_EQUIPMENT_KINDS) {
-    const card = document.createElement('div');
-    card.className = 'actor-detail-equipment-slot';
-    card.dataset.slot = slot;
-    const head = document.createElement('p');
-    head.className = 'actor-detail-equipment-slot-head';
-    head.textContent = `${workshopKindLabel(slot)}スロット`;
-    card.append(head);
-    const view = slots[slot];
-    if (view) {
-      card.append(buildArenaEquipmentInstanceDetail(view));
-    } else {
-      const empty = document.createElement('p');
-      empty.className = 'actor-detail-equipment-empty';
-      empty.textContent = '未装備';
-      card.append(empty);
-    }
-    wrap.append(card);
-  }
-  return wrap;
-}
-
-// One equipped-instance card (arena-scoped): name + identity meta (shared vocab via dungeonEquipmentInstanceMetaText)
-// + the base / bonus effect rows. The arena classes carry the crimson token layer; the shape mirrors the dungeon
-// instance card so both detail shells read the same.
-function buildArenaEquipmentInstanceDetail(view) {
-  const { instance, baseEffects, bonusEffects } = view;
-  const detail = document.createElement('div');
-  detail.className = 'arena-equipment-instance';
-  detail.dataset.element = instance.element;
-  const name = document.createElement('p');
-  name.className = 'arena-equipment-instance-name';
-  name.textContent = instance.name;
-  const meta = document.createElement('p');
-  meta.className = 'arena-equipment-instance-meta';
-  meta.textContent = dungeonEquipmentInstanceMetaText(instance);
-  const effects = document.createElement('div');
-  effects.className = 'arena-equipment-instance-effects';
-  effects.append(
-    buildArenaEquipmentEffectRow('基礎性能', baseEffects),
-    buildArenaEquipmentEffectRow('付加性能', bonusEffects)
-  );
-  detail.append(name, meta, effects);
-  return detail;
-}
-
-function buildArenaEquipmentEffectRow(label, entries) {
-  const row = document.createElement('div');
-  row.className = 'arena-equipment-effect-row';
-  const rowLabel = document.createElement('span');
-  rowLabel.className = 'arena-equipment-effect-label';
-  rowLabel.textContent = label;
-  const chips = document.createElement('span');
-  chips.className = 'arena-equipment-effect-chips';
-  if (entries.length === 0) {
-    const none = document.createElement('span');
-    none.className = 'arena-equipment-effect-none';
-    none.textContent = 'なし';
-    chips.append(none);
-  } else {
-    for (const entry of entries) {
-      const chip = document.createElement('span');
-      chip.className = 'arena-equipment-effect';
-      chip.textContent = `${entry.label}+${entry.value}`;
-      chips.append(chip);
-    }
-  }
-  row.append(rowLabel, chips);
-  return row;
-}
 
 // Opens the unified actor-detail shell for the arena. The body is built (validating the equipment contract) BEFORE
 // the shell is shown, so a broken contract throws without leaving a half-open dialog. Missing markup is broken
@@ -21395,15 +25805,17 @@ function closeArenaActorDetail() {
 
 // ----- board renderer (arena-scoped; fixed all-visible board, no camera) -----
 
-function arenaTokenEl({ roleClass, elementClass = '', imageUrl = null, glyph = '', label = '' }) {
+function arenaTokenEl({ roleClass, elementClass = '', crest = false, imageUrl = null, glyph = '', label = '' }) {
   const token = document.createElement('div');
   token.className = ['an-token', roleClass, elementClass].filter(Boolean).join(' ');
   if (label) token.title = label;
   const inner = document.createElement('div');
   inner.className = 'an-token-inner';
-  // A student unit (roster character / homunculus) wears its face image like the dungeon ally token; the
-  // protagonist has no imageUrl and keeps the faceless emblem glyph. A broken image URL surfaces the glyph.
-  if (imageUrl) {
+  // The protagonist wears the hero crest; a student unit (roster character / homunculus) wears its face image like the
+  // dungeon ally token. A broken face URL surfaces the glyph.
+  if (crest) {
+    inner.insertAdjacentHTML('beforeend', dungeonIcon('crest'));
+  } else if (imageUrl) {
     const img = document.createElement('img');
     img.className = 'an-token-img';
     img.alt = '';
@@ -21475,21 +25887,14 @@ function renderArenaBoard(view) {
   const freshBoard = view.match_id !== arenaBoardSignature;
   // Every actor stays on the board. One that goes down is drawn fallen (grey and sunk) — at its fall in the board flow
   // (sinkArenaActor), or at once when the board is fresh — and stays there as the revive target.
-  // Resolve every on-board token (side + face image / emblem glyph) BEFORE mutating any board DOM, so an
+  // Resolve every on-board token (side + face image / hero crest) BEFORE mutating any board DOM, so an
   // unresolvable student face (roster desync / missing homunculus face_url) throws without leaving a
-  // half-painted board. The protagonist stays a faceless emblem; students wear their face like the dungeon ally.
+  // half-painted board. The protagonist wears the hero crest (the dungeon's own); students wear their face like the dungeon ally.
   const tokenSpecs = view.actors.map((actor) => {
-    let side;
-    let glyph;
-    let imageUrl = null;
-    if (actor.kind === 'protagonist') { side = 'self'; glyph = '★'; }
-    else {
-      if (arenaReplay?.heroActorIds?.has(actor.actor_id)) side = 'self'; // 観戦のバディー: 主人公の金の輪
-      else side = (friendly !== null ? actor.team === friendly : actor.team === 'a') ? 'ally' : 'enemy';
-      glyph = '◆';
-      imageUrl = arenaActorFaceUrl(actor);
-    }
-    return { actor, side, glyph, imageUrl };
+    if (actor.kind === 'protagonist') return { actor, side: 'self', crest: true, glyph: '', imageUrl: null };
+    // 観戦のバディー: 主人公の金の輪
+    const side = arenaReplay?.heroActorIds?.has(actor.actor_id) ? 'self' : (friendly !== null ? actor.team === friendly : actor.team === 'a') ? 'ally' : 'enemy';
+    return { actor, side, crest: false, glyph: '◆', imageUrl: arenaActorFaceUrl(actor) };
   });
 
   tiles.style.setProperty('--an-cols', view.width);
@@ -21512,14 +25917,16 @@ function renderArenaBoard(view) {
       const edge = x === 0 || y === 0 || x === view.width - 1 || y === view.height - 1;
       const cell = document.createElement('div');
       cell.className = `an-cell ${view.tiles[y][x] === 'floor' ? 'an-floor' : edge ? 'an-rim' : 'an-wall'}`;
+      cell.dataset.x = String(x);
+      cell.dataset.y = String(y);
       cells.push(cell);
     }
   }
   tiles.replaceChildren(...cells);
 
-  for (const { actor, side, glyph, imageUrl } of tokenSpecs) {
+  for (const { actor, side, crest, glyph, imageUrl } of tokenSpecs) {
     upsertArenaEntity(overlay, `actor:${actor.actor_id}`, actor, side,
-      () => arenaTokenEl({ roleClass: `an-token--${side}`, elementClass: `an-token--el-${actor.element}`, imageUrl, glyph,
+      () => arenaTokenEl({ roleClass: `an-token--${side}`, elementClass: `an-token--el-${actor.element}`, crest, imageUrl, glyph,
         label: `${actor.name}（${DUNGEON_MAGIC_LABELS[actor.element] ?? actor.element}）` }));
     // A revived actor stands again; one already sunk stays sunk (a fresh fall waits for its moment in the flow).
     if (!actor.down) { arenaSunk.delete(actor.actor_id); arenaEntityNode(actor.actor_id).classList.remove('an-entity--down'); }
@@ -21538,7 +25945,7 @@ function renderArenaBoard(view) {
 function layoutArenaBoard(view) {
   const grid = document.querySelector('#arena-grid');
   if (!grid) return;
-  const win = { w: window.innerWidth, h: window.innerHeight };
+  const win = { w: STAGE_FRAME_WIDTH, h: STAGE_FRAME_HEIGHT };
   if (arenaCellLock !== null && arenaCellLockWindow && arenaCellLockWindow.w === win.w && arenaCellLockWindow.h === win.h) {
     grid.style.setProperty('--an-cell', `${arenaCellLock}px`);
     return;
@@ -21592,8 +25999,8 @@ function arenaCombatStage(flightMs) {
     tileCenter: (x, y) => {
       const node = tokenAt(x, y);
       if (!node) return { x: x * step + cell / 2, y: y * step + cell / 2 };
-      const r = node.getBoundingClientRect();
-      const b = board.getBoundingClientRect();
+      const r = stageLocalRect(node);
+      const b = stageLocalRect(board);
       return { x: (r.left + r.width / 2) - b.left, y: (r.top + r.height / 2) - b.top };
     },
     tokenAt
@@ -22103,10 +26510,20 @@ function arenaReplaySpeedControl() {
 
 // ----- match-surface wiring (static nodes) -----
 
-dressSigilButton(document.querySelector('#arena-exit'), 'back', '闘技会を出る').addEventListener('click', () => arenaExit().catch(reportError));
+document.querySelector('#arena-exit').addEventListener('click', () => arenaExit().catch(reportError));
 // Pressing anywhere on the match surface while a board flow plays folds the rest of it (入り・一手の流れ・決着).
-document.querySelector('#arena-match').addEventListener('pointerdown', () => { if (arenaFlow) foldArenaEffects(); });
-dressSigilButton(document.querySelector('#arena-match-back'), 'back', 'ブラケットへ戻る').addEventListener('click', () => {
+// Folding on pointerdown suppresses the ensuing click so the same press never fires a direct-click board action.
+let arenaFoldedOnPointerDown = false;
+document.querySelector('#arena-match').addEventListener('pointerdown', () => {
+  if (arenaFlow) {
+    arenaFoldedOnPointerDown = true;
+    foldArenaEffects();
+    clearArenaDirectHover();
+  } else {
+    arenaFoldedOnPointerDown = false;
+  }
+});
+document.querySelector('#arena-match-back').addEventListener('click', () => {
   if (arenaActionInFlight) return;
   const watched = arenaReplay;
   stopArenaReplay();
@@ -22126,25 +26543,213 @@ dressSigilButton(document.querySelector('#arena-match-back'), 'back', 'ブラケ
   refreshArenaScreen().catch(reportArenaScreenError);
 });
 
-// The arena match is driven from the keyboard like the dungeon (the dock has no movement buttons): arrow keys
-// move, Space waits. There is no descend/retreat. Replay frames and consumable targeting are non-move surfaces.
+// The arena match is driven from the keyboard like the dungeon (the dock has no movement buttons): arrow / WASD keys
+// move, Space waits, Digit1..Digit7 fire spells / self-heal. Replay frames, modals, and consumable targeting block board keys.
 const ARENA_ARROW_DIRS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+const ARENA_WASD_DIRS = { KeyW: 'up', KeyA: 'left', KeyS: 'down', KeyD: 'right' };
+const ARENA_SPELL_KEY = /^Digit([1-9])$/;
 window.addEventListener('keydown', (event) => {
   if (!screens['academy-arena'].classList.contains('active')) return;
   if (document.querySelector('#arena-match').hidden) return;
   if (arenaReplay) return; // a replay is a non-interactive surface
   if (!currentArenaMatchView || !currentArenaMatchView.active) return;
   if (!Object.prototype.hasOwnProperty.call(currentArenaMatchView, 'player_actor_id')) return;
+  if (isArenaModalOpen()) return;
+  const active = document.activeElement;
+  const typing = Boolean(active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName));
+  if (arenaAutoMove) {
+    stopArenaAutoMove();
+    if (!typing) event.preventDefault();
+    return;
+  }
   if (arenaConsumableTargeting) {
     if (event.key === 'Escape') { event.preventDefault(); cancelArenaConsumableTargeting(); }
     return;
   }
-  const active = document.activeElement;
-  if (active && (active.id === 'arena-log' || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(active.tagName))) return;
-  const direction = ARENA_ARROW_DIRS[event.key];
+  if (typing || (active && (active.id === 'arena-log' || active.tagName === 'BUTTON'))) return;
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const direction = ARENA_ARROW_DIRS[event.key] ?? ARENA_WASD_DIRS[event.code];
   if (direction) { event.preventDefault(); arenaDo({ type: 'move', direction }).catch(reportError); return; }
-  if (event.key === ' ' || event.code === 'Space') { event.preventDefault(); arenaDo({ type: 'wait' }).catch(reportError); }
+  if (event.key === ' ' || event.code === 'Space') { event.preventDefault(); arenaDo({ type: 'wait' }).catch(reportError); return; }
+  const spellKey = ARENA_SPELL_KEY.exec(event.code);
+  if (spellKey) {
+    event.preventDefault();
+    fireArenaSpellSlot(Number(spellKey[1]) - 1);
+  }
 });
+
+// Arena board direct click: adjacent floor moves, adjacent living enemy melees, player tile waits,
+// distant floor auto-walks shortest path step-by-step, distant living enemy casts the selected element spell.
+// Aim mode, replay, modal, concluded / player-down frames, in-flight requests, and active board flow lock direct input.
+let arenaDirectHoverCell = null;
+const ARENA_AUTO_MOVE_STEP_MS = 220;
+let arenaAutoMove = null;
+let arenaStopClick = false;
+
+function stopArenaAutoMove() {
+  arenaAutoMove = null;
+}
+
+function arenaStepDirection(from, to) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (Math.abs(dx) + Math.abs(dy) !== 1) throw new Error(`arena step is not a cardinal neighbour: (${from.x}, ${from.y}) -> (${to.x}, ${to.y})`);
+  return dx === 1 ? 'right' : dx === -1 ? 'left' : dy === 1 ? 'down' : 'up';
+}
+
+function clearArenaDirectHover() {
+  if (arenaDirectHoverCell) {
+    arenaDirectHoverCell.classList.remove('an-direct-hover');
+    arenaDirectHoverCell = null;
+  }
+}
+
+function isArenaModalOpen() {
+  const popup = document.querySelector('#arena-actor-detail');
+  if (!popup) throw new Error('arena actor detail shell node #arena-actor-detail is missing (broken markup wiring)');
+  return !popup.hidden;
+}
+
+function canArenaDirectClick() {
+  return screens['academy-arena'].classList.contains('active')
+    && !document.querySelector('#arena-match').hidden
+    && !arenaReplay
+    && Boolean(currentArenaMatchView)
+    && currentArenaMatchView.active
+    && Object.prototype.hasOwnProperty.call(currentArenaMatchView, 'player_actor_id')
+    && !arenaActionInFlight
+    && !arenaFlow
+    && !arenaAutoMove
+    && !arenaConsumableTargeting
+    && !isArenaModalOpen();
+}
+
+function readArenaBoardTileCoords(target, gridEl) {
+  const cell = target.closest('.an-cell');
+  if (!cell || !gridEl.contains(cell)) return null;
+  const x = Number(cell.dataset.x);
+  const y = Number(cell.dataset.y);
+  if (!Number.isInteger(x) || !Number.isInteger(y)) {
+    throw new Error(`arena board direct-click cell is missing integer tile coords: x=${cell.dataset.x}, y=${cell.dataset.y}`);
+  }
+  return { cell, x, y };
+}
+
+function resolveArenaDirectClickAction(view, x, y) {
+  if (x < 0 || y < 0 || x >= view.width || y >= view.height) return null;
+  const player = view.actors.find((actor) => actor.actor_id === view.player_actor_id);
+  if (!player || player.down) return null;
+  const dx = x - player.x;
+  const dy = y - player.y;
+  if (dx === 0 && dy === 0) return { type: 'wait' };
+  if (Math.abs(dx) + Math.abs(dy) !== 1) return null;
+  const direction = arenaStepDirection(player, { x, y });
+  if (view.actors.some((actor) => !actor.down && actor.team !== player.team && actor.x === x && actor.y === y)) {
+    return { type: 'move', direction };
+  }
+  if (view.actors.some((actor) => actor.actor_id !== player.actor_id && !actor.down && actor.team === player.team && actor.x === x && actor.y === y)) {
+    return null;
+  }
+  if (view.tiles[y][x] !== 'floor') return null;
+  return { type: 'move', direction };
+}
+
+function resolveArenaBoardIntent(view, x, y) {
+  const action = resolveArenaDirectClickAction(view, x, y);
+  if (action) return { kind: 'action', action };
+  const player = view.actors.find((actor) => actor.actor_id === view.player_actor_id);
+  if (!player || player.down) return null;
+  const enemy = view.actors.find((actor) => !actor.down && actor.team !== player.team && actor.x === x && actor.y === y);
+  if (enemy) {
+    syncArenaAimSpell(view);
+    const inRange = canArenaSpellReach(view, player, enemy);
+    return {
+      kind: 'spell',
+      inRange,
+      action: { type: 'cast', element: arenaAimSpell.element, target_actor_id: enemy.actor_id }
+    };
+  }
+  const path = findArenaPath(view, x, y);
+  return path ? { kind: 'path', path } : null;
+}
+
+async function startArenaAutoMove(x, y) {
+  const walk = {};
+  arenaAutoMove = walk;
+  try {
+    let view = currentArenaMatchView;
+    let path = arenaAutoMove === walk && view ? findArenaPath(view, x, y) : null;
+    while (path && arenaAutoMove === walk) {
+      const player = view.actors.find((actor) => actor.actor_id === view.player_actor_id);
+      if (!player || player.down) break;
+      const sentAt = performance.now();
+      const direction = arenaStepDirection(player, path[0]);
+      const result = await arenaDo({ type: 'move', direction });
+      if (arenaAutoMove !== walk || !result) break;
+      if (shouldStopArenaAutoMove(view, result) || path.length === 1) break;
+      view = result;
+      path = findArenaPath(view, x, y);
+      if (!path) break;
+      const waitMs = Math.max(0, ARENA_AUTO_MOVE_STEP_MS - (performance.now() - sentAt));
+      if (waitMs > 0) await sleep(waitMs);
+    }
+  } finally {
+    if (arenaAutoMove === walk) stopArenaAutoMove();
+  }
+}
+
+window.addEventListener('pointerdown', () => {
+  arenaStopClick = false;
+  if (!arenaAutoMove) return;
+  stopArenaAutoMove();
+  arenaStopClick = true;
+}, true);
+window.addEventListener('click', (event) => {
+  if (!arenaStopClick) return;
+  arenaStopClick = false;
+  if (screens['academy-arena'].contains(event.target)) {
+    event.stopPropagation();
+    event.preventDefault();
+  }
+}, true);
+
+{
+  const arenaGridEl = document.querySelector('#arena-grid');
+  if (!arenaGridEl) throw new Error('arena: #arena-grid is missing (broken markup wiring)');
+  arenaGridEl.addEventListener('pointermove', (event) => {
+    if (!canArenaDirectClick()) { clearArenaDirectHover(); return; }
+    const hit = readArenaBoardTileCoords(event.target, arenaGridEl);
+    const intent = hit ? resolveArenaBoardIntent(currentArenaMatchView, hit.x, hit.y) : null;
+    if (!intent || (intent.kind === 'spell' && !intent.inRange)) {
+      clearArenaDirectHover();
+      return;
+    }
+    if (hit.cell !== arenaDirectHoverCell) {
+      clearArenaDirectHover();
+      hit.cell.classList.add('an-direct-hover');
+      arenaDirectHoverCell = hit.cell;
+    }
+  });
+  arenaGridEl.addEventListener('pointerleave', clearArenaDirectHover);
+  arenaGridEl.addEventListener('click', (event) => {
+    if (arenaFoldedOnPointerDown) {
+      arenaFoldedOnPointerDown = false;
+      return;
+    }
+    if (!canArenaDirectClick()) return;
+    const hit = readArenaBoardTileCoords(event.target, arenaGridEl);
+    if (!hit) return;
+    const intent = resolveArenaBoardIntent(currentArenaMatchView, hit.x, hit.y);
+    if (!intent) return;
+    clearArenaDirectHover();
+    if (intent.kind === 'path') {
+      const goal = intent.path[intent.path.length - 1];
+      startArenaAutoMove(goal.x, goal.y).catch(reportError);
+      return;
+    }
+    arenaDo(intent.action).catch(reportError);
+  });
+}
 
 if ('ResizeObserver' in window) {
   const arenaGridEl = document.querySelector('#arena-grid');
@@ -22153,7 +26758,7 @@ if ('ResizeObserver' in window) {
     new ResizeObserver(() => {
       if (!currentArenaMatchView || document.querySelector('#arena-match').hidden) return;
       layoutArenaBoard(currentArenaMatchView);
-      arenaReactionLayer.refit(); // 客席の灯は窓の中の絵の場所に置いてあるので、見えていれば置き直す
+      arenaReactionLayer.refit(); // 客席の光源はビューポート内の絵の位置に配置してあるので、見えていれば再配置する
     }).observe(arenaGridEl);
   }
 }
@@ -22581,13 +27186,16 @@ function applyFrameDecorationCalibrationOverride() {
 // runAssistantSseStream is not reused).
 //
 // It stands on the venue (会場で分け合う作り): the auction house's art fills the screen and the way of its stages
-// (出品・一品目・二品目・三品目) runs across the top. 競売人ガロウ stands at the back of the stage, the lot and its price
-// sit in front of the rostrum, and the week's seated bidders (3〜5) sit in the front rows to the left and right as
-// faces matted onto the stage light (conversationLayer.js litFace). Who holds the highest bid is told by the light on
-// that person and the raised paddle; a dropped bidder sinks with the paddle lowered. A bidder's words land over the
-// speaker's head and the master's long 口上 beside his face (older ones fade); the authored 地の文 (流札・ざわめき・
-// 籠入りの落札) sits under the price, and the player's own bid / pass line sits over the hand at the bottom, where the
-// purse, the raise (the minimum increment already in it) and the bid / drop sigils are.
+// (出品・一品目・二品目・三品目) runs across the top. 競売人ガロウ stands at the back of the stage, the lot's picture stands
+// on the rostrum with its name, one tagline and the price (and who holds it) under it, and the week's seated bidders
+// (3〜5) sit in the front rows to the left and right as faces matted onto the stage light (conversationLayer.js
+// litFace). The seats tell the standing by light alone: the highest bidder is lit with the paddle and the amount over
+// the head, a bidder still in keeps a small unlit paddle, a dropped one sinks into the dark. Every word of the night —
+// the master's 口上, a bidder's line, the authored 地の文 (流札・ざわめき・籠入りの落札), the player's own bid / pass
+// line — stands in one place, the spotlight band in front of the rostrum, one line at a time; the player's turn empties
+// it. A bidder's last line and the lot's full 触れ込み surface there only while that seat / the rostrum is hovered or
+// focused. The hand at the bottom holds the purse, the raise (the minimum increment already in it) and the bid / drop
+// buttons.
 
 const AUCTION_MASTER_ACTOR = Object.freeze({
   character_id: 'auction_garou',
@@ -22620,10 +27228,14 @@ let auctionMurmurCursor = 0;
 const AUCTION_WAY = ['出品', '一品目', '二品目', '三品目'];
 // The seat the master's words land on (the bidders' seats are their character ids).
 const AUCTION_MASTER_SEAT = 'master';
-// How a seat's line gives way: the previous line thins out while drawing back upward, and only once it is gone does
-// the new one come in over the same spot — the two lines never show at once.
-const AUCTION_WORD_LEAVE_MS = 340;
-const AUCTION_WORD_ENTER_MS = 280;
+// How the spotlight band's line gives way: the one standing leaves, and only then the new one comes in — two lines
+// never show at once.
+const AUCTION_SPOTLIGHT_LEAVE_MS = 180;
+const AUCTION_SPOTLIGHT_ENTER_MS = 240;
+// How long a page of an utterance stays fully shown before the night goes on: the reading time of its text (per
+// character), never shorter than the floor.
+const AUCTION_PAGE_READ_MS_PER_CHAR = 110;
+const AUCTION_PAGE_READ_MS_FLOOR = 1600;
 
 // Auction session state (frontend-carried; not persisted — see the module header).
 let auctionSlotView = null;        // last GET/enter/resolve state view (bidders / lots / awards / current_lot_index / status)
@@ -22631,6 +27243,14 @@ let auctionBidState = null;        // { current, highestBidder, highestBidderNam
 let auctionFlowInFlight = false;   // guards the re-entrant showScreen during a loading transition and double-drive
 let auctionActionInFlight = false; // single-flight guard for a player bid / pass submission
 let auctionPlayerResolve = null;   // resolves the pending player-turn promise when the bid / drop sigil is pressed
+// 来場スコープの中断信号: one AbortController per running visit (runAuctionSession). The exit sigil pressed mid-visit
+// (途中退席) aborts it, which cuts the in-flight speech stream / NPC bid request, stops the line being read and every reading
+// pause, and rejects the pending player-turn / 出品 choice — so no further lot is ever generated.
+let auctionVisitAbort = null;
+// The in-flight settling request (lot resolve / consignment submit・skip・resolve), or null. A settlement is never cut
+// by the visit's abort: it persists money / assets / the slot, so the early leave waits for it to land before it
+// closes the week (the close then sees the settled state instead of racing it).
+let auctionSettlement = null;
 let auctionMoney = null;           // last known player money, for the bid validation + the purse
 let auctionLotGoaded = false;      // one master goad per lot before the player's standing-bid decision
 let auctionMasterUtterances = [];  // this visit's already-spoken master 口上 (opening/goad/hammer), carried to each
@@ -22641,14 +27261,29 @@ let auctionMasterUtterances = [];  // this visit's already-spoken master 口上 
 let auctionConsignmentView = null;        // the current visit's consignment view (state.consignment / submit response): { status, presentation, band, initial_price, min_increment, ... }
 let auctionConsignmentChoiceResolve = null; // resolves the 出品/skip picker choice ({ kind:'submit', source } | { kind:'skip' })
 let auctionPhase = null;                   // 'picker' | 'consignment' | 'house' | 'closed' — the entry phase, read post-cover to choose what to render
-// The words spoken this visit, oldest first: { seat, role: 'speech' | 'narration', text }. seat is 'master', a seated
-// bidder's character_id, 'ground' (the authored 地の文) or 'player' (the player's own bid / pass line).
-let auctionWords = [];
+// The spoken line being read in the spotlight band: true while its pages' reading time runs (no whisper / 触れ込み is
+// let in meanwhile), and the seat that speaks it ('master' or a seated bidder's character_id; null for the 地の文 and
+// the player's own line).
+let auctionSpeaking = false;
+let auctionSpeakingSeat = null;
+// Each seated bidder's latest spoken line this visit (character_id → text): the whisper a hovered / focused seat gives.
+let auctionSeatLastLines = new Map();
+// The seat figure or the rostrum whose reveal (whisper / 触れ込み) stands in the band, or null.
+let auctionRevealOwner = null;
+// What stands on the rostrum: { key, name, blurb, initial_price, min_increment } of the lot painted last, or null.
+let auctionBoardLot = null;
+// The rostrum picture made ready for the lot about to be shown: { key, node }.
+let auctionLotArtReady = null;
 // The seats of this visit's bidders (character_id → the seat's figure), built once the slot's bidders are known.
 let auctionSeats = new Map();
 let auctionSeatsBidders = null;
-// 段の道が途切れているか（失敗のアイコンと言い直しのアイコンが立っている間）。
+// 段の進行線が途切れているか（失敗のアイコンと言い直しのアイコンが立っている間）。
 let auctionWayFailed = false;
+// 上部進行表示（一品目・二品目・三品目）から開く今夜の目録ポップオーバーの開閉状態。
+let auctionCatalogPinnedLot = null;
+let auctionCatalogHoverLot = null;
+let auctionCatalogFocusLot = null;
+let auctionCatalogShownLot = null;
 // The 流札 line for a consignment lot: unlike a house-lot 流札 (the品 flows away), the player's own unsold asset
 // stays with them — the authored 地の文 says so (authored, LLM 非関与).
 const AUCTION_CONSIGNMENT_PASSED_IN_NARRATION = 'どこからも声は上がらず、槌は静かに置かれた。この品は落札されず、あなたの手元に残った。';
@@ -22672,11 +27307,213 @@ function auctionWayStage() {
 function renderAuctionWay() {
   renderVenuePath(document.querySelector('#academy-auction-path'), { names: AUCTION_WAY, current: auctionWayStage(), failed: auctionWayFailed });
   auctionScreen.dataset.stage = auctionPhase ?? 'entering';
-  document.querySelector('#academy-auction-exit').hidden = auctionPhase !== 'closed';
+  // The exit sigil stands through every stage of the visit (出品 picker / 出品 lot / house lots / closed): mid-visit it
+  // leaves early (leaveAuctionEarly), once closed it simply goes back (exitAuction).
+  document.querySelector('#academy-auction-exit').hidden = auctionPhase === null;
+  renderAuctionPathStops();
+  renderAuctionLotPopover();
 }
 
-// 競売場の失敗: いまの段の星の先で道が途切れ、言い直しのアイコンが立つ。LM の設定・接続の失敗は設定の画面へ誘う（handleRuntimeApiError）。
-// 生成の関所が言葉を通さなかった失敗（AUCTION_GENERATION_FAILED）もほかの失敗も、原因は console にだけ残す。retry は失敗した手を
+function auctionWayStopCenterX(stageIndex) {
+  return (11 + VENUE_PATH_STEP * stageIndex) * VENUE_PATH_SCALE;
+}
+
+function auctionCatalogAvailable() {
+  return Boolean(auctionSlotView && auctionPhase && auctionPhase !== 'closed' && Array.isArray(auctionSlotView.lots) && auctionSlotView.lots.length > 0);
+}
+
+function validateAuctionCatalogLot(lot, lotIndex) {
+  if (!lot || typeof lot !== 'object') throw new Error(`auction catalog popover: lot ${lotIndex} is missing`);
+  if (!Number.isInteger(lot.lot_index) || lot.lot_index !== lotIndex) {
+    throw new Error(`auction catalog popover: lot ${lotIndex} has mismatched lot_index ${lot.lot_index}`);
+  }
+  if (typeof lot.name !== 'string' || lot.name.trim() === '') {
+    throw new Error(`auction catalog popover: lot ${lotIndex} is missing name`);
+  }
+  if (typeof lot.category !== 'string' || lot.category.trim() === '') {
+    throw new Error(`auction catalog popover: lot ${lotIndex} is missing category`);
+  }
+  if (typeof lot.category_label !== 'string' || lot.category_label.trim() === '') {
+    throw new Error(`auction catalog popover: lot ${lotIndex} is missing category_label`);
+  }
+  if (!Number.isInteger(lot.initial_price) || lot.initial_price <= 0) {
+    throw new Error(`auction catalog popover: lot ${lotIndex} has invalid initial_price ${lot.initial_price}`);
+  }
+  if (lot.category === 'being' && typeof lot.adoptable !== 'boolean') {
+    throw new Error(`auction catalog popover: being lot ${lotIndex} is missing boolean adoptable`);
+  }
+  return lot;
+}
+
+function resolveAuctionCatalogAward(lot, lotIndex) {
+  if (!Array.isArray(auctionSlotView.awards)) {
+    throw new Error('auction catalog popover: awards must be an array');
+  }
+  const award = auctionSlotView.awards.find((entry) => entry && entry.lot_index === lotIndex) ?? null;
+  if (!award) return null;
+  if (award.outcome === 'passed_in') {
+    return { result: 'passed_in', text: '流札' };
+  }
+  if (award.outcome !== 'awarded') {
+    throw new Error(`auction catalog popover: lot ${lotIndex} has unknown award outcome ${award.outcome}`);
+  }
+  if (!Number.isInteger(award.amount) || award.amount < lot.initial_price) {
+    throw new Error(`auction catalog popover: lot ${lotIndex} has invalid award amount ${award.amount}`);
+  }
+  if (typeof award.winner_character_id !== 'string' || award.winner_character_id.trim() === '') {
+    throw new Error(`auction catalog popover: lot ${lotIndex} is missing winner_character_id`);
+  }
+  if (award.winner_character_id === AUCTION_PLAYER_WINNER_ID) {
+    return { result: 'won_by_player', text: `${award.amount}Gで落札` };
+  }
+  if (!Array.isArray(auctionSlotView.bidders)) {
+    throw new Error('auction catalog popover: bidders must be an array');
+  }
+  const winner = auctionSlotView.bidders.find((bidder) => bidder && bidder.character_id === award.winner_character_id);
+  if (!winner || typeof winner.display_name !== 'string' || winner.display_name.trim() === '') {
+    throw new Error(`auction catalog popover: unknown winner ${award.winner_character_id} for lot ${lotIndex}`);
+  }
+  return { result: 'won_by_other', text: `${winner.display_name}が${award.amount}Gで落札` };
+}
+
+function activeAuctionCatalogLotIndex() {
+  if (!auctionCatalogAvailable()) return null;
+  const maxStageIndex = auctionWayFailed ? auctionWayStage() + 1 : AUCTION_WAY.length - 1;
+  const candidate = auctionCatalogHoverLot ?? auctionCatalogPinnedLot ?? auctionCatalogFocusLot;
+  if (candidate === null) return null;
+  if (candidate + 1 > maxStageIndex) return null;
+  return candidate;
+}
+
+function closeAuctionLotCatalog() {
+  auctionCatalogPinnedLot = null;
+  auctionCatalogHoverLot = null;
+  auctionCatalogFocusLot = null;
+  renderAuctionLotPopover();
+}
+
+function ensureAuctionPathStopButtons(container) {
+  if (container.childElementCount === AUCTION_WAY.length - 1) return;
+  const buttons = [];
+  for (let lotIndex = 0; lotIndex < AUCTION_WAY.length - 1; lotIndex += 1) {
+    const stageIndex = lotIndex + 1;
+    const stageName = AUCTION_WAY[stageIndex];
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'academy-auction-path-stop';
+    button.dataset.lotIndex = String(lotIndex);
+    button.style.left = `${auctionWayStopCenterX(stageIndex)}px`;
+    button.style.top = `${11 * VENUE_PATH_SCALE}px`;
+    button.setAttribute('aria-label', `${stageName}の目録`);
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-controls', 'academy-auction-lot-popover');
+    buttons.push(button);
+  }
+  container.replaceChildren(...buttons);
+}
+
+function renderAuctionPathStops() {
+  const container = document.querySelector('#academy-auction-path-stops');
+  if (!auctionCatalogAvailable()) {
+    container.hidden = true;
+    auctionCatalogPinnedLot = null;
+    auctionCatalogHoverLot = null;
+    auctionCatalogFocusLot = null;
+    return;
+  }
+  ensureAuctionPathStopButtons(container);
+  const maxStageIndex = auctionWayFailed ? auctionWayStage() + 1 : AUCTION_WAY.length - 1;
+  const activeLot = activeAuctionCatalogLotIndex();
+  container.hidden = false;
+  for (const button of container.querySelectorAll('.academy-auction-path-stop')) {
+    const lotIndex = Number(button.dataset.lotIndex);
+    const stageIndex = lotIndex + 1;
+    const visible = stageIndex <= maxStageIndex && auctionSlotView.lots.some((entry) => entry && entry.lot_index === lotIndex);
+    button.hidden = !visible;
+    button.setAttribute('aria-expanded', activeLot === lotIndex ? 'true' : 'false');
+  }
+}
+
+function renderAuctionLotPopover() {
+  const popover = document.querySelector('#academy-auction-lot-popover');
+  const stops = document.querySelector('#academy-auction-path-stops');
+  const lotIndex = activeAuctionCatalogLotIndex();
+  if (lotIndex === null) {
+    popover.hidden = true;
+    delete popover.dataset.lotIndex;
+    auctionCatalogShownLot = null;
+    for (const button of stops.querySelectorAll('.academy-auction-path-stop')) {
+      button.setAttribute('aria-expanded', 'false');
+    }
+    return;
+  }
+  const lot = validateAuctionCatalogLot(auctionLotView(lotIndex), lotIndex);
+  const award = resolveAuctionCatalogAward(lot, lotIndex);
+  const stageIndex = lotIndex + 1;
+  const stageName = AUCTION_WAY[stageIndex];
+  const nodes = [];
+
+  const head = document.createElement('div');
+  head.className = 'academy-auction-lot-popover-head';
+  const stageEl = document.createElement('span');
+  stageEl.className = 'academy-auction-lot-popover-stage';
+  stageEl.textContent = stageName;
+  const categoryEl = document.createElement('span');
+  categoryEl.className = 'academy-auction-lot-popover-category';
+  categoryEl.textContent = lot.category_label;
+  head.append(stageEl, categoryEl);
+  nodes.push(head);
+
+  const nameEl = document.createElement('p');
+  nameEl.className = 'academy-auction-lot-popover-name';
+  nameEl.textContent = lot.name;
+  nodes.push(nameEl);
+
+  const priceEl = document.createElement('p');
+  priceEl.className = 'academy-auction-lot-popover-price';
+  priceEl.textContent = `開始値 ${lot.initial_price}G`;
+  nodes.push(priceEl);
+
+  if (lot.category === 'being' && lot.adoptable === false) {
+    const noteEl = document.createElement('p');
+    noteEl.className = 'academy-auction-lot-popover-note';
+    noteEl.dataset.kind = 'unadoptable';
+    const mark = document.createElement('span');
+    mark.className = 'academy-auction-lot-popover-mark';
+    mark.setAttribute('aria-hidden', 'true');
+    mark.textContent = '×';
+    const label = document.createElement('span');
+    label.textContent = '錬成室に空きがなく入札不可';
+    noteEl.append(mark, label);
+    nodes.push(noteEl);
+  }
+
+  if (award) {
+    const outcomeEl = document.createElement('p');
+    outcomeEl.className = 'academy-auction-lot-popover-outcome';
+    outcomeEl.dataset.result = award.result;
+    outcomeEl.textContent = award.text;
+    nodes.push(outcomeEl);
+  }
+
+  const reenter = popover.hidden || auctionCatalogShownLot !== lotIndex;
+  popover.style.setProperty('--lot-popover-x', `${auctionWayStopCenterX(stageIndex)}px`);
+  popover.dataset.lotIndex = String(lotIndex);
+  popover.replaceChildren(...nodes);
+  popover.hidden = false;
+  if (reenter) {
+    popover.classList.remove('is-open');
+    void popover.offsetWidth;
+    popover.classList.add('is-open');
+  }
+  auctionCatalogShownLot = lotIndex;
+  for (const button of stops.querySelectorAll('.academy-auction-path-stop')) {
+    button.setAttribute('aria-expanded', Number(button.dataset.lotIndex) === lotIndex ? 'true' : 'false');
+  }
+}
+
+// 競売場の失敗: いまの段の星の先で進行線が途切れ、言い直しのアイコンが立つ。LM の設定・接続の失敗は設定の画面へ誘う（handleRuntimeApiError）。
+// 生成ゲートが言葉を通過させなかった失敗（AUCTION_GENERATION_FAILED）もほかの失敗も、原因は console にだけ残す。retry は失敗した手を
 // もう一度行う（既定は競売場へ入り直す = いまのロットを頭からやり直す。ロット単位の永続と同じ）。
 function reportAuctionScreenError(error, retry = retryAuctionEntry) {
   if (handleRuntimeApiError(error, { allowSettingsRedirect: true })) return;
@@ -22768,13 +27605,23 @@ function auctionSeatPlace(index) {
   return { side: index % 2 === 0 ? 'left' : 'right', rank: Math.floor(index / 2) };
 }
 
+function auctionPaddleMark() {
+  const mark = document.createElementNS(VENUE_SVG_NS, 'svg');
+  mark.setAttribute('class', 'academy-auction-paddle');
+  mark.setAttribute('aria-hidden', 'true');
+  mark.setAttribute('focusable', 'false');
+  const use = document.createElementNS(VENUE_SVG_NS, 'use');
+  use.setAttribute('href', '#venue-paddle');
+  mark.append(use);
+  return mark;
+}
+
+// A seat: the matted face and the name. A bidder's seat can be asked for its last line — hovered or focused, it lights
+// and the line surfaces as a whisper in the spotlight band.
 async function auctionSeatFigure({ seat, name, faceUrl, light, side = null, rank = null }) {
   const figure = document.createElement('figure');
   figure.className = 'academy-auction-seat';
   figure.dataset.seat = seat;
-  if (side !== null) { figure.dataset.side = side; figure.dataset.rank = String(rank); }
-  const voice = document.createElement('div');
-  voice.className = 'academy-auction-voice';
   const well = document.createElement('div');
   well.className = 'academy-auction-seat-face';
   const image = document.createElement('img');
@@ -22785,20 +27632,16 @@ async function auctionSeatFigure({ seat, name, faceUrl, light, side = null, rank
   const caption = document.createElement('figcaption');
   caption.className = 'academy-auction-seat-name';
   caption.textContent = name;
-  figure.append(voice, well, caption);
+  figure.append(well, caption);
   if (side !== null) {
-    const paddle = document.createElement('span');
-    paddle.className = 'academy-auction-seat-paddle';
-    paddle.setAttribute('role', 'img');
-    const mark = document.createElementNS(VENUE_SVG_NS, 'svg');
-    mark.setAttribute('class', 'academy-auction-paddle');
-    mark.setAttribute('aria-hidden', 'true');
-    mark.setAttribute('focusable', 'false');
-    const use = document.createElementNS(VENUE_SVG_NS, 'use');
-    use.setAttribute('href', '#venue-paddle');
-    mark.append(use);
-    paddle.append(mark);
-    figure.append(paddle);
+    figure.dataset.side = side;
+    figure.dataset.rank = String(rank);
+    figure.tabIndex = 0;
+    figure.setAttribute('aria-label', `${name}の直前の一言`);
+    for (const [ask, leave] of [['pointerenter', 'pointerleave'], ['focus', 'blur']]) {
+      figure.addEventListener(ask, () => openAuctionSeatWhisper(seat, name, figure));
+      figure.addEventListener(leave, () => closeAuctionReveal(figure));
+    }
   }
   return figure;
 }
@@ -22822,17 +27665,24 @@ async function renderAuctionSeats() {
   document.querySelector('#academy-auction-seats').replaceChildren(...figures);
   auctionSeats = seats;
   auctionSeatsBidders = key;
-  renderAuctionWords();
   renderAuctionSeatStates();
 }
 
-// The seats' bid states: the standing highest bidder is lit with the paddle raised; a bidder who has bid and is still
-// in shows the raised paddle; a dropped bidder sinks with the paddle lowered; the master is lit while speaking.
+// The seats' states: the seat whose line is being read is lit (speaking); otherwise a bidder's seat tells its standing —
+// the highest bidder lit with the paddle and the amount over the head, a bidder who has bid and is still in with a
+// small unlit paddle, a dropped bidder sunk into the dark, one who has not bid yet waiting. The standing a bid or a pass
+// changes shows once its line has been read (the speaker's seat stays 'speaking' until then).
 function renderAuctionSeatStates() {
   const bidded = new Set((auctionBidState?.history ?? []).filter((entry) => entry.action === 'bid').map((entry) => entry.character_id));
   for (const [seat, figure] of auctionSeats) {
-    if (seat === AUCTION_MASTER_SEAT) continue;
-    const paddle = figure.querySelector('.academy-auction-seat-paddle');
+    if (seat === AUCTION_MASTER_SEAT) {
+      figure.dataset.state = auctionSpeakingSeat === seat ? 'speaking' : 'quiet';
+      continue;
+    }
+    if (seat === auctionSpeakingSeat) {
+      figure.dataset.state = 'speaking';
+      continue;
+    }
     let state = 'waiting';
     if (auctionBidState) {
       if (auctionBidState.highestBidder === seat) state = 'highest';
@@ -22840,80 +27690,292 @@ function renderAuctionSeatStates() {
       else if (bidded.has(seat)) state = 'raised';
     }
     figure.dataset.state = state;
-    paddle.hidden = state === 'waiting';
-    paddle.setAttribute('aria-label', { highest: '最高入札者', down: '降りた', raised: '入札中', waiting: '入札中' }[state]);
+    renderAuctionSeatStanding(figure, state);
   }
   document.querySelector('#academy-auction-desk-highest').hidden = auctionBidState?.highestBidder !== AUCTION_PLAYER_WINNER_ID;
 }
 
-// ----- words: each seat's latest line over the speaker's head, the 地の文 under the price, the player's line over the hand -----
-
-// cut: swap the seats' lines without movement (a fresh visit clears the last visit's words at once).
-function renderAuctionWords({ cut = false } = {}) {
-  const speaking = auctionWords.length ? auctionWords[auctionWords.length - 1].seat : null;
-  for (const [seat, figure] of auctionSeats) {
-    placeAuctionSeatWord(figure.querySelector('.academy-auction-voice'), auctionWords.findLast((word) => word.seat === seat), cut);
-    if (seat === AUCTION_MASTER_SEAT) figure.dataset.state = speaking === AUCTION_MASTER_SEAT ? 'speaking' : 'quiet';
+// The paddle over a seat's head: lit with the standing amount for the highest bidder (the one amount on the stage),
+// small and unlit for a bidder still in, none for a dropped or a waiting one.
+function renderAuctionSeatStanding(figure, state) {
+  let mark = figure.querySelector('.academy-auction-seat-standing');
+  if (state !== 'highest' && state !== 'raised') {
+    mark?.remove();
+    return;
   }
-  for (const [seat, selector] of [['ground', '#academy-auction-ground-words'], ['player', '#academy-auction-player-words']]) {
-    const latest = auctionWords.filter((word) => word.seat === seat).slice(-1);
-    document.querySelector(selector).replaceChildren(...latest.map(auctionWordNode));
+  if (!mark) {
+    mark = document.createElement('span');
+    mark.className = 'academy-auction-seat-standing';
+    mark.setAttribute('role', 'img');
+    mark.append(auctionPaddleMark());
+    figure.append(mark);
   }
+  mark.dataset.standing = state;
+  mark.setAttribute('aria-label', state === 'highest' ? '最高入札者' : '入札中');
+  let amount = mark.querySelector('.academy-auction-seat-amount');
+  if (state === 'raised') {
+    amount?.remove();
+    return;
+  }
+  if (!amount) {
+    amount = document.createElement('span');
+    amount.className = 'academy-auction-seat-amount';
+    mark.append(amount);
+  }
+  amount.textContent = `${auctionBidState.current}G`;
 }
 
-// Puts a seat's latest line over the speaker's head. A changed line does not vanish at once: the previous one thins
-// out and draws back upward over the same spot and leaves the DOM, and the new one waits unseen until then before
-// coming in — at rest each seat holds one line. Reduced motion swaps without movement.
-function placeAuctionSeatWord(place, word, cut) {
-  const current = place.querySelector(':scope > .academy-auction-word:not([data-leaving])');
-  if (current && word && current.dataset.role === word.role && current.textContent === word.text) return;
-  const still = cut || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  for (const leaving of place.querySelectorAll(':scope > .academy-auction-word[data-leaving]')) leaving.remove();
-  if (current) {
-    if (still) current.remove();
-    else {
-      current.dataset.leaving = '';
-      current.setAttribute('aria-hidden', 'true');
-      current.animate([{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: '0 -0.9em' }], { duration: AUCTION_WORD_LEAVE_MS, easing: 'ease-in', fill: 'forwards' })
-        .finished.then(() => current.remove());
+// ----- the spotlight band: the one place where a word of the night stands -----
+
+function auctionMotionStill() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+// Takes what stands in the band away: it leaves over AUCTION_SPOTLIGHT_LEAVE_MS (cut / reduced motion: at once).
+function clearAuctionSpotlight({ cut = false } = {}) {
+  const still = cut || auctionMotionStill();
+  for (const card of [...document.querySelector('#academy-auction-spotlight').children]) {
+    if (still) {
+      card.remove();
+      continue;
     }
+    if (card.dataset.leaving !== undefined) continue;
+    card.dataset.leaving = '';
+    card.setAttribute('aria-hidden', 'true');
+    const gone = () => card.remove();
+    card.animate([{ opacity: 1 }, { opacity: 0 }], { duration: AUCTION_SPOTLIGHT_LEAVE_MS, easing: 'ease-in', fill: 'forwards' }).finished.then(gone, gone);
   }
-  if (!word) return;
-  const node = auctionWordNode(word);
-  place.append(node);
-  if (!still) node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: AUCTION_WORD_ENTER_MS, delay: current ? AUCTION_WORD_LEAVE_MS : 0, easing: 'ease-out', fill: 'backwards' });
 }
 
-function auctionWordNode(word) {
-  const node = document.createElement('p');
-  node.className = 'academy-auction-word';
-  node.dataset.role = word.role;
-  node.textContent = word.text;
+// Puts a card in the band: what stood there leaves first, and only then the card comes in. Returns the time until the
+// card is fully shown.
+function showAuctionSpotlight(card) {
+  const place = document.querySelector('#academy-auction-spotlight');
+  const outgoing = place.childElementCount > 0;
+  clearAuctionSpotlight();
+  place.append(card);
+  if (auctionMotionStill()) return 0;
+  const delay = outgoing ? AUCTION_SPOTLIGHT_LEAVE_MS : 0;
+  card.animate([{ opacity: 0, translate: '0 4px' }, { opacity: 1, translate: '0 0' }], { duration: AUCTION_SPOTLIGHT_ENTER_MS, delay, easing: 'ease-out', fill: 'backwards' });
+  return delay + AUCTION_SPOTLIGHT_ENTER_MS;
+}
+
+function auctionTextNode(tag, className, text) {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.textContent = text;
   return node;
 }
 
-// The display pieces of one utterance: the speech split at its （所作） parentheses (the shared split), each piece
-// keeping its speaker's seat. A bidder's seat carries the spoken words only, so its （所作） pieces are dropped.
+// Does the text stand in the band within two lines? Measured on the band line's unseen twin.
+function auctionLineFitsBand(text, role) {
+  const probe = document.querySelector('#academy-auction-spotlight-probe');
+  probe.dataset.role = role;
+  probe.textContent = text;
+  const range = document.createRange();
+  range.selectNodeContents(probe);
+  return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size <= 2;
+}
+
+// The pages of one piece of an utterance, each standing in the band within two lines: whole sentences (。！？) as long
+// as they fit; a sentence that does not is cut at its commas (、), and a clause that still does not by characters.
+function auctionLinePages(text, role) {
+  const fits = (candidate) => auctionLineFitsBand(candidate, role);
+  const units = (source, pattern) => source.match(pattern) ?? [source];
+  const pack = (pieces, split) => {
+    const pages = [];
+    let page = '';
+    for (const piece of pieces) {
+      if (page && fits(page + piece)) { page += piece; continue; }
+      if (page) pages.push(page);
+      page = '';
+      if (fits(piece)) page = piece;
+      else pages.push(...split(piece));
+    }
+    if (page) pages.push(page);
+    return pages;
+  };
+  const byCharacters = (clause) => {
+    const pages = [];
+    let page = '';
+    for (const character of clause) {
+      if (page && !fits(page + character)) { pages.push(page); page = ''; }
+      page += character;
+    }
+    if (page) pages.push(page);
+    return pages;
+  };
+  const byClauses = (sentence) => pack(units(sentence, /[^、]+、?/g), byCharacters);
+  const pages = pack(units(text, /[^。！？!?]+[。！？!?…」』）]*/g), byClauses);
+  document.querySelector('#academy-auction-spotlight-probe').textContent = '';
+  return pages;
+}
+
+// The name a seat's line stands under: the master's, a seated bidder's; the 地の文 and the player's own line have none.
+function auctionSeatDisplayName(seat) {
+  if (seat === AUCTION_MASTER_SEAT) return AUCTION_MASTER_ACTOR.display_name;
+  if (seat === 'ground' || seat === 'player') return null;
+  const bidder = auctionSlotView?.bidders.find((entry) => entry.character_id === seat);
+  if (!bidder) throw new Error(`auction speaker is not a seated bidder: ${seat}`);
+  return bidder.display_name;
+}
+
+// The display pieces of one utterance: the speech split at its （所作） parentheses (the shared split). A bidder's line
+// carries the spoken words only, so its （所作） pieces are dropped.
 function auctionWordPieces(seat, text) {
   return displayMessages([{ role: 'assistant', content: text }])
     .filter((piece) => (piece.content ?? '').trim())
     .filter((piece) => seat === AUCTION_MASTER_SEAT || piece.role !== 'narration')
-    .map((piece) => ({ seat, role: piece.role === 'narration' ? 'narration' : 'speech', text: piece.content }));
+    .map((piece) => ({ role: piece.role === 'narration' ? 'narration' : 'speech', text: piece.content }));
 }
 
-// A cooldown-paced reveal of one utterance's pieces over the speaker's head (the shared turn-reveal queue).
-function createAuctionWordsReveal(base) {
-  return createConversationStageTurnReveal({
-    cooldownMs: conversationPopupCooldownMs,
-    sleep,
-    render: (revealed) => {
-      auctionWords = [...base, ...revealed];
-      renderAuctionWords();
+// Speaks one line in the spotlight band, page by page: the speaker's seat is lit, each page stands until it has come in
+// and been read (max(floor, characters × per-character)), and only then does the night go on — the last page stays in
+// the band until the next line or the player's turn takes it. Leaving the visit cuts the reading at once (AbortError).
+async function speakAuctionPieces(seat, pieces) {
+  if (!pieces.length) return;
+  const name = auctionSeatDisplayName(seat);
+  const bidderSeat = auctionSeats.has(seat) && seat !== AUCTION_MASTER_SEAT;
+  if (bidderSeat) auctionSeatLastLines.set(seat, pieces.map((piece) => piece.text).join(''));
+  releaseAuctionReveal();
+  auctionSpeaking = true;
+  auctionSpeakingSeat = auctionSeats.has(seat) ? seat : null;
+  if (auctionSpeakingSeat !== null) auctionSeats.get(seat).dataset.state = 'speaking'; // every other seat keeps the standing it shows
+  try {
+    for (const piece of pieces) {
+      for (const page of auctionLinePages(piece.text, piece.role)) {
+        const card = document.createElement('div');
+        card.className = 'academy-auction-spotlight-speech';
+        if (name !== null) card.append(auctionTextNode('p', 'academy-auction-spotlight-name', name));
+        const line = auctionTextNode('p', 'academy-auction-word academy-auction-spotlight-line', page);
+        line.dataset.role = piece.role;
+        line.dataset.seat = seat;
+        card.append(line);
+        const shownIn = showAuctionSpotlight(card);
+        await auctionSleep(shownIn + Math.max(AUCTION_PAGE_READ_MS_FLOOR, [...page].length * AUCTION_PAGE_READ_MS_PER_CHAR));
+      }
     }
+  } finally {
+    auctionSpeaking = false;
+    auctionSpeakingSeat = null;
+    renderAuctionSeatStates();
+  }
+}
+
+// ----- hover / focus reveals: a seat's last line, the rostrum's full 触れ込み -----
+
+// A reveal borrows the band only while no line is being read — a spoken line always has the place.
+function openAuctionReveal(owner, card) {
+  if (auctionSpeaking) return;
+  releaseAuctionReveal();
+  owner.setAttribute('data-asked', '');
+  auctionRevealOwner = owner;
+  showAuctionSpotlight(card);
+}
+
+// The reveal's owner is no longer asked (the band itself is left to whoever takes it next).
+function releaseAuctionReveal() {
+  auctionRevealOwner?.removeAttribute('data-asked');
+  auctionRevealOwner = null;
+}
+
+// Closes the standing reveal (only `owner`'s, when given) and empties the band.
+function closeAuctionReveal(owner = null) {
+  if (!auctionRevealOwner || (owner && auctionRevealOwner !== owner)) return;
+  releaseAuctionReveal();
+  clearAuctionSpotlight();
+}
+
+function auctionRevealCard(className) {
+  const card = document.createElement('div');
+  card.className = `${className} quiet-popup`;
+  card.dataset.tone = 'night';
+  return card;
+}
+
+function openAuctionSeatWhisper(seat, name, figure) {
+  const line = auctionSeatLastLines.get(seat);
+  if (line === undefined) return;
+  const card = auctionRevealCard('academy-auction-whisper');
+  card.append(
+    auctionTextNode('p', 'academy-auction-whisper-name quiet-popup-title', name),
+    auctionTextNode('p', 'academy-auction-whisper-line quiet-popup-text', line)
+  );
+  openAuctionReveal(figure, card);
+}
+
+function openAuctionLotDetail() {
+  if (!auctionBoardLot) return;
+  const card = auctionRevealCard('academy-auction-lot-detail');
+  card.append(
+    auctionTextNode('p', 'academy-auction-lot-detail-text quiet-popup-text', auctionBoardLot.blurb),
+    auctionTextNode('p', 'academy-auction-lot-detail-terms', `開始値 ${auctionBoardLot.initial_price}G・最低増分 ${auctionBoardLot.min_increment}G`)
+  );
+  openAuctionReveal(document.querySelector('#academy-auction-lot'), card);
+}
+
+// The running visit's abort signal. Every visit-scoped wait (speech stream, NPC bid, reveal pacing, reading pause,
+// player turn, 出品 choice) runs inside runAuctionSession, which creates the controller first.
+function auctionVisitSignal() {
+  if (!auctionVisitAbort) throw new Error('auction visit signal requested outside a running visit');
+  return auctionVisitAbort.signal;
+}
+
+function isAuctionAbortError(error) {
+  return error?.name === 'AbortError';
+}
+
+// Settles as `promise` does, or rejects with the visit's AbortError as soon as the visit is left.
+function auctionAbortable(promise) {
+  const signal = auctionVisitSignal();
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); }
+    );
   });
 }
 
-// Consumer-owned SSE reader for one auction speech (master 口上 / goad / hammer, character reaction). Frames events
+// The visit's pacing sleep: a page's reading time and the reading pauses end at once (AbortError) when the visit is left.
+function auctionSleep(ms) {
+  const signal = auctionVisitSignal();
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+// A visit-scoped JSON POST (the NPC bid turns): the request itself is cut when the visit is left.
+async function auctionVisitPostJson(url, body) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: auctionVisitSignal()
+  });
+  return readJsonResponse(response, url);
+}
+
+// A settling POST (it persists money / assets / the slot): never started once the visit is left, never cut once
+// started, and tracked in auctionSettlement so the early leave can wait for it.
+async function auctionSettle(url, body) {
+  const signal = auctionVisitSignal();
+  if (signal.aborted) throw signal.reason;
+  const request = postJson(url, body);
+  auctionSettlement = request;
+  try {
+    return await request;
+  } finally {
+    if (auctionSettlement === request) auctionSettlement = null;
+  }
+}
+
+// Consumer-owned SSE reader for one auction speech (the master's opening 口上 / goad / hammer). Frames events
 // exactly like the shared stream helper (event:/data: over \n\n blocks) but returns the auction result payload
 // ({ lot_index, utterance, ... }). onStreamStart fires once on the first token so the entry wait can end on the
 // opening's first stream.
@@ -22921,7 +27983,8 @@ async function readAuctionSpeechSse(endpoint, body, { onDelta, onComplete, onStr
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal: auctionVisitSignal()
   });
   if (!response.ok) {
     const text = await response.text();
@@ -22959,36 +28022,15 @@ async function readAuctionSpeechSse(endpoint, body, { onDelta, onComplete, onStr
   return finalResult;
 }
 
-// Streams one speech, revealing completed pieces over the speaker's head as they arrive. On failure the reveal is
-// cancelled and the words go back to what they were before the speech (no half-revealed line left behind).
+// Streams one speech and, once it is whole, speaks it in the spotlight band (a failed stream leaves the band as it was).
 async function revealAuctionSpeech({ seat, endpoint, body, onStreamStart = null }) {
-  const base = [...auctionWords];
-  const reveal = createAuctionWordsReveal(base);
   let fullText = '';
-  let pieceCount = 0;
-  const enqueueFrom = (text) => {
-    if (!text.trim()) return;
-    const pieces = auctionWordPieces(seat, text);
-    const fresh = pieces.slice(pieceCount);
-    pieceCount += fresh.length;
-    reveal.enqueue(fresh.map((piece) => ({ ...piece, content: piece.text })));
-  };
-  let result = null;
-  try {
-    result = await readAuctionSpeechSse(endpoint, body, {
-      onStreamStart,
-      onDelta: (delta) => { fullText += delta; enqueueFrom(completedAssistantPrefix(fullText)); },
-      onComplete: (content) => { fullText = content || fullText; enqueueFrom(fullText); }
-    });
-    await reveal.drain();
-  } catch (error) {
-    reveal.cancel();
-    auctionWords = base;
-    renderAuctionWords();
-    throw error;
-  }
-  auctionWords = [...base, ...auctionWordPieces(seat, fullText)];
-  renderAuctionWords();
+  const result = await readAuctionSpeechSse(endpoint, body, {
+    onStreamStart,
+    onDelta: (delta) => { fullText += delta; },
+    onComplete: (content) => { fullText = content || fullText; }
+  });
+  await speakAuctionPieces(seat, auctionWordPieces(seat, fullText));
   return result;
 }
 
@@ -23000,29 +28042,32 @@ function recordAuctionMasterUtterance(result) {
   return result;
 }
 
-// Reveals one already-generated utterance (an NPC bid decision is a JSON turn, not SSE) through the same paced reveal.
+// Speaks one already-generated utterance (a bidder's murmur / bid decision is a JSON turn, not SSE) in the band.
 async function revealAuctionUtterance(seat, text) {
   if (!String(text ?? '').trim()) return;
-  const base = [...auctionWords];
-  const reveal = createAuctionWordsReveal(base);
-  reveal.enqueue(auctionWordPieces(seat, text).map((piece) => ({ ...piece, content: piece.text })));
-  await reveal.drain();
-  auctionWords = [...base, ...auctionWordPieces(seat, text)];
-  renderAuctionWords();
+  await speakAuctionPieces(seat, auctionWordPieces(seat, text));
 }
 
-// Appends an authored 地の文 (流札 / murmur / 籠入りの落札) under the price, with the same cooldown-paced pop-in.
+// The voice before the bidding: one seated bidder — the server picks who — murmurs about the lot just shown, and the
+// line stays with that seat as its last one. When no seated bidder could afford the first bid the answer is skipped:
+// no one speaks and the bidding starts at once.
+async function revealAuctionMurmur(endpoint, body) {
+  const murmur = await auctionVisitPostJson(endpoint, body);
+  if (murmur.skipped === true) return;
+  if (murmur.skipped !== false || murmur.character_id === AUCTION_MASTER_SEAT || !auctionSeats.has(murmur.character_id)) {
+    throw new Error(`auction murmur answered outside its contract: ${JSON.stringify(murmur)}`);
+  }
+  await revealAuctionUtterance(murmur.character_id, murmur.utterance);
+}
+
+// Speaks an authored 地の文 (流札 / murmur / 籠入りの落札) in the band, under no name.
 async function appendAuctionNarration(text) {
-  auctionWords = [...auctionWords, { seat: 'ground', role: 'narration', text }];
-  renderAuctionWords();
-  await sleep(conversationPopupCooldownMs());
+  await speakAuctionPieces('ground', [{ role: 'narration', text }]);
 }
 
-// Appends the player's own ground-text (bid / pass) over the hand.
+// Speaks the player's own line (bid / pass) in the band, under no name, in the player's color.
 async function appendAuctionPlayerNarration(text) {
-  auctionWords = [...auctionWords, { seat: 'player', role: 'narration', text }];
-  renderAuctionWords();
-  await sleep(conversationPopupCooldownMs());
+  await speakAuctionPieces('player', [{ role: 'narration', text }]);
 }
 
 function nextAuctionMurmur() {
@@ -23044,13 +28089,64 @@ function renderAuctionPurse() {
   document.querySelector('#academy-auction-money').textContent = auctionMoney !== null ? `${auctionMoney}G` : '—';
 }
 
+// The rostrum picture of a lot (the view's art): a being's face matted onto the stage light like the seats, or the
+// lot's own painted picture. Made ready before the lot is shown, so a picture that cannot be read fails the lot's
+// entry instead of leaving an empty rostrum.
+async function prepareAuctionLotArt(art) {
+  const key = JSON.stringify(art);
+  if (auctionLotArtReady?.key === key) return;
+  const image = new Image();
+  image.alt = '';
+  if (art?.kind === 'face' && typeof art.character_id === 'string' && art.character_id !== '') {
+    image.src = await litFace(`/canonical/character_visual_sets/${art.character_id}/face_emotions/neutral.jpg`, await stageLight(AUCTION_STAGE_ART));
+  } else if (art?.kind === 'image' && typeof art.url === 'string' && art.url !== '') {
+    image.src = art.url;
+  } else {
+    throw new Error(`auction lot art is outside its contract: ${key}`);
+  }
+  await image.decode();
+  auctionLotArtReady = { key, node: image };
+}
+
+// Paints the rostrum: the lot's picture, kind, name and one-line tagline, the standing price and who holds it (開始値
+// before any bid). The full 触れ込み and the lot's terms are kept for the rostrum's hover / focus reveal.
+function renderAuctionPodium({ name, category_label: categoryLabel, blurb, tagline, art, initial_price: initialPrice, min_increment: minIncrement }) {
+  for (const [key, value] of [['name', name], ['category_label', categoryLabel], ['blurb', blurb], ['tagline', tagline]]) {
+    if (typeof value !== 'string' || value === '') throw new Error(`auction lot on the rostrum has no ${key}`);
+  }
+  for (const [key, value] of [['initial_price', initialPrice], ['min_increment', minIncrement]]) {
+    if (!Number.isInteger(value)) throw new Error(`auction lot on the rostrum has no ${key}`);
+  }
+  const lotNode = document.querySelector('#academy-auction-lot');
+  const key = JSON.stringify([name, blurb, art]);
+  if (auctionBoardLot?.key !== key) closeAuctionReveal(lotNode); // another lot's 触れ込み does not stay over this one
+  auctionBoardLot = { key, name, blurb, initial_price: initialPrice, min_increment: minIncrement };
+  lotNode.setAttribute('aria-label', `${name}の触れ込み`);
+  document.querySelector('#academy-auction-board-category').textContent = categoryLabel;
+  document.querySelector('#academy-auction-board-name').textContent = name;
+  document.querySelector('#academy-auction-board-tagline').textContent = tagline;
+  const artBox = document.querySelector('#academy-auction-lot-art');
+  const artKey = JSON.stringify(art);
+  if (artBox.dataset.art !== artKey) {
+    const ready = auctionLotArtReady?.key === artKey;
+    artBox.replaceChildren(...(ready ? [auctionLotArtReady.node] : []));
+    if (ready) { artBox.dataset.art = artKey; artBox.dataset.kind = art.kind; }
+    else { delete artBox.dataset.art; delete artBox.dataset.kind; }
+  }
+  document.querySelector('#academy-auction-current').textContent = String(auctionBidState ? auctionBidState.current : initialPrice);
+  const holder = document.querySelector('#academy-auction-holder');
+  const holderName = auctionBidState?.highestBidderName ?? null;
+  const holderLabel = holderName ?? '開始値';
+  if (holder.dataset.holder !== holderLabel) {
+    holder.dataset.holder = holderLabel;
+    holder.replaceChildren(...(holderName === null ? [] : [auctionPaddleMark()]), auctionTextNode('span', 'academy-auction-holder-name', holderLabel));
+  }
+}
+
 function renderAuctionBoardFromState({ pulse = false } = {}) {
   const lot = auctionCurrentLotView();
   if (!lot) return;
-  document.querySelector('#academy-auction-board-category').textContent = lot.category_label;
-  document.querySelector('#academy-auction-board-name').textContent = lot.name;
-  document.querySelector('#academy-auction-board-blurb').textContent = lot.blurb;
-  document.querySelector('#academy-auction-current').textContent = String(auctionBidState ? auctionBidState.current : lot.initial_price);
+  renderAuctionPodium(lot);
   renderAuctionPurse();
   setAuctionConsignorBadge(false); // a house lot is never the player's own listing
   setAuctionDeskConsignment(false);
@@ -23064,11 +28160,8 @@ function renderAuctionBoardFromState({ pulse = false } = {}) {
 // no-bid mark before its name, and the NPC-only bid states. The hand holds the purse and the no-bid line only.
 function renderAuctionConsignmentBoardFromState({ pulse = false } = {}) {
   if (!auctionConsignmentView) return;
-  const presentation = auctionConsignmentView.presentation;
-  document.querySelector('#academy-auction-board-category').textContent = presentation.category_label;
-  document.querySelector('#academy-auction-board-name').textContent = presentation.name;
-  document.querySelector('#academy-auction-board-blurb').textContent = presentation.blurb;
-  document.querySelector('#academy-auction-current').textContent = String(auctionBidState ? auctionBidState.current : auctionConsignmentView.initial_price);
+  const { presentation, tagline, art, initial_price: initialPrice, min_increment: minIncrement } = auctionConsignmentView;
+  renderAuctionPodium({ ...presentation, tagline, art, initial_price: initialPrice, min_increment: minIncrement });
   renderAuctionPurse();
   setAuctionConsignorBadge(true);
   setAuctionDeskConsignment(true);
@@ -23112,9 +28205,14 @@ function primeAuctionRaise(lot) {
   auctionBidAmountShown = null; // a new lot's amount is set, not counted from the last lot's
 }
 
-// The player's turn opens the hand: the raise starts at the lot's minimum increment.
+// The player's turn opens the hand: the stage falls quiet (the spotlight band is emptied — nothing floats over the
+// turn) and the raise starts at the lot's minimum increment.
 function setAuctionBidBarActive(active, lot = null) {
   document.querySelector('#academy-auction-bid-bar').dataset.active = active ? 'true' : 'false';
+  if (active) {
+    releaseAuctionReveal();
+    clearAuctionSpotlight();
+  }
   if (active && lot) primeAuctionRaise(lot);
   if (!active) setAuctionBidNote('');
   disableAuctionBidControls(!active);
@@ -23200,7 +28298,7 @@ function auctionLotResolutionReady() {
 }
 
 function requestAuctionNpcBid(lotIndex, bidder) {
-  return postJson('/api/auction/npc-bid', {
+  return auctionVisitPostJson('/api/auction/npc-bid', {
     lot_index: lotIndex,
     character_id: bidder.character_id,
     current: auctionBidState.current,
@@ -23232,25 +28330,38 @@ function applyAuctionNpcDecision(bidder, decision) {
 // 数珠つなぎ (1本先行・並列発射なし): the next bidder's request is fired as soon as the current bidder's decision
 // returns (so the serial LM generates it while the current utterance reveals) — never two requests in flight.
 async function runAuctionNpcSubRound(lotIndex, askList) {
-  let pending = askList.length ? requestAuctionNpcBid(lotIndex, askList[0]) : null;
-  for (let i = 0; i < askList.length; i += 1) {
-    const bidder = askList[i];
-    const decision = await pending;
-    applyAuctionNpcDecision(bidder, decision);
-    pending = (i + 1 < askList.length) ? requestAuctionNpcBid(lotIndex, askList[i + 1]) : null;
-    await revealAuctionUtterance(bidder.character_id, decision.utterance);
-    renderAuctionBoardFromState({ pulse: decision.action === 'bid' });
-    if (auctionLotResolutionReady()) break;
+  await runAuctionNpcSubRoundChain(askList, (bidder) => requestAuctionNpcBid(lotIndex, bidder), (decision) => renderAuctionBoardFromState({ pulse: decision.action === 'bid' }));
+}
+
+// The 数珠つなぎ chain shared by the house and consignment sub-rounds. The request fired ahead (1本先行) is awaited on
+// the next step; when the step in between fails (a left visit's AbortError, a reveal failure) the loop unwinds with
+// that error, and the ahead request — whose answer no one will read — is given a handler so its own rejection (the
+// same abort) does not surface as an unhandled one.
+async function runAuctionNpcSubRoundChain(askList, request, renderBoard) {
+  let pending = askList.length ? request(askList[0]) : null;
+  try {
+    for (let i = 0; i < askList.length; i += 1) {
+      const bidder = askList[i];
+      const decision = await pending;
+      pending = null;
+      applyAuctionNpcDecision(bidder, decision);
+      pending = (i + 1 < askList.length) ? request(askList[i + 1]) : null;
+      await revealAuctionUtterance(bidder.character_id, decision.utterance);
+      renderBoard(decision);
+      if (auctionLotResolutionReady()) break;
+    }
+  } finally {
+    pending?.catch(() => {});
   }
 }
 
 // Suspends the flow for the player's turn; resolved by the bid / drop sigil handlers (submitAuctionPlayerBid /
 // submitAuctionPlayerPass), which continue the loop.
 function runAuctionPlayerTurn(lot) {
-  return new Promise((resolve) => {
+  return auctionAbortable(new Promise((resolve) => {
     auctionPlayerResolve = resolve;
     setAuctionBidBarActive(true, lot);
-  });
+  }));
 }
 
 async function runAuctionBidLoop(lotIndex) {
@@ -23371,7 +28482,7 @@ async function resolveAuctionCurrentLot(lotIndex) {
   const winner = auctionBidState.highestBidder;
   const amount = winner === null ? null : auctionBidState.current;
   setAuctionBidBarActive(false);
-  const result = await postJson('/api/auction/lot/resolve', { lot_index: lotIndex, winner, amount });
+  const result = await auctionSettle('/api/auction/lot/resolve', { lot_index: lotIndex, winner, amount });
   auctionSlotView = result.state;
   if (result.resolution.outcome === 'awarded') {
     recordAuctionMasterUtterance(await revealAuctionSpeech({ seat: AUCTION_MASTER_SEAT, endpoint: '/api/auction/lot/hammer/stream', body: { lot_index: lotIndex, prior_utterances: auctionMasterUtterances.slice() } }));
@@ -23388,10 +28499,10 @@ async function resolveAuctionCurrentLot(lotIndex) {
   }
   if (result.resolution.closed) {
     // The third lot's 決着 speech (awarded: the hammer 口上 reveal / 流札: the authored 演出) is the last thing said
-    // this visit. Hold it on screen for the shared reading pause (DRAIN_READING_PAUSE_MS — hub 見送り / 昼会話 達成
-    // 自動終了 と単一ソース共有) before swapping to the closed view, so the closing words are legible instead of the
+    // this visit. Hold it on screen for the shared reading pause (DRAIN_READING_PAUSE_MS — hub 見送り と単一ソース共有)
+    // before swapping to the closed view, so the closing words are legible instead of the
     // screen snapping away the moment they render.
-    await sleep(DRAIN_READING_PAUSE_MS);
+    await auctionSleep(DRAIN_READING_PAUSE_MS);
     renderAuctionClosed(auctionSlotView);
     return;
   }
@@ -23399,11 +28510,12 @@ async function resolveAuctionCurrentLot(lotIndex) {
   await runAuctionLot(auctionSlotView.current_lot_index);
 }
 
-// Runs one lot start-to-finish: master opening 口上 → seated-bidder reactions (prior_reactions chain) → bid loop.
+// Runs one lot start-to-finish: master opening 口上 → one seated bidder's murmur (or none) → bid loop.
 async function runAuctionLot(lotIndex, { onOpeningStreamStart = null } = {}) {
+  await auctionAbortable(prepareAuctionLotArt(auctionLotView(lotIndex).art));
   // The stage follows the lot whose 口上 is being heard. Drop the prior lot's bid states (initAuctionBidState only
-  // runs once the bid loop starts, after the reactions) and paint this lot — fresh 初期額, no one lit — the instant
-  // its opening 口上 stream begins (onStreamStart = first token), not after the reactions play out. The switch
+  // runs once the bid loop starts, after the murmur) and paint this lot — fresh 初期額, no one lit — the instant
+  // its opening 口上 stream begins (onStreamStart = first token), not after the murmur plays out. The switch
   // composes with any caller onStreamStart (e.g. the entry wait ending on the first lot).
   auctionBidState = null;
   recordAuctionMasterUtterance(await revealAuctionSpeech({
@@ -23412,15 +28524,7 @@ async function runAuctionLot(lotIndex, { onOpeningStreamStart = null } = {}) {
     body: { lot_index: lotIndex, prior_utterances: auctionMasterUtterances.slice() },
     onStreamStart: () => { renderAuctionBoardFromState(); onOpeningStreamStart?.(); }
   }));
-  const priorReactions = [];
-  for (const bidder of auctionSlotView.bidders) {
-    const result = await revealAuctionSpeech({
-      seat: bidder.character_id,
-      endpoint: '/api/auction/lot/reaction/stream',
-      body: { lot_index: lotIndex, character_id: bidder.character_id, prior_reactions: priorReactions.slice() }
-    });
-    priorReactions.push({ display_name: result.display_name, utterance: result.utterance });
-  }
+  await revealAuctionMurmur('/api/auction/lot/murmur', { lot_index: lotIndex });
   await runAuctionBidLoop(lotIndex);
 }
 
@@ -23448,7 +28552,7 @@ function initAuctionConsignmentBidState() {
 }
 
 function requestAuctionConsignmentNpcBid(bidder) {
-  return postJson('/api/auction/consignment/npc-bid', {
+  return auctionVisitPostJson('/api/auction/consignment/npc-bid', {
     character_id: bidder.character_id,
     current: auctionBidState.current,
     highest_bidder: auctionBidState.highestBidder,
@@ -23460,16 +28564,7 @@ function requestAuctionConsignmentNpcBid(bidder) {
 // One NPC sub-round over the consignment lot, mirroring the house sub-round's 数珠つなぎ (1本先行・並列発射なし):
 // the next bidder's request is fired as the current decision returns, never two in flight.
 async function runAuctionConsignmentNpcSubRound(askList) {
-  let pending = askList.length ? requestAuctionConsignmentNpcBid(askList[0]) : null;
-  for (let i = 0; i < askList.length; i += 1) {
-    const bidder = askList[i];
-    const decision = await pending;
-    applyAuctionNpcDecision(bidder, decision);
-    pending = (i + 1 < askList.length) ? requestAuctionConsignmentNpcBid(askList[i + 1]) : null;
-    await revealAuctionUtterance(bidder.character_id, decision.utterance);
-    renderAuctionConsignmentBoardFromState({ pulse: decision.action === 'bid' });
-    if (auctionLotResolutionReady()) break;
-  }
+  await runAuctionNpcSubRoundChain(askList, (bidder) => requestAuctionConsignmentNpcBid(bidder), (decision) => renderAuctionConsignmentBoardFromState({ pulse: decision.action === 'bid' }));
 }
 
 // NPC-only round-robin over the consignment lot: seated order, pass = drop, the highest bidder skips its own turn,
@@ -23492,7 +28587,7 @@ async function runAuctionConsignmentBidLoop() {
 async function resolveAuctionConsignmentLot() {
   const winner = auctionBidState.highestBidder; // a seated character_id or null — never 'player'
   const amount = winner === null ? null : auctionBidState.current;
-  const result = await postJson('/api/auction/consignment/resolve', { winner, amount });
+  const result = await auctionSettle('/api/auction/consignment/resolve', { winner, amount });
   auctionConsignmentView = result.consignment;
   if (result.resolution.outcome === 'awarded') {
     recordAuctionMasterUtterance(await revealAuctionSpeech({
@@ -23518,8 +28613,9 @@ async function resolveAuctionConsignmentLot() {
 }
 
 // Runs the consignment lot start-to-finish: master 出品披露口上 (its prior_utterances is empty — the first speech of
-// the visit) → seated-bidder reactions (prior_reactions chain) → NPC-only bid loop → resolve → on to the house lots.
+// the visit) → one seated bidder's murmur (or none) → NPC-only bid loop → resolve → on to the house lots.
 async function runAuctionConsignmentLot({ onOpeningStreamStart = null } = {}) {
+  await auctionAbortable(prepareAuctionLotArt(auctionConsignmentView.art));
   showAuctionLive();
   renderAuctionConsignmentBoardFromState();
   recordAuctionMasterUtterance(await revealAuctionSpeech({
@@ -23528,15 +28624,7 @@ async function runAuctionConsignmentLot({ onOpeningStreamStart = null } = {}) {
     body: { prior_utterances: auctionMasterUtterances.slice() },
     onStreamStart: onOpeningStreamStart
   }));
-  const priorReactions = [];
-  for (const bidder of auctionSlotView.bidders) {
-    const result = await revealAuctionSpeech({
-      seat: bidder.character_id,
-      endpoint: '/api/auction/consignment/reaction/stream',
-      body: { character_id: bidder.character_id, prior_reactions: priorReactions.slice() }
-    });
-    priorReactions.push({ display_name: result.display_name, utterance: result.utterance });
-  }
+  await revealAuctionMurmur('/api/auction/consignment/murmur', {});
   await runAuctionConsignmentBidLoop();
   await resolveAuctionConsignmentLot();
 }
@@ -23545,38 +28633,22 @@ async function runAuctionConsignmentLot({ onOpeningStreamStart = null } = {}) {
 
 // Renders the 出品 window: one row per consignable asset (unequipped equipment + sell_price>0 持ち物 + 籠入りの生き物)
 // — its picture, its name (with the held count for a 持ち物), what it is (kind・属性・T・売値, each where the asset has
-// it) and the lot it would open as (開始値・最低増分) — and the 出品する button that lists it at once. Every value
-// comes straight from the options view (the frontend never re-derives a band, a price or a label). An empty list
-// says so in words, says what can be consigned, and the one button goes on to the first lot.
-function renderAuctionConsignmentOptions(options) {
-  const list = document.querySelector('#academy-auction-consignment-options');
-  const empty = document.querySelector('#academy-auction-consignment-empty');
-  // The options contract always carries all three arrays. A missing array is a broken
-  // upstream shape, not an empty-list default — fail fast rather than silently rendering nothing.
+// it) and the lot it would open as (開始値・最低増分) — and the night give sigil (named 出品する) that lists it at once. Every value
+// comes straight from the options view (the frontend never re-derives a band, a price or a label).
+function renderAuctionConsignmentOptions(entries) {
+  const rows = entries.map((entry, order) => auctionConsignmentRow(entry, order));
+  document.querySelector('#academy-auction-consignment-skip').textContent = '出品しない';
+  document.querySelector('#academy-auction-consignment-options').replaceChildren(...rows);
+}
+
+// The consignable assets of an options view as one list. The options contract always carries all three arrays; a
+// missing or non-array one is a broken upstream shape, not an empty-list default, so it fails fast before any DOM
+// change.
+function auctionConsignmentEntries(options) {
   if (!Array.isArray(options.equipment) || !Array.isArray(options.items) || !Array.isArray(options.caged)) {
     throw new Error('auction consignment options must carry equipment, items, and caged arrays');
   }
-  const entries = [...options.equipment, ...options.items, ...options.caged];
-  const rows = entries.map((entry, order) => auctionConsignmentRow(entry, order));
-  const isEmpty = entries.length === 0;
-  list.hidden = isEmpty;
-  empty.hidden = !isEmpty;
-  document.querySelector('#academy-auction-consignment-outcomes').hidden = isEmpty;
-  document.querySelector('#academy-auction-consignment-skip').textContent = isEmpty ? '一品目へ' : '出品しない';
-  if (isEmpty) renderAuctionConsignmentEmpty(empty);
-  else empty.replaceChildren();
-  list.replaceChildren(...rows);
-}
-
-function renderAuctionConsignmentEmpty(empty) {
-  const title = document.createElement('p');
-  title.className = 'academy-auction-consignment-empty-title';
-  title.textContent = '出品できる品がありません';
-  const scope = document.createElement('p');
-  scope.className = 'academy-auction-consignment-empty-scope';
-  // ui-prose-exception: msg_20261007T034129+0900_85835_YB57GQ
-  scope.textContent = '出品できるもの：外している装備・売値のある持ち物・籠入りの生き物';
-  empty.replaceChildren(title, scope);
+  return [...options.equipment, ...options.items, ...options.caged];
 }
 
 // One consignable asset as a row. element / tier / sell_price / art are null where the asset has none (a 持ち物 that
@@ -23592,6 +28664,9 @@ function auctionConsignmentRow(entry, order) {
   for (const key of ['element', 'tier', 'sell_price', 'art']) {
     if (!Object.hasOwn(entry, key)) throw new Error(`auction consignment option has no ${key}: ${JSON.stringify(entry)}`);
   }
+  // An equipment row has no picture; its place holds the hub's slot mark, built before the DOM changes so a missing
+  // equipment_kind / weapon_type (or an unknown one) throws first.
+  const equipmentMark = entry.kind === 'equipment' ? auctionConsignmentEquipmentMark(entry) : null;
   // Source shape by kind (出品側): a 持ち物 is keyed by item_id, an equipment instance and a caged creature both by
   // instance_id. An unknown kind is caught by the backend's closed-vocab submit gate, not silently mis-shaped here.
   const source = entry.kind === 'item'
@@ -23608,6 +28683,7 @@ function auctionConsignmentRow(entry, order) {
     image.alt = '';
     art.append(image);
   }
+  if (equipmentMark) art.append(equipmentMark);
   const text = document.createElement('div');
   text.className = 'academy-auction-consignment-text';
   const head = document.createElement('p');
@@ -23638,13 +28714,29 @@ function auctionConsignmentRow(entry, order) {
   text.append(head, what, lot);
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'academy-auction-word-button academy-auction-consignment-option';
+  button.className = 'academy-auction-consignment-option';
   button.dataset.kind = entry.kind;
-  button.textContent = '出品する';
+  dressSigilButton(button, 'give', '出品する');
   button.setAttribute('aria-describedby', name.id);
   button.addEventListener('click', () => submitAuctionConsignmentChoice(source));
   li.append(art, text, button);
   return li;
+}
+
+// The equipment row's mark: the same dungeon kit picture as the hub's equipment slot (the weapon's own type, the
+// charm for an amulet), chosen only from the options view's equipment_kind / weapon_type. It names the piece's kind
+// (role=img, aria-label 武器（<種類>） / 護符).
+function auctionConsignmentEquipmentMark(entry) {
+  if (entry.equipment_kind !== 'weapon' && entry.equipment_kind !== 'amulet') {
+    throw new Error(`auction consignment equipment has no equipment_kind: ${JSON.stringify(entry)}`);
+  }
+  if (!Object.hasOwn(entry, 'weapon_type')) throw new Error(`auction consignment equipment has no weapon_type: ${JSON.stringify(entry)}`);
+  const mark = document.createElement('span');
+  mark.className = 'academy-auction-consignment-equip-mark';
+  mark.setAttribute('role', 'img');
+  mark.setAttribute('aria-label', workshopKindLabelFull({ kind: entry.equipment_kind, weapon_type: entry.weapon_type }));
+  mark.innerHTML = equipmentSlotIcon(entry.equipment_kind, { weapon_type: entry.weapon_type });
+  return mark;
 }
 
 function auctionElementLabel(element) {
@@ -23654,7 +28746,7 @@ function auctionElementLabel(element) {
 }
 
 function awaitAuctionConsignmentChoice() {
-  return new Promise((resolve) => { auctionConsignmentChoiceResolve = resolve; });
+  return auctionAbortable(new Promise((resolve) => { auctionConsignmentChoiceResolve = resolve; }));
 }
 
 function setAuctionConsignmentPickerBusy(busy) {
@@ -23684,12 +28776,12 @@ function skipAuctionConsignmentChoice() {
 async function runAuctionConsignmentPhaseAfterPicker() {
   const choice = await awaitAuctionConsignmentChoice();
   if (choice.kind === 'submit') {
-    const view = await postJson('/api/auction/consignment/submit', { source: choice.source });
+    const view = await auctionSettle('/api/auction/consignment/submit', { source: choice.source });
     auctionConsignmentView = view;
     auctionPhase = 'consignment';
     await runAuctionConsignmentLot();
   } else {
-    await postJson('/api/auction/consignment/skip', {});
+    await auctionSettle('/api/auction/consignment/skip', {});
     auctionPhase = 'house';
     showAuctionLive();
     renderAuctionBoardFromState();
@@ -23710,8 +28802,12 @@ function resetAuctionScreenView() {
   auctionConsignmentView = null;       // fresh visit: no listed asset carried over
   auctionConsignmentChoiceResolve = null; // drop any dangling picker promise from a prior visit
   auctionPhase = null;
-  auctionWords = [];
-  renderAuctionWords({ cut: true });
+  auctionSpeaking = false;
+  auctionSpeakingSeat = null;
+  auctionSeatLastLines = new Map();
+  auctionBoardLot = null;
+  releaseAuctionReveal();
+  clearAuctionSpotlight({ cut: true });
   renderAuctionSeatStates();
   document.querySelector('#academy-auction-consignment-options').replaceChildren(); // clear any prior visit's 出品 options
   setAuctionConsignmentPickerBusy(false); // clear the picker busy residue: the static skip sigil stays disabled across visits otherwise (option buttons are rebuilt, but #academy-auction-consignment-skip is the same node)
@@ -23720,6 +28816,7 @@ function resetAuctionScreenView() {
   hideAuctionConsignmentPicker();
   setAuctionBidBarActive(false);
   setAuctionBidNote('');
+  closeAuctionLotCatalog();
   clearAuctionWayFailure();
 }
 
@@ -23751,6 +28848,8 @@ async function enterOrResumeAuctionScreen({ routingArrival }) {
 
 async function runAuctionSession({ routingArrival }) {
   auctionFlowInFlight = true;
+  auctionVisitAbort = new AbortController();
+  const visitSignal = auctionVisitAbort.signal;
   auctionMoney = Number.isInteger(currentInventory?.money) ? currentInventory.money : null;
   let arrived = false;
   try {
@@ -23770,16 +28869,24 @@ async function runAuctionSession({ routingArrival }) {
       if (view.status === 'closed') { auctionPhase = 'closed'; markOpeningStarted(); renderAuctionClosed(view); return; }
       // The week's seats (the master and the seated bidders' matted faces) are set before anyone speaks.
       await renderAuctionSeats();
-      if (auctionConsignmentNeedsPicker(view)) {
-        // 出品 window: fetch the consignable assets and reveal the picker. There is no opening stream to wait on
-        // here, so the wait ends as soon as the picker is on screen (the visit continues on the player's submit / skip
-        // choice as the session promise).
+      const consignmentEntries = auctionConsignmentNeedsPicker(view)
+        ? auctionConsignmentEntries(await getJson('/api/auction/consignment/options'))
+        : null;
+      if (consignmentEntries !== null && consignmentEntries.length > 0) {
+        // 出品 window: reveal the picker over the consignable assets. There is no opening stream to wait on here, so
+        // the wait ends as soon as the picker is on screen (the visit continues on the player's submit / skip choice
+        // as the session promise).
         auctionPhase = 'picker';
-        const options = await getJson('/api/auction/consignment/options');
-        renderAuctionConsignmentOptions(options); // the window takes its final size before it is shown
+        renderAuctionConsignmentOptions(consignmentEntries); // the window takes its final size before it is shown
         showAuctionConsignmentPicker();
         markOpeningStarted();
         sessionPromise = runAuctionConsignmentPhaseAfterPicker();
+      } else if (consignmentEntries !== null) {
+        // Nothing to consign: record the skip under the wait and go on to the first house lot, never opening the window.
+        await auctionSettle('/api/auction/consignment/skip', {});
+        auctionPhase = 'house';
+        showAuctionLive();
+        sessionPromise = runAuctionLot(view.current_lot_index, { onOpeningStreamStart: markOpeningStarted });
       } else if (view.consignment && view.consignment.status === 'listed') {
         // Resume onto a still-listed consignment lot: re-run it from the top (per-lot restart), then the house lots.
         auctionPhase = 'consignment';
@@ -23804,6 +28911,12 @@ async function runAuctionSession({ routingArrival }) {
     }
     await sessionPromise;
   } catch (error) {
+    // 途中退席: the visit was left on purpose and leaveAuctionEarly owns the way back to the hub. The abort that
+    // unwound the visit is its normal end (no error shown); anything else that failed while unwinding is logged only.
+    if (visitSignal.aborted) {
+      if (!isAuctionAbortError(error)) console.error(error);
+      return;
+    }
     // Wait-residual defense: a failed auction entry / resume must not strand the player under the wait (awaitUnderPlaceVeil
     // keeps it up). Auction is routing-only content, so un-strand to the routing hub opened anew whatever the entrance —
     // the same return a failed routing arrival takes, continuing the wait, with the failure notice naming the destination —
@@ -23828,6 +28941,9 @@ function renderAuctionClosed(state) {
   document.querySelector('#academy-auction-consignment').hidden = true;
   const list = document.querySelector('#academy-auction-closed-results');
   const bidderName = (id) => state.bidders.find((bidder) => bidder.character_id === id)?.display_name ?? id;
+  // Each lot is one row: the 品名 and its outcome side by side. The player's own win is the special-reward band (a thin
+  // rule over the 品名 in gold, the outcome beneath), lit once the row stands.
+  const specials = [];
   list.replaceChildren(...state.lots.map((lot, index) => {
     const award = state.awards[index] ?? null;
     const li = document.createElement('li');
@@ -23838,16 +28954,28 @@ function renderAuctionClosed(state) {
         : award.winner_character_id === AUCTION_PLAYER_WINNER_ID ? 'won_by_player' : 'won_by_other';
     li.dataset.result = result;
     const head = `「${lot.name}」`;
-    li.textContent = result === 'won_by_player'
-      ? `${head} … ${award.amount}Gで落札`
+    const outcome = result === 'won_by_player'
+      ? `${award.amount}Gで落札`
       : result === 'won_by_other'
-        ? `${head} … ${bidderName(award.winner_character_id)}が${award.amount}Gで落札`
-        : result === 'passed_in'
-          ? `${head} … 流札`
-          : `${head} … 未確定`;
+        ? `${bidderName(award.winner_character_id)}が${award.amount}Gで落札`
+        : result === 'passed_in' ? '流札' : '未確定';
+    if (result === 'won_by_player') {
+      const special = resultSpecialLine({ name: head, note: outcome });
+      specials.push(special);
+      li.append(special);
+      return li;
+    }
+    const name = document.createElement('span');
+    name.className = 'academy-auction-closed-name';
+    name.textContent = head;
+    const outcomeWords = document.createElement('span');
+    outcomeWords.className = 'academy-auction-closed-outcome';
+    outcomeWords.textContent = outcome;
+    li.append(name, outcomeWords);
     return li;
   }));
   renderAuctionWay();
+  if (specials.length) requestAnimationFrame(() => specials.forEach(lightResultSpecial));
 }
 
 // 競売場を出る: routing-only content, so the return is always the routing hub (AUCTION_POST_CONTENT_SCREEN), taken
@@ -23864,15 +28992,115 @@ async function exitAuction() {
 
 document.querySelector('#academy-auction-bid').addEventListener('click', () => submitAuctionPlayerBid().catch((error) => reportAuctionScreenError(error, clearAuctionWayFailure)));
 document.querySelector('#academy-auction-drop').addEventListener('click', () => submitAuctionPlayerPass().catch((error) => reportAuctionScreenError(error, clearAuctionWayFailure)));
-const exitAuctionFromSigil = () => exitAuction().catch((error) => reportAuctionScreenError(error, exitAuctionFromSigil));
-dressSigilButton(document.querySelector('#academy-auction-exit'), 'back', 'ハブへ戻る').addEventListener('click', exitAuctionFromSigil);
+// 途中退席 (the exit sigil pressed mid-visit: 出品 picker / 出品 lot / house lot): abort the visit at once — the speech
+// stream / NPC bid in flight is cut, every reveal and pause stops, the pending player turn / 出品 choice rejects, so
+// no further lot is generated — then, once any settling request already sent has landed, close the week's auction
+// early (POST /api/auction/leave) and take the shared content return to the hub. The 環境音 (the screen's BGM) gives
+// way as the hub screen comes up. A settlement that closed the auction normally while the leave waited (the third
+// lot's resolve) makes the leave answer AUCTION_CLOSED: the week is already closed, so the return goes on.
+async function leaveAuctionEarly() {
+  if (routingContentReturnInFlight) { showProcessingToast(); return; }
+  routingContentReturnInFlight = true;
+  try {
+    auctionVisitAbort.abort();
+    auctionPlayerResolve = null;
+    auctionConsignmentChoiceResolve = null;
+    setAuctionBidBarActive(false);
+    setAuctionConsignmentPickerBusy(true);
+    const settlement = auctionSettlement;
+    // The settlement's own failure surfaces through the visit's unwinding (runAuctionSession logs it); here it only
+    // has to have landed before the close reads the state.
+    if (settlement) await settlement.catch(() => {});
+    try {
+      await postJson('/api/auction/leave', {});
+    } catch (error) {
+      if (error?.errorCode !== 'AUCTION_CLOSED') throw error;
+    }
+    await returnToRoutingHubFromContent(AUCTION_POST_CONTENT_SCREEN);
+  } finally {
+    routingContentReturnInFlight = false;
+  }
+}
+
+const exitAuctionFromSigil = () => {
+  const leave = auctionPhase === 'closed' ? exitAuction : leaveAuctionEarly;
+  leave().catch((error) => reportAuctionScreenError(error, exitAuctionFromSigil));
+};
+document.querySelector('#academy-auction-exit').addEventListener('click', exitAuctionFromSigil);
 document.querySelector('#academy-auction-consignment-skip').addEventListener('click', () => skipAuctionConsignmentChoice());
+// The rostrum can be asked for the lot's full 触れ込み and terms: hovered or focused, they surface in the spotlight band.
+for (const [ask, leave] of [['pointerenter', 'pointerleave'], ['focus', 'blur']]) {
+  const auctionLotNode = document.querySelector('#academy-auction-lot');
+  auctionLotNode.addEventListener(ask, () => openAuctionLotDetail());
+  auctionLotNode.addEventListener(leave, () => closeAuctionReveal(auctionLotNode));
+}
 document.querySelector('#academy-auction-bid-input').addEventListener('input', () => renderAuctionBidAffordance());
 document.querySelector('#academy-auction-bid-input').addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {
     event.preventDefault();
     submitAuctionPlayerBid().catch((error) => reportAuctionScreenError(error, clearAuctionWayFailure));
   }
+});
+
+const auctionPathStopsNode = document.querySelector('#academy-auction-path-stops');
+const auctionLotPopoverNode = document.querySelector('#academy-auction-lot-popover');
+auctionPathStopsNode.addEventListener('pointerover', (event) => {
+  const button = event.target.closest('.academy-auction-path-stop');
+  if (!button || button.hidden) return;
+  const lotIndex = Number(button.dataset.lotIndex);
+  if (!Number.isInteger(lotIndex)) return;
+  auctionCatalogHoverLot = lotIndex;
+  renderAuctionLotPopover();
+});
+auctionPathStopsNode.addEventListener('pointerout', (event) => {
+  const button = event.target.closest('.academy-auction-path-stop');
+  if (!button) return;
+  const next = event.relatedTarget;
+  if (next instanceof Node && (auctionPathStopsNode.contains(next) || auctionLotPopoverNode.contains(next))) return;
+  auctionCatalogHoverLot = null;
+  renderAuctionLotPopover();
+});
+auctionLotPopoverNode.addEventListener('pointerleave', (event) => {
+  const next = event.relatedTarget;
+  if (next instanceof Node && auctionPathStopsNode.contains(next)) return;
+  auctionCatalogHoverLot = null;
+  renderAuctionLotPopover();
+});
+auctionPathStopsNode.addEventListener('focusin', (event) => {
+  const button = event.target.closest('.academy-auction-path-stop');
+  if (!button || button.hidden) return;
+  const lotIndex = Number(button.dataset.lotIndex);
+  if (!Number.isInteger(lotIndex)) return;
+  auctionCatalogFocusLot = lotIndex;
+  renderAuctionLotPopover();
+});
+auctionPathStopsNode.addEventListener('focusout', (event) => {
+  const next = event.relatedTarget;
+  if (next instanceof Node && auctionPathStopsNode.contains(next)) return;
+  auctionCatalogFocusLot = null;
+  renderAuctionLotPopover();
+});
+auctionPathStopsNode.addEventListener('click', (event) => {
+  const button = event.target.closest('.academy-auction-path-stop');
+  if (!button || button.hidden) return;
+  const lotIndex = Number(button.dataset.lotIndex);
+  if (!Number.isInteger(lotIndex)) return;
+  if (auctionCatalogPinnedLot === lotIndex) {
+    closeAuctionLotCatalog();
+  } else {
+    auctionCatalogPinnedLot = lotIndex;
+    renderAuctionLotPopover();
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (!auctionScreen.classList.contains('active') || auctionLotPopoverNode.hidden) return;
+  closeAuctionLotCatalog();
+});
+document.addEventListener('pointerdown', (event) => {
+  if (!auctionScreen.classList.contains('active') || auctionLotPopoverNode.hidden) return;
+  if (event.target instanceof Node && (auctionPathStopsNode.contains(event.target) || auctionLotPopoverNode.contains(event.target))) return;
+  closeAuctionLotCatalog();
 });
 
 // ===== 談話室 (lounge) screen =====
@@ -24314,7 +29542,7 @@ function runLoungePlayerTurn() {
 // / `post_content_screen` / `lounge_result` を merge する（Stage 2 で pin）。この場合は player input を開かず、
 // `runLoungeAutoCompletion(result)` に handoff して routing hub へ帰す（明示退出ボタン導線は並存）。terminal
 // result の `finalization_status` フィールドが未定義なら通常の round loop（次 NPC or player turn）を続ける — strict
-// check（フィールドの存在を明示的に見る）で決め、silent fallback にしない。
+// check（フィールドの存在を明示的に見る）で決定し、silent fallback にしない。
 async function runLoungeConversation({ onFirstStreamStart = null } = {}) {
   let firstStreamPending = Boolean(onFirstStreamStart);
   while (true) {
@@ -24434,6 +29662,172 @@ async function runLoungeAutoCompletion(result) {
   }
 }
 
+// ── The entrance: inviting 縁のある学院生 to the table ───────────────────────────────────────────────────────────────
+// Before the talk starts the player may invite 0〜max_invites students they already have a bond with (buddy, enemy,
+// talked with, affinity moved); the server seats them for sure and fills the rest of the three seats with the week's
+// draw. With no bonded student yet the entrance is skipped and the lounge opens on the plain draw. The entrance is the
+// candidates' faces and names over the lounge art plus one mark button (談話室に入る) — no explanatory text.
+
+// The pending entrance's resolver (resolves with the chosen character ids when 談話室に入る is pressed) and the chosen
+// ids in the order they were picked.
+let loungeInviteResolve = null;
+let loungeInviteChosen = [];
+let loungeInviteMax = 0;
+
+// GET /api/lounge/invite-candidates, strictly validated: a malformed payload throws (no empty-list fallback that would
+// silently skip the entrance).
+async function fetchLoungeInviteCandidates() {
+  const payload = await getJson('/api/lounge/invite-candidates');
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error(`lounge invite candidates: the payload must be an object, got ${JSON.stringify(payload)}`);
+  }
+  if (!Number.isInteger(payload.max_invites) || payload.max_invites < 1) {
+    throw new Error(`lounge invite candidates: max_invites must be a positive integer, got ${JSON.stringify(payload.max_invites)}`);
+  }
+  if (!Array.isArray(payload.candidates)) {
+    throw new Error(`lounge invite candidates: candidates must be an array, got ${JSON.stringify(payload.candidates)}`);
+  }
+  if (typeof payload.location_name !== 'string' || payload.location_name === '') {
+    throw new Error(`lounge invite candidates: location_name must be a non-empty string, got ${JSON.stringify(payload.location_name)}`);
+  }
+  const seen = new Set();
+  for (const [index, candidate] of payload.candidates.entries()) {
+    const fail = (detail) => { throw new Error(`lounge invite candidate ${index}: ${detail}: ${JSON.stringify(candidate)}`); };
+    if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) fail('must be an object');
+    for (const key of ['character_id', 'display_name', 'face_url']) {
+      if (typeof candidate[key] !== 'string' || candidate[key] === '') fail(`${key} must be a non-empty string`);
+    }
+    if (typeof candidate.is_buddy !== 'boolean' || typeof candidate.is_enemy !== 'boolean') fail('is_buddy / is_enemy must be booleans');
+    if (!Number.isInteger(candidate.affinity)) fail('affinity must be an integer');
+    if (seen.has(candidate.character_id)) fail('character_id is listed twice');
+    seen.add(candidate.character_id);
+  }
+  return { candidates: payload.candidates, maxInvites: payload.max_invites, locationName: payload.location_name };
+}
+
+// A name breaks only at its ・ (given name / family name on their own lines when the name does not fit one line).
+function loungeInviteName(displayName) {
+  const name = document.createElement('span');
+  name.className = 'lounge-invite-name';
+  displayName.split('・').forEach((part, index, parts) => {
+    name.append(index < parts.length - 1 ? `${part}・` : part);
+    if (index < parts.length - 1) name.append(document.createElement('wbr'));
+  });
+  return name;
+}
+
+// Bring the faces up to the choice: a chosen face is pressed; at the limit the faces not chosen cannot be pressed.
+function syncLoungeInviteFaces() {
+  const full = loungeInviteChosen.length >= loungeInviteMax;
+  for (const face of document.querySelectorAll('#academy-lounge-invite-faces button.lounge-invite-face')) {
+    const chosen = loungeInviteChosen.includes(face.dataset.characterId);
+    face.setAttribute('aria-pressed', String(chosen));
+    face.disabled = full && !chosen;
+  }
+}
+
+function toggleLoungeInvite(characterId) {
+  if (!loungeInviteResolve) return;
+  if (loungeInviteChosen.includes(characterId)) {
+    loungeInviteChosen = loungeInviteChosen.filter((id) => id !== characterId);
+  } else {
+    if (loungeInviteChosen.length >= loungeInviteMax) return;
+    loungeInviteChosen = [...loungeInviteChosen, characterId];
+  }
+  syncLoungeInviteFaces();
+}
+
+// Closing the entrance closes its way back too: the hub-return mark goes back to the talk's controls, which stay closed
+// until the first round ends. The room's name opens its scene again (the scene comes with the talk).
+function closeLoungeInvite() {
+  loungeInviteResolve = null;
+  loungeInviteChosen = [];
+  loungeInviteMax = 0;
+  document.querySelector('#academy-lounge-invite-faces').replaceChildren();
+  document.querySelector('#academy-lounge-invite').hidden = true;
+  document.querySelector('#academy-lounge-end').disabled = true;
+  document.querySelector('#academy-lounge-stage-name').disabled = false;
+  delete screens['academy-lounge'].dataset.loungeInvite;
+}
+
+// One face of the entrance: the face in its well over the name.
+function loungeInviteFaceContent(face, { displayName, faceUrl }) {
+  const well = document.createElement('span');
+  well.className = 'lounge-invite-well';
+  const image = document.createElement('img');
+  image.alt = '';
+  image.src = faceUrl;
+  well.append(image);
+  face.append(well, loungeInviteName(displayName));
+  return face;
+}
+
+// Show the entrance over the lounge art — the room's name at the top left — and resolve with the chosen character ids
+// (0〜max) once 談話室に入る is pressed,
+// or with null once the player left for the hub (leaveLoungeInvite). The resolver is taken on the first press, so a
+// second press sends nothing more.
+function chooseLoungeInvitations({ candidates, maxInvites, locationName }) {
+  if (loungeInviteResolve) throw new Error('lounge: an invitation entrance is already open');
+  document.querySelector('#academy-lounge-stage-name').textContent = locationName;
+  const faces = candidates.map((candidate) => {
+    const face = document.createElement('button');
+    face.type = 'button';
+    face.className = 'lounge-invite-face';
+    face.dataset.characterId = candidate.character_id;
+    if (candidate.is_buddy) face.dataset.bond = 'buddy';
+    else if (candidate.is_enemy) face.dataset.bond = 'enemy';
+    return loungeInviteFaceContent(face, { displayName: candidate.display_name, faceUrl: candidate.face_url });
+  });
+  document.querySelector('#academy-lounge-invite-faces').replaceChildren(...faces);
+  loungeInviteChosen = [];
+  loungeInviteMax = maxInvites;
+  syncLoungeInviteFaces();
+  const enter = document.querySelector('#academy-lounge-invite-enter');
+  enter.disabled = false;
+  document.querySelector('#academy-lounge-end').disabled = false;
+  document.querySelector('#academy-lounge-stage-name').disabled = true;
+  screens['academy-lounge'].dataset.loungeInvite = 'choosing';
+  document.querySelector('#academy-lounge-invite').hidden = false;
+  return new Promise((resolve) => { loungeInviteResolve = resolve; });
+}
+
+function enterLoungeFromInvite() {
+  const resolve = loungeInviteResolve;
+  if (!resolve) return;
+  const chosen = [...loungeInviteChosen];
+  document.querySelector('#academy-lounge-invite-enter').disabled = true;
+  closeLoungeInvite();
+  resolve(chosen);
+}
+
+// The way back from the entrance (the hub-return mark at the top right): nobody is seated yet, so the player goes back to
+// the hub without spending the week. The resolver is taken first so 談話室に入る sends nothing while the week is given
+// back; if that fails the entrance is offered again as it was. Once the week is back the entrance closes and resolves
+// with null — the visit ends without an entry — and the return entry stands on the lounge's art while the hub start runs.
+async function leaveLoungeInvite() {
+  if (routingContentReturnInFlight) { showProcessingToast(); return; }
+  const resolve = loungeInviteResolve;
+  if (!resolve) throw new Error('lounge: the invitation entrance has no pending resolver to leave');
+  routingContentReturnInFlight = true;
+  const enter = document.querySelector('#academy-lounge-invite-enter');
+  loungeInviteResolve = null;
+  enter.disabled = true;
+  try {
+    try {
+      await givePreEntryWeekBack();
+    } catch (error) {
+      loungeInviteResolve = resolve;
+      enter.disabled = false;
+      throw error;
+    }
+    closeLoungeInvite();
+    resolve(null);
+    await returnToRoutingHub({ place: () => destinationScreenPlace('academy-lounge') });
+  } finally {
+    routingContentReturnInFlight = false;
+  }
+}
+
 // Clears every prior-visit residue before an entry. The lounge never persists in-flight progress (reload/re-entry
 // restarts the same week's talk fresh), so no prior chat, cursor, or open popup is ever valid on screen.
 function resetLoungeScreenView() {
@@ -24450,6 +29844,7 @@ function resetLoungeScreenView() {
   loungeStage.setControlsDisabled(true); // input stays closed until the first round ends
   closeLoungeStagePopup();
   closeLoungeCharacterPopup();
+  closeLoungeInvite();
 }
 
 // Called by showScreen('academy-lounge'). Resets the view, then enters + drives the weekly group talk under the wait over
@@ -24481,8 +29876,9 @@ async function runLoungeSession({ routingArrival }) {
     };
     let sessionPromise = Promise.resolve();
     placeVeilForArrival('academy-lounge');
-    const readiness = (async () => {
-      const enter = await postJson('/api/lounge/enter', {}); // fresh week slot (same-week re-entry restarts fresh)
+    // Enter a fresh week slot (same-week re-entry restarts fresh) with the given body, then seat and start the talk.
+    const enterAndOpen = async (body) => {
+      const enter = await postJson('/api/lounge/enter', body);
       currentRuntimeState = enter.state ?? currentRuntimeState;
       loungeConversation = enter.conversation;
       // The three take their seats (their faces matted and lit while the first words are generated) and the room's
@@ -24490,13 +29886,35 @@ async function runLoungeSession({ routingArrival }) {
       if (typeof loungeConversation.location_name !== 'string' || !loungeConversation.location_name) {
         throw new Error(`lounge enter answered no location_name: ${JSON.stringify(loungeConversation.location_name)}`);
       }
+      const invited = body.invited_character_ids ?? [];
+      const seatedIds = new Set((loungeConversation.participants ?? []).map((participant) => participant?.character_id));
+      const unseated = invited.filter((id) => !seatedIds.has(id));
+      if (unseated.length > 0) throw new Error(`lounge enter did not seat the invited ${unseated.join(', ')}`);
       document.querySelector('#academy-lounge-stage-name').textContent = loungeConversation.location_name;
       const seated = seatLoungeParticipants(loungeConversation.participants);
       // Drive the rounds; the first NPC utterance's first stream token ends the wait (once the three are seated).
       sessionPromise = runLoungeConversation({ onFirstStreamStart: markOpeningStarted });
       await Promise.all([Promise.race([openingStarted, sessionPromise]), seated]);
-    })();
-    await awaitUnderPlaceVeil(readiness, { onFailure: 'keep' });
+    };
+    // The bonded candidates are read under the wait. With none, the lounge opens on the plain draw under the same wait.
+    // With some, the wait ends on the lounge art, the entrance asks whom to invite, and a new wait over the lounge
+    // covers the entry.
+    let offer = null;
+    await awaitUnderPlaceVeil((async () => {
+      const candidates = await fetchLoungeInviteCandidates();
+      if (candidates.candidates.length > 0) {
+        offer = candidates;
+        return;
+      }
+      await enterAndOpen({});
+    })(), { onFailure: 'keep' });
+    if (offer !== null) {
+      placeVeilArrived();
+      const invitedCharacterIds = await chooseLoungeInvitations(offer);
+      if (invitedCharacterIds === null) return; // left for the hub from the entrance (leaveLoungeInvite)
+      placeVeilForArrival('academy-lounge');
+      await awaitUnderPlaceVeil(enterAndOpen({ invited_character_ids: invitedCharacterIds }), { onFailure: 'keep' });
+    }
     arrived = true;
     placeVeilArrived();
     // The player's turn may already have opened under the wait (a fast LM); its focus comes now that the lounge shows.
@@ -24530,7 +29948,10 @@ async function submitLoungePlayerTurn() {
   const historySnapshot = [...loungeStage.surface.getHistory()];
   const inputSnapshot = input ? input.value : '';
   try {
-    if (input) input.value = '';
+    if (input) {
+      input.value = '';
+      syncBottomAlignedComposerHeight(input);
+    }
     loungeStage.flashPlayerSpoke();
     const result = await postJson('/api/lounge/player-turn', {
       id: loungeConversation.id,
@@ -24548,7 +29969,10 @@ async function submitLoungePlayerTurn() {
     // the controls so the round can be retried.
     loungeStage.surface.setHistory(historySnapshot);
     loungeStage.renderStream(historySnapshot);
-    if (input) input.value = inputSnapshot;
+    if (input) {
+      input.value = inputSnapshot;
+      syncBottomAlignedComposerHeight(input);
+    }
     loungeStage.setControlsDisabled(false);
     reportLoungeScreenError(error);
   } finally {
@@ -24638,8 +30062,13 @@ function openLoungeCharacterPopup(characterId) {
   }
   title.textContent = character.display_name;
   standee.alt = `${character.display_name}の一枚絵`;
+  dressCharacterFigure(standee, 'standee');
   setActorImageSource(standee, characterSceneStandeeUrl(character));
-  renderCharacterParametersInto(character, '#academy-lounge-character-popup-parameters');
+  const parametersContainer = document.querySelector('#academy-lounge-character-popup-parameters');
+  if (!parametersContainer) {
+    throw new Error('lounge character popup parameters container is missing (broken markup wiring)');
+  }
+  parametersContainer.replaceChildren(...buildParameterGroups(character.parameters, dayAbilitySigilLabel));
   popup.hidden = false;
 }
 
@@ -24673,7 +30102,10 @@ function closeLoungeStagePopup() {
 }
 
 document.querySelector('#academy-lounge-send').addEventListener('click', () => submitLoungePlayerTurn().catch(reportLoungeScreenError));
-document.querySelector('#academy-lounge-end').addEventListener('click', () => exitLounge().catch(reportLoungeScreenError));
+document.querySelector('#academy-lounge-end').addEventListener('click', () => {
+  const leave = screens['academy-lounge'].dataset.loungeInvite === 'choosing' ? leaveLoungeInvite : exitLounge;
+  leave().catch(reportLoungeScreenError);
+});
 const loungeInputElement = document.querySelector('#academy-lounge-input');
 loungeInputElement.addEventListener('compositionstart', () => { playerInputIsComposing = true; });
 loungeInputElement.addEventListener('compositionend', () => { playerInputIsComposing = false; });
@@ -24699,19 +30131,21 @@ for (const selector of ['#academy-lounge-seats', '#academy-lounge-message-stream
 document.querySelector('#academy-lounge-stage-name').addEventListener('click', () => {
   try { openLoungeStagePopup(); } catch (error) { reportError(error); }
 });
-// The ground is the lounge art, and the send / leave buttons and the writing place wear the terrace's marks (their
-// names are the aria-labels).
+document.querySelector('#academy-lounge-invite-faces').addEventListener('click', (event) => {
+  const face = event.target.closest('button.lounge-invite-face');
+  if (!face || face.disabled) return;
+  toggleLoungeInvite(face.dataset.characterId);
+});
+document.querySelector('#academy-lounge-invite-enter').addEventListener('click', () => enterLoungeFromInvite());
+// The ground is the lounge art, and the writing place wears the terrace's writing mark (the send / leave / enter
+// buttons are day sigils, dressed at boot by dressDayScreenSigils).
 document.querySelector('#academy-lounge-art').style.backgroundImage = `url('${LOUNGE_STAGE_IMAGE_URL}')`;
-for (const [target, source, className] of [
-  ['#academy-lounge-screen .lounge-writing', '#routing-hub-screen .routing-hub-composer .terrace-write-mark', 'lounge-write-mark'],
-  ['#academy-lounge-send', '#routing-hub-send svg', 'lounge-way-mark'],
-  ['#academy-lounge-end', '#routing-hub-end svg', 'lounge-way-mark']
-]) {
-  const mark = document.querySelector(source);
-  if (!mark) throw new Error(`lounge: the terrace mark ${source} is missing`);
+{
+  const mark = document.querySelector('#routing-hub-screen .routing-hub-composer .terrace-write-mark');
+  if (!mark) throw new Error('lounge: the terrace writing mark is missing');
   const copy = mark.cloneNode(true);
-  copy.setAttribute('class', className);
-  document.querySelector(target).prepend(copy);
+  copy.setAttribute('class', 'lounge-write-mark');
+  document.querySelector('#academy-lounge-screen .lounge-writing').prepend(copy);
 }
 for (const closer of document.querySelectorAll('#academy-lounge-stage-popup [data-lounge-popup-close]')) {
   closer.addEventListener('click', () => closeLoungeStagePopup());
@@ -24720,1317 +30154,11 @@ for (const closer of document.querySelectorAll('#academy-lounge-character-popup 
   closer.addEventListener('click', () => closeLoungeCharacterPopup());
 }
 
-// ===== 星見の窓 (overlook) screen =====
-// A routing-only content destination (hub dispatch overlook → academy-overlook). Two faces share the section:
-//   - the field (構成表 状態 3〜6・10〜14・17〜19): the whole map at scale 1.0 under a top shade, the week/moon/
-//     academy-time bar, the 「顔ぶれ」 and exit buttons; the twelve children drawn as DOM face comas where the server
-//     walks them (polled field, one GET at a time, played back between samples along each child's route — the
-//     children sent off and their newcomers too, on the road outside the gate), the hover say label / relation lines
-//     (lines in the module worker), the pair ring, the traces / writing marks, the writing frame, the roster list
-//     (a frame over the field, open only on the field / hover / pair states);
-//   - the talk (状態 7〜9): the lounge's conversation-day screen with the four changes of 構成表 0.7 (the window
-//     stage art, the encounter's seed line first, no input, one 「次へ」 that becomes 「フィールドへ戻る」).
-// The server owns the field, the focus choice and the talk; the screen draws and forwards the viewer's acts
-// (pick, write, next, return, exit). Every payload goes through overlookClient.js validators, every state change
-// through its closed machine (mirrored on #academy-overlook-screen[data-state]).
-
-const overlookStageDeps = {
-  displayMessages,
-  createMessageRows,
-  messagesFromConversation: (conversation) => overlookTalkMessages(conversation),
-  conversationPopupCooldownMs,
-  sleep,
-  setActorImageSource
-};
-
-const overlookWeekConfig = {
-  weekTotal: CONVERSATION_DAY_TOTAL_WEEKS,
-  moonPhaseCount: 8,
-  weekLabel: (week, total) => `第${week}週 / ${total}`,
-  moonAriaLabel: (phase, count) => `月相 ${phase + 1} / ${count}`,
-  currentWeek: () => conversationStageWeek(currentRuntimeState?.elapsed_weeks)
-};
-
-// The talk face: the lounge's stage config with the overlook's own nodes (no input, one control: 次へ).
-const overlookTalkStage = createConversationStage({
-  ...overlookWeekConfig,
-  screenSelector: '#academy-overlook-screen',
-  streamSelector: '#academy-overlook-message-stream',
-  statusSelector: '#academy-overlook-status',
-  controlSelectors: ['#academy-overlook-next'],
-  weekSelector: '#academy-overlook-talk-week',
-  moonSelector: '#academy-overlook-talk-moon-phase',
-  respondingClass: 'is-day-responding',
-  playerSpokeClass: 'is-day-player-spoke',
-  dispatchClimaxClass: 'is-day-dispatch-climax',
-  playerSpokeMs: 600,
-  dispatchClimaxMs: 900,
-  personaVisual: () => null,
-  assistantIdentity: () => ({ character_id: null, character_name: '' }),
-  refresh: () => refresh(),
-  ambient: createConversationDayAmbient({ canvasSelector: '#academy-overlook-motes', moteColorRgb: '255, 236, 179', moteCount: 70 }),
-  infoPopupSelector: '#academy-overlook-info-popup',
-  infoTitleSelector: '#academy-overlook-info-popup-title',
-  infoBodySelector: '#academy-overlook-info-popup-body',
-  infoIconSelector: '#academy-overlook-info-popup-icon',
-  categoryButtonSelector: '.academy-overlook-category-button',
-  categoryDataKey: 'overlookCategory',
-  categoryTitles: {},
-  categoryIconUrl: () => '',
-  categoryRenderers: {}
-}, overlookStageDeps);
-
-// The field bar's moon + week are the same stage part (renderWeekAndMoon only); the field face has no chat.
-const overlookFieldBar = createConversationStage({
-  ...overlookWeekConfig,
-  weekSelector: '#academy-overlook-week',
-  moonSelector: '#academy-overlook-moon-phase'
-}, overlookStageDeps);
-
-let overlookSession = null;       // the live entry (null when none)
-let overlookFlowInFlight = false; // guards the re-entrant showScreen during the entry loading cover
-let overlookLayoutWorker = null;  // the module worker for the relation lines (created on first use)
-
-function overlookNode(selector) {
-  const node = document.querySelector(selector);
-  if (!node) throw new Error(`overlook markup node is missing: ${selector}`);
-  return node;
-}
-
-function overlookSeedMessage(seedLine) {
-  return { role: 'narration', content: seedLine, face_emotion_variant_id: 'narration_face', expression: 'narration' };
-}
-
-function overlookTalkMessages(conversation) {
-  return conversation.messages.map((message) => ({
-    role: 'assistant',
-    character_id: message.character_id,
-    character_name: message.character_name,
-    content: message.content,
-    expression: message.expression,
-    face_emotion_variant_id: message.face_emotion_variant_id
-  }));
-}
-
-function overlookTalkHistory(conversation) {
-  return [overlookSeedMessage(conversation.seed_line), ...overlookTalkMessages(conversation)];
-}
-
-// The face coma's image: the child's neutral face from the selectable roster (the arena / dungeon form).
-function overlookFaceUrl(characterId) {
-  const character = selectableCharacters.find((entry) => entry.character_id === characterId);
-  if (!character) throw new Error(`overlook child is not in the selectable roster: ${characterId}`);
-  if (!character.visual_set_id) throw new Error(`overlook child has no visual_set_id: ${characterId}`);
-  return `/canonical/character_visual_sets/${character.visual_set_id}/face_emotions/neutral.jpg`;
-}
-
-function overlookViewport() {
-  const rect = overlookNode('#academy-overlook-screen').getBoundingClientRect();
-  return { width: rect.width, height: rect.height };
-}
-
-// The screen parts (上部バー・「顔ぶれ」・出るボタン、開いていれば顔ぶれの一覧の枠) as screen rects — the layout
-// module's `parts`. A coma under a part belongs to the part (no hover).
-function overlookParts(session) {
-  const origin = overlookNode('#academy-overlook-screen').getBoundingClientRect();
-  const selectors = ['#academy-overlook-topbar', '#academy-overlook-roster-button', '#academy-overlook-exit'];
-  if (session.roster.open) selectors.push('#academy-overlook-roster');
-  return selectors.map((selector) => {
-    const rect = overlookNode(selector).getBoundingClientRect();
-    return { left: rect.left - origin.left, top: rect.top - origin.top, right: rect.right - origin.left, bottom: rect.bottom - origin.top };
-  });
-}
-
-function overlookTransition(session, to) {
-  session.machine.transition(to);
-  overlookNode('#academy-overlook-screen').dataset.state = session.machine.state;
-  // The roster list is a frame over the field: any state it cannot stay open on closes it (寄る・書き込み・ハブへ・止まる).
-  if (session.roster.open && !overlookRosterMayOpen(session.machine.state)) closeOverlookRoster(session);
-}
-
-function overlookPollWanted(session) {
-  const { state } = session.machine;
-  return isOverlookFieldState(state) || state === 'focusing' || state === 'awaiting-first-line';
-}
-
-function overlookFieldVisible(session) {
-  const { state } = session.machine;
-  return isOverlookFieldState(state) || state === 'focusing' || state === 'returning';
-}
-
-// ---------- entry / resume / leave ----------
-
-function createOverlookSessionView(entered) {
-  const { field, places } = entered;
-  const session = {
-    machine: createOverlookStateMachine(),
-    places,
-    map: field.map,
-    postContentScreen: entered.post_content_screen,
-    samples: [],
-    latest: null,
-    receivedAt: 0,
-    // Placed on the fountain once the screen is shown and has its size (resumeOverlookScreen).
-    camera: null,
-    fountain: places.find((place) => place.place_id === OVERLOOK_FOUNTAIN_PLACE_ID),
-    cameraAnim: null,
-    comas: new Map(),
-    positions: new Map(),
-    marksKey: '',
-    markRects: new Map(),
-    marksDirty: true,
-    pointer: null,
-    drag: null,
-    hover: null,
-    pair: null,
-    writing: null,
-    // 顔ぶれの一覧: open or not, the rendered rows' key, and the rows whose 「送り出す」 request is in flight.
-    roster: { open: false, key: '', sending: new Set() },
-    focus: null,
-    talk: null,
-    lines: { requestId: 0, pending: false, result: null, key: null },
-    polling: false,
-    raf: 0
-  };
-  const world = overlookNode('#academy-overlook-world');
-  world.style.width = `${field.map.width}px`;
-  world.style.height = `${field.map.height}px`;
-  overlookNode('#academy-overlook-comas').replaceChildren();
-  overlookNode('#academy-overlook-marks').replaceChildren();
-  overlookNode('#academy-overlook-mark-labels').replaceChildren();
-  overlookNode('#academy-overlook-hover').replaceChildren();
-  overlookNode('#academy-overlook-writing').hidden = true;
-  overlookNode('#academy-overlook-roster').replaceChildren();
-  overlookNode('#academy-overlook-roster').hidden = true;
-  overlookNode('#academy-overlook-roster-button').setAttribute('aria-expanded', 'false');
-  overlookNode('#academy-overlook-talk').hidden = true;
-  overlookNode('#academy-overlook-field').hidden = false;
-  overlookNode('.academy-overlook-vignette').style.opacity = '0';
-  overlookTalkStage.surface.setHistory([]);
-  overlookTalkStage.renderStream([]);
-  overlookTalkStage.setStatus('');
-  applyOverlookField(session, field);
-  return session;
-}
-
-async function enterOrResumeOverlookScreen() {
-  if (overlookFlowInFlight) return;
-  const session = overlookSession;
-  if (session && session.machine.state !== 'failed' && session.machine.state !== 'exiting') {
-    resumeOverlookScreen(session);
-    return;
-  }
-  await runOverlookEntry();
-}
-
-// Enter under the shared loading cover (状態 2): the cover holds until the entry's first field arrives.
-async function runOverlookEntry() {
-  overlookFlowInFlight = true;
-  try {
-    let entered = null;
-    const readiness = postJson('/api/overlook/enter', {}).then((payload) => { entered = validateOverlookEnterResponse(payload); });
-    await showAcademyLoadingScreenUntilReady({ readiness, nextScreen: null, refreshBeforeNextScreen: false, loadingCopy: OVERLOOK_ENTRY_LOADING_COPY });
-    overlookSession = createOverlookSessionView(entered);
-    overlookTransition(overlookSession, 'field');
-    showScreen('academy-overlook');
-    resumeOverlookScreen(overlookSession);
-  } finally {
-    overlookFlowInFlight = false;
-  }
-}
-
-function resumeOverlookScreen(session) {
-  if (!session.camera) session.camera = overlookCameraCentredOn(session.fountain, overlookViewport(), session.map);
-  overlookFieldBar.renderWeekAndMoon();
-  if (overlookFieldVisible(session)) {
-    startOverlookFrameLoop(session);
-    ensureOverlookPoll(session);
-  }
-  if (['talk', 'talk-generating', 'talk-closed'].includes(session.machine.state)) overlookTalkStage.startAmbient();
-}
-
-function suspendOverlookScreen() {
-  overlookTalkStage.stopAmbient();
-  if (!overlookSession) return;
-  cancelAnimationFrame(overlookSession.raf);
-  overlookSession.raf = 0;
-}
-
-// Any failure ends this entry: an LM failure (503 or a strict-gate violation) goes to the settings screen by the
-// shared path (状態 15); anything else returns to the hub with the failure notice naming 星見の窓 (the hub never
-// dispatches to it, so the hub start names it from the catalog). The cause stays on the console.
-function reportOverlookScreenError(error) {
-  const session = overlookSession;
-  overlookSession = null;
-  if (session) {
-    if (session.machine.state !== 'failed') overlookTransition(session, 'failed');
-    cancelAnimationFrame(session.raf);
-  }
-  overlookTalkStage.stopAmbient();
-  console.error(error);
-  if (settingsRedirectErrorMessage(error) != null) {
-    if (!screens.settings.classList.contains('active')) handleRuntimeApiError(error, { allowSettingsRedirect: true });
-    return;
-  }
-  returnToRoutingHubAfterFailure({ failedArrival: { screen: 'academy-overlook' }, screen: 'academy-overlook' }).catch(reportError);
-}
-
-// ---------- the field poll ----------
-
-function ensureOverlookPoll(session) {
-  if (session.polling || !overlookPollWanted(session)) return;
-  session.polling = true;
-  runOverlookPoll(session).catch((error) => {
-    session.polling = false;
-    if (overlookSession === session) reportOverlookScreenError(error);
-  });
-}
-
-// One field GET at a time: the next is sent OVERLOOK_FIELD_POLL_MS after the previous answer arrived.
-async function runOverlookPoll(session) {
-  while (overlookSession === session && overlookPollWanted(session)) {
-    const payload = await getJson('/api/overlook/field');
-    if (overlookSession !== session) return;
-    applyOverlookField(session, validateOverlookFieldResponse(payload, { places: session.places }).field);
-    await sleep(OVERLOOK_FIELD_POLL_MS);
-  }
-  session.polling = false;
-}
-
-function overlookMarksOf(field) {
-  const traces = [...field.traces]
-    .sort((a, b) => overlookAcademyMinute(a.academy_time) - overlookAcademyMinute(b.academy_time))
-    .map((trace) => ({ id: `trace:${trace.place_id}:${trace.academy_time}:${trace.text}`, kind: 'trace', ...trace }));
-  const marks = field.writing_marks.map((mark) => ({ id: `writing:${mark.writing_id}`, kind: 'writing', ...mark }));
-  return [...traces, ...marks];
-}
-
-// Every field the server sends (poll, enter, focus, return, writings) lands here.
-function applyOverlookField(session, field) {
-  if (session.latest && field.clock.tick < session.latest.clock.tick) return;
-  // A field at the same tick replaces the newest sample but keeps its arrival time: the playback clock is anchored
-  // to when that tick first arrived, so a clock that stands still (15:00) never pulls the drawing back.
-  const sameTick = session.latest && field.clock.tick === session.latest.clock.tick;
-  if (sameTick) session.samples.pop();
-  session.samples.push(field);
-  session.latest = field;
-  if (!sameTick) session.receivedAt = performance.now();
-  overlookNode('#academy-overlook-time').textContent = field.clock.academy_time;
-  syncOverlookComas(session, field);
-  renderOverlookRoster(session);
-  const marks = overlookMarksOf(field);
-  const marksKey = marks.map((mark) => mark.id).join('|');
-  if (marksKey !== session.marksKey) {
-    session.marksKey = marksKey;
-    renderOverlookMarks(session, marks);
-  }
-  const { state } = session.machine;
-  if (state === 'writing-limited' && field.writing.available) {
-    overlookTransition(session, 'writing');
-    renderOverlookWritingFrame(session);
-  }
-  if ((state === 'focusing' || state === 'awaiting-first-line') && session.focus && !session.focus.conversationId && field.focus?.encounter_id === session.focus.encounterId && field.focus.conversation_id) {
-    session.focus.conversationId = field.focus.conversation_id;
-    startOverlookFirstLine(session, session.focus);
-  }
-  if (!isOverlookFieldState(session.machine.state)) return;
-  if (field.clock.ended) {
-    exitOverlookToHub(session).catch(reportOverlookScreenError);
-    return;
-  }
-  if (field.focus) beginOverlookFocus(session, field.focus);
-}
-
-function syncOverlookComas(session, field) {
-  const layer = overlookNode('#academy-overlook-comas');
-  const ids = new Set(field.children.map((child) => child.character_id));
-  for (const [id, node] of session.comas) {
-    if (!ids.has(id)) {
-      node.remove();
-      session.comas.delete(id);
-    }
-  }
-  for (const child of field.children) {
-    if (session.comas.has(child.character_id)) continue;
-    const node = document.createElement('div');
-    node.className = 'academy-overlook-coma';
-    node.dataset.characterId = child.character_id;
-    const image = document.createElement('img');
-    image.alt = child.character_name;
-    image.draggable = false;
-    setActorImageSource(image, overlookFaceUrl(child.character_id));
-    node.append(image);
-    layer.append(node);
-    session.comas.set(child.character_id, node);
-  }
-}
-
-function overlookChild(session, characterId) {
-  const child = session.latest.children.find((entry) => entry.character_id === characterId);
-  if (!child) throw new Error(`overlook child is not on the field: ${characterId}`);
-  return child;
-}
-
-// ---------- the frame loop ----------
-
-function startOverlookFrameLoop(session) {
-  if (session.raf) return;
-  const frame = () => {
-    session.raf = 0;
-    if (overlookSession !== session || !overlookFieldVisible(session)) return;
-    try {
-      renderOverlookFrame(session);
-    } catch (error) {
-      reportOverlookScreenError(error);
-      return;
-    }
-    session.raf = requestAnimationFrame(frame);
-  };
-  session.raf = requestAnimationFrame(frame);
-}
-
-function overlookCameraFrame(session, viewport) {
-  const anim = session.cameraAnim;
-  if (!anim) return overlookFrameOfCamera(session.camera, viewport);
-  return overlookFocusCameraFrame({
-    from: anim.from,
-    target: anim.target,
-    viewport,
-    map: session.map,
-    elapsedMs: performance.now() - anim.startedAt,
-    reverse: anim.reverse
-  });
-}
-
-function renderOverlookFrame(session) {
-  const viewport = overlookViewport();
-  const now = performance.now();
-  const latestMs = overlookSampleMs(session.latest);
-  const moment = Math.min(latestMs + (now - session.receivedAt) - OVERLOOK_PLAYBACK_DELAY_MS, latestMs);
-  session.samples = overlookTrimSamples(session.samples, moment);
-  session.positions = overlookPlaybackPositions(session.samples, moment);
-  const frame = overlookCameraFrame(session, viewport);
-  overlookNode('#academy-overlook-world').style.transform = `translate(${viewport.width / 2 - frame.centre.x * frame.scale}px, ${viewport.height / 2 - frame.centre.y * frame.scale}px) scale(${frame.scale})`;
-  overlookNode('.academy-overlook-vignette').style.opacity = String(frame.dim ?? 0);
-  for (const [id, node] of session.comas) {
-    const point = session.positions.get(id);
-    // A newcomer's coma exists from the newest sample on but is drawn only once the playback reaches it.
-    node.style.visibility = point ? '' : 'hidden';
-    if (point) node.style.transform = `translate(${point.x}px, ${point.y}px)`;
-  }
-  const anim = session.cameraAnim;
-  if (anim && frame.done) {
-    session.cameraAnim = null;
-    session.camera = clampOverlookCamera({ x: frame.centre.x - viewport.width / 2, y: frame.centre.y - viewport.height / 2 }, viewport, session.map);
-    session.marksDirty = true;
-    anim.onDone();
-    return;
-  }
-  if (anim) return;
-  const comas = [...session.positions].map(([id, point]) => ({ id, ...overlookScreenPoint(point, frame, viewport) }));
-  const parts = overlookParts(session);
-  if (isOverlookFieldState(session.machine.state)) updateOverlookHover(session, { viewport, frame, comas, parts, now });
-  renderOverlookWritingFrame(session, { frame, viewport });
-  if (session.marksDirty) {
-    session.marksDirty = false;
-    layoutOverlookMarkLabels(session, { frame, viewport, comas, parts });
-  }
-  drawOverlookLines(session, viewport);
-}
-
-// ---------- traces and writing marks (状態 10・12) ----------
-
-function renderOverlookMarks(session, marks) {
-  const dots = overlookNode('#academy-overlook-marks');
-  const labels = overlookNode('#academy-overlook-mark-labels');
-  dots.replaceChildren();
-  labels.replaceChildren();
-  const liveIds = new Set(marks.map((mark) => mark.id));
-  for (const id of [...session.markRects.keys()]) if (!liveIds.has(id)) session.markRects.delete(id);
-  for (const mark of marks) {
-    const dot = document.createElement('span');
-    dot.className = 'academy-overlook-dot';
-    dot.dataset.kind = mark.kind;
-    dot.style.left = `${mark.x}px`;
-    dot.style.top = `${mark.y}px`;
-    dots.append(dot);
-    const label = document.createElement('p');
-    label.className = 'academy-overlook-label academy-overlook-mark-label';
-    label.dataset.kind = mark.kind;
-    label.dataset.markId = mark.id;
-    const time = document.createElement('span');
-    time.className = 'academy-overlook-mark-time';
-    time.textContent = mark.academy_time;
-    label.append(time, `　${mark.text}`);
-    labels.append(label);
-  }
-  session.marks = marks;
-  session.marksDirty = true;
-}
-
-// 跡の札の置き場 (状態 10): placed in screen px at scale 1 and kept on the map; a label is re-placed only when a
-// later label / the writing frame / the say label comes within 4 px of it.
-function layoutOverlookMarkLabels(session, { frame, viewport, comas, parts }) {
-  const marks = session.marks ?? [];
-  if (marks.length === 0) return;
-  const toScreen = (rect) => ({ left: rect.left - session.camera.x, top: rect.top - session.camera.y, right: rect.right - session.camera.x, bottom: rect.bottom - session.camera.y });
-  const rects = [];
-  if (session.writing?.rect) rects.push(session.writing.rect);
-  if (session.hover?.say) rects.push(session.hover.say.rect);
-  const nodes = new Map([...document.querySelectorAll('#academy-overlook-mark-labels [data-mark-id]')].map((node) => [node.dataset.markId, node]));
-  const placed = placeTraceLabels({
-    parts,
-    comaRadius: OVERLOOK_COMA_RADIUS,
-    comas: comas.map(({ x, y }) => ({ x, y })),
-    rects,
-    labels: marks.map((mark) => {
-      const node = nodes.get(mark.id);
-      const point = overlookScreenPoint(mark, frame, viewport);
-      const previous = session.markRects.get(mark.id);
-      return { id: mark.id, x: point.x, y: point.y, width: node.offsetWidth, height: node.offsetHeight, ...(previous ? { rect: toScreen(previous) } : {}) };
-    })
-  });
-  for (const entry of placed) {
-    const mapRect = { left: entry.rect.left + session.camera.x, top: entry.rect.top + session.camera.y, right: entry.rect.right + session.camera.x, bottom: entry.rect.bottom + session.camera.y };
-    session.markRects.set(entry.id, mapRect);
-    const node = nodes.get(entry.id);
-    node.style.left = `${mapRect.left}px`;
-    node.style.top = `${mapRect.top}px`;
-  }
-}
-
-function overlookMarkDotsOnScreen(session, frame, viewport) {
-  return (session.marks ?? []).map((mark) => ({ ...overlookScreenPoint(mark, frame, viewport), radius: 4 }));
-}
-
-function overlookMarkLabelRectsOnScreen(session) {
-  return [...session.markRects.values()].map((rect) => ({ left: rect.left - session.camera.x, top: rect.top - session.camera.y, right: rect.right - session.camera.x, bottom: rect.bottom - session.camera.y }));
-}
-
-// ---------- hover: say label, relation lines, the pair ring (状態 4・5・14) ----------
-
-function overlookHoverTarget(session, { comas, parts, viewport }) {
-  if (!session.pointer || session.drag) return null;
-  const id = overlookComaAt(session.pointer, comas);
-  if (!id) return null;
-  const coma = comas.find((entry) => entry.id === id);
-  if (!isOverlookComaHoverable(coma, { screen: viewport, parts })) return null;
-  // The playback runs behind the newest field, so a child sent off may still be drawn after it left the field.
-  const child = session.latest.children.find((entry) => entry.character_id === id);
-  if (!child || !isOverlookChildPointable(child)) return null;
-  const encounter = session.latest.encounters.find((entry) => entry.pickable && entry.participants.some((participant) => participant.character_id === id));
-  if (encounter) return { kind: 'pair', id, encounter };
-  if (child.wish_line === null) return null;
-  return { kind: 'say', id };
-}
-
-function clearOverlookHover(session) {
-  session.hover = null;
-  session.pair = null;
-  session.lines = { requestId: session.lines.requestId, pending: false, result: null, key: null };
-  overlookNode('#academy-overlook-hover').replaceChildren();
-  session.marksDirty = true;
-}
-
-function overlookLabelNode(text, kind) {
-  const node = document.createElement('p');
-  node.className = 'academy-overlook-label';
-  node.dataset.kind = kind;
-  node.textContent = text;
-  overlookNode('#academy-overlook-hover').append(node);
-  return node;
-}
-
-function placeOverlookNode(node, rect) {
-  node.style.left = `${rect.left}px`;
-  node.style.top = `${rect.top}px`;
-}
-
-function updateOverlookHover(session, { viewport, frame, comas, parts, now }) {
-  const { state } = session.machine;
-  if (state === 'writing' || state === 'writing-limited') return;
-  const target = overlookHoverTarget(session, { comas, parts, viewport });
-  const current = session.hover?.id ?? session.pair?.id ?? null;
-  const currentKind = session.hover ? 'say' : session.pair ? 'pair' : null;
-  if (!target || target.id !== current || target.kind !== currentKind) {
-    if (current !== null) {
-      clearOverlookHover(session);
-      if (session.machine.state !== 'field') overlookTransition(session, 'field');
-    }
-    if (target?.kind === 'say') session.hover = { id: target.id, since: now, say: null, sayNode: null, feelingNodes: new Map() };
-    if (target?.kind === 'pair') {
-      session.pair = { id: target.id, encounter: target.encounter, ring: null, ringNode: null, labelNode: null };
-      overlookTransition(session, 'pair');
-    }
-  }
-  if (session.hover) updateOverlookSay(session, { viewport, comas, parts, now });
-  if (session.pair) updateOverlookPair(session, { viewport, frame, comas, parts });
-}
-
-function updateOverlookSay(session, { viewport, comas, parts, now }) {
-  const hover = session.hover;
-  const child = overlookChild(session, hover.id);
-  const coma = comas.find((entry) => entry.id === hover.id);
-  const since = now - hover.since;
-  if (since < OVERLOOK_SAY_DELAY_MS) return;
-  if (!hover.say) {
-    hover.sayNode = overlookLabelNode(child.wish_line, 'say');
-    const targetIds = child.feelings.map((feeling) => feeling.character_id);
-    hover.say = placeSayLabel({
-      screen: viewport,
-      parts,
-      comaRadius: OVERLOOK_COMA_RADIUS,
-      comas,
-      hoverId: hover.id,
-      targetIds,
-      width: hover.sayNode.offsetWidth,
-      height: hover.sayNode.offsetHeight
-    });
-    // Measured before they show (the worker needs their size), so they wait invisible rather than hidden.
-    for (const feeling of child.feelings) {
-      const node = overlookLabelNode(feeling.label, 'feeling');
-      node.style.visibility = 'hidden';
-      hover.feelingNodes.set(feeling.character_id, node);
-    }
-    overlookTransition(session, 'say');
-    session.marksDirty = true;
-  } else {
-    hover.say = { side: hover.say.side, rect: overlookSayLabelRectAt(coma, hover.say.side, { width: hover.sayNode.offsetWidth, height: hover.sayNode.offsetHeight }) };
-  }
-  placeOverlookNode(hover.sayNode, hover.say.rect);
-  requestOverlookLines(session, { viewport, comas, parts, child });
-  if (since >= OVERLOOK_LINES_DELAY_MS && session.lines.result && session.machine.state === 'say') overlookTransition(session, 'lines');
-  if (session.machine.state === 'lines' && session.lines.result) {
-    for (const [id, node] of hover.feelingNodes) {
-      const label = session.lines.result.feelingLabels.find((entry) => entry.targetId === id);
-      node.style.visibility = label ? 'visible' : 'hidden';
-      if (label) placeOverlookNode(node, label.rect);
-    }
-  }
-}
-
-// The relation lines run in the module worker from the say label onward (0.3 秒), one request at a time; while
-// the hover lasts each answer is followed by a request for the comas where they are now.
-function requestOverlookLines(session, { viewport, comas, parts, child }) {
-  if (session.lines.pending) return;
-  if (!overlookLayoutWorker) {
-    overlookLayoutWorker = new Worker(new URL('./overlookLayoutWorker.js', import.meta.url), { type: 'module' });
-    overlookLayoutWorker.addEventListener('message', (event) => {
-      const live = overlookSession;
-      if (!live) return;
-      try {
-        const reply = validateOverlookLayoutReply(event.data);
-        if (reply.id !== live.lines.requestId || !live.hover) return;
-        if (!reply.ok) throw new Error(`overlook relation lines failed in the worker: ${reply.error}`);
-        live.lines.pending = false;
-        live.lines.result = reply.result;
-      } catch (error) {
-        reportOverlookScreenError(error);
-      }
-    });
-    overlookLayoutWorker.addEventListener('error', (event) => reportOverlookScreenError(new Error(`overlook layout worker error: ${event.message}`)));
-  }
-  const hover = session.hover;
-  session.lines.requestId += 1;
-  session.lines.pending = true;
-  overlookLayoutWorker.postMessage({
-    id: session.lines.requestId,
-    input: {
-      screen: viewport,
-      parts,
-      comaRadius: OVERLOOK_COMA_RADIUS,
-      comas,
-      hoverId: hover.id,
-      targets: child.feelings.map((feeling) => {
-        const node = hover.feelingNodes.get(feeling.character_id);
-        return { id: feeling.character_id, width: node.offsetWidth, height: node.offsetHeight };
-      }),
-      sayLabel: hover.say
-    }
-  });
-}
-
-function overlookCssColor(token) {
-  const value = getComputedStyle(overlookNode('#academy-overlook-screen')).getPropertyValue(token).trim();
-  if (!value) throw new Error(`overlook color token is not declared: ${token}`);
-  return value;
-}
-
-// 線: 芯は琥珀 3 px、その下に黒曜の縁取り 7 px（構成表 状態 5）。
-function drawOverlookLines(session, viewport) {
-  const canvas = overlookNode('#academy-overlook-lines');
-  const ratio = window.devicePixelRatio || 1;
-  const width = Math.round(viewport.width * ratio);
-  const height = Math.round(viewport.height * ratio);
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
-  }
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  if (session.machine.state !== 'lines' || !session.lines.result) return;
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  const trace = (line) => {
-    ctx.beginPath();
-    ctx.moveTo(line.path[0].from.x, line.path[0].from.y);
-    for (const piece of line.path) {
-      if (piece.type === 'line') ctx.lineTo(piece.to.x, piece.to.y);
-      else ctx.arc(piece.center.x, piece.center.y, piece.radius, piece.startAngle, piece.endAngle, piece.anticlockwise);
-    }
-  };
-  const layers = [
-    { width: OVERLOOK_LINE_WIDTH.casing, color: overlookCssColor('--cd-night-bg-0') },
-    { width: OVERLOOK_LINE_WIDTH.core, color: overlookCssColor('--cd-night-amber') }
-  ];
-  for (const layer of layers) {
-    ctx.lineWidth = layer.width;
-    ctx.strokeStyle = layer.color;
-    for (const line of session.lines.result.lines) {
-      trace(line);
-      ctx.stroke();
-    }
-  }
-}
-
-function updateOverlookPair(session, { viewport, frame, comas, parts }) {
-  const pair = session.pair;
-  const [initiator, partner] = pair.encounter.participants.map((participant) => comas.find((coma) => coma.id === participant.character_id));
-  const ring = overlookPairRing(initiator, partner);
-  if (!pair.ringNode) {
-    pair.ringNode = document.createElement('div');
-    pair.ringNode.className = 'academy-overlook-pair-ring';
-    overlookNode('#academy-overlook-hover').append(pair.ringNode);
-    pair.labelNode = overlookLabelNode(overlookChild(session, initiator.id).wish_line, 'say');
-  }
-  pair.ringNode.style.width = `${ring.width}px`;
-  pair.ringNode.style.height = `${ring.height}px`;
-  pair.ringNode.style.borderRadius = `${ring.cornerRadius}px`;
-  pair.ringNode.style.transform = `translate(${ring.x - ring.width / 2}px, ${ring.y - ring.height / 2}px) rotate(${ring.angleDeg}deg)`;
-  const placed = placePairSayLabel({
-    screen: viewport,
-    parts,
-    comaRadius: OVERLOOK_COMA_RADIUS,
-    comas,
-    pairIds: [initiator.id, partner.id],
-    ring,
-    width: pair.labelNode.offsetWidth,
-    height: pair.labelNode.offsetHeight,
-    dots: overlookMarkDotsOnScreen(session, frame, viewport),
-    rects: overlookMarkLabelRectsOnScreen(session)
-  });
-  placeOverlookNode(pair.labelNode, placed.rect);
-}
-
-// ---------- pointer: drag the camera, hover, click ----------
-
-function overlookPointerPoint(event) {
-  const origin = overlookNode('#academy-overlook-screen').getBoundingClientRect();
-  return { x: event.clientX - origin.left, y: event.clientY - origin.top };
-}
-
-function onOverlookPointerDown(event) {
-  const session = overlookSession;
-  if (!session || !isOverlookFieldState(session.machine.state) && session.machine.state !== 'focusing') return;
-  // A click outside the open roster list only closes it (no place, no pair, no drag).
-  if (session.roster.open) {
-    closeOverlookRoster(session);
-    return;
-  }
-  const point = overlookPointerPoint(event);
-  session.drag = { start: point, camera: { ...session.camera }, moved: false, pointerId: event.pointerId };
-  overlookNode('#academy-overlook-viewport').setPointerCapture(event.pointerId);
-}
-
-function onOverlookPointerMove(event) {
-  const session = overlookSession;
-  if (!session) return;
-  const point = overlookPointerPoint(event);
-  session.pointer = point;
-  const drag = session.drag;
-  if (!drag || session.machine.state === 'focusing') return;
-  const dx = point.x - drag.start.x;
-  const dy = point.y - drag.start.y;
-  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-  if (!drag.moved) {
-    drag.moved = true;
-    clearOverlookHover(session);
-    if (session.machine.state === 'say' || session.machine.state === 'lines' || session.machine.state === 'pair') overlookTransition(session, 'field');
-    overlookNode('#academy-overlook-viewport').classList.add('is-dragging');
-  }
-  session.camera = clampOverlookCamera({ x: drag.camera.x - dx, y: drag.camera.y - dy }, overlookViewport(), session.map);
-  session.marksDirty = true;
-}
-
-function onOverlookPointerUp(event) {
-  const session = overlookSession;
-  if (!session || !session.drag) return;
-  const drag = session.drag;
-  session.drag = null;
-  overlookNode('#academy-overlook-viewport').classList.remove('is-dragging');
-  if (drag.moved) return;
-  onOverlookClick(session, overlookPointerPoint(event)).catch(reportOverlookScreenError);
-}
-
-function onOverlookPointerLeave() {
-  if (overlookSession) overlookSession.pointer = null;
-}
-
-// A click on the map: a meeting pair → pick that focus (状態 14 → 6); a coma → nothing; a place's radius →
-// the writing frame (状態 11, or 13 while the limit holds); an open writing frame closes on an outside click.
-async function onOverlookClick(session, point) {
-  const { state } = session.machine;
-  if (state === 'writing' || state === 'writing-limited') {
-    closeOverlookWritingFrame(session);
-    return;
-  }
-  const viewport = overlookViewport();
-  const frame = overlookCameraFrame(session, viewport);
-  const comas = [...session.positions].map(([id, position]) => ({ id, ...overlookScreenPoint(position, frame, viewport) }));
-  const comaId = overlookComaAt(point, comas);
-  if (comaId) {
-    const encounter = session.latest.encounters.find((entry) => entry.pickable && entry.participants.some((participant) => participant.character_id === comaId));
-    if (encounter && (isOverlookFieldState(state) || state === 'focusing')) await pickOverlookEncounter(session, encounter);
-    return;
-  }
-  if (!isOverlookFieldState(state)) return;
-  const mapPoint = { x: (point.x - viewport.width / 2) / frame.scale + frame.centre.x, y: (point.y - viewport.height / 2) / frame.scale + frame.centre.y };
-  const place = overlookPlaceAt(session.places, session.map, mapPoint);
-  if (place) openOverlookWritingFrame(session, place);
-}
-
-async function pickOverlookEncounter(session, encounter) {
-  try {
-    const payload = await postJson('/api/overlook/focus', { encounter_id: encounter.encounter_id });
-    if (overlookSession !== session) return;
-    const answer = validateOverlookFocusResponse(payload, { places: session.places });
-    const redirect = session.machine.state === 'focusing';
-    applyOverlookField(session, answer.field);
-    if (redirect) beginOverlookFocus(session, answer.field.focus);
-  } catch (error) {
-    // The server's 409 is the screen's truth (the encounter is gone, or a talk is already on screen): read the
-    // field again and let it drive the state.
-    if (error.statusCode !== 409) throw error;
-    const payload = await getJson('/api/overlook/field');
-    if (overlookSession !== session) return;
-    applyOverlookField(session, validateOverlookFieldResponse(payload, { places: session.places }).field);
-  }
-}
-
-// ---------- writing (状態 11〜13) ----------
-
-function openOverlookWritingFrame(session, place) {
-  clearOverlookHover(session);
-  overlookTransition(session, session.latest.writing.available ? 'writing' : 'writing-limited');
-  session.writing = { place, rect: null, ringNode: null, limitedUntil: session.latest.writing.next_available_at };
-  const input = overlookNode('#academy-overlook-writing-input');
-  input.value = '';
-  overlookNode('#academy-overlook-writing-place').textContent = place.name;
-  overlookNode('#academy-overlook-writing').hidden = false;
-  renderOverlookWritingFrame(session);
-  if (session.machine.state === 'writing') input.focus();
-}
-
-function closeOverlookWritingFrame(session) {
-  session.writing = null;
-  overlookNode('#academy-overlook-writing').hidden = true;
-  overlookNode('#academy-overlook-hover').replaceChildren();
-  session.marksDirty = true;
-  overlookTransition(session, 'field');
-}
-
-function renderOverlookWritingFrame(session, placement = null) {
-  const writing = session.writing;
-  if (!writing) return;
-  const limited = session.machine.state === 'writing-limited';
-  const input = overlookNode('#academy-overlook-writing-input');
-  const submit = overlookNode('#academy-overlook-writing-submit');
-  const status = overlookNode('#academy-overlook-writing-status');
-  input.disabled = limited;
-  submit.disabled = limited || !isValidOverlookWritingText(input.value);
-  status.hidden = !limited;
-  status.textContent = limited ? `次の書き込みは ${writing.limitedUntil ?? session.latest.writing.next_available_at} から` : '';
-  if (!placement) return;
-  const point = overlookScreenPoint(writing.place, placement.frame, placement.viewport);
-  if (!writing.ringNode) {
-    writing.ringNode = document.createElement('div');
-    writing.ringNode.className = 'academy-overlook-place-ring';
-    overlookNode('#academy-overlook-hover').append(writing.ringNode);
-  }
-  writing.ringNode.style.transform = `translate(${point.x}px, ${point.y}px)`;
-  const frameNode = overlookNode('#academy-overlook-writing');
-  const ringRadius = writing.ringNode.offsetWidth / 2;
-  const rect = overlookWritingFrameRect(point, { height: frameNode.offsetHeight, ringRadius });
-  if (!writing.rect || writing.rect.left !== rect.left || writing.rect.top !== rect.top) session.marksDirty = true;
-  writing.rect = rect;
-  placeOverlookNode(frameNode, rect);
-}
-
-async function submitOverlookWriting(session) {
-  if (session.machine.state !== 'writing' || !session.writing) return;
-  const input = overlookNode('#academy-overlook-writing-input');
-  const text = input.value.trim();
-  if (!isValidOverlookWritingText(text)) return;
-  overlookNode('#academy-overlook-writing-submit').disabled = true;
-  try {
-    const payload = await postJson('/api/overlook/writings', { place_id: session.writing.place.place_id, text });
-    if (overlookSession !== session) return;
-    const answer = validateOverlookWritingResponse(payload, { places: session.places });
-    closeOverlookWritingFrame(session);
-    applyOverlookField(session, answer.field);
-  } catch (error) {
-    if (error.statusCode !== 409 || error.errorCode !== 'OVERLOOK_WRITING_LIMITED') throw error;
-    session.writing.limitedUntil = validateOverlookWritingLimited(error.payload);
-    overlookTransition(session, 'writing-limited');
-    renderOverlookWritingFrame(session);
-  }
-}
-
-// ---------- the roster: the 「顔ぶれ」 button, the list, sending a child off (状態 17〜19) ----------
-
-// The list's 12 rows follow field.roster (the order the children joined; a newcomer takes its leaver's row). A row's
-// 「送り出す」 is dead while the child is a newcomer before the gate, and while its own request is in flight.
-function renderOverlookRoster(session) {
-  const { roster } = session.latest;
-  const key = roster.map((row) => `${row.character_id}:${row.swappable}:${session.roster.sending.has(row.character_id)}`).join('|');
-  if (key === session.roster.key) return;
-  session.roster.key = key;
-  const list = overlookNode('#academy-overlook-roster');
-  if (list.children.length === 0) {
-    for (let index = 0; index < roster.length; index += 1) {
-      const item = document.createElement('li');
-      item.className = 'academy-overlook-roster-row';
-      const face = document.createElement('img');
-      face.className = 'academy-overlook-roster-face';
-      face.alt = '';
-      face.draggable = false;
-      const name = document.createElement('span');
-      name.className = 'academy-overlook-roster-name';
-      const send = document.createElement('button');
-      send.type = 'button';
-      send.className = 'conversation-day-action-button conversation-day-action-secondary academy-overlook-roster-send';
-      send.textContent = '送り出す';
-      item.append(face, name, send);
-      list.append(item);
-    }
-  }
-  if (list.children.length !== roster.length) throw new Error(`overlook roster list holds ${list.children.length} rows for ${roster.length}`);
-  roster.forEach((row, index) => {
-    const item = list.children[index];
-    if (item.dataset.characterId !== row.character_id) {
-      item.dataset.characterId = row.character_id;
-      setActorImageSource(item.querySelector('.academy-overlook-roster-face'), overlookFaceUrl(row.character_id));
-      item.querySelector('.academy-overlook-roster-name').textContent = row.character_name;
-    }
-    item.querySelector('.academy-overlook-roster-send').disabled = !row.swappable || session.roster.sending.has(row.character_id);
-  });
-}
-
-function openOverlookRoster(session) {
-  if (session.writing) closeOverlookWritingFrame(session);
-  if (!overlookRosterMayOpen(session.machine.state)) return;
-  const list = overlookNode('#academy-overlook-roster');
-  session.roster.open = true;
-  list.hidden = false;
-  // Every opening starts from the first row.
-  list.scrollTop = 0;
-  overlookNode('#academy-overlook-roster-button').setAttribute('aria-expanded', 'true');
-  session.marksDirty = true;
-}
-
-function closeOverlookRoster(session) {
-  session.roster.open = false;
-  overlookNode('#academy-overlook-roster').hidden = true;
-  overlookNode('#academy-overlook-roster-button').setAttribute('aria-expanded', 'false');
-  session.marksDirty = true;
-}
-
-// 「送り出す」: the server swaps the row at once and walks the two through the gate; the field it answers carries
-// the newcomer's row and both walkers. No confirmation, no undo, no count (the board's three disclosed points).
-async function sendOffOverlookChild(session, characterId) {
-  const row = session.latest.roster.find((entry) => entry.character_id === characterId);
-  if (!session.roster.open || !row?.swappable || session.roster.sending.has(characterId)) return;
-  session.roster.sending.add(characterId);
-  renderOverlookRoster(session);
-  try {
-    const payload = await postJson('/api/overlook/roster/swap', { character_id: characterId });
-    if (overlookSession !== session) return;
-    applyOverlookField(session, validateOverlookSwapResponse(payload, { places: session.places }).field);
-  } catch (error) {
-    // The server's 409 is the screen's truth (the day ended, a talk took the screen, the child cannot go now):
-    // read the field again and let it drive the list and the state.
-    if (error.statusCode !== 409) throw error;
-    const payload = await getJson('/api/overlook/field');
-    if (overlookSession !== session) return;
-    applyOverlookField(session, validateOverlookFieldResponse(payload, { places: session.places }).field);
-  } finally {
-    session.roster.sending.delete(characterId);
-    if (overlookSession === session) renderOverlookRoster(session);
-  }
-}
-
-// ---------- focus: the camera move, the first line, the talk (状態 6〜9) ----------
-
-function beginOverlookFocus(session, focus) {
-  if (session.writing) {
-    session.writing = null;
-    overlookNode('#academy-overlook-writing').hidden = true;
-  }
-  clearOverlookHover(session);
-  // A redirect during the move starts from where the camera is looking now.
-  const viewport = overlookViewport();
-  const from = overlookCameraFrame(session, viewport).centre;
-  const [a, b] = focus.participants.map((participant) => session.positions.get(participant.character_id) ?? overlookChild(session, participant.character_id));
-  const target = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-  let startedResolve;
-  const token = {
-    encounterId: focus.encounter_id,
-    participants: focus.participants,
-    conversationId: null,
-    target,
-    started: false,
-    startedPromise: new Promise((resolve) => { startedResolve = resolve; }),
-    markStarted: () => {
-      if (token.started) return;
-      token.started = true;
-      startedResolve();
-    }
-  };
-  session.focus = token;
-  overlookTransition(session, 'focusing');
-  session.cameraAnim = { from, target, startedAt: performance.now(), reverse: false, onDone: () => finishOverlookFocusMove(session, token) };
-  startOverlookFrameLoop(session);
-  ensureOverlookPoll(session);
-  if (focus.conversation_id) {
-    token.conversationId = focus.conversation_id;
-    startOverlookFirstLine(session, token);
-  }
-}
-
-// The first line: read the talk (seed line, the two), then open the next stream. The first delta (or the line
-// arriving whole) is "the stream has started" for the 1.1 s check.
-function startOverlookFirstLine(session, token) {
-  (async () => {
-    const payload = await getJson(`/api/overlook/conversation?conversation_id=${encodeURIComponent(token.conversationId)}`);
-    if (session.focus !== token) return;
-    const { conversation } = validateOverlookConversationResponse(payload);
-    session.talk = { conversationId: conversation.conversation_id, conversation, line: null, token };
-    await streamOverlookLine(session, session.talk, { onStarted: token.markStarted });
-  })().catch((error) => {
-    // A focus the viewer redirected elsewhere drops its talk (the server answers its stream with an error).
-    if (session.focus !== token || overlookSession !== session) return;
-    reportOverlookScreenError(error);
-  });
-}
-
-function finishOverlookFocusMove(session, token) {
-  if (session.focus !== token) return;
-  if (token.started) {
-    openOverlookTalk(session, { crossfade: true });
-    return;
-  }
-  overlookTransition(session, 'awaiting-first-line');
-  (async () => {
-    await showAcademyLoadingScreenUntilReady({
-      readiness: token.startedPromise,
-      nextScreen: null,
-      refreshBeforeNextScreen: false,
-      loadingCopy: overlookFocusLoadingCopy(token.participants)
-    });
-    if (overlookSession !== session || session.focus !== token) return;
-    showScreen('academy-overlook');
-    openOverlookTalk(session, { crossfade: false });
-  })().catch(reportOverlookScreenError);
-}
-
-function openOverlookTalk(session, { crossfade }) {
-  const talk = session.talk;
-  if (!talk) throw new Error('overlook talk opened before the conversation was read');
-  const talkNode = overlookNode('#academy-overlook-talk');
-  overlookNode('#academy-overlook-stage-image').style.backgroundImage = `url('${OVERLOOK_STAGE_IMAGE_URL}')`;
-  overlookTalkStage.renderWeekAndMoon();
-  overlookTalkStage.setStatus('');
-  const history = overlookTalkHistory(talk.conversation);
-  overlookTalkStage.surface.setHistory(history);
-  overlookTalkStage.renderStream(history);
-  talkNode.hidden = false;
-  talkNode.classList.toggle('is-crossfading', crossfade);
-  overlookTalkStage.startAmbient();
-  if (talk.line) {
-    overlookTransition(session, 'talk-generating');
-    attachOverlookLineReveal(talk);
-  } else {
-    overlookTransition(session, talk.conversation.closed ? 'talk-closed' : 'talk');
-  }
-  syncOverlookTalkControls(session);
-  setTimeout(() => {
-    if (overlookSession !== session || overlookNode('#academy-overlook-talk').hidden) return;
-    talkNode.classList.remove('is-crossfading');
-    overlookNode('#academy-overlook-field').hidden = true;
-  }, crossfade ? OVERLOOK_TALK_CROSSFADE_MS : 0);
-}
-
-function syncOverlookTalkControls(session) {
-  const { state } = session.machine;
-  const next = overlookNode('#academy-overlook-next');
-  next.textContent = state === 'talk-closed' ? 'フィールドへ戻る' : '次へ';
-  overlookTalkStage.setControlsDisabled(state === 'talk-generating');
-  overlookTalkStage.setResponding(state === 'talk-generating');
-}
-
-// The line being generated is shown as the next speaker's rows as their text arrives. The stream carries no
-// expression before the line is complete, so these rows use the speaker's neutral face; the completed line is
-// redrawn from the server's conversation with its own expression.
-function overlookLineSegments(line, text) {
-  return displayMessages([{
-    role: 'assistant',
-    character_id: line.speaker.character_id,
-    character_name: line.speaker.character_name,
-    content: text,
-    expression: 'neutral',
-    face_emotion_variant_id: 'neutral'
-  }]).filter((segment) => (segment.content ?? '').trim());
-}
-
-function enqueueOverlookLine(line, text) {
-  if (!line.reveal || !text.trim()) return;
-  const fresh = overlookLineSegments(line, text).slice(line.segCount);
-  line.segCount += fresh.length;
-  line.reveal.enqueue(fresh);
-}
-
-function attachOverlookLineReveal(talk) {
-  const line = talk.line;
-  if (!line || line.reveal) return;
-  line.reveal = overlookTalkStage.createTurnReveal(overlookTalkHistory(talk.conversation));
-  enqueueOverlookLine(line, completedAssistantPrefix(line.text));
-}
-
-async function readOverlookNextSse(conversationId, { onDelta }) {
-  const endpoint = '/api/overlook/conversation/next';
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ conversation_id: conversationId })
-  });
-  if (!response.ok) {
-    const text = await response.text();
-    throw createApiError({ url: endpoint, status: response.status, payload: parseJsonText(text), fallbackText: text });
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let conversation = null;
-  const handleBlock = (block) => {
-    if (conversation) throw new Error('overlook next stream sent an event after its message');
-    const { event, data } = parseOverlookSseBlock(block);
-    if (event === 'assistant_delta') { notifyAcademyLoadingProgress(); onDelta(data.delta); }
-    if (event === 'message') { notifyAcademyLoadingProgress(); conversation = data.conversation; }
-    if (event === 'error') throw createApiError({ url: endpoint, status: 503, payload: data, fallbackText: data.error });
-  };
-  while (true) {
-    const { value, done } = await reader.read();
-    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
-    const blocks = buffer.split('\n\n');
-    buffer = blocks.pop() ?? '';
-    for (const block of blocks) if (block.trim()) handleBlock(block);
-    if (done) break;
-  }
-  if (buffer.trim()) handleBlock(buffer);
-  if (!conversation) throw new Error('overlook next stream ended without its message');
-  return conversation;
-}
-
-// Shows the next line (状態 7 → 7 when it was generated ahead, 7 → 8 → 7/9 when it streams).
-async function streamOverlookLine(session, talk, { onStarted = null } = {}) {
-  const shown = talk.conversation.messages.length;
-  const line = { speaker: talk.conversation.participants[shown % 2], text: '', segCount: 0, reveal: null };
-  talk.line = line;
-  const conversation = await readOverlookNextSse(talk.conversationId, {
-    onDelta: (delta) => {
-      onStarted?.();
-      line.text += delta;
-      if (session.machine.state === 'talk') {
-        overlookTransition(session, 'talk-generating');
-        attachOverlookLineReveal(talk);
-        syncOverlookTalkControls(session);
-      }
-      enqueueOverlookLine(line, completedAssistantPrefix(line.text));
-    }
-  });
-  onStarted?.();
-  if (overlookSession !== session || session.talk !== talk) return;
-  if (conversation.conversation_id !== talk.conversationId || conversation.messages.length !== shown + 1) {
-    throw new Error(`overlook next stream answered ${conversation.messages.length} lines for ${shown} shown`);
-  }
-  const fresh = conversation.messages[shown];
-  if (fresh.character_id !== line.speaker.character_id) throw new Error('overlook next line came from the other speaker');
-  if (line.reveal) {
-    enqueueOverlookLine(line, fresh.content);
-    await line.reveal.drain();
-  }
-  talk.conversation = conversation;
-  const onTalkFace = ['talk', 'talk-generating'].includes(session.machine.state);
-  if (!onTalkFace) {
-    talk.line = null;
-    return;
-  }
-  const history = overlookTalkHistory(conversation);
-  if (line.reveal) {
-    overlookTalkStage.surface.setHistory(history);
-    overlookTalkStage.renderStream(history);
-  } else {
-    const reveal = overlookTalkStage.createTurnReveal(overlookTalkHistory({ ...conversation, messages: conversation.messages.slice(0, shown) }));
-    reveal.enqueue(displayMessages(overlookTalkMessages({ messages: [fresh] })).filter((segment) => (segment.content ?? '').trim()));
-    await reveal.drain();
-    overlookTalkStage.surface.setHistory(history);
-    overlookTalkStage.renderStream(history);
-  }
-  talk.line = null;
-  overlookTransition(session, conversation.closed ? 'talk-closed' : 'talk');
-  syncOverlookTalkControls(session);
-}
-
-function advanceOverlookTalk() {
-  const session = overlookSession;
-  if (!session) return;
-  const { state } = session.machine;
-  if (state === 'talk' && !session.talk.line) {
-    streamOverlookLine(session, session.talk).catch(reportOverlookScreenError);
-    return;
-  }
-  if (state === 'talk-closed') returnOverlookToField(session).catch(reportOverlookScreenError);
-}
-
-// 「フィールドへ戻る」: the server records the return (and may choose the next focus), then the camera runs the
-// focus move backwards to the talk's place at scale 1.0 (状態 9 → 10).
-async function returnOverlookToField(session) {
-  const talk = session.talk;
-  overlookTransition(session, 'returning');
-  overlookTalkStage.setControlsDisabled(true);
-  const payload = await postJson('/api/overlook/conversation/return', { conversation_id: talk.conversationId });
-  if (overlookSession !== session) return;
-  const { field } = validateOverlookReturnResponse(payload, { places: session.places });
-  session.samples = [];
-  session.latest = null;
-  applyOverlookField(session, field);
-  const target = talk.token.target;
-  session.focus = null;
-  session.talk = null;
-  overlookTalkStage.stopAmbient();
-  overlookNode('#academy-overlook-talk').hidden = true;
-  overlookNode('#academy-overlook-field').hidden = false;
-  session.cameraAnim = {
-    from: target,
-    target,
-    startedAt: performance.now(),
-    reverse: true,
-    onDone: () => {
-      overlookTransition(session, 'field');
-      ensureOverlookPoll(session);
-      if (session.latest.clock.ended) exitOverlookToHub(session).catch(reportOverlookScreenError);
-      else if (session.latest.focus) beginOverlookFocus(session, session.latest.focus);
-    }
-  };
-  startOverlookFrameLoop(session);
-}
-
-// ---------- leaving: the exit button or 15:00 (状態 16) ----------
-
-// 星見の窓の地の絵（地図）は、カメラが動かす世界の中の一枚。露台へ戻る層が読む置き方（窓の座標）を、いまのカメラの枠
-// （renderOverlookFrame と同じ移しと縮尺）から画面に書く。
-function declareOverlookArtPlacement(session) {
-  const viewport = overlookViewport();
-  const frame = overlookCameraFrame(session, viewport);
-  const origin = overlookNode('#academy-overlook-viewport').getBoundingClientRect();
-  const screen = overlookNode('#academy-overlook-screen');
-  screen.style.setProperty('--place-art-size', `${session.map.width * frame.scale}px ${session.map.height * frame.scale}px`);
-  screen.style.setProperty('--place-art-position', `${origin.left + viewport.width / 2 - frame.centre.x * frame.scale}px ${origin.top + viewport.height / 2 - frame.centre.y * frame.scale}px`);
-}
-
-async function exitOverlookToHub(session) {
-  if (routingContentReturnInFlight) {
-    showProcessingToast();
-    return;
-  }
-  const overlookPlace = thisWeeksPlace();
-  overlookTransition(session, 'exiting');
-  clearOverlookHover(session);
-  routingContentReturnInFlight = true;
-  try {
-    let result = null;
-    const exitRequest = postJson('/api/overlook/exit', {}).then((payload) => { result = validateOverlookExitResponse(payload); });
-    // The exit and the hub start that follows it wait over the overlook's art (the return entry). A failed exit keeps the
-    // wait up for the failure's hub return (reportOverlookScreenError).
-    declareOverlookArtPlacement(session);
-    beginPlaceReturn({ until: 'routing-hub', place: () => overlookPlace });
-    await awaitUnderPlaceVeil(exitRequest, { onFailure: 'keep' });
-    if (overlookSession === session) overlookSession = null;
-    await returnToRoutingHubFromContent(result.post_content_screen);
-  } finally {
-    routingContentReturnInFlight = false;
-  }
-}
-
-const overlookViewportElement = document.querySelector('#academy-overlook-viewport');
-overlookViewportElement.addEventListener('pointerdown', onOverlookPointerDown);
-overlookViewportElement.addEventListener('pointermove', onOverlookPointerMove);
-overlookViewportElement.addEventListener('pointerup', onOverlookPointerUp);
-overlookViewportElement.addEventListener('pointerleave', onOverlookPointerLeave);
-document.querySelector('#academy-overlook-exit').addEventListener('click', () => {
-  const session = overlookSession;
-  if (!session || !isOverlookFieldState(session.machine.state)) return;
-  exitOverlookToHub(session).catch(reportOverlookScreenError);
-});
-document.querySelector('#academy-overlook-roster-button').addEventListener('click', () => {
-  const session = overlookSession;
-  if (!session || !isOverlookFieldState(session.machine.state)) return;
-  if (session.roster.open) closeOverlookRoster(session);
-  else openOverlookRoster(session);
-});
-document.querySelector('#academy-overlook-roster').addEventListener('click', (event) => {
-  const send = event.target.closest('.academy-overlook-roster-send');
-  const session = overlookSession;
-  if (!send || send.disabled || !session) return;
-  sendOffOverlookChild(session, send.closest('.academy-overlook-roster-row').dataset.characterId).catch(reportOverlookScreenError);
-});
-document.querySelector('#academy-overlook-writing').addEventListener('submit', (event) => {
-  event.preventDefault();
-  if (overlookSession) submitOverlookWriting(overlookSession).catch(reportOverlookScreenError);
-});
-const overlookWritingInput = document.querySelector('#academy-overlook-writing-input');
-overlookWritingInput.addEventListener('input', () => {
-  if (overlookSession?.writing) renderOverlookWritingFrame(overlookSession);
-});
-overlookWritingInput.addEventListener('compositionstart', () => { playerInputIsComposing = true; });
-overlookWritingInput.addEventListener('compositionend', () => { playerInputIsComposing = false; });
-overlookWritingInput.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' && playerInputIsComposing) event.preventDefault();
-});
-document.querySelector('#academy-overlook-next').addEventListener('click', advanceOverlookTalk);
-document.querySelector('#academy-overlook-message-stream').addEventListener('click', () => {
-  if (overlookSession?.machine.state === 'talk') advanceOverlookTalk();
-});
-document.addEventListener('keydown', (event) => {
-  const session = overlookSession;
-  if (!session || !screens['academy-overlook'].classList.contains('active')) return;
-  const { state } = session.machine;
-  if (event.key === 'Escape' && session.roster.open) {
-    event.preventDefault();
-    closeOverlookRoster(session);
-    return;
-  }
-  if (event.key === 'Escape' && (state === 'writing' || state === 'writing-limited')) {
-    event.preventDefault();
-    closeOverlookWritingFrame(session);
-    return;
-  }
-  if (event.key === 'Enter' && !event.isComposing && (state === 'talk' || state === 'talk-closed')) {
-    event.preventDefault();
-    advanceOverlookTalk();
-  }
+const workshopInscriptionElement = document.querySelector('#academy-workshop-inscription');
+workshopInscriptionElement.addEventListener('compositionstart', () => { playerInputIsComposing = true; });
+workshopInscriptionElement.addEventListener('compositionend', () => { playerInputIsComposing = false; });
+workshopInscriptionElement.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !playerInputIsComposing) event.preventDefault();
 });
 
 // Boot loads persisted state and the hub's ability sigils (hubTerrace.js) then applies the initial-screen
@@ -26045,19 +30173,31 @@ initAudioSettings();
 
 // The night journey layer over the title / slot-load / settings / loading screens and the arrival at the hub. It
 // takes the gate choices only once the boot below has run applyInitialScreenOverride.
-const metaJourney = startMetaJourney({ refreshSettings: refreshSettingsScreen });
+const metaJourney = startMetaJourney({ refreshSettings: refreshSettingsScreen, onPlaySe: playSe });
 
-// 学院マップと昼の会話の見せ方の層（academyMapLayer.js・conversationLayer.js）の読み口。舞台の並びは renderAcademyMap がピンを
-// 置くのと同じ academyMapRegionRenderableNodes の順で、ピンのボタンの並びと1対1に対応する。そこにいる人はマップの hover と会話相手
+// 学院マップと昼の会話の見せ方の層（academyMapLayer.js・conversationLayer.js）の読み口。舞台の順序は renderAcademyMap がピンを
+// 置くのと同じ academyMapRegionRenderableNodes の順で、ピンのボタンの順序と1対1に対応する。そこにいる人はマップの hover と会話相手
 // 選びが使う stageOccupantsFor そのもの。名・顔・絵は欠けたら名指しで throw する（別の値で埋めない）。顔は学院の人が
 // selection_icon_url、クリーチャーが face_url（creatureCandidateFromSummary が必須にしている欄）。
 const academyFieldReadingRequired = (value, label) => {
   if (typeof value !== 'string' || value === '') throw new Error('academy field reading: missing ' + label);
   return value;
 };
+const academyFieldReadingInteger = (value, label) => {
+  if (!Number.isInteger(value)) throw new Error('academy field reading: missing ' + label);
+  return value;
+};
+const academyFieldReadingBoolean = (value, label) => {
+  if (typeof value !== 'boolean') throw new Error('academy field reading: missing ' + label);
+  return value;
+};
 const academyFieldReading = Object.freeze({
   region() {
     return activeMapRegion;
+  },
+  // 指定した舞台へ直接進む（右端人物一覧の押下など）。購買・採取はそれぞれの画面へ、会話舞台は移動を確定して相手選びを開く。
+  goToStage(locationId) {
+    goToAcademyMapLocation(locationId).catch(reportError);
   },
   currentLocationId() {
     return currentField?.current_location?.id ?? null;
@@ -26102,7 +30242,6 @@ const academyFieldReading = Object.freeze({
         kind,
         displayName: academyFieldReadingRequired(node.display_name, 'display_name of map node ' + node.id),
         point: academyMapPointFor(node.id, index, nodes.length),
-        situation: academyMapNodeDescription(node),
         backgroundUrl: academyFieldReadingRequired(node.background_url, 'background_url of map node ' + node.id),
         occupants: kind === 'stage'
           ? stageOccupantsFor(node).map((character) => ({
@@ -26113,19 +30252,88 @@ const academyFieldReading = Object.freeze({
                 : academyFieldReadingRequired(character.selection_icon_url, 'selection_icon_url of ' + character.character_id),
               isCreature: character.is_creature === true,
               isBuddy: character.is_buddy === true,
-              isEnemy: character.is_enemy === true
+              isEnemy: character.is_enemy === true,
+              affinity: character.is_creature === true
+                ? null
+                : academyFieldReadingInteger(character.affinity, 'affinity of ' + character.character_id),
+              has_conversation_history: character.is_creature === true
+                ? false
+                : academyFieldReadingBoolean(character.has_conversation_history, 'has_conversation_history of ' + character.character_id)
             }))
           : []
       };
     });
   }
 });
+// 昼の画面の markup に置いた印のボタンに、昼の標準アイコン（daySigils.js の dressDaySigilButton）を着せる。昼の印の格納先が満ちて
+// から（起動の loadDaySigils の後）一度だけ呼ぶ。色の役は格納先の画面の CSS が写す。
+function dressDayScreenSigils() {
+  const dress = (selector, sigil, name) => {
+    const button = document.querySelector(selector);
+    if (!button) throw new Error(`day screen sigils: ${selector} is missing (broken markup wiring)`);
+    return dressDaySigilButton(button, sigil, name);
+  };
+  // 会話を終える（通常会話・卒業会話を含む全モード共通）。
+  dress('#conversation-day-end', 'end-talk', '会話を終える');
+  // 拠点（ルーティングハブ）への帰還。
+  dress('#academy-map-return-hub', 'hub-return', '案内人の部屋へ戻る');
+  dress('#academy-alchemy-exit', 'hub-return', '案内人の部屋へ戻る');
+  dress('#academy-workshop-exit', 'hub-return', '案内人の部屋へ戻る');
+  dress('#dungeon-back-to-map', 'hub-return', '案内人の部屋へ戻る');
+  dress('#dungeon-result-back', 'hub-return', '案内人の部屋へ戻る');
+  dress('#arena-exit', 'hub-return', '案内人の部屋へ戻る');
+  dress('#academy-lounge-end', 'hub-return', '案内人の部屋へ戻る');
+  dress('.academy-library-exit', 'hub-return', '案内人の部屋へ戻る');
+  dress('#academy-concert-hall-exit', 'hub-return', '案内人の部屋へ戻る');
+  dress('#academy-errand-exit', 'hub-return', '案内人の部屋へ戻る');
+  dress('#academy-study-circle-exit', 'hub-return', '案内人の部屋へ戻る');
+  // 1 段手前へ戻る。
+  dress('#shop-back-to-map', 'step-back', '学院マップへ戻る');
+  dress('#gathering-back-to-map', 'step-back', '山林マップへ戻る');
+  dress('#arena-match-back', 'step-back', '対戦表へ戻る');
+  dress('.academy-library-close', 'step-back', '本を閉じる');
+  // ダンジョンの柱の撤退・会話を送る（寄せたときに出る名 data-hint も同じ語）。
+  dress('#dungeon-retreat-button', 'retreat', '撤退').dataset.hint = '撤退';
+  dress('#dungeon-talk-send', 'go', '送る').dataset.hint = '送る';
+  // 談話室の送信・入る。
+  dress('#academy-lounge-send', 'go', '送信');
+  dress('#academy-lounge-invite-enter', 'go', '談話室に入る');
+  // 奏楽堂のもう一度・奏でてもらう・演奏を始める・止める・思い出を外す。
+  dress('#academy-concert-hall-retry', 'retry', VENUE_RETRY_LABEL);
+  dress('#academy-concert-hall-compose', 'compose', '奏でてもらう');
+  dress('#academy-concert-hall-perform', 'play', '演奏を始める');
+  dress('#academy-concert-hall-stop', 'stop', '止める');
+  dress('#academy-concert-hall-memory-clear', 'unequip', '外す');
+  // 大書庫の請求票を渡す。
+  dress('.academy-library-slip-hand', 'give', '渡す');
+}
+// 夜の画面の markup に置いた帰還・戻り・リセット・タイトル帰還ボタンに、夜の標準アイコン（hubTerrace.js の dressSigilButton）を着せる。
+function dressNightScreenSigils() {
+  const dress = (selector, sigil, name) => {
+    const button = document.querySelector(selector);
+    if (!button) throw new Error(`night screen sigils: ${selector} is missing (broken markup wiring)`);
+    return dressSigilButton(button, sigil, name);
+  };
+  dress('#routing-hub-end', 'close-book', 'タイトルへ戻る');
+  dress('#routing-hub-finalize-retry', 'reset-selection', 'もう一度');
+  dress('#star-journey-back', 'step-back', '足跡の広間へ戻る');
+  dress('#settings-screen .journey-room-way[data-journey-action="room-back"]', 'step-back', '戻る');
+  dress('#journey [data-journey-action="hall-back"]', 'step-back', '門へ戻る');
+  dress('#journey [data-journey-action="hall-resume"]', 'hub-return', 'プレイに戻る');
+  dress('#academy-atelier-exit', 'hub-return', '案内人の部屋へ戻る');
+  dress('#academy-auction-exit', 'hub-return', '案内人の部屋へ戻る');
+  dress('#academy-atelier-synthesis-cancel', 'reset-selection', '選択をやり直す');
+}
 startAcademyMapLayer(academyFieldReading);
 startConversationLayer(academyFieldReading);
 
 Promise.all([
   refreshSaveSlots(),
-  loadAbilitySigils().then(() => refresh({ noSaveYet: true })),
+  Promise.all([loadAbilitySigils(), loadDaySigils()]).then(() => {
+    dressDayScreenSigils();
+    dressNightScreenSigils();
+    return refresh({ noSaveYet: true });
+  }),
   loadConversationPopupSettings(),
   loadTableRoomSigils(),
   loadVenueSigils()

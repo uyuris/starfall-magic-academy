@@ -1,18 +1,20 @@
-// 露台のハブ（#routing-hub-screen）の描き方の片割れ。見た目は hubTerrace.css が持ち、ここは次を持つ:
-// - アイコンと空の絵: 左の列から開く画面のアイコン（能力の名前は hubTerraceSigils.svg の symbol・戻る・処分の確かめ・星の揺り籠の操作・
-//   入力の欄に添える虫眼鏡はここの SVG）と、空を知らせる絵（星の揺り籠の鉢・巣・籠と、ハブの外が使う点線の絵）。名前は読み上げの側（aria-label）にだけ
+// ハブ画面（#routing-hub-screen）の描画モジュール。見た目は hubTerrace.css が持ち、ここは次を持つ:
+// - アイコンと空の絵: 左の列から開く画面のアイコン（能力の名前は hubTerraceSigils.svg の symbol・処分の確認・星の揺り籠の操作・
+//   『星の歩み』の奏でる／止める・入力の欄に添える虫眼鏡はここの SVG）と、空を示す絵（星の揺り籠の鉢・巣・籠と、ハブの外が使う点線の絵）。名前は読み上げの側（aria-label）にだけ
 //   持たせ、title は置かない。
-// - 行き先の名: 案内人の言葉に出た行き先の名に淡い光を差し、指を乗せるとその行き先の絵を名のそばの場所の窓に見せる。
+// - 行き先の名: 案内人の言葉に出た行き先の名に淡い光を差し、指を乗せるとその行き先の絵を名のそばの場所プレビューに見せる。
 // - 場所の窓: 行き先の絵を横 4 対 縦 3 の額に切り取って、触れた名のそばに見せる一つの部品。開いているのは一度に一つ。絵のどこを
 //   残すかは行き先ごとの中心の表（DESTINATION_ART_FOCUS）が決める。
-// - 送り出しの幕: 絵を持たない夜。行き先が決まった応答（routing_draining）で露台の言葉の側を一段沈め、見送り読みポーズの終わり
+// - 送り出しの幕: 絵を持たない夜。行き先が決まった応答（routing_draining）でハブの言葉の側を一段沈め、見送り読みポーズの終わり
 //   （app.js が nightFallsBy に渡す時刻）にちょうど満ちきるように幕の夜で画面を満たしていく（ハブは暗くなる向きにしか動かない。
-//   動きを減らす設定ではその時刻にその場で夜になる）。ハブを離れたら（または幕の上に行き先へ入る待ちが置かれたら）その場で
-//   満たしきり、行き先の画面（またはハブ）が出たところで幕を上げる。読み込みの箱へ行く道では露台を夜へ沈めてから箱を出し、
-//   区切り（タイトルへ）の道では夜が満ちたところで区切りの読み込みの箱を出し、どちらも幕は箱の夜へ薄れて上がる。
+//   動きを減らす設定ではその時刻にその場で夜になる）。ハブを離れたら（または幕の上に行き先へ入る待機幕が置かれたら）その場で
+//   満たしきり、行き先の画面（またはハブ）が出たところで幕を上げる。読み込みの箱へ行く遷移ではハブを夜へ沈めてから箱を出し、
+//   区切り（タイトルへ）の遷移では夜が満ちたところで区切りの読み込みの箱を出し、どちらも幕は箱の夜へ薄れて上がる。
 // - 開いている間の左の列: 帯・装備の小窓が開いている間に別の印か天球儀を押すと、離れる側を製品の閉じるボタンで閉じてから押された
 //   側を開き、いま開いている印を押すと閉じる。揺り籠が開いている間は、その下に隠れる左の列を inert にする。
 // 製品への要求は足さない（読むのは app.js が既に受け取った応答だけ）。
+
+import { craftPinDestinationReady, craftPinHasAnyReady, craftPinStarSvg } from './craftPinsClient.js';
 
 // 行き先 → その行き先の画面がいま使っている一枚の絵。行き先の id と名はハブの開始の応答（routing_destinations）で届き、
 // この表と id の集合に過不足があれば throw する（setDestinations）。
@@ -29,13 +31,12 @@ const DESTINATION_ART = Object.freeze({
   auction: '/canonical/auction/stage.jpg',
   lounge: '/canonical/lounge/stage.jpg',
   concert_hall: '/canonical/concert_hall/stage.jpg',
-  overlook: '/canonical/academy_overlook/field_map.jpg',
   homunculus: '/canonical/atelier/stage.jpg',
   title: '/canonical/title/title_night.jpg'
 });
 
-// 行き先 → 場所の窓がその絵のどこを中心に切り取るか（絵の左上を 0・右下を 1 とした点）。その場所が何か分かる所
-// （建物の顔・部屋の主な調度・入口）を指す。窓は絵を額いっぱいに敷いてはみ出しを切るので、はみ出す向きにだけ効き、
+// 行き先 → 場所プレビューがその絵のどこを中心に切り取るか（絵の左上を 0・右下を 1 とした点）。その場所が何か分かる所
+// （建物の顔・部屋の主な調度・入口）を指す。プレビュー枠は絵を額いっぱいに敷いてはみ出しを切るので、はみ出す向きにだけ作用し、
 // 絵の端より外へは寄らない。絵の表と行き先の集合に過不足があれば throw する。
 const DESTINATION_ART_FOCUS = Object.freeze({
   'academy-map': Object.freeze({ x: 0.5, y: 0.5 }),
@@ -50,7 +51,6 @@ const DESTINATION_ART_FOCUS = Object.freeze({
   auction: Object.freeze({ x: 0.5, y: 0.45 }),
   lounge: Object.freeze({ x: 0.5, y: 0.52 }),
   concert_hall: Object.freeze({ x: 0.5, y: 0.5 }),
-  overlook: Object.freeze({ x: 0.5, y: 0.5 }),
   homunculus: Object.freeze({ x: 0.5, y: 0.45 }),
   title: Object.freeze({ x: 0.5, y: 0.4 })
 });
@@ -64,15 +64,24 @@ const DESTINATION_ART_FOCUS = Object.freeze({
 
 // ボタンのアイコン（defs を持たない平らな塗り・同じアイコンが一画面に何度も出るため）。
 const SIGILS = Object.freeze({
-  back: '<svg class="terrace-sigil terrace-sigil-back" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M4 16 L14 7 V12.5 C21 12.5 27 15.5 28 24 C25 19.5 21 18.5 14 18.5 V25 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M24.50 5.10 L25.17 6.83 L26.90 7.50 L25.17 8.17 L24.50 9.90 L23.83 8.17 L22.10 7.50 L23.83 6.83 Z" fill="#e8c877" /></svg>',
-  keep: '<svg class="terrace-sigil terrace-sigil-keep" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M7 6 H22 A3 3 0 0 1 25 9 V26 H10 A3 3 0 0 1 7 23 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M10 26 A3 3 0 0 1 10 20 H25" fill="none" stroke="#dde3f6" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M16.00 10.00 L16.84 12.16 L19.00 13.00 L16.84 13.84 L16.00 16.00 L15.16 13.84 L13.00 13.00 L15.16 12.16 Z" fill="#e8c877" /></svg>',
   dispose: '<svg class="terrace-sigil terrace-sigil-dispose" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M16 3.5 C20 8.5 24.5 12 23.5 18.5 A7.5 7.5 0 0 1 8.5 18.5 C8 13.5 11.5 11.5 12 7.5 C13.8 9.8 14.7 11 15.5 12.3 C16.8 9.6 17 6.8 16 3.5 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M6 27 H26 M9.5 24 H22.5" fill="none" stroke="#dde3f6" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" /></svg>',
   plant: '<svg class="terrace-sigil terrace-sigil-plant" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M4.5 23 H27.5" fill="none" stroke="#dde3f6" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /><path d="M16 23 V14" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M16 16 C11 16 8.5 12.5 8.5 9 C13 9 16 12 16 16 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M16 14 C20 14 23 11 23 7 C19 7 16 10 16 14 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><ellipse cx="16" cy="26.5" rx="3" ry="1.6" fill="#e8c877" /></svg>',
   harvest: '<svg class="terrace-sigil terrace-sigil-harvest" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M6 17 H26 L23 27 H9 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M11 17 C11 12 13 9 16 9 C19 9 21 12 21 17" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M16.00 2.90 L16.73 4.77 L18.60 5.50 L16.73 6.23 L16.00 8.10 L15.27 6.23 L13.40 5.50 L15.27 4.77 Z" fill="#e8c877" /><path d="M9.5 21.5 H22.5" fill="none" stroke="#dde3f6" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" /></svg>',
   byproduct: '<svg class="terrace-sigil terrace-sigil-byproduct" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M8 12 C8 9 11 8 16 8 C21 8 24 9 24 12 L26 25 C26 27 22 28 16 28 C10 28 6 27 6 25 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M11 8 C12 5 20 5 21 8" fill="none" stroke="#dde3f6" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" /><path d="M16.00 14.00 L17.12 16.88 L20.00 18.00 L17.12 19.12 L16.00 22.00 L14.88 19.12 L12.00 18.00 L14.88 16.88 Z" fill="#e8c877" /></svg>',
   name: '<svg class="terrace-sigil terrace-sigil-name" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M26.5 4 C17.5 6 11.5 13 9 22 L10.5 23.5 C19.5 21 25.5 14 26.5 4 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.2" stroke-linejoin="round" /><path d="M24.4 7 C18.6 11 13.6 16 10.2 22.6" fill="none" stroke="#dde3f6" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M9 22 L5.2 27.6" fill="none" stroke="#dde3f6" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /><path d="M24.50 23.80 L25.12 25.38 L26.70 26.00 L25.12 26.62 L24.50 28.20 L23.88 26.62 L22.30 26.00 L23.88 25.38 Z" fill="#e8c877" /></svg>',
   cage: '<svg class="terrace-sigil terrace-sigil-cage" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M7 27 V14 A9 9 0 0 1 25 14 V27 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M11.5 27 V10.5 M16 27 V5 M20.5 27 V10.5 M7 20 H25" fill="none" stroke="#dde3f6" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" /><path d="M5 27 H27 M16 5 V2.5" fill="none" stroke="#dde3f6" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /><path d="M16.00 14.10 L16.67 15.83 L18.40 16.50 L16.67 17.17 L16.00 18.90 L15.33 17.17 L13.60 16.50 L15.33 15.83 Z" fill="#e8c877" /></svg>',
-  release: '<svg class="terrace-sigil terrace-sigil-release" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M3.5 20 C8 12 14 10 20 12 C16 13.5 13.5 16 12.5 19 C17 16.5 22 16.5 27.5 19 C21 21 15 24 9 24 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M23.00 4.80 L23.90 7.10 L26.20 8.00 L23.90 8.90 L23.00 11.20 L22.10 8.90 L19.80 8.00 L22.10 7.10 Z" fill="#e8c877" /><path d="M27.50 11.90 L27.95 13.05 L29.10 13.50 L27.95 13.95 L27.50 15.10 L27.05 13.95 L25.90 13.50 L27.05 13.05 Z" fill="#e8c877" /></svg>'
+  release: '<svg class="terrace-sigil terrace-sigil-release" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M3.5 20 C8 12 14 10 20 12 C16 13.5 13.5 16 12.5 19 C17 16.5 22 16.5 27.5 19 C21 21 15 24 9 24 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M23.00 4.80 L23.90 7.10 L26.20 8.00 L23.90 8.90 L23.00 11.20 L22.10 8.90 L19.80 8.00 L22.10 7.10 Z" fill="#e8c877" /><path d="M27.50 11.90 L27.95 13.05 L29.10 13.50 L27.95 13.95 L27.50 15.10 L27.05 13.95 L25.90 13.50 L27.05 13.05 Z" fill="#e8c877" /></svg>',
+  play: '<svg class="terrace-sigil terrace-sigil-play" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M10 6.5 L25.5 16 L10 25.5 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M14.60 13.40 L15.33 15.27 L17.20 16.00 L15.33 16.73 L14.60 18.60 L13.87 16.73 L12.00 16.00 L13.87 15.27 Z" fill="#e8c877" /></svg>',
+  stop: '<svg class="terrace-sigil terrace-sigil-stop" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M9.5 7.5 H22.5 A2 2 0 0 1 24.5 9.5 V22.5 A2 2 0 0 1 22.5 24.5 H9.5 A2 2 0 0 1 7.5 22.5 V9.5 A2 2 0 0 1 9.5 7.5 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M16.00 13.00 L16.84 15.16 L19.00 16.00 L16.84 16.84 L16.00 19.00 L15.16 16.84 L13.00 16.00 L15.16 15.16 Z" fill="#e8c877" /></svg>',
+  go: '<svg class="terrace-sigil terrace-sigil-go" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M4.5 15.5 L27.5 5.5 L21 27 L15.2 18.8 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M15.2 18.8 L27.5 5.5" fill="none" stroke="#dde3f6" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M9.00 20.80 L9.67 22.53 L11.40 23.20 L9.67 23.87 L9.00 25.60 L8.33 23.87 L6.60 23.20 L8.33 22.53 Z" fill="#e8c877" /></svg>',
+  give: '<svg class="terrace-sigil terrace-sigil-give" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M3.5 20.5 C7 18.6 10.5 18.8 13.5 20.4 H20.2 A1.9 1.9 0 0 1 21.6 23.6 L26.4 19.9 A1.9 1.9 0 0 1 28.7 22.8 L21.4 27.8 C19.8 28.7 18 29 16 28.8 L3.5 27.4 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><path d="M21.6 23.6 C21.2 24 20.7 24.2 20.2 24.2 H15.6" fill="none" stroke="#dde3f6" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M16.50 4.50 L17.90 8.10 L21.50 9.50 L17.90 10.90 L16.50 14.50 L15.10 10.90 L11.50 9.50 L15.10 8.10 Z" fill="#e8c877" /></svg>',
+  bell: '<svg class="terrace-sigil terrace-sigil-bell" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M16 3 V6.5" fill="none" stroke="#dde3f6" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /><path d="M16 6.5 C11.2 6.5 9.6 10.4 9.6 14.8 C9.6 18.8 8.2 21 5.5 23.2 H26.5 C23.8 21 22.4 18.8 22.4 14.8 C22.4 10.4 20.8 6.5 16 6.5 Z" fill="#2a3070" stroke="#dde3f6" stroke-width="1.3" stroke-linejoin="round" /><circle cx="16" cy="26.4" r="2.1" fill="#2a3070" stroke="#dde3f6" stroke-width="1.2" /><path d="M16.00 11.60 L16.78 13.62 L18.80 14.40 L16.78 15.18 L16.00 17.20 L15.22 15.18 L13.20 14.40 L15.22 13.62 Z" fill="#e8c877" /></svg>',
+  'hub-return': '<svg class="terrace-sigil terrace-sigil-hub-return" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M5.5 26.5 V12.5 A7.5 7.5 0 0 1 20.5 12.5 V14.5 M4.0 26.5 H20.5" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /><path d="M13.5 19.5 H27.0 M22.5 15.2 L27.0 19.5 L22.5 23.8" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /></svg>',
+  'step-back': '<svg class="terrace-sigil terrace-sigil-step-back" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M11.8 8.0 L6.5 13.0 L11.8 18.0" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /><path d="M6.5 13.0 H19.2 A6.2 6.2 0 0 1 19.2 25.4 H12.5" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /></svg>',
+  unequip: '<svg class="terrace-sigil terrace-sigil-unequip" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M14.2 19.4 L11.2 22.4 A4.4 4.4 0 0 1 5.0 16.2 L8.0 13.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /><path d="M17.8 12.6 L20.8 9.6 A4.4 4.4 0 0 1 27.0 15.8 L24.0 18.8" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /><path d="M12.0 8.5 L13.6 11.2 M18.4 20.8 L20.0 23.5" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" /></svg>',
+  'reset-selection': '<svg class="terrace-sigil terrace-sigil-reset-selection" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M9.5 22.5 A9.2 9.2 0 1 0 8.0 11.4" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /><path d="M7.4 6.8 L8.0 11.4 L12.6 10.8" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /></svg>',
+  'close-book': '<svg class="terrace-sigil terrace-sigil-close-book" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M7.5 7.5 A2.5 2.5 0 0 1 10.0 5.0 H24.0 V23.0 H10.0 A2.5 2.5 0 0 0 7.5 25.5 Z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /><path d="M7.5 25.5 A2.5 2.5 0 0 0 10.0 28.0 H24.0 V23.0" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /><path d="M11.2 5.0 V23.0" fill="none" stroke="currentColor" stroke-width="1.0" stroke-linecap="round" opacity="0.72" /><path d="M17.5 10.5 L18.3 12.6 L20.4 13.4 L18.3 14.2 L17.5 16.3 L16.7 14.2 L14.6 13.4 L16.7 12.6 Z" fill="none" stroke="currentColor" stroke-width="0.95" stroke-linecap="round" stroke-linejoin="round" /></svg>',
+  'star-journey': '<svg class="terrace-sigil terrace-sigil-star-journey" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M6.5 24.0 L12.5 19.5 L17.5 21.5 L22.2 12.8" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" opacity="0.78" /><circle cx="6.5" cy="24.0" r="1.45" fill="currentColor" /><circle cx="12.5" cy="19.5" r="1.45" fill="currentColor" /><circle cx="17.5" cy="21.5" r="1.45" fill="currentColor" /><path d="M23.5 5.5 L24.8 9.2 L28.5 10.5 L24.8 11.8 L23.5 15.5 L22.2 11.8 L18.5 10.5 L22.2 9.2 Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" /></svg>'
 });
 
 // 星の揺り籠の空きの絵: 芝の上の鉢（pot）・巣（nest）と石の台の籠（cage）は、揺り籠の地の絵（芝・石の鉢・天球儀・灯）の中に
@@ -253,8 +262,8 @@ function cageBar(t, y0, y1, r, ry, apex) {
   return `M${n1(x)} ${n1(yb)} L${n1(x)} ${n1(yt)} ${dome}`;
 }
 
-// 籠: 灯と同じ夜の金属の鳥籠。楕円の台座に立つ円筒の格子と円屋根、中に止まり木、右手前の扉は外へ開いて中は空。
-// 格子は奥を沈めて細く、手前を銀で太く描き、左の格子に光を受ける。足もとの影は石の台の上へ右下に流す。
+// 籠: ランタンと同じ夜の金属の鳥籠。楕円の台座に立つ円筒の格子と円屋根、中に止まり棒、右手前の扉は外へ開いて中は空。
+// 格子は奥を沈めて細く、手前を銀で太く描き、左の格子に光を受ける。足もとの影は石の台の上へ右下に落とす。
 const CAGE_BOTTOM = 81;
 const CAGE_SHOULDER = 47;
 const CAGE_R = 24;
@@ -283,7 +292,7 @@ const EMPTY_CAGE = cradleArt('cage', [
   cageRing(64, false, '#6c77ae', 1),
   `<path d="M${50 - CAGE_R} ${CAGE_BOTTOM} V${CAGE_SHOULDER} C${50 - CAGE_R} ${n1(CAGE_SHOULDER - (CAGE_SHOULDER - CAGE_APEX) * 0.62)} ${50 - CAGE_R / 2} ${CAGE_APEX} 50 ${CAGE_APEX} C${50 + CAGE_R / 2} ${CAGE_APEX} ${50 + CAGE_R} ${n1(CAGE_SHOULDER - (CAGE_SHOULDER - CAGE_APEX) * 0.62)} ${50 + CAGE_R} ${CAGE_SHOULDER} V${CAGE_BOTTOM} A${CAGE_R} ${CAGE_RY} 0 0 1 ${50 - CAGE_R} ${CAGE_BOTTOM} Z" fill="rgb(16 21 52 / 0.4)"/>`,
   `<path d="M${50 + CAGE_R * 0.35} ${CAGE_BOTTOM + 5} V${CAGE_SHOULDER + 5} C${50 + CAGE_R * 0.35} 30 ${50 + CAGE_R * 0.6} 30 ${50 + CAGE_R} ${CAGE_SHOULDER} V${CAGE_BOTTOM} Z" fill="rgb(8 10 30 / 0.28)"/>`,
-  // 止まり木
+  // 止まり棒
   `<path d="M36 70.4 H60" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>`,
   `<path d="M36 70 H60" stroke="${GILT}" stroke-width="1.8" stroke-linecap="round"/>`,
   `<path d="M38 70 V76.6 M58 70 V76.6" stroke="${GILT_DEEP}" stroke-width="1"/>`,
@@ -371,7 +380,7 @@ const BELL_JAR = cradleArt('bell-jar', [
   `<path d="M27 36 C27 28 30.6 22.6 35 20.6" fill="none" stroke="${JAR_LINE}" stroke-width="1" stroke-linecap="round" opacity="0.55"/>`
 ], 76);
 
-// 空を知らせる絵。錬成室の空き枠の器（bell-jar）はハブの外が使う。鉢（pot）・巣（nest）・籠（cage）と植える場の小さな鉢
+// 空を示す絵。錬成室の空き枠の器（bell-jar）はハブの外が使う。鉢（pot）・巣（nest）・籠（cage）と植える場の小さな鉢
 // （small-pot）・巣（small-nest）は上の星の揺り籠の絵。
 const EMPTY_ART = Object.freeze({
   'bell-jar': BELL_JAR,
@@ -404,8 +413,8 @@ export function dressSigilButton(button, sigil, name) {
   return button;
 }
 
-// 能力のアイコン: flagship が通した hubTerraceSigils.svg の symbol（id は sigil-<能力の key>）。製品の静的配信は .svg を
-// text/html で返し、外の file を指す <use href> は描かれないので、起動時に読み込んで symbol をハブの置き場
+// 能力のアイコン: flagship が承認した hubTerraceSigils.svg の symbol（id は sigil-<能力の key>）。製品の静的配信は .svg を
+// text/html で返し、外の file を指す <use href> は描かれないので、起動時に読み込んで symbol をハブの格納先
 // （#terrace-sigil-symbols）へ写し、文書の中の <use href="#sigil-<key>"> で引く。
 const ABILITY_SIGILS_URL = '/hubTerraceSigils.svg';
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -458,7 +467,7 @@ export function searchField(name) {
   return { field, input };
 }
 
-// 空を知らせる絵を element に置く（element は role=img・名前は製品の題と一文）。
+// 空を示す絵を element に置く（element は role=img・名前は製品の題と一文）。
 export function fillWithEmptyArt(element, art, name) {
   if (!Object.hasOwn(EMPTY_ART, art)) throw new Error(`hub terrace: unknown empty picture ${JSON.stringify(art)}`);
   element.setAttribute('role', 'img');
@@ -467,9 +476,9 @@ export function fillWithEmptyArt(element, art, name) {
   return element;
 }
 
-// 名のそばの窓を縦にずらして画面の内に収めるときの、画面の上下の縁からの間（額の外の暈のぶん）。
+// 名のそばのプレビュー枠を縦にずらして画面の内に収めるときの、画面の上下の縁からの間（額の外の暈のぶん）。
 const PLACE_WINDOW_KEEP_IN_PX = 24;
-// 案内人の顔の帯: 画面の高さの上からこの割合まで。名のそばの窓の上端はこの帯に入れない（立ち姿は画面の高さいっぱいに立つ）。
+// 案内人の顔の帯: 画面の高さの上からこの割合まで。名のそばのプレビュー枠の上端はこの帯に入れない（立ち姿は画面の高さいっぱいに立つ）。
 const GUIDE_FACE_BAND = 0.31;
 
 function required(selector, scope = document) {
@@ -491,13 +500,13 @@ function returnedDestinationId(state) {
   return latest.destination_id;
 }
 
-// 行き先の場所の絵。行き先の画面の地と、入るときの待ちの地は、この一枚を引く。
+// 行き先の場所の絵。行き先の画面の地と、入るときの待機幕の地は、この画像を引く。
 export function destinationArt(id) {
   if (!Object.hasOwn(DESTINATION_ART, id)) throw new Error(`hub terrace: no art entry for the destination ${JSON.stringify(id)}`);
   return DESTINATION_ART[id];
 }
 
-// 行き先から露台へ戻る道の待ちの地にする、今週行ってきた場所の絵。行き先から戻る道でしか呼ばないので、
+// 行き先からハブへ戻る遷移の待機幕の地にする、今週行ってきた場所の絵。行き先から戻る遷移でしか呼ばないので、
 // 今週の週進行が無ければ throw する。
 export function returnedPlaceArt(state) {
   const destinationId = returnedDestinationId(state);
@@ -514,6 +523,46 @@ export function createHubTerrace() {
   const equipmentPopup = required('#routing-hub-equipment-popup', hub);
   const cradle = required('#routing-hub-star-cradle', hub);
   const cradleGlobe = required('#routing-hub-cradle-globe', hub);
+  const craftPinLightsBox = required('#routing-hub-craft-pin-lights', hub);
+  const craftPinWorkshopLight = required('#routing-hub-craft-pin-workshop', hub);
+  const craftPinAlchemyLight = required('#routing-hub-craft-pin-alchemy', hub);
+  const inventoryCategoryButton = required('.routing-hub-category-button[data-routing-category="inventory"]', hub);
+  const inventoryCategoryPinLight = required('.routing-hub-category-pin-light', inventoryCategoryButton);
+
+  // 作りたい印の最新サマリ（app.js から syncCraftPins で注入される）。
+  let craftPinsSummary = null;
+
+  function applyPlaceCraftPinLight(span) {
+    const ready = craftPinsSummary !== null && craftPinDestinationReady(craftPinsSummary, span.dataset.destinationId);
+    const existing = span.querySelector('.terrace-place-pin-star');
+    if (ready) {
+      span.dataset.craftPinReady = 'true';
+      if (!existing) {
+        const star = document.createElement('span');
+        star.className = 'terrace-place-pin-star';
+        star.setAttribute('aria-hidden', 'true');
+        star.append(svgFrom(craftPinStarSvg('gold')));
+        span.append(star);
+      }
+    } else {
+      delete span.dataset.craftPinReady;
+      if (existing) existing.remove();
+    }
+  }
+
+  function syncCraftPins(summary) {
+    craftPinsSummary = summary ?? null;
+    const workshopReady = craftPinsSummary !== null && craftPinDestinationReady(craftPinsSummary, 'workshop');
+    const alchemyReady = craftPinsSummary !== null && craftPinDestinationReady(craftPinsSummary, 'alchemy');
+    const anyReady = craftPinsSummary !== null && craftPinHasAnyReady(craftPinsSummary);
+    craftPinWorkshopLight.hidden = !workshopReady;
+    craftPinAlchemyLight.hidden = !alchemyReady;
+    craftPinLightsBox.hidden = !(workshopReady || alchemyReady);
+    inventoryCategoryPinLight.hidden = !anyReady;
+    if (anyReady) inventoryCategoryButton.dataset.craftPinReady = 'true';
+    else delete inventoryCategoryButton.dataset.craftPinReady;
+    for (const span of stream.querySelectorAll('.terrace-place')) applyPlaceCraftPinLight(span);
+  }
 
   // ── 行き先の一覧（ハブの開始の応答の routing_destinations）──────────────────
   // names: id → 名、byLabel: 名 → id、labelPattern: 言葉の中の名を長い順に探す式。ハブの開始が一度も済んでいない間は null。
@@ -568,6 +617,7 @@ export function createHubTerrace() {
         span.className = 'terrace-place';
         span.dataset.destinationId = named.id;
         span.textContent = match[0];
+        applyPlaceCraftPinLight(span);
         fragment.append(span);
         cursor = match.index + match[0].length;
       }
@@ -577,11 +627,11 @@ export function createHubTerrace() {
   }
 
   // ── 場所の窓 ───────────────────────────────────────────────────────────────
-  // 窓は一つの要素で、額（.terrace-place-window）と中の絵（img）だけを持つ（文字は置かない）。大きさ・額・動きは
+  // プレビュー枠は一つの要素で、額（.terrace-place-window）と中の絵（img）だけを持つ（文字は置かない）。大きさ・額・動きは
   // hubTerrace.css が持ち、ここは何を見せるか・どの席に置くか・絵のどこを残すかを決める。
   // wanted: いま見せたい窓（{ id, name } = 触れた名の行き先とその名の要素）か null。
   // shown: いま開いている窓（wanted に置いた同じ object）か null。pumpWindow が shown を wanted に追いつかせる:
-  // 開いている窓が wanted と違えば閉じきってから次を開くので、開いているのは一度に一つ。
+  // 開いているプレビュー枠が wanted と違えば閉じきってから次を開くので、開いているのは一度に一つ。
   const placeWindow = document.createElement('div');
   placeWindow.className = 'terrace-place-window';
   placeWindow.hidden = true;
@@ -596,7 +646,7 @@ export function createHubTerrace() {
   let shown = null;
   let pumping = false;
 
-  // 窓の動き（hubTerrace.css の animation）が終わるのを待つ。動きを減らす設定では animation が無く、その場で済む。
+  // プレビュー枠の動き（hubTerrace.css の animation）が終わるのを待つ。動きを減らす設定では animation が無く、その場で済む。
   const windowMotionDone = () => Promise.allSettled(placeWindow.getAnimations().map((animation) => animation.finished));
 
   // 絵を額いっぱいに敷いたとき、行き先の中心の点が額の真ん中に来るように（絵の端より外へは寄らずに）置く。
@@ -613,24 +663,41 @@ export function createHubTerrace() {
     placeWindowArt.style.objectPosition = `${along('x')}% ${along('y')}%`;
   }
 
-  // 窓を名のそばに置く。横は言葉の欄の外側（hubTerrace.css）で、縦は触れた名の行の高さに合わせ、画面の内に収まり、案内人の顔に
-  // かからないよう縦だけずらす。置いた窓が言葉の行と重なるなら、開かずに throw する。
+  function stageLocalRect(node) {
+    const zoom = node.currentCSSZoom;
+    if (!(zoom > 0)) throw new Error('hub terrace: currentCSSZoom must be a positive number');
+    const stage = document.getElementById('stage-frame');
+    if (!stage) throw new Error('hub terrace: #stage-frame element is missing');
+    const stageRect = stage.getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    return {
+      left: (rect.left - stageRect.left) / zoom,
+      top: (rect.top - stageRect.top) / zoom,
+      right: (rect.right - stageRect.left) / zoom,
+      bottom: (rect.bottom - stageRect.top) / zoom,
+      width: rect.width / zoom,
+      height: rect.height / zoom
+    };
+  }
+
+  // プレビュー枠を名のそばに置く。横は言葉の欄の外側（hubTerrace.css）で、縦は触れた名の行の高さに合わせ、画面の内に収まり、案内人の顔に
+  // かからないよう縦だけずらす。置いたプレビュー枠が言葉の行と重なるなら、開かずに throw する。
   function seatWindow(request) {
     placeWindow.hidden = false;
     focusWindowArt(request.id);
-    const hubBox = hub.getBoundingClientRect();
-    const nameBox = request.name.getBoundingClientRect();
+    const hubBox = stageLocalRect(hub);
+    const nameBox = stageLocalRect(request.name);
     const height = placeWindow.offsetHeight;
     const top = nameBox.top + nameBox.height / 2 - height / 2 - hubBox.top;
     const highest = Math.max(PLACE_WINDOW_KEEP_IN_PX, hubBox.height * GUIDE_FACE_BAND);
     placeWindow.style.top = `${Math.min(hubBox.height - height - PLACE_WINDOW_KEEP_IN_PX, Math.max(highest, top))}px`;
-    const box = placeWindow.getBoundingClientRect();
+    const box = stageLocalRect(placeWindow);
     const covered = [...stream.querySelectorAll('.chat-message :is(.message-face, .message-bubble)')].filter((piece) => {
-      const words = piece.getBoundingClientRect();
+      const words = stageLocalRect(piece);
       return words.width > 0 && words.height > 0 && words.left < box.right && words.right > box.left && words.top < box.bottom && words.bottom > box.top;
     });
     if (covered.length > 0) {
-      throw new Error(`hub terrace: the place window for ${request.id} would cover ${covered.length} piece(s) of the words (window ${JSON.stringify(box.toJSON())})`);
+      throw new Error(`hub terrace: the place window for ${request.id} would cover ${covered.length} piece(s) of the words (window ${JSON.stringify(box)})`);
     }
   }
 
@@ -659,7 +726,7 @@ export function createHubTerrace() {
           wanted = null;
           throw error;
         }
-        // 窓はふわりと現れる。
+        // プレビュー枠はふわりと現れる。
         placeWindow.dataset.window = 'opening';
         shown = next;
         await windowMotionDone();
@@ -683,7 +750,7 @@ export function createHubTerrace() {
     pointerAt = { x: event.clientX, y: event.clientY };
     const name = event.target.closest?.('.terrace-place');
     if (!name || (wanted !== null && wanted.name === name)) return;
-    // 行の描き直しで入れ替わった同じ名: 窓は開いたまま、触れている名だけ持ち替える。
+    // 行の描き直しで入れ替わった同じ名: プレビュー枠は開いたまま、触れている名だけ持ち替える。
     if (wanted !== null && wanted.id === name.dataset.destinationId && !wanted.name.isConnected) {
       wanted.name = name;
       return;
@@ -696,7 +763,7 @@ export function createHubTerrace() {
   });
 
   // 会話の行が描き直された後: 触れていた名の要素が消えていたら、ポインタの下に同じ行き先の名が描き直されていればその名に
-  // 持ち替えて窓を開いたままにし、無ければ窓を閉じる。
+  // 持ち替えてプレビュー枠を開いたままにし、無ければプレビュー枠を閉じる。
   function keepTouchedName() {
     if (wanted === null || wanted.name.isConnected) return;
     const redrawn = document.elementFromPoint(pointerAt.x, pointerAt.y)?.closest('.terrace-place') ?? null;
@@ -705,8 +772,8 @@ export function createHubTerrace() {
   }
 
   // ── 送り出しの幕: 絵を持たず、ハブを夜へ沈める ─────────────────────────────────────────
-  // sendoff: 送り出しの間だけ持つ（destinationId = 決まった行き先〔読み込みの箱へ沈める道は null〕・fillTimer = 満たし始めの予約・
-  // nightFallen = 夜が満ちきった（または幕が上がった）ことを nightFallsBy の待ち手へ知らせる手・leftHub = ハブを離れたか・
+  // sendoff: 送り出しの間だけ持つ（destinationId = 決まった行き先〔読み込みの箱へ沈める遷移は null〕・fillTimer = 満たし始めの予約・
+  // nightFallen = 夜が満ちきった（または幕が上がった）ことを nightFallsBy の待機側へ通知する手・leftHub = ハブを離れたか・
   // toBox = 読み込みの箱へ沈める道か）。
   let sendoff = null;
 
@@ -718,7 +785,7 @@ export function createHubTerrace() {
     return Number(match[1]) * (match[2] === 's' ? 1000 : 1);
   }
 
-  // 幕の動き（満ちる・薄れる）が済んだ（取り消された動きも済んだに数える）。
+  // 幕の動き（満ちる・薄れる）が済んだ（取り消された動きも済んだとみなす）。
   function curtainStill() {
     return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       .then(() => Promise.allSettled(curtain.getAnimations().map((animation) => animation.finished)))
@@ -742,7 +809,7 @@ export function createHubTerrace() {
     requestAnimationFrame(() => requestAnimationFrame(() => curtain.classList.add('is-filled')));
   }
 
-  // ハブを離れた（読み込みの画面が出た・または幕の上に行き先へ入る待ちが置かれた）: 幕をその場で満たしきる。
+  // ハブを離れた（読み込みの画面が出た・または幕の上に行き先へ入る待機幕が置かれた）: 幕をその場で満たしきる。
   function leaveHub() {
     if (sendoff.leftHub) return;
     sendoff.leftHub = true;
@@ -777,17 +844,24 @@ export function createHubTerrace() {
   }
 
   // ── 開いている間の左の列 ─────────────────────────────────────────────────────
-  function closeWithProductButton(popup) {
-    if (!popup.hidden) required('.routing-hub-info-popup-close', popup).click();
+  function closeWithProductButton(popup, { silent }) {
+    if (popup.hidden) return;
+    if (silent) popup.dataset.silentClose = 'true';
+    try {
+      required('.routing-hub-info-popup-close', popup).click();
+    } finally {
+      if (silent) delete popup.dataset.silentClose;
+    }
   }
   hub.addEventListener('click', (event) => {
     const railButton = event.target.closest('.routing-hub-category-button');
     const onGlobe = cradleGlobe.contains(event.target);
     if (!railButton && !onGlobe) return;
-    closeWithProductButton(equipmentPopup);
+    closeWithProductButton(equipmentPopup, { silent: true });
     const sameInfo = railButton && !infoPopup.hidden && infoPopup.dataset.category === railButton.dataset.routingCategory;
     if (sameInfo) event.stopPropagation();
-    if (sameInfo || !railButton) closeWithProductButton(infoPopup);
+    if (sameInfo) closeWithProductButton(infoPopup, { silent: false });
+    else if (!railButton) closeWithProductButton(infoPopup, { silent: true });
   }, { capture: true });
   // 揺り籠は画面いっぱいに左の列を覆うので、開いている間は列を inert にして Tab の focus も届かせない。
   const rail = required('.routing-hub-category-rail', hub);
@@ -800,7 +874,9 @@ export function createHubTerrace() {
   return {
     // ハブの開始の応答の routing_destinations を受け取る（絵の表と id の集合に過不足があれば throw）。
     setDestinations,
-    // 失敗の報せに出す行き先の名（届いた一覧から id で引く・引けなければ throw）。
+    // 作りたい印のサマリをハブの行き先語・上部インジケータ・左列持ち物ボタンへ同期する。
+    syncCraftPins,
+    // 失敗の通知に出す行き先の名（届いた一覧から id で引く・引けなければ throw）。
     destinationLabel(id) {
       return place(id).label;
     },
@@ -813,7 +889,7 @@ export function createHubTerrace() {
       if (wanted !== null) requestAnimationFrame(keepTouchedName);
       return rows;
     },
-    // routing_draining: 行き先が決まった。言葉が灯るあいだは露台の言葉の側の夜を一段沈める。幕の夜を満たすのは nightFallsBy が
+    // routing_draining: 行き先が決まった。言葉が表示されるあいだはハブの言葉の側の夜を一段沈める。幕の夜を満たすのは nightFallsBy が
     // 決める。届いた一覧に無い行き先は throw。
     beginSendoff(destinationId) {
       if (sendoff !== null) throw new Error('hub terrace: a send-off is already under way');
@@ -847,7 +923,7 @@ export function createHubTerrace() {
         }, Math.max(0, at - Date.now() - fillMs));
       });
     },
-    // 読み込みの箱へ行く道（後処理の止まりからやり直した送り出し・言葉の流れない送り出し）: 露台を夜へ沈め、満ちきったところで
+    // 読み込みの箱へ行く遷移（後処理の止まりからやり直した送り出し・言葉の流れない送り出し）: ハブを夜へ沈め、満ちきったところで
     // 解決する。箱が出たら幕は箱の夜へ薄れて上がり、ハブへ戻ったら上がる。
     sinkForLoadingBox() {
       if (sendoff !== null) throw new Error('hub terrace: a send-off is already under way');
@@ -857,13 +933,13 @@ export function createHubTerrace() {
       fillCurtain({ instant: false });
       return curtainStill();
     },
-    // 送り出しが途切れた（turn の stream・送り出しの後の失敗）: 幕を上げて露台に戻す。
+    // 送り出しが途切れた（turn の stream・送り出しの後の失敗）: 幕を上げてハブに戻す。
     abortSendoff() {
       if (sendoff === null) return;
       liftCurtain();
     },
-    // showScreen のたびに呼ぶ。ハブを離れたら場所の窓を閉じる。送り出しの間は、ハブを離れたら満たしきり、行き先の画面か
-    // ハブが出たら幕を上げる。箱へ沈める道と区切り（タイトルへ）の道では、読み込みの箱が出たら幕は薄れて上がる。
+    // showScreen のたびに呼ぶ。ハブを離れたら場所プレビューを閉じる。送り出しの間は、ハブを離れたら満たしきり、行き先の画面か
+    // ハブが出たら幕を上げる。箱へ沈める遷移と区切り（タイトルへ）の遷移では、読み込みの箱が出たら幕は薄れて上がる。
     screenShown(name) {
       if (name !== 'routing-hub') wantWindow(null);
       if (sendoff === null) return;
@@ -877,8 +953,8 @@ export function createHubTerrace() {
       if (name === 'academy-loading' && (sendoff.toBox || sendoff.destinationId === 'title')) clearCurtain();
       else if (name !== 'academy-loading') liftCurtain();
     },
-    // 行き先へ入る待ちを幕の上に置く（app.js の raiseSendoffPlaceVeil）: 画面は露台のまま、幕を満たしきってハブを離れたことにする。
-    // 待ちは満ちた夜から上がる。幕は行き先の画面（またはハブ）が出たところで上がる。
+    // 行き先へ入る待機幕を幕の上に置く（app.js の raiseSendoffPlaceVeil）: 画面はハブのまま、幕を満たしきってハブを離れたことにする。
+    // 待機幕は満ちた夜から上がる。幕は行き先の画面（またはハブ）が出たところで上がる。
     holdCurtainForWait() {
       if (sendoff === null) throw new Error('hub terrace: no send-off curtain to wait over');
       leaveHub();

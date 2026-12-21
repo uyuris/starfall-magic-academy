@@ -1,4 +1,4 @@
-// Pure layout math for the dungeon (実践) map: tile size, the follow margin, and the
+// Pure layout math for the dungeon map: tile size, the follow margin, and the
 // deadzone camera offset. These hold no DOM reference — app.js measures the viewport and
 // feeds the numbers in, then applies the result to `--dn-cell` and the board transform — so
 // the camera/scale/boundary logic is unit-testable headless.

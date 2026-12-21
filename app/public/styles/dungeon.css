@@ -1,0 +1,467 @@
+/* ===== Dungeon ===== */
+
+/* ── ダンジョン (#academy-dungeon-screen) ──────────────────────────────────────────────────────────────
+   盤が画面の主役で、縁は黒曜の地へ溶ける。右の細い柱は枠で区切らず、余白と文字の濃さだけで上（階と札）・中（会話と
+   出来事の記録）・下（魔法と持ち物）を分ける。色は黒曜と琥珀。The screen owns a self-contained --dungeon-* token scope:
+   the ONLY literal colors live in this one block (test-by-token), so the shared --routing-* / --cd-* / --alchemy-* /
+   --training-* / 学院 token layers stay byte-equal. A color that the rules need at several alphas is held as its channels
+   (`--dungeon-<name>-rgb`) and read as rgb(var(--dungeon-<name>-rgb) / <alpha>). The layout lengths the board computes
+   (--dn-cell / --dn-gap / --dn-cols …) are not colors and live on the nodes that own them. */
+.dungeon-screen {
+  /* 地・字・琥珀 */
+  --dungeon-bg-0: #0c0e13;
+  --dungeon-ink: var(--day-ink);
+  --dungeon-ink-strong: var(--day-ink-strong);
+  --dungeon-ink-dim: rgb(231 220 196 / 0.6);
+  --dungeon-ink-faint: rgb(231 220 196 / 0.36);
+  --dungeon-amber: var(--day-accent-warm);
+  --dungeon-amber-soft: rgb(240 178 74 / 0.22);
+  --dungeon-amber-line: rgb(240 178 74 / 0.32);
+  --dungeon-danger: var(--day-danger);
+  --dungeon-ally: #9fd4ff;
+  /* 6 属性（敵の輪・魔法の札の下線・消耗品の小瓶） */
+  --dungeon-el-light: #f2e2a6;
+  --dungeon-el-dark: #b9a6d6;
+  --dungeon-el-fire: #ff9a6b;
+  --dungeon-el-water: #8fd0ff;
+  --dungeon-el-earth: #cdab7a;
+  --dungeon-el-wind: #b9f0cf;
+  /* 装備パネルの面（付け替えの区画） */
+  --dungeon-line: rgb(240 178 74 / 0.24);
+  --dungeon-line-soft: rgb(231 220 196 / 0.14);
+  --dungeon-panel: rgb(20 23 30 / 0.74);
+  --dungeon-chip: rgb(26 29 38 / 0.72);
+  --dungeon-inset: rgb(8 9 12 / 0.66);
+  /* 何度もいろいろな濃さで使う色（channels） */
+  --dungeon-shade-rgb: 0 0 0;
+  --dungeon-white-rgb: 255 255 255;
+  --dungeon-ground-rgb: 12 14 19;
+  --dungeon-obsidian-rgb: 8 9 12;
+  --dungeon-rail-rgb: 18 20 26;
+  --dungeon-ink-rgb: 231 220 196;
+  --dungeon-amber-rgb: 240 178 74;
+  --dungeon-amber-deep-rgb: 200 138 44;
+  --dungeon-pale-gold-rgb: 255 226 170;
+  --dungeon-lamp-rgb: 255 190 100;
+  --dungeon-soot-rgb: 8 6 4;
+  --dungeon-stone-sheen-rgb: 255 236 205;
+  --dungeon-stone-mottle-rgb: 255 240 215;
+  --dungeon-face-lip-rgb: 255 225 180;
+  --dungeon-seen-rim-rgb: 150 160 180;
+  --dungeon-ally-rgb: 159 212 255;
+  --dungeon-danger-rgb: 255 138 122;
+  /* 床と壁の三つの濃さ */
+  --dungeon-floor-lit: #5e4a34;
+  --dungeon-floor-seen: #272b33;
+  --dungeon-floor-kept: #5a4632;
+  --dungeon-wall-lit-top: #221a13;
+  --dungeon-wall-lit-face: #4a3829;
+  --dungeon-wall-seen-top: #15171c;
+  --dungeon-wall-seen-face: #22252c;
+  /* 深層（6 階から下）の床と壁と照明: 冷たい青の石と、星脈・結晶の光 */
+  --dungeon-deep-floor-lit: #586c8a;
+  --dungeon-deep-floor-kept: #546784;
+  --dungeon-deep-wall-lit-top: #161d2a;
+  --dungeon-deep-wall-lit-face: #33405a;
+  --dungeon-deep-lamp-rgb: 150 196 255;
+  --dungeon-deep-soot-rgb: 3 5 10;
+  --dungeon-crystal-rgb: 168 208 255;
+  /* 駒・目盛り・演出 */
+  --dungeon-black: #000;
+  --dungeon-white: #fff;
+  --dungeon-badge: #0b0c10;
+  --dungeon-gauge-frame: #050507;
+  --dungeon-gauge-track: #030304;
+  --dungeon-hp-deep: #8e1f1a;
+  --dungeon-hp-mid: #d4432c;
+  --dungeon-hp-bright: #f06a3a;
+  --dungeon-mp-deep: #1d4f96;
+  --dungeon-mp-mid: #3f86d6;
+  --dungeon-mp-bright: #8fd0ff;
+  --dungeon-enemy-ring: #ff7a7a;
+  /* パネルの確認ボタンの字 */
+  --dungeon-dive-ink: #1a1206;
+  /* 拾った物が柱の行に並んだときの一瞬の強調光（JS の animate が読む） */
+  --dungeon-carry-pulse: rgb(240 178 74 / 0.28);
+  --dungeon-carry-pulse-end: rgb(240 178 74 / 0);
+  /* 書体: 地は角ゴシック、見出しと札と数は明朝（ダンジョンの区画の中だけ） */
+  --dungeon-serif: var(--stage-font);
+  --dungeon-sans: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", system-ui, sans-serif;
+  --dn-rail-w: 400px;
+  /* 地の絵の置き方（ビューポート座標・待機層 #place-veil も読む）: 入る前の画面の地は画面を覆う大きさで、真ん中。 */
+  --place-art-size: cover;
+  --place-art-position: center;
+  color: var(--dungeon-ink);
+}
+
+.dungeon-a11y-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Direct-background (いきなり背景) standard: the obsidian ground fills the layout edge-to-edge. The screen is the
+   board's row — the stage (盤) takes the rest and the rail (柱) keeps its width. */
+#academy-dungeon-screen.active {
+  position: relative;
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  font-family: var(--dungeon-sans);
+  background: var(--dungeon-bg-0);
+}
+
+/* Bound the dungeon screen to the stage frame so the rail's journal scrolls inside it.
+   padding:0 so the obsidian ground fills the layout edge-to-edge. */
+body:has(#academy-dungeon-screen.active) .layout {
+  box-sizing: border-box;
+  height: 100%;
+  max-width: none;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* The dungeon container rules below set display: flex/grid. As author styles those override the `hidden`
+   attribute's UA `display: none`; this id-scoped guard (specificity beats the .dn-* class rules) keeps any hidden
+   dungeon element actually hidden, matching the codebase's existing [hidden] guards. */
+#academy-dungeon-screen [hidden] {
+  display: none;
+}
+
+/* The screen's own control reset: the shared button / input chip (reading font, navy fill, 8px radius) does not
+   reach in — every dn-* control draws itself.
+   :where keeps it at element weight so the dn-* classes win. */
+:where(#academy-dungeon-screen) *,
+:where(#academy-dungeon-screen) *::before,
+:where(#academy-dungeon-screen) *::after { box-sizing: border-box; }
+:where(#academy-dungeon-screen) button,
+:where(#academy-dungeon-screen) input { font: inherit; color: inherit; }
+
+
+.dungeon-screen[data-companion="none"] { --dn-rail-w: 260px; }
+
+.dn-el-light { --dn-el: var(--dungeon-el-light); }
+.dn-el-dark { --dn-el: var(--dungeon-el-dark); }
+.dn-el-fire { --dn-el: var(--dungeon-el-fire); }
+.dn-el-water { --dn-el: var(--dungeon-el-water); }
+.dn-el-earth { --dn-el: var(--dungeon-el-earth); }
+.dn-el-wind { --dn-el: var(--dungeon-el-wind); }
+
+/* ── 盤 ────────────────────────────────────────────────────────────────────────────────────────────── */
+.dn-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+
+.dn-viewport {
+  --dn-cell: 72px;
+  --dn-gap: 0px;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  /* 盤の外とまだ見ていない所は、その層の奥行きの絵を深く沈めた地（一度見た所の青灰より暗く保つ）。 */
+  background:
+    radial-gradient(ellipse at center, rgb(var(--dungeon-ground-rgb) / 0.74), rgb(var(--dungeon-ground-rgb) / 0.9)),
+    var(--dn-depth-art) center / cover no-repeat,
+    var(--dungeon-bg-0);
+}
+
+/* 層ごとの絵と照明。浅層（1〜5 階）は石組みの回廊と琥珀の明かり、深層（6 階から下）は岩の洞と星脈・結晶の冷たい光。升目の描き方は
+   同じで、石の絵・光の色・光を受けた壁の縁の色だけが替わる。 */
+.dungeon-screen[data-depth-tier="shallow"] {
+  --dn-depth-art: url("/canonical/dungeon/bg_shallow.png");
+  --dn-tile-floor: url("/canonical/dungeon/tile_floor_shallow.png");
+  --dn-tile-wall: url("/canonical/dungeon/tile_wall_shallow.png");
+  --dn-lit-rim-rgb: var(--dungeon-amber-rgb);
+}
+.dungeon-screen[data-depth-tier="deep"] {
+  --dn-depth-art: url("/canonical/dungeon/bg_deep.png");
+  --dn-tile-floor: url("/canonical/dungeon/tile_floor_deep.png");
+  --dn-tile-wall: url("/canonical/dungeon/tile_wall_deep.png");
+  --dn-lit-rim-rgb: var(--dungeon-crystal-rgb);
+  --dungeon-floor-lit: var(--dungeon-deep-floor-lit);
+  --dungeon-floor-kept: var(--dungeon-deep-floor-kept);
+  --dungeon-wall-lit-top: var(--dungeon-deep-wall-lit-top);
+  --dungeon-wall-lit-face: var(--dungeon-deep-wall-lit-face);
+  --dungeon-lamp-rgb: var(--dungeon-deep-lamp-rgb);
+  --dungeon-soot-rgb: var(--dungeon-deep-soot-rgb);
+}
+
+/* 盤と柱の境目に線を作らない: 盤の右端は地の色へ溶けていく。 */
+.dn-stage::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 56px;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgb(var(--dungeon-ground-rgb) / 0), var(--dungeon-bg-0));
+  z-index: 3;
+}
+
+.dn-board {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transition: transform 0.16s ease-out;
+  will-change: transform;
+}
+
+.dn-tiles {
+  --dn-light-ms: 200ms;
+  display: grid;
+  grid-template-columns: repeat(var(--dn-cols), var(--dn-cell));
+  grid-auto-rows: var(--dn-cell);
+  gap: var(--dn-gap);
+}
+
+/* 升目の石の肌理に掛ける濃さの色。色として登録して、明るさの移ろい（--dn-light-ms）で gradient の中の色も滑らかに移す。 */
+@property --dn-stone-veil {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
+/* 升目の描き方。床は面取りした敷石、壁は床に接する所だけが石組みとして立つ: 下が床の壁は手前に積み石の
+   面を見せ（::before）、それ以外は上面だけ。床に接しない壁は岩の中で、地のまま描かない。床は北・西・東の壁の影を受ける。
+   照度は升目ごとの判定のまま、主人公からの距離で段を下げる（::after の覆い）。三つの濃さの色は下の変数で、照度あり＞一度見た所＞
+   まだ見ていない所（地と同じ）を床・壁の上面・壁の面のそれぞれで守る。 */
+.dn-cell {
+  --dn-tone: transparent;
+  --dn-face-tone: var(--dungeon-bg-0);
+  --dn-rim: transparent;
+  --dn-grain: 0;
+  --dn-stone-veil: var(--dungeon-bg-0);
+  position: relative;
+  background-color: var(--dn-tone);
+  transition: background-color var(--dn-light-ms) linear, --dn-stone-veil var(--dn-light-ms) linear;
+}
+.dn-cell::before, .dn-cell::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dn-light-ms) linear, background-color var(--dn-light-ms) linear;
+}
+.dn-cell.is-seen::before, .dn-cell.is-lit::before { opacity: 1; }
+
+/* 石の絵（層ごとの床・壁のタイル画像）は 2×2 升単位で、升目の位置の偶奇でどの四半分を見せるかが決まり、隣の升目へつながる。絵の上に
+   升目の濃さの色（--dn-tone）を --dn-veil-share の割合で掛けて（--dn-stone-veil）、明るさの三つの濃さを色で保つ: 明るい範囲は絵を
+   明るく見せ、一度見た所は青灰へ深く沈める。まだ見ていない升目は絵を持たず、地が透ける。 */
+.dn-cell.is-seen, .dn-cell.is-lit { --dn-stone-veil: color-mix(in srgb, var(--dn-tone) var(--dn-veil-share), transparent); }
+.dn-tx0 { --dn-tile-x: 0px; }
+.dn-tx1 { --dn-tile-x: calc(var(--dn-cell) * -1); }
+.dn-ty0 { --dn-tile-y: 0px; }
+.dn-ty1 { --dn-tile-y: calc(var(--dn-cell) * -1); }
+
+/* 床: 敷石の面取り（上と左に淡い照り、下と右に陰）と、石ごとの斑（4 通り・階を作るときに升目の位置から決める）。 */
+.dn-floor.is-seen, .dn-floor.is-lit {
+  background-image:
+    radial-gradient(ellipse at var(--dn-mottle-at, 30% 35%), rgb(var(--dungeon-stone-mottle-rgb) / calc(0.05 * var(--dn-grain))), transparent 60%),
+    radial-gradient(ellipse at 75% 80%, rgb(var(--dungeon-shade-rgb) / calc(0.12 * var(--dn-grain))), transparent 55%),
+    linear-gradient(var(--dn-stone-veil), var(--dn-stone-veil)),
+    var(--dn-tile-floor);
+  background-size: auto, auto, auto, calc(var(--dn-cell) * 2) calc(var(--dn-cell) * 2);
+  background-position: 0 0, 0 0, 0 0, var(--dn-tile-x) var(--dn-tile-y);
+  box-shadow:
+    inset 0 1px 0 rgb(var(--dungeon-stone-sheen-rgb) / calc(0.1 * var(--dn-grain))),
+    inset 1px 0 0 rgb(var(--dungeon-stone-sheen-rgb) / calc(0.06 * var(--dn-grain))),
+    inset 0 -2px 0 rgb(var(--dungeon-shade-rgb) / 0.42),
+    inset -2px 0 0 rgb(var(--dungeon-shade-rgb) / 0.3);
+}
+.dn-floor.dn-v1 { --dn-mottle-at: 70% 30%; }
+.dn-floor.dn-v2 { --dn-mottle-at: 55% 65%; }
+.dn-floor.dn-v3 { --dn-mottle-at: 25% 70%; }
+/* 壁の落とす影: 北の壁は床の上端に、西と東の壁は床の横に。 */
+.dn-floor::before {
+  inset: 0;
+  background-image: var(--dn-sh-n, none), var(--dn-sh-w, none), var(--dn-sh-e, none);
+}
+.dn-floor.sh-n { --dn-sh-n: linear-gradient(to bottom, rgb(var(--dungeon-shade-rgb) / 0.55), rgb(var(--dungeon-shade-rgb) / 0.18) 22%, transparent 38%); }
+.dn-floor.sh-w { --dn-sh-w: linear-gradient(to right, rgb(var(--dungeon-shade-rgb) / 0.36), transparent 18%); }
+.dn-floor.sh-e { --dn-sh-e: linear-gradient(to left, rgb(var(--dungeon-shade-rgb) / 0.3), transparent 16%); }
+
+.dn-floor.is-seen { --dn-tone: var(--dungeon-floor-seen); --dn-grain: 0.8; --dn-veil-share: 80%; }
+.dn-floor.is-lit { --dn-tone: var(--dungeon-floor-lit); --dn-grain: 1; --dn-veil-share: 45%; }
+
+/* 壁の上面: 暗い石の天端。床に面した辺だけ、光を受けた縁が細く光る。 */
+.dn-wall.dn-rock { background-color: transparent !important; }
+.dn-wall.dn-rock::before, .dn-wall.dn-rock::after { display: none; }
+.dn-wall.is-seen, .dn-wall.is-lit {
+  background-image:
+    repeating-linear-gradient(115deg, rgb(var(--dungeon-white-rgb) / 0.018) 0 3px, transparent 3px 9px),
+    radial-gradient(ellipse at 40% 30%, rgb(var(--dungeon-white-rgb) / 0.03), transparent 70%),
+    linear-gradient(var(--dn-stone-veil), var(--dn-stone-veil)),
+    var(--dn-tile-wall);
+  background-size: auto, auto, auto, calc(var(--dn-cell) * 2) calc(var(--dn-cell) * 2);
+  background-position: 0 0, 0 0, 0 0, var(--dn-tile-x) var(--dn-tile-y);
+}
+.dn-wall::before {
+  inset: 0;
+  border: 2px solid transparent;
+  border-top-color: var(--dn-rim-n, transparent);
+  border-left-color: var(--dn-rim-w, transparent);
+  border-right-color: var(--dn-rim-e, transparent);
+}
+.dn-wall.rim-n { --dn-rim-n: var(--dn-rim); }
+.dn-wall.rim-w { --dn-rim-w: var(--dn-rim); }
+.dn-wall.rim-e { --dn-rim-e: var(--dn-rim); }
+.dn-wall.is-seen { --dn-tone: var(--dungeon-wall-seen-top); --dn-face-tone: var(--dungeon-wall-seen-face); --dn-rim: rgb(var(--dungeon-seen-rim-rgb) / 0.1); --dn-veil-share: 84%; }
+.dn-wall.is-lit { --dn-tone: var(--dungeon-wall-lit-top); --dn-face-tone: var(--dungeon-wall-lit-face); --dn-rim: rgb(var(--dn-lit-rim-rgb) / 0.3); --dn-veil-share: 55%; }
+
+/* 壁の面: 下が床の壁は、升目の下 44% に手前を向いた積み石の面を見せる（段ごとに目地をずらす）。上は天端の陰で暗く、床へ下りる
+   ほど光を受ける。 */
+.dn-wall.dn-face::before {
+  inset: 56% 0 0 0;
+  border: 0;
+  background-color: var(--dn-face-tone);
+  background-image:
+    linear-gradient(to bottom, rgb(var(--dungeon-shade-rgb) / 0.5), rgb(var(--dungeon-shade-rgb) / 0) 45%),
+    linear-gradient(to bottom, transparent calc(50% - 1px), rgb(var(--dungeon-shade-rgb) / 0.5) calc(50% - 1px), rgb(var(--dungeon-shade-rgb) / 0.5) calc(50% + 1px), transparent calc(50% + 1px)),
+    linear-gradient(to right, transparent calc(30% - 1px), rgb(var(--dungeon-shade-rgb) / 0.45) calc(30% - 1px), rgb(var(--dungeon-shade-rgb) / 0.45) calc(30% + 1px), transparent calc(30% + 1px)),
+    linear-gradient(to right, transparent calc(72% - 1px), rgb(var(--dungeon-shade-rgb) / 0.45) calc(72% - 1px), rgb(var(--dungeon-shade-rgb) / 0.45) calc(72% + 1px), transparent calc(72% + 1px));
+  background-size: 100% 100%, 100% 100%, 100% 50%, 100% 50%;
+  background-position: 0 0, 0 0, 0 0, 0 100%;
+  background-repeat: no-repeat;
+  box-shadow: inset 0 1px 0 rgb(var(--dungeon-shade-rgb) / 0.6), inset 0 -1px 0 rgb(var(--dungeon-face-lip-rgb) / calc(var(--dn-face-lip, 0)));
+}
+.dn-wall.dn-face.is-lit { --dn-face-lip: 0.16; }
+.dn-wall.dn-face.dn-v1::before, .dn-wall.dn-face.dn-v3::before { background-position: 0 0, 0 0, 18% 0, -22% 100%; }
+
+/* 照度の段: 主人公の升目とその隣は琥珀を帯び、離れるほど暗くなる（丸い輪ではなく、照らされている升目だけに掛かる）。 */
+.dn-cell::after {
+  inset: 0;
+  transition: opacity var(--dn-light-ms) linear, background-color var(--dn-light-ms) linear, box-shadow 120ms ease-out;
+}
+.dn-cell.is-lit::after { opacity: 1; background-color: var(--dn-glow); }
+.dn-cell.is-lit[data-l="0"] { --dn-glow: rgb(var(--dungeon-lamp-rgb) / 0.2); }
+.dn-cell.is-lit[data-l="1"] { --dn-glow: rgb(var(--dungeon-lamp-rgb) / 0.08); }
+.dn-cell.is-lit[data-l="2"] { --dn-glow: rgb(var(--dungeon-soot-rgb) / 0.14); }
+.dn-cell.is-lit[data-l="3"] { --dn-glow: rgb(var(--dungeon-soot-rgb) / 0.3); }
+.dn-cell.is-lit[data-l="4"] { --dn-glow: rgb(var(--dungeon-soot-rgb) / 0.44); }
+.dn-cell.is-direct-hover::after {
+  opacity: 1;
+  box-shadow: inset 0 0 0 1px rgb(var(--dungeon-amber-rgb) / 0.35);
+}
+.dn-board.is-direct-hover { cursor: pointer; }
+
+/* 移動経路の足跡と魔法の射線（升目の単位の座標で描く単一の SVG・駒の上に重ねる）: どちらも琥珀の細い線と小さな印だけで、升目は塗らない。 */
+.dn-guide {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--dn-cols) * var(--dn-cell));
+  height: calc(var(--dn-rows) * var(--dn-cell));
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2;
+}
+.dn-trail-print { fill: rgb(var(--dungeon-amber-rgb) / 0.5); }
+.dn-trail-goal, .dn-spell-line, .dn-spell-mark { fill: none; vector-effect: non-scaling-stroke; }
+.dn-trail-goal { stroke: rgb(var(--dungeon-amber-rgb) / 0.45); stroke-width: 1px; }
+.dn-spell-line { stroke: rgb(var(--dungeon-amber-rgb) / 0.75); stroke-width: 1.5px; stroke-linejoin: round; stroke-linecap: round; }
+.dn-spell-mark { stroke: rgb(var(--dungeon-amber-rgb) / 0.85); stroke-width: 1.5px; }
+
+/* 縮小地図: 盤の左上の暗がりに、一度見た床の輪郭と印だけを細い線で置く（地は薄い陰だけ）。押すと階の全体を引いて見る。 */
+.dn-minimap {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  width: 184px;
+  padding: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: rgb(var(--dungeon-obsidian-rgb) / 0.42);
+  opacity: 0.82;
+  cursor: pointer;
+  transition: opacity 160ms ease-out, box-shadow 160ms ease-out;
+  z-index: 4;
+}
+.dn-minimap:hover, .dn-minimap:focus-visible, .dn-minimap[aria-pressed="true"] { opacity: 1; }
+.dn-minimap:focus-visible, .dn-minimap[aria-pressed="true"] { outline: none; box-shadow: 0 0 0 1px rgb(var(--dungeon-amber-rgb) / 0.4); }
+.dungeon-screen:not([data-scene="play"]) .dn-minimap { display: none; }
+.dn-minimap svg { display: block; width: 100%; height: auto; }
+.dn-minimap-outline, .dn-minimap-mark { vector-effect: non-scaling-stroke; stroke-width: 1px; }
+.dn-minimap-outline { fill: none; stroke: rgb(var(--dungeon-seen-rim-rgb) / 0.8); }
+.dn-minimap-mark--entrance, .dn-minimap-mark--companion { fill: none; stroke: rgb(var(--dungeon-seen-rim-rgb) / 1); }
+.dn-minimap-mark--stairs { fill: none; stroke: var(--dungeon-amber); }
+.dn-minimap-mark--player { fill: var(--dungeon-amber); stroke: none; }
+
+/* 階の全体を引いて見ている間: 盤はゆっくり引き、盤の上の声は出さない（引いた盤の上では位置が合わない）。 */
+.dungeon-screen[data-overview="on"] .dn-board { transition: transform 260ms ease-in-out; }
+.dungeon-screen[data-overview="on"] .dn-voices { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .dn-cell::after { transition: none; }
+}
+
+.dn-snap .dn-cell, .dn-snap .dn-cell::before, .dn-snap .dn-cell::after { transition: none !important; }
+
+/* 地物（下り階段・のぼり階段・落ちている物）は一度見た所から見える。照度の段は升目の覆い（::after）が床と同じだけ掛かり、光の縁
+   では色の強さも床に合わせて落とす。一度見た所では床と同じ青灰へ沈む。印ごとの分岐は持たない。 */
+.dn-cell:not(.is-seen):not(.is-lit) > .dn-feature { display: none; }
+.dn-cell.is-lit[data-l="3"] > .dn-feature { filter: saturate(0.75) brightness(0.9); }
+.dn-cell.is-lit[data-l="4"] > .dn-feature { filter: saturate(0.55) brightness(0.8); }
+.dn-cell.is-seen > .dn-feature { filter: grayscale(1) sepia(0.35) hue-rotate(180deg) saturate(0.6) brightness(0.5); }
+
+.dn-feature {
+  position: absolute;
+  inset: 12%;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+}
+
+.dn-feature img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* 下り階段とのぼり階段（各階の入口・撤退できる所）: 床に開いた口として、升目のほぼ全部を占める。 */
+.dn-feature--stairs, .dn-feature--entrance { inset: 5%; }
+
+/* 落ちている物: 床に置かれた物として、足元に接地の影を落とす（絵は升目の中で少し浮かせ、影は床に貼る）。 */
+.dn-feature--item { inset: 20% 22% 24%; }
+.dn-feature--item::before {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: -12%;
+  height: 26%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(var(--dungeon-shade-rgb) / 0.6), rgb(var(--dungeon-shade-rgb) / 0.28) 60%, transparent);
+}
+.dn-feature--item > * { position: relative; }
+.dn-feature--chest { inset: 16% 14% 20%; }
+
+.dn-entities, .dn-effects, .dn-voices {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+}
+.dn-entities { z-index: 2; }
+.dn-effects { z-index: 3; pointer-events: none; }
+.dn-voices { z-index: 4; pointer-events: none; }
+
+.dn-entity {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--dn-cell);
+  height: var(--dn-cell);
+}
+/* 主人公の駒は、滑りの途中で駒が行き違う間も上に描く。 */
+.dn-entity--player { z-index: 1; }
+

@@ -1,0 +1,303 @@
+/* --- brought-item column (持ち込みアイテム only) — a fixed-height section of the right rail. It carries no panel: the
+   item cards sit straight on the venue art, and their words read on each card's own ground. --- */
+.arena-items {
+  display: flex;
+  flex-direction: column;
+  height: 132px;
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  box-sizing: border-box;
+}
+
+.arena-item-column-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 持ち込んだ品が無いときの題「持ち込み」と一文。左端を下の魔法の印の列の左端（帯の内側 16px＋印の内側 6px）にそろえる。 */
+.arena-consumables-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 10px;
+}
+
+.arena-consumables-empty p { margin: 0; }
+.arena-consumables-empty-title { color: var(--arena-ink); font-size: var(--fs-xs); }
+.arena-consumables-empty-note { color: var(--arena-ink-dim); font-size: var(--fs-xs); }
+
+.arena-consumable {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-chip);
+  border: 1px solid currentColor;
+  background: var(--arena-chip);
+  color: var(--arena-ink);
+  cursor: pointer;
+  text-align: left;
+}
+
+.arena-consumable[data-armed="true"] {
+  border-color: var(--arena-crimson);
+  box-shadow: 0 0 0 1px var(--arena-glow);
+}
+
+.arena-consumable:disabled { color: var(--arena-ink-dim); cursor: not-allowed; }
+
+.arena-consumable-name { color: var(--arena-ink-strong); flex-shrink: 0; }
+.arena-consumable-summary { color: var(--arena-ink-dim); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); }
+.arena-consumable-qty { color: var(--arena-crimson-word); flex-shrink: 0; }
+.arena-consumable-note { color: var(--arena-danger); font-size: var(--fs-xs); flex-shrink: 0; }
+
+/* --- dock (spells + heal) — a fixed-height section of the right rail. Its only child is #arena-dock-main, which
+   the match hides on a non-interactive (spectate / resolved) frame; the :has() collapse drops the empty section
+   with it so the rail shows only the log box in that state. --- */
+.arena-dock {
+  display: flex;
+  gap: 18px;
+  padding: 12px 16px;
+  flex: 0 0 auto;
+}
+
+.arena-dock:has(> #arena-dock-main[hidden]) { display: none; }
+
+.arena-dock-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 240px;
+  transition: opacity 160ms ease-out, filter 160ms ease-out;
+}
+
+/* 流れの間は呪文の欄が沈み（押せば残りを畳んで進む）、番が主人公へ戻ると光の筋が一度走る。 */
+.arena-dock-main.is-flowing { opacity: 0.4; filter: saturate(0.5); }
+.arena-dock-streak {
+  position: absolute;
+  inset: -4px 0;
+  background: linear-gradient(90deg, transparent, var(--arena-streak), transparent) no-repeat;
+  background-size: 40% 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.arena-spells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* 呪文と回復: 昼の線画の印（daySigils.svg の day-sigil-<属性>・day-sigil-heal、currentColor）と、その下の消費 MP の数。印は普段は
+   象牙の線で、ホバーとフォーカスで金の線と淡い金の光になる。属性の見分けは絵の形と、印の下の小さな属性色の一点で付ける（回復は
+   一点を持たない）。属性も回復も 30px にそろえる（.venue-screen .terrace-sigil より詳細度の高い id の規則で置く）。 */
+.arena-spell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: none;
+  cursor: pointer;
+}
+
+.arena-dock .arena-spell { color: var(--arena-ink); }
+
+.arena-dock .arena-spell:hover:not(:disabled),
+.arena-dock .arena-spell:focus-visible {
+  outline: none;
+  color: var(--arena-gold-bright);
+}
+
+.arena-dock .arena-spell:focus-visible {
+  outline: 1px solid var(--arena-sigil-ring);
+  outline-offset: 2px;
+}
+
+.arena-spell:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.arena-spell-sigil {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+#academy-arena-screen .arena-spell-sigil svg {
+  display: block;
+  width: 30px;
+  height: 30px;
+  overflow: visible;
+  filter: drop-shadow(0 1px 2px var(--arena-sigil-ground)) drop-shadow(0 0 6px var(--arena-sigil-ground));
+  transition: filter 0.4s ease;
+}
+
+#academy-arena-screen .arena-dock .arena-spell:is(:hover:not(:disabled), :focus-visible) .arena-spell-sigil svg {
+  filter: drop-shadow(0 1px 2px var(--arena-sigil-ground)) drop-shadow(0 0 10px var(--arena-sigil-glow));
+}
+
+/* 属性色の一点（.an-el-* が置く --arena-el）。回復のボタンは .an-el-* を持たないので一点を描かない。 */
+.arena-spell-sigil::after {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--arena-el);
+  box-shadow: 0 0 4px var(--arena-el);
+}
+
+.arena-spell-heal .arena-spell-sigil::after { visibility: hidden; }
+
+.arena-spell-mp { color: var(--arena-ink-dim); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+
+.arena-heal { display: flex; }
+
+/* 属性の色: 持ち込みの札の縁（currentColor）と、魔法の印の下の一点（--arena-el）。 */
+.an-el-light { --arena-el: var(--arena-el-light); color: var(--arena-el-light); }
+.an-el-dark { --arena-el: var(--arena-el-dark); color: var(--arena-el-dark); }
+.an-el-fire { --arena-el: var(--arena-el-fire); color: var(--arena-el-fire); }
+.an-el-water { --arena-el: var(--arena-el-water); color: var(--arena-el-water); }
+.an-el-earth { --arena-el: var(--arena-el-earth); color: var(--arena-el-earth); }
+.an-el-wind { --arena-el: var(--arena-el-wind); color: var(--arena-el-wind); }
+
+@media (prefers-reduced-motion: reduce) {
+  #academy-arena-screen .arena-spell-sigil svg { transition: none; }
+}
+
+/* --- log box: the variable-height section of the right rail. The action log fills the rail's remaining height
+   (min-height: 0 so it scrolls internally, board size stays put); the spectate replay controls sit at its top in
+   the same segment when watching. It carries no panel: the log's lines sit straight on the venue art, and once the
+   log has lines a dusk pool sinks the art under the box, its edge feathered into the art (the table rooms' pool). --- */
+.arena-logbox {
+  --arena-pool-margin: 8px;
+  --arena-pool-feather: 28px;
+  --arena-pool-mask-x: linear-gradient(90deg, transparent 0, #000 var(--arena-pool-feather), #000 calc(100% - var(--arena-pool-feather)), transparent 100%);
+  --arena-pool-mask-y: linear-gradient(180deg, transparent 0, #000 var(--arena-pool-feather), #000 calc(100% - var(--arena-pool-feather)), transparent 100%);
+  position: relative;
+  z-index: 0;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.arena-logbox:has(> .arena-log > p)::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * (var(--arena-pool-margin) + var(--arena-pool-feather)));
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 32px;
+  background: var(--arena-dusk);
+  -webkit-mask-image: var(--arena-pool-mask-x), var(--arena-pool-mask-y);
+  mask-image: var(--arena-pool-mask-x), var(--arena-pool-mask-y);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+.arena-replay-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+}
+
+.arena-replay-info {
+  color: var(--arena-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The 低速/中速/高速 speed toggle inside the replay controls (token-only over the venue art). */
+.arena-replay-speed {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.arena-replay-speed-button .venue-sigil-mark,
+.arena-replay-skip .venue-sigil-mark { width: 24px; height: 24px; }
+
+.arena-replay-speed-button { opacity: 0.55; }
+
+.arena-replay-speed-button.is-selected {
+  opacity: 1;
+}
+
+.arena-replay-speed-button.is-selected .venue-sigil-mark {
+  filter: drop-shadow(0 0 2px var(--arena-sigil-ground)) drop-shadow(0 0 8px var(--venue-accent));
+}
+
+.arena-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 12px;
+  text-shadow: var(--venue-halo);
+}
+
+.arena-log p { margin: 0 0 4px; color: var(--arena-ink); font-size: var(--fs-quiet); }
+.arena-log-note { color: var(--arena-danger); }
+
+/* 記録の行: 属性の一字・手の主 → 相手・数。数は名のすぐ後ろ（右の端へ離さない）。 */
+.arena-log p.arena-log-row { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+.arena-log-el {
+  flex: 0 0 auto;
+  width: 1.5em;
+  text-align: center;
+  font-family: var(--arena-mark-serif);
+  color: var(--arena-ink-dim);
+}
+.arena-log-el[data-element="light"] { color: var(--arena-el-light); }
+.arena-log-el[data-element="dark"] { color: var(--arena-el-dark); }
+.arena-log-el[data-element="fire"] { color: var(--arena-el-fire); }
+.arena-log-el[data-element="water"] { color: var(--arena-el-water); }
+.arena-log-el[data-element="earth"] { color: var(--arena-el-earth); }
+.arena-log-el[data-element="wind"] { color: var(--arena-el-wind); }
+.arena-log-arrow { color: var(--arena-ink-dim); }
+.arena-log-num { font-variant-numeric: tabular-nums; color: var(--arena-ink-strong); }
+.arena-log-row--miss .arena-log-num { color: var(--arena-ink-dim); }
+.arena-log-row--heal .arena-log-num { color: var(--arena-mend-word); }
+.arena-log-row--critical .arena-log-num { color: var(--arena-gold); font-size: var(--fs-body); }
+.arena-log p.arena-log-row--down { display: block; text-align: center; color: var(--arena-crimson-word); letter-spacing: 0.12em; }
+
+.arena-items,
+.arena-item-column-list,
+.arena-log {
+  scrollbar-width: thin;
+  scrollbar-color: var(--arena-inner-glow) transparent;
+}
+
+.arena-items::-webkit-scrollbar,
+.arena-item-column-list::-webkit-scrollbar,
+.arena-log::-webkit-scrollbar {
+  width: 6px;
+}
+
+.arena-items::-webkit-scrollbar-track,
+.arena-item-column-list::-webkit-scrollbar-track,
+.arena-log::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.arena-items::-webkit-scrollbar-thumb,
+.arena-item-column-list::-webkit-scrollbar-thumb,
+.arena-log::-webkit-scrollbar-thumb {
+  background: var(--arena-inner-glow);
+  border-radius: var(--radius-pill);
+}
+
+.arena-items::-webkit-scrollbar-thumb:hover,
+.arena-item-column-list::-webkit-scrollbar-thumb:hover,
+.arena-log::-webkit-scrollbar-thumb:hover {
+  background: var(--arena-glow);
+}
+

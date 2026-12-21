@@ -3,6 +3,7 @@ import { initializeNewPlayArea } from '../playSession.mjs';
 import { creatureEncounterSummary, listCreatureEncounterSummaries } from '../creatureCatalog.mjs';
 import { createStorageApi } from '../storage.mjs';
 import { resolveNewGameScreenRouting } from './playModeRouting.mjs';
+import { withSlotMutationLock } from '../slotMutationLock.mjs';
 
 function storageFor(root) {
   return createStorageApi({ root });
@@ -60,21 +61,23 @@ export function isNewGameRoute(method, pathname) {
 
 export async function handlePlaySessionFieldApi({ req, res, url, context, sendJson, readBody }) {
   if (req.method === 'POST' && url.pathname === '/api/new-game') {
-    // A new game is always routing with a uniformly-random persona variant — the play-mode sidecar (and any
-    // settings-chosen mode/variant) is deliberately not consulted here.
-    const routing = resolveNewGameScreenRouting({ loopScreen: 'academy-map' });
-    const playSession = await initializeNewPlayArea({
-      root: context.root,
-      playMode: routing.active_play_mode.mode,
-      routingPersonaVariant: routing.active_play_mode.routing_persona_variant
-    });
-    context.activeRoot = playSession.root;
-    return sendJson(res, {
-      area: playSession.area,
-      slot: playSession.slot,
-      state: playSession.state,
-      player_parameters: playSession.player_parameters,
-      ...routing
+    return await withSlotMutationLock(context.root, async () => {
+      // A new game is always routing with a uniformly-random persona variant — the play-mode sidecar (and any
+      // settings-chosen mode/variant) is deliberately not consulted here.
+      const routing = resolveNewGameScreenRouting({ loopScreen: 'academy-map' });
+      const playSession = await initializeNewPlayArea({
+        root: context.root,
+        playMode: routing.active_play_mode.mode,
+        routingPersonaVariant: routing.active_play_mode.routing_persona_variant
+      });
+      context.activeRoot = playSession.root;
+      return sendJson(res, {
+        area: playSession.area,
+        slot: playSession.slot,
+        state: playSession.state,
+        player_parameters: playSession.player_parameters,
+        ...routing
+      });
     });
   }
 

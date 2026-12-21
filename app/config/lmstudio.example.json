@@ -3,6 +3,7 @@
   "base_url": "http://127.0.0.1:1234/v1",
   "chat_model": "gemma-4-31b-it",
   "reflection_model": "gemma-4-31b-it",
+  "gemini_model": "gemini-3.8-flash",
   "timeout_ms": 120000,
   "stream": true,
   "thinking_effort": null,

@@ -9,20 +9,21 @@ import {
 import { appendWeeklyActivityFacts } from '../weeklyActivityFacts.mjs';
 import { buildContinuityPromptContext, mergeWorkRecordsById } from './continuityPromptContext.mjs';
 import { faceExpressionChoicesText, faceExpressionSet } from '../faceExpressions.mjs';
-import { buildDungeonCompanionPromptTailContext } from '../dungeon/dungeonEngine.mjs';
+import { buildDungeonCompanionPromptTailContext, buildDungeonMilestoneSituation } from '../dungeon/dungeonEngine.mjs';
 import {
   applyUnconsumedRoutingConversationPointerToState,
   buildRoutingOpeningSmalltalkGuidance,
   buildRoutingPromptSceneFields,
   clearUnconsumedRoutingConversationPointerInState,
   conversationFinalizationStageFields,
+  DUNGEON_SOURCE_TYPE,
   ELIGIBLE_HUB_POINTER_SOURCE_TYPES,
   INJECTED_SCENE_SOURCE_TYPES,
   normalizeRoutingHubContext,
   ROUTING_HUB_SOURCE_TYPE
 } from '../routingMetaContext.mjs';
-import { buildRoutingPersona, routingPersonaDisplayName, ROUTING_PERSONA_CHARACTER_ID } from '../routingPersona.mjs';
-import { isGraduationEndingContext } from '../graduationEnding.mjs';
+import { buildRoutingPersona, readRoutingPersonaKnownPlayerName, ROUTING_PERSONA_KNOWN_PLAYER_NAME_KEY, routingPersonaDisplayName, ROUTING_PERSONA_CHARACTER_ID, withRoutingPersonaKnownPlayerName } from '../routingPersona.mjs';
+import { graduationConversationWeekContext, isGraduationEndingContext, resolveAcademyWeekNumber } from '../graduationEnding.mjs';
 import {
   buildRoutingDestinationNarration,
   parseRoutingDestinationAnswer
@@ -184,40 +185,42 @@ export function applyAcceptedFlags(state, validator) {
   return next;
 }
 
-function academyElapsedWeeksSnapshot(state) {
-  const elapsedWeeks = Number(state?.elapsed_weeks);
-  return Number.isFinite(elapsedWeeks) ? Math.max(0, Math.trunc(elapsedWeeks)) : 0;
+// The week a conversation belongs to is fixed at its start (resolveAcademyWeekNumber is the single derivation): a
+// routing hub conversation is held before the week's action ('pre_action'), a graduation ending conversation takes
+// the graduation week's context, and every other conversation runs inside the week's action ('active_action').
+function academyWeekContextForConversationStart({ state, routingHub }) {
+  if (routingHub) return 'pre_action';
+  if (isGraduationEndingContext(state, null)) return graduationConversationWeekContext(state);
+  return 'active_action';
 }
 
-function academyWeekNumberFromElapsedWeeks(elapsedWeeks) {
-  return Math.max(1, Math.trunc(elapsedWeeks) + 1);
-}
-
-function academyWeekSnapshotFromState(state) {
-  const academyElapsedWeeksAtStart = academyElapsedWeeksSnapshot(state);
+function academyWeekSnapshotFromState(state, { routingHub }) {
+  const context = academyWeekContextForConversationStart({ state, routingHub });
   return {
-    academy_elapsed_weeks_at_start: academyElapsedWeeksAtStart,
-    academy_week_number: academyWeekNumberFromElapsedWeeks(academyElapsedWeeksAtStart)
+    academy_elapsed_weeks_at_start: state.elapsed_weeks,
+    academy_week_number: resolveAcademyWeekNumber(state, { context })
   };
 }
 
-function academyWeekSnapshotForConversation({ conversation, state }) {
-  const fallback = academyWeekSnapshotFromState(state);
-  const weekNumber = Number(conversation?.academy_week_number);
-  const elapsedWeeksAtStart = Number(conversation?.academy_elapsed_weeks_at_start);
-  return {
-    academy_week_number: Number.isInteger(weekNumber) && weekNumber >= 1 ? weekNumber : fallback.academy_week_number,
-    academy_elapsed_weeks_at_start: Number.isInteger(elapsedWeeksAtStart) && elapsedWeeksAtStart >= 0
-      ? elapsedWeeksAtStart
-      : fallback.academy_elapsed_weeks_at_start
-  };
+// An existing conversation carries the week snapshot written at its start; a missing / invalid snapshot is a broken
+// record and throws.
+function academyWeekSnapshotOfConversation(conversation) {
+  const weekNumber = conversation.academy_week_number;
+  const elapsedWeeksAtStart = conversation.academy_elapsed_weeks_at_start;
+  if (!Number.isInteger(weekNumber) || weekNumber < 1) {
+    throw new Error(`conversation ${conversation.id} academy_week_number must be a positive integer: ${JSON.stringify(weekNumber)}`);
+  }
+  if (!Number.isInteger(elapsedWeeksAtStart) || elapsedWeeksAtStart < 0) {
+    throw new Error(`conversation ${conversation.id} academy_elapsed_weeks_at_start must be a non-negative integer: ${JSON.stringify(elapsedWeeksAtStart)}`);
+  }
+  return { academy_week_number: weekNumber, academy_elapsed_weeks_at_start: elapsedWeeksAtStart };
 }
 
 export function renderWorkRecordMarkdown({ id, draft }) {
-  const academyWeekNumber = Number.isInteger(draft.academy_week_number) && draft.academy_week_number >= 1
-    ? draft.academy_week_number
-    : 1;
-  return `# ${draft.title}\n\nID: ${id}\n\n## 第${academyWeekNumber}週のサマリー\n\n${draft.summary}\n`;
+  if (!Number.isInteger(draft.academy_week_number) || draft.academy_week_number < 1) {
+    throw new Error(`work record ${id} academy_week_number must be a positive integer: ${JSON.stringify(draft.academy_week_number)}`);
+  }
+  return `# ${draft.title}\n\nID: ${id}\n\n## 第${draft.academy_week_number}週のサマリー\n\n${draft.summary}\n`;
 }
 
 function clampSentences(text, maxSentences) {
@@ -239,7 +242,7 @@ export function normalizeMemoryRecordForSave({ memoryUpdate, conversation, workR
 
 async function defaultChatProvider({ playerInput } = {}) {
   if (playerInput === null) return '……はい。まずはこの場所の様子を、落ち着いて見てみましょう。';
-  return '……はい。今の話を手がかりに、目の前の状況から一つずつ確かめます。';
+  return '……はい。今の話を手がかりに、目の前の状況から一つずつ確認します。';
 }
 
 function makeConversationId(now) {
@@ -277,18 +280,18 @@ function firstAssistantText(conversation) {
 export function buildEmotionChoicePrompt({ profile, currentConversation = [], playerInput }) {
   if (!profile?.display_name) throw new Error('profile.display_name is required');
   const conversationText = currentConversation.length === 0 ? '- なし' : currentConversation.map((message) => {
-    const speaker = message.role === 'assistant' ? profile.display_name : 'プレイヤー';
+    const speaker = message.role === 'assistant' ? profile.display_name : '主人公';
     return `- ${speaker}: ${message.content}`;
   }).join('\n');
   return [
-    `次のプレイヤー入力を受け取った直後の${profile.display_name}の感情を、顔アイコン用に1つだけ選ぶ。`,
+    `次の主人公の入力を受け取った直後の${profile.display_name}の感情を、顔アイコン用に1つだけ選ぶ。`,
     `使えるexpression: ${faceExpressionChoicesText}`,
     '返答本文はまだ書かない。JSONのexpressionだけを返す。',
     '',
     '直前までの会話:',
     conversationText,
     '',
-    `プレイヤーの発言: ${playerInput ?? ''}`
+    `主人公の発言: ${playerInput ?? ''}`
   ].join('\n');
 }
 
@@ -328,7 +331,7 @@ async function defaultStageMoveCutoffProvider({ profile } = {}) {
 }
 
 async function defaultStageMoveOpeningProvider({ profile } = {}) {
-  return `${profile?.display_name ?? '相手'}は、新しい場所の様子を静かに確かめた。`;
+  return `${profile?.display_name ?? '相手'}は、新しい場所の様子を静かに確認した。`;
 }
 
 function assertRoutingDestinationProvider(provider) {
@@ -553,7 +556,7 @@ async function defaultMemoryUpdateProvider({ conversation, workRecordId, now }) 
       character_id: conversation.character_id,
       visibility: 'character_known',
       type: 'relationship_change',
-      text: `リナは、主人公が「${firstUserText(conversation)}」と声をかけたことで、主人公が薬草園の異常を一緒に確かめようとしている相手だと受け止めた。`,
+      text: `リナは、主人公が「${firstUserText(conversation)}」と声をかけたことで、主人公が薬草園の異常を一緒に確認しようとしている相手だと受け止めた。`,
       source_conversation_id: conversation.id,
       work_record_id: workRecordId,
       created_at: now,
@@ -595,7 +598,8 @@ async function defaultWorkRecordProvider({ conversation, workRecordId }) {
         { character_id: conversation.character_id, flag: `knowledge.${conversation.character_id}.player_checked_garden_label`, op: 'set', value: true }
       ],
       warnings: []
-    }
+    },
+    ...(conversation.source_type === ROUTING_HUB_SOURCE_TYPE ? { introduced_player_name: null } : {})
   };
 }
 
@@ -929,6 +933,26 @@ function interpolateEventContextPersonaName(eventContext, displayName) {
   return interpolated;
 }
 
+const UNRESOLVED_TEMPLATE_VARIABLE = /\{\{[^}]*\}\}/;
+
+// The one way an event context reaches a prompt or a conversation record: attach the source work record,
+// interpolate the persona-name token with the speaking profile's display name, and fail fast when an authored
+// field still carries a template variable (an unknown token is an authoring error, not text to show).
+export function resolveEventContextForPrompt({ eventContext, allWorkRecords, displayName }) {
+  const resolved = interpolateEventContextPersonaName(
+    enrichEventContextWithSourceWorkRecord(eventContext, allWorkRecords),
+    displayName
+  );
+  if (!resolved) return resolved;
+  for (const field of EVENT_CONTEXT_PERSONA_NAME_FIELDS) {
+    const unresolved = typeof resolved[field] === 'string' ? resolved[field].match(UNRESOLVED_TEMPLATE_VARIABLE) : null;
+    if (unresolved) {
+      throw new Error(`event context ${field} has an unresolved template variable: ${unresolved[0]}`);
+    }
+  }
+  return resolved;
+}
+
 export async function startInteractionSession({ root, characterId = 'lina' }) {
   if (!root) throw new Error('root is required');
   const actor = resolveDialogueActor(characterId);
@@ -963,11 +987,17 @@ function isGraduationPersonaPhase2({ actorId, routingHubContext, state, activeCo
 // The prompt profile for a guide-persona graduation phase 2. The effective variant must be supplied — a
 // phase-2-with-lina turn that reaches here without a variant is a wiring bug, so fail fast rather than fall
 // back to the disk lina profile.
-function graduationPersonaPromptProfile(graduationPersonaVariant) {
+function graduationPersonaPromptProfile(graduationPersonaVariant, state) {
   if (graduationPersonaVariant === undefined) {
     throw new Error('graduationPersonaVariant is required for the guide graduation phase 2 conversation');
   }
-  return buildRoutingPersona(graduationPersonaVariant);
+  return routingPersonaPromptProfile(graduationPersonaVariant, state);
+}
+
+// The guide persona as the prompt sees it: the variant's persona plus the name the player introduced to it,
+// when the save holds one.
+function routingPersonaPromptProfile(personaVariant, state) {
+  return withRoutingPersonaKnownPlayerName(buildRoutingPersona(personaVariant), readRoutingPersonaKnownPlayerName(state));
 }
 
 async function loadConversationContext({ root, characterId, state, playerInput = '', routingHubContext, graduationPersonaVariant }) {
@@ -1001,17 +1031,17 @@ async function loadConversationContext({ root, characterId, state, playerInput =
     allWorkRecords
   });
   const location = locations.find((item) => item.id === state.current_location_id);
-  const rawEventContext = state.current_interaction_character_id === actorId
-    ? enrichEventContextWithSourceWorkRecord(state.pending_interaction_context ?? null, allWorkRecords)
-    : null;
   const promptProfile = routingHubContext !== undefined
-    ? buildRoutingPersona(routingHubContext.persona_variant)
+    ? routingPersonaPromptProfile(routingHubContext.persona_variant, state)
     : isGraduationPersonaPhase2({ actorId, routingHubContext, state, activeConversation })
-      ? graduationPersonaPromptProfile(graduationPersonaVariant)
+      ? graduationPersonaPromptProfile(graduationPersonaVariant, state)
       : profile;
-  // Interpolate the authored persona-name token in the event context with the speaking profile's
-  // display name, so an event greeting (e.g. the routing opening) names the active variant.
-  const eventContext = interpolateEventContextPersonaName(rawEventContext, promptProfile.display_name);
+  const pendingEventContext = resolveEventContextForPrompt({
+    eventContext: state.pending_interaction_context ?? null,
+    allWorkRecords,
+    displayName: promptProfile.display_name
+  });
+  const eventContext = state.current_interaction_character_id === actorId ? pendingEventContext : null;
   return {
     profile: promptProfile,
     actorProfile: profile,
@@ -1023,6 +1053,7 @@ async function loadConversationContext({ root, characterId, state, playerInput =
     activeConversation,
     currentConversation,
     selectedWorkRecords: continuityPromptContext.workRecordsForPrompt,
+    pendingEventContext,
     eventContext
   };
 }
@@ -1194,7 +1225,7 @@ export async function runConversationOpening({
 
   const assistantText = await chatProvider({ prompt, state, profile: context.profile, playerInput: null });
   onAssistantComplete?.({ content: assistantText });
-  const academyWeekSnapshot = academyWeekSnapshotFromState(state);
+  const academyWeekSnapshot = academyWeekSnapshotFromState(state, { routingHub: promptRoutingHubContext !== undefined });
   const conversation = {
     id: requestedConversationId ?? assertValidConversationId(makeConversationId(now)),
     character_id: context.actor.id,
@@ -1209,7 +1240,7 @@ export async function runConversationOpening({
         ? injectedRecordScene.source_type
         : state.pending_interaction_context?.source_type ?? 'field',
     event_flag_id: state.pending_interaction_context?.event_flag_id ?? null,
-    event_label: state.pending_interaction_context?.event_label ?? null,
+    event_label: context.pendingEventContext?.event_label ?? null,
     source_conversation_id: state.pending_interaction_context?.source_conversation_id ?? null,
     // The routing hub and an injected-scene session (dungeon / errand / study) are not field locations: the
     // record omits location_id / time_slot (「該当しない」). The hub's 舞台 is a constant recovered at
@@ -1234,6 +1265,109 @@ export async function runConversationOpening({
   await writeJson(root, 'game_data/runtime_state.json', nextState);
 
   return { conversation, state: nextState };
+}
+
+function companionCalloutConflict(message) {
+  const error = new Error(message);
+  error.statusCode = 409;
+  error.errorCode = 'no_companion';
+  return error;
+}
+
+// The dungeon companion's unprompted line at a run milestone (dungeonEngine fireMilestoneCallout). No player
+// utterance: the prompt is the companion's usual character prompt (profile, parameters, memories, skills, work
+// records, the conversation's actor context with its affinity / relationship, and the conversation so far) whose
+// 追加の現在状況 is the milestone situation line followed by the board summary
+// (buildDungeonCompanionPromptTailContext). The line and its expression are appended to the run's companion
+// conversation as one assistant message, so the player's next companion turn continues from it. Runtime state is
+// not written.
+export async function runDungeonCompanionCallout({
+  root,
+  id,
+  characterId,
+  milestone,
+  now = new Date().toISOString(),
+  chatProvider = defaultChatProvider,
+  emotionProvider = defaultEmotionProvider,
+  characterSpeechConstraints = [],
+  dungeonSceneContext
+}) {
+  if (!root) throw new Error('root is required');
+  const conversationId = assertValidConversationId(id);
+  if (!characterId) throw new Error('characterId is required');
+  const injectedRecordScene = injectedConversationRecordScene(dungeonSceneContext);
+  if (injectedRecordScene?.source_type !== DUNGEON_SOURCE_TYPE) {
+    throw new Error('dungeonSceneContext with the dungeon source_type is required for a companion callout');
+  }
+  if (Object.prototype.hasOwnProperty.call(dungeonSceneContext, 'prompt_tail_context')) {
+    throw new Error('a companion callout builds its own prompt_tail_context');
+  }
+
+  const state = await readJson(root, 'game_data/runtime_state.json');
+  const run = state.dungeon_run;
+  if (!run || run.status !== 'active' || run.pending_finalize) throw companionCalloutConflict('no active dungeon run to call out in');
+  if (run.companion?.conversation_id !== conversationId || run.companion.character_id !== characterId) {
+    throw companionCalloutConflict('the callout does not name the active run companion');
+  }
+  if (run.companion.down) throw companionCalloutConflict('a downed companion does not call out');
+  const milestoneSituation = buildDungeonMilestoneSituation(run, milestone);
+
+  const actor = resolveDialogueActor(characterId);
+  const [profile, flags, skillsFile, memories, allWorkRecords, conversation, world] = await Promise.all([
+    readJson(root, `${actor.basePath}/profile.json`),
+    readJson(root, `${actor.basePath}/flags.json`),
+    readSkillsFile(root, actor.id),
+    listJson(root, `${actor.basePath}/memory`),
+    listMarkdownRecords(root, `${actor.basePath}/work_records`),
+    readConversationIfExists(root, conversationId),
+    loadWorldSettings({ root })
+  ]);
+  if (!conversation || conversation.character_id !== actor.id || conversation.source_type !== DUNGEON_SOURCE_TYPE) {
+    throw companionCalloutConflict(`dungeon companion conversation ${conversationId} is not in progress`);
+  }
+  mergeDialogueActorFlagsIntoState({ state, actor, flagsFile: flags });
+  const pendingRecallIds = normalizePendingRecalledWorkRecords(conversation, allWorkRecords).map((entry) => entry.id);
+  const continuityPromptContext = buildContinuityPromptContext({
+    memories,
+    workRecords: mergeWorkRecordsById(
+      selectRelevantWorkRecords(allWorkRecords, milestoneSituation),
+      allWorkRecords.filter((record) => pendingRecallIds.includes(record.id))
+    ),
+    allWorkRecords
+  });
+  const currentConversation = conversation.messages;
+  const promptArgs = {
+    profile,
+    scene: buildPromptScene({
+      world,
+      state,
+      location: null,
+      dungeonSceneContext: {
+        ...dungeonSceneContext,
+        prompt_tail_context: `- いま迎えた節目（これを受けて主人公へ自分から短く声をかける）: ${milestoneSituation}\n${buildDungeonCompanionPromptTailContext(run)}`
+      }
+    }),
+    memories: continuityPromptContext.memoriesForPrompt,
+    skills: skillsFile.skills ?? [],
+    workRecords: continuityPromptContext.workRecordsForPrompt,
+    currentConversation,
+    characterSpeechConstraints,
+    conversationActorContext: conversationActorContextFromActiveConversation(conversation),
+    playerInput: null
+  };
+  const prompt = buildCharacterPrompt(promptArgs);
+  const emotionPrompt = buildCharacterPrompt({ ...promptArgs, turnType: 'emotion_choice' });
+  const emotion = normalizeEmotionChoice(await emotionProvider({ prompt: emotionPrompt, state, profile, playerInput: null, currentConversation }));
+  const assistantText = String(await chatProvider({ prompt, state, profile, playerInput: null, emotion }) ?? '').trim();
+  if (!assistantText) throw new Error('dungeon companion callout generated an empty line');
+
+  const nextConversation = {
+    ...conversation,
+    updated_at: now,
+    messages: [...currentConversation, { role: 'assistant', content: assistantText, ...emotion }]
+  };
+  await writeJson(root, conversationLogPath(conversationId), nextConversation);
+  return { conversation: nextConversation, prompt, milestone_situation: milestoneSituation };
 }
 
 export async function editConversationUserMessage({
@@ -1379,7 +1513,7 @@ export async function runConversationGiftReaction({
     throw new Error(`routing hub gift requires actor ${ROUTING_PERSONA_CHARACTER_ID}`);
   }
   const promptProfile = routingHubContext !== undefined
-    ? buildRoutingPersona(routingHubContext.persona_variant)
+    ? routingPersonaPromptProfile(routingHubContext.persona_variant, state)
     : context.profile;
 
   const promptDungeonSceneContext = dungeonSceneContextForPrompt({ dungeonSceneContext, state });
@@ -1419,11 +1553,19 @@ export async function runConversationGiftReaction({
   };
 }
 
+// One player turn and the reply to it. The player's side comes as exactly one of:
+//   - playerInput: what the player said. The prompt carries it as the protagonist's utterance (主人公の発言) and the
+//     record keeps it as the turn's user line.
+//   - playerEventLine: a line describing what the player did (地の文, e.g. a showcase's 主人公が「…」を見せた。). The
+//     prompt carries no utterance — the turn is generated as a continuation, and the caller states the act as facts
+//     in dungeonSceneContext.prompt_tail_context — while the record keeps the line as the turn's user line, so the
+//     act stays in the transcript from the next turn on.
 export async function runConversationTurn({
   root,
   id,
   characterId = 'lina',
-  playerInput,
+  playerInput: spokenPlayerInput,
+  playerEventLine,
   now = new Date().toISOString(),
   chatProvider = defaultChatProvider,
   emotionProvider = defaultEmotionProvider,
@@ -1457,7 +1599,16 @@ export async function runConversationTurn({
 }) {
   assertPostTurnStatePolicy(postTurnStatePolicy);
   if (!root) throw new Error('root is required');
-  if (!playerInput) throw new Error('playerInput is required');
+  if (spokenPlayerInput !== undefined && playerEventLine !== undefined) {
+    throw new Error('playerInput and playerEventLine are exclusive');
+  }
+  if (playerEventLine !== undefined && (typeof playerEventLine !== 'string' || !playerEventLine.trim())) {
+    throw new Error('playerEventLine must be a non-empty string');
+  }
+  if (playerEventLine === undefined && !spokenPlayerInput) throw new Error('playerInput is required');
+  // The utterance every prompt and provider sees (null for an event turn) and the line the record keeps.
+  const playerInput = playerEventLine === undefined ? spokenPlayerInput : null;
+  const recordedPlayerLine = playerEventLine === undefined ? spokenPlayerInput : playerEventLine;
   const requestedConversationId = id == null ? null : assertValidConversationId(id);
   const promptRoutingHubContext = normalizeRoutingHubContext(routingHubContext);
   // The graduation guide (routing week-50) is a hub-only overlay: it presents the top-N characters and judges
@@ -1526,10 +1677,15 @@ export async function runConversationTurn({
     throw new Error(`${activeConversation.source_type} conversation must be continued with its injected scene`);
   }
   const promptProfile = promptRoutingHubContext !== undefined
-    ? buildRoutingPersona(promptRoutingHubContext.persona_variant)
+    ? routingPersonaPromptProfile(promptRoutingHubContext.persona_variant, state)
     : isGraduationPersonaPhase2({ actorId, routingHubContext: promptRoutingHubContext, state, activeConversation })
-      ? graduationPersonaPromptProfile(graduationPersonaVariant)
+      ? graduationPersonaPromptProfile(graduationPersonaVariant, state)
       : profile;
+  const pendingEventContext = resolveEventContextForPrompt({
+    eventContext: state.pending_interaction_context ?? null,
+    allWorkRecords,
+    displayName: promptProfile.display_name
+  });
   const conversationActorContext = activeConversation
     ? conversationActorContextFromActiveConversation(activeConversation)
     : appendWeeklyActivityFacts(
@@ -1553,9 +1709,7 @@ export async function runConversationTurn({
     currentConversation,
     characterSpeechConstraints,
     conversationActorContext,
-    eventContext: state.current_interaction_character_id === actorId
-      ? enrichEventContextWithSourceWorkRecord(state.pending_interaction_context ?? null, allWorkRecords)
-      : null,
+    eventContext: state.current_interaction_character_id === actorId ? pendingEventContext : null,
     playerInput
   };
   // (A) On a graduation guide continuation turn the persona's speech uses a dedicated final instruction
@@ -1579,7 +1733,7 @@ export async function runConversationTurn({
   onAssistantComplete?.({ content: generatedAssistantText, emotion });
   const provisionalMessages = [
     ...currentConversation,
-    { role: 'user', content: playerInput },
+    { role: 'user', content: recordedPlayerLine },
     { role: 'assistant', content: generatedAssistantText, ...emotion }
   ];
   let continueConversation;
@@ -2051,7 +2205,7 @@ export async function runConversationTurn({
   const recalledWorkRecords = allWorkRecords.filter((record) => recalledWorkRecordIds.includes(record.id));
   const enrichedWorkRecords = mergeWorkRecordsById(continuityPromptContext.workRecordsForPrompt, recalledWorkRecords);
   // The prewarm serves the next turn of this conversation, so a turn that closes the conversation (a character
-  // cutoff, an achieved errand / study circle, a chosen graduation partner, a decided routing send-off) has no
+  // cutoff, an achieved errand / study circle, a settled dorm visit, a chosen graduation partner, a decided routing send-off) has no
   // user for it and does not run it.
   const conversationContinuesAfterTurn = continueConversation && !routingDestinationResult;
   const prewarmPrompt = conversationContinuesAfterTurn && recalledWorkRecords.length > 0
@@ -2065,7 +2219,9 @@ export async function runConversationTurn({
     pendingEntries: pendingRecallEntries,
     recalledIds: recalledWorkRecordIds
   });
-  const academyWeekSnapshot = academyWeekSnapshotForConversation({ conversation: activeConversation, state });
+  const academyWeekSnapshot = activeConversation
+    ? academyWeekSnapshotOfConversation(activeConversation)
+    : academyWeekSnapshotFromState(state, { routingHub: promptRoutingHubContext !== undefined });
   const conversation = {
     id: activeConversation?.id ?? requestedConversationId ?? assertValidConversationId(makeConversationId(now)),
     character_id: actorId,
@@ -2080,7 +2236,7 @@ export async function runConversationTurn({
         ? injectedRecordScene.source_type
         : activeConversation?.source_type ?? state.pending_interaction_context?.source_type ?? 'field',
     event_flag_id: activeConversation?.event_flag_id ?? state.pending_interaction_context?.event_flag_id ?? null,
-    event_label: activeConversation?.event_label ?? state.pending_interaction_context?.event_label ?? null,
+    event_label: activeConversation?.event_label ?? pendingEventContext?.event_label ?? null,
     source_conversation_id: activeConversation?.source_conversation_id ?? state.pending_interaction_context?.source_conversation_id ?? null,
     // The routing hub and an injected-scene session (dungeon / errand / study) are not field locations: the
     // record omits location_id / time_slot (「該当しない」). Neither turn triggers a stage move (routing
@@ -2098,9 +2254,8 @@ export async function runConversationTurn({
     conversation_actor_context: conversationActorContext,
     ...(promptRoutingHubContext !== undefined ? { routing_hub: promptRoutingHubContext } : {}),
     prompt,
-    // A graduation guide, errand, or study circle turn records its judgment in place of the continuation
-    // judgment (each replaces it). Every other turn keeps the continuation record byte-for-byte, so
-    // non-guide / non-errand / non-study-circle records are unchanged.
+    // A graduation guide, errand, or study circle turn records its judgment in place of the
+    // continuation judgment (each replaces it). Every other turn keeps the continuation record byte-for-byte.
     ...(promptRoutingGraduationGuideContext !== undefined
       ? { graduation_guide_judgment: graduationGuideSelectionJudgment }
       : errandJudgmentContext !== undefined
@@ -2395,7 +2550,7 @@ export async function finalizeConversation({
   const actorFlagsFile = await readJsonIfExists(root, `${actor.basePath}/flags.json`);
   mergeDialogueActorFlagsIntoState({ state, actor, flagsFile: actorFlagsFile });
   const workRecordId = `wr_${conversation.id}`;
-  const academyWeekSnapshot = academyWeekSnapshotForConversation({ conversation, state });
+  const academyWeekSnapshot = academyWeekSnapshotOfConversation(conversation);
 
   let memoryUpdate;
   let skillNecessity;
@@ -2892,6 +3047,7 @@ export async function finalizeConversation({
   // event/graduation/new_game and every other source_type keep the pointer untouched.
   if (conversation.source_type === ROUTING_HUB_SOURCE_TYPE) {
     nextState = clearUnconsumedRoutingConversationPointerInState(nextState);
+    nextState = applyIntroducedPlayerNameToState(nextState, workRecordUpdate);
   } else if (ELIGIBLE_HUB_POINTER_SOURCE_TYPES.has(conversation.source_type)) {
     nextState = applyUnconsumedRoutingConversationPointerToState({
       state: nextState,
@@ -2905,6 +3061,20 @@ export async function finalizeConversation({
   }
 
   return { conversation, memory_update: memoryUpdate, skill_update: skillUpdate, work_record_update: workRecordUpdate, stage_reward_update: stageRewardUpdate, money_update: moneyUpdate, buddy_update: buddyUpdate, enemy_update: enemyUpdate, affinity_update: affinityUpdate, mp_reserve_update: mpReserveUpdate, validator, stage_flags: stageFlagJudgment, event_flags: eventFlagJudgment, event_participant_overrides: eventParticipantOverrideJudgment, event_completions: eventCompletionJudgment, state: nextState };
+}
+
+// A hub conversation's work record states the name the player introduced in it (string) or that there was
+// none (null). A new introduction overwrites the guide-known name; none keeps what the guide already knows.
+function applyIntroducedPlayerNameToState(state, workRecordUpdate) {
+  if (!Object.hasOwn(workRecordUpdate ?? {}, 'introduced_player_name')) {
+    throw new Error('routing hub work record update must state introduced_player_name (a name or null)');
+  }
+  const name = workRecordUpdate.introduced_player_name;
+  if (name === null) return state;
+  if (typeof name !== 'string' || name.trim() === '') {
+    throw new Error('routing hub work record introduced_player_name must be a non-empty string or null');
+  }
+  return { ...state, [ROUTING_PERSONA_KNOWN_PLAYER_NAME_KEY]: name };
 }
 
 export async function finalizeConversationAtomic({

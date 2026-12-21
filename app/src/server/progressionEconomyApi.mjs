@@ -2,6 +2,7 @@ import { runTraining, skipTraining } from '../training.mjs';
 import { isRoutingActivePlayMode, resolvePostContentScreen } from '../playMode.mjs';
 import {
   buyShopItem,
+  buyWeeklyShopBargain,
   collectGatheringPoint,
   loadGathering,
   loadInventory,
@@ -11,7 +12,7 @@ import {
   useInventoryItem
 } from '../economy.mjs';
 import { sellEquipmentInstance } from '../equipmentSale.mjs';
-import { startNextAcademyWeek } from '../graduationEnding.mjs';
+import { recordAcademyMapVisitFact, startNextAcademyWeek } from '../graduationEnding.mjs';
 import { ensureSanrinCreaturePlacements } from '../fieldRuntime.mjs';
 import { annotateInventoryItemActions, loadInventoryItemActionSources } from './inventoryUsability.mjs';
 import { resolveAcademyConversationLandingScreen } from './conversationPopupSettingsApi.mjs';
@@ -27,6 +28,7 @@ export function canHandleProgressionEconomyApiRoute(method, pathname) {
     (method === 'POST' && pathname === '/api/gathering/collect') ||
     (method === 'GET' && pathname === '/api/shop') ||
     (method === 'POST' && pathname === '/api/shop/buy') ||
+    (method === 'POST' && pathname === '/api/shop/buy-bargain') ||
     (method === 'POST' && pathname === '/api/shop/sell') ||
     (method === 'POST' && pathname === '/api/shop/sell-equipment')
   );
@@ -35,6 +37,14 @@ export function canHandleProgressionEconomyApiRoute(method, pathname) {
 function resolvePostTrainingScreen(activePlayMode) {
   if (!activePlayMode || typeof activePlayMode !== 'object') throw new Error('activePlayMode is required');
   return resolvePostContentScreen({ mode: activePlayMode.mode, loopScreen: 'academy-map' });
+}
+
+// A routing collect or trade made on the open academy map becomes a fact of that visit (graduationEnding.mjs
+// recordAcademyMapVisitFact), so the guide hears it if the player comes back without entering. It runs after the
+// economy write succeeded, outside the 400 wrapping: a failure to record is a server fault, not a request error.
+async function recordVisitFactWhenRouting({ root, activePlayMode, gathered = null, trade = null }) {
+  if (!isRoutingActivePlayMode(activePlayMode)) return;
+  await recordAcademyMapVisitFact({ root, gathered, trade });
 }
 
 export async function handleProgressionEconomyApi({ req, res, url, context, sendJson, readBody, activePlayMode }) {
@@ -92,30 +102,60 @@ export async function handleProgressionEconomyApi({ req, res, url, context, send
   }
   if (req.method === 'POST' && url.pathname === '/api/gathering/collect') {
     const body = await readBody(req);
+    let result;
     try {
-      return sendJson(res, await collectGatheringPoint({ root, pointId: body.point_id }));
+      result = await collectGatheringPoint({ root, pointId: body.point_id });
     } catch (error) {
       return sendJson(res, { error: error.message }, 400);
     }
+    await recordVisitFactWhenRouting({
+      root,
+      activePlayMode,
+      gathered: {
+        item_name: result.point.material.name,
+        quantity: result.gathered_item.quantity,
+        point_name: result.point.display_name,
+        location_id: result.point.location_id
+      }
+    });
+    return sendJson(res, result);
   }
   if (req.method === 'GET' && url.pathname === '/api/shop') {
     return sendJson(res, await loadShopCatalog({ root }));
   }
   if (req.method === 'POST' && url.pathname === '/api/shop/buy') {
     const body = await readBody(req);
+    let result;
     try {
-      return sendJson(res, await buyShopItem({ root, itemId: body.item_id, quantity: body.quantity }));
+      result = await buyShopItem({ root, itemId: body.item_id, quantity: body.quantity });
     } catch (error) {
       return sendJson(res, { error: error.message }, 400);
     }
+    await recordVisitFactWhenRouting({ root, activePlayMode, trade: { action: 'buy', item_name: result.item.name, quantity: result.quantity } });
+    return sendJson(res, result);
+  }
+  // The weekly bargain is bought whole (one unit, once a week), so the request carries no body fields.
+  // weekly_bargain_sold_out / insufficient_money surface as the 400 error code like the sibling buy route.
+  if (req.method === 'POST' && url.pathname === '/api/shop/buy-bargain') {
+    let result;
+    try {
+      result = await buyWeeklyShopBargain({ root });
+    } catch (error) {
+      return sendJson(res, { error: error.message }, 400);
+    }
+    await recordVisitFactWhenRouting({ root, activePlayMode, trade: { action: 'buy', item_name: result.weekly_bargain.name, quantity: 1 } });
+    return sendJson(res, result);
   }
   if (req.method === 'POST' && url.pathname === '/api/shop/sell') {
     const body = await readBody(req);
+    let result;
     try {
-      return sendJson(res, await sellShopItem({ root, itemId: body.item_id, quantity: body.quantity }));
+      result = await sellShopItem({ root, itemId: body.item_id, quantity: body.quantity });
     } catch (error) {
       return sendJson(res, { error: error.message }, 400);
     }
+    await recordVisitFactWhenRouting({ root, activePlayMode, trade: { action: 'sell', item_name: result.item.name, quantity: result.quantity } });
+    return sendJson(res, result);
   }
   // Equipment instances live in a separate one-off surface (player_equipment.json), not the
   // quantity ledger, so they are sold through their own domain, not sellShopItem. The
@@ -123,10 +163,13 @@ export async function handleProgressionEconomyApi({ req, res, url, context, send
   // surface as the 400 error code, matching the sibling shop-sell wrapping.
   if (req.method === 'POST' && url.pathname === '/api/shop/sell-equipment') {
     const body = await readBody(req);
+    let result;
     try {
-      return sendJson(res, await sellEquipmentInstance({ root, instance_id: body.instance_id }));
+      result = await sellEquipmentInstance({ root, instance_id: body.instance_id });
     } catch (error) {
       return sendJson(res, { error: error.message }, 400);
     }
+    await recordVisitFactWhenRouting({ root, activePlayMode, trade: { action: 'sell', item_name: result.sold_instance.name, quantity: 1 } });
+    return sendJson(res, result);
   }
 }

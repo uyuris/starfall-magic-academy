@@ -2,19 +2,29 @@
 // conversation and generates one NPC utterance per call. It owns the scheduling the 1:1 pipeline does not — which
 // of the three seated participants speaks next — and assembles that speaker's prompt with the SAME parts the 昼会話
 // pipeline uses (buildCharacterPrompt: persona profile, 会話相手コンテキスト snapshot, モデル別発話禁止規則, authored
-// scene, 無改変 final instruction), differing only in that the shared history renders each NPC under its own name.
+// scene, the speaker's own 記憶・変化の記録・過去の記録, 無改変 final instruction), differing only in that the shared
+// history renders each NPC under its own name and the continuity is capped per utterance (loadLoungeSpeakerContinuity).
+// Each speaker's prompt reads only that speaker's own continuity — the other two participants' inner records never
+// enter it.
 // The group record is the authoritative transcript + cursor: every utterance is appended and persisted before the
 // call returns, and the LM is reached only through injected provider seams so the domain flow is testable without a
 // live model.
 
 import { createStorageApi } from '../storage.mjs';
-import { listSelectableCharacterChoices, selectableCharacterPromptProfile } from '../characterCatalog.mjs';
+import {
+  listSelectableCharacterChoices,
+  selectableCharacterDisplaySummary,
+  selectableCharacterPromptProfile
+} from '../characterCatalog.mjs';
+import { characterAffinityPath, normalizeCharacterAffinityFile } from '../affinitySchema.mjs';
 import { loadWorldSettings } from '../worldSettings.mjs';
 import { buildCharacterPrompt } from './promptBuilder.mjs';
 import { buildConversationActorContextSnapshot } from './conversationActorContext.mjs';
+import { buildContinuityPromptContext, sortMemoriesByChronology } from './continuityPromptContext.mjs';
+import { normalizeDialogueActorSkillsFile, resolveDialogueActor } from './dialogueActor.mjs';
 import { normalizeEmotionChoice } from './conversationPipeline.mjs';
 import { parseLoungeContinuationChoice } from './lmStudioClient.mjs';
-import { selectLoungeParticipants } from './loungeParticipants.mjs';
+import { listLoungeInviteCandidates, selectLoungeParticipants } from './loungeParticipants.mjs';
 import { resolveLoungeScene } from './loungeScene.mjs';
 import {
   createLoungeGroupRecord,
@@ -26,6 +36,15 @@ import {
 } from './loungeGroupRecord.mjs';
 
 const CONVERSATION_ID_PATTERN = /^conv_[A-Za-z0-9_-]+$/;
+
+// Per-utterance continuity caps. A lounge speaker reads its most recent LOUNGE_PROMPT_MEMORY_LIMIT memories, of which
+// only the newest LOUNGE_PROMPT_WORK_RECORD_SUBSTITUTIONS is replaced by its work record (the rest stay as the short
+// memory text), and its most recent LOUNGE_PROMPT_SKILL_LIMIT 変化の記録. This keeps one utterance's prompt at or below
+// the 1:1 conversation's continuity size (all memories with the newest three substituted, plus relevance-selected
+// work records and every skill).
+const LOUNGE_PROMPT_MEMORY_LIMIT = 8;
+const LOUNGE_PROMPT_WORK_RECORD_SUBSTITUTIONS = 1;
+const LOUNGE_PROMPT_SKILL_LIMIT = 5;
 
 function assertConversationId(id) {
   const normalized = String(id ?? '').trim();
@@ -74,7 +93,7 @@ function loungeScene(world, record) {
 }
 
 // The shared, speaker-named history handed to buildCharacterPrompt. Each NPC line carries its own speaker_name so
-// the prompt renders「- 話者名: 本文」per NPC; player lines render as プレイヤー (no speaker_name). This is the ONLY
+// the prompt renders「- 話者名: 本文」per NPC; player lines render as 主人公 (no speaker_name). This is the ONLY
 // place the persisted per-message identity is projected into the prompt — it is never completed from a top-level
 // actor.
 function loungePromptHistory(messages) {
@@ -83,17 +102,103 @@ function loungePromptHistory(messages) {
     : { role: 'user', content: message.content }));
 }
 
-// Seats the week's three participants, snapshots each one's actor context (系統知識 + 好感度), draws the week's
+// The speaker's own capped continuity for one utterance, read from that speaker's actor dir only. The memory
+// ordering and the newest-memory → work_record substitution are the shared continuityPromptContext rules the 1:1
+// pipeline uses; skills.json keeps static skills first and appends 変化の記録 chronologically, so the tail is the most
+// recent changes.
+async function loadLoungeSpeakerContinuity({ root, characterId }) {
+  const actor = resolveDialogueActor(characterId);
+  const storage = createStorageApi({ root });
+  const [memories, allWorkRecords, rawSkillsFile] = await Promise.all([
+    storage.listJson(`${actor.basePath}/memory`),
+    storage.listMarkdownRecords(`${actor.basePath}/work_records`),
+    storage.readJsonIfExists(`${actor.basePath}/skills.json`)
+  ]);
+  const continuity = buildContinuityPromptContext({
+    memories: sortMemoriesByChronology(memories).slice(-LOUNGE_PROMPT_MEMORY_LIMIT),
+    allWorkRecords,
+    recentMemoryCount: LOUNGE_PROMPT_WORK_RECORD_SUBSTITUTIONS
+  });
+  return {
+    memories: continuity.memoriesForPrompt,
+    workRecords: continuity.workRecordsForPrompt,
+    skills: normalizeDialogueActorSkillsFile(rawSkillsFile, actor.id).skills.slice(-LOUNGE_PROMPT_SKILL_LIMIT)
+  };
+}
+
+// The selectable roster with each character's player relationship fields (is_buddy / is_enemy / affinity /
+// has_conversation_history) — the same derivation the character roster screen uses: buddy and enemies from
+// runtime_state, affinity and conversation history from each character's affinity file. One runtime_state read plus
+// one affinity read per roster entry.
+async function loungeRelationshipRoster({ root, authoringRoot }) {
+  const storage = createStorageApi({ root });
+  const [choices, state] = await Promise.all([
+    listSelectableCharacterChoices({ root, authoringRoot }),
+    storage.readJson('game_data/runtime_state.json')
+  ]);
+  const buddyId = state.current_buddy_character_id;
+  if (buddyId !== null && typeof buddyId !== 'string') throw new Error('runtime_state.current_buddy_character_id must be a string or null');
+  if (!Array.isArray(state.current_enemy_character_ids)) throw new Error('runtime_state.current_enemy_character_ids must be an array');
+  const enemyIds = new Set(state.current_enemy_character_ids);
+  return Promise.all(choices.map(async (choice) => {
+    const affinityFile = normalizeCharacterAffinityFile(await storage.readJsonIfExists(characterAffinityPath(choice.id)), choice.id);
+    return {
+      character_id: choice.id,
+      character_name: choice.display_name,
+      is_buddy: choice.id === buddyId,
+      is_enemy: enemyIds.has(choice.id),
+      affinity: affinityFile.affinity,
+      has_conversation_history: affinityFile.applied_affinity_conversation_ids.length > 0
+    };
+  }));
+}
+
+// The 縁のある生徒 the player may invite to the lounge table, in listLoungeInviteCandidates order, each with the
+// display fields the invitation picker shows (display name + neutral face). Reads the same relationship roster the
+// participant draw reads, then one display-summary read per candidate.
+export async function listLoungeInviteCandidatesForRoot({ root, authoringRoot = root }) {
+  if (!root) throw new Error('root is required');
+  const candidates = listLoungeInviteCandidates(await loungeRelationshipRoster({ root, authoringRoot }));
+  return Promise.all(candidates.map(async (candidate) => {
+    const summary = await selectableCharacterDisplaySummary({ root, authoringRoot, characterId: candidate.character_id });
+    return {
+      character_id: candidate.character_id,
+      display_name: summary.display_name,
+      face_url: summary.face_url,
+      is_buddy: candidate.is_buddy,
+      is_enemy: candidate.is_enemy,
+      affinity: candidate.affinity
+    };
+  }));
+}
+
+// The 主人公との関係 actor-context section for a seated participant: its buddy / enemy standing with the player, or
+// null when it is neither.
+function loungeRelationshipSection(rosterEntry) {
+  const entries = [];
+  if (rosterEntry.is_buddy) {
+    entries.push({ title: 'バディ', body: '主人公とは互いにバディになると合意した間柄である。' });
+  }
+  if (rosterEntry.is_enemy) {
+    entries.push({ title: 'エネミー', body: '主人公とは互いに相手を敵・明確な対立相手として扱う敵対関係にある。' });
+  }
+  return entries.length === 0 ? null : { title: '主人公との関係', entries };
+}
+
+// Seats the week's three participants (the player's 0..2 invited 縁のある生徒 plus the week draw for the rest),
+// snapshots each one's actor context (系統知識 + 好感度 + 主人公との関係), draws the week's
 // authored scene, and persists the initial record (empty transcript, cursor at round 1 / first NPC). Returns the
-// created record. The participant draw and scene draw are week-seed deterministic, so re-entering the same week
-// reconstructs the same three participants and scene.
-export async function startLoungeGroupConversation({ root, authoringRoot = root, id, week }) {
+// created record. The participant draw (a 縁あり + 面識薄 mix over the roster's player relationship state) and the
+// scene draw are week-seed deterministic, so re-entering the same week with unchanged relationships and the same
+// invitations reconstructs the same three participants and scene. An invalid invitation (selectLoungeParticipants)
+// throws before the record is written.
+export async function startLoungeGroupConversation({ root, authoringRoot = root, id, week, invitedCharacterIds = [] }) {
   if (!root) throw new Error('root is required');
   const conversationId = assertConversationId(id);
   const scene = await resolveLoungeScene({ root, week });
-  const rosterChoices = await listSelectableCharacterChoices({ root, authoringRoot });
-  const roster = rosterChoices.map((choice) => ({ character_id: choice.id, character_name: choice.display_name }));
-  const participants = selectLoungeParticipants({ roster, week });
+  const roster = await loungeRelationshipRoster({ root, authoringRoot });
+  const rosterById = new Map(roster.map((entry) => [entry.character_id, entry]));
+  const participants = selectLoungeParticipants({ roster, week, invitedCharacterIds });
   const conversationActorContexts = [];
   for (const participant of participants) {
     const profile = await selectableCharacterPromptProfile({ root, authoringRoot, characterId: participant.character_id });
@@ -105,7 +210,13 @@ export async function startLoungeGroupConversation({ root, authoringRoot = root,
     if (conversationActorContext === null) {
       throw new Error(`lounge participant actor context is empty: ${participant.character_id}`);
     }
-    conversationActorContexts.push({ character_id: participant.character_id, conversation_actor_context: conversationActorContext });
+    const relationshipSection = loungeRelationshipSection(rosterById.get(participant.character_id));
+    conversationActorContexts.push({
+      character_id: participant.character_id,
+      conversation_actor_context: relationshipSection === null
+        ? conversationActorContext
+        : { sections: [...conversationActorContext.sections, relationshipSection] }
+    });
   }
   const record = createLoungeGroupRecord({
     id: conversationId,
@@ -130,8 +241,8 @@ export async function startLoungeGroupConversation({ root, authoringRoot = root,
 // a single persist at the end of the turn — a malformed judgment output or a departure-generation failure throws
 // before persist, so no half-appended turn is ever written.
 //
-// The prompt for the normal utterance (`buildCharacterPrompt(promptArgs)`) is byte-equivalent to v1: neither the
-// judgment nor the departure-reply prompt modifies the shared history the normal utterance sees.
+// Every prompt of the turn carries the current speaker's own capped continuity (loadLoungeSpeakerContinuity); neither
+// the judgment nor the departure-reply prompt modifies the shared history the normal utterance sees.
 //
 // LM seam:
 //  - `chatProvider` — normal utterance (streamed 1-shot as in v1)
@@ -168,9 +279,10 @@ export async function runLoungeGroupTurn({
   const speaker = currentLoungeSpeaker(record);
   if (!speaker) throw new Error('lounge turn: the player speaks next, there is no NPC utterance to generate');
 
-  const [profile, world] = await Promise.all([
+  const [profile, world, continuity] = await Promise.all([
     selectableCharacterPromptProfile({ root, authoringRoot, characterId: speaker.character_id }),
-    loadWorldSettings({ root })
+    loadWorldSettings({ root }),
+    loadLoungeSpeakerContinuity({ root, characterId: speaker.character_id })
   ]);
   const scene = loungeScene(world, record);
   const conversationActorContext = loungeActorContextFor(record, speaker.character_id);
@@ -178,6 +290,9 @@ export async function runLoungeGroupTurn({
   const promptArgs = {
     profile,
     scene,
+    memories: continuity.memories,
+    skills: continuity.skills,
+    workRecords: continuity.workRecords,
     characterSpeechConstraints,
     conversationActorContext,
     currentConversation,

@@ -1,0 +1,274 @@
+/* ── 採取 ── */
+#gathering-screen {
+  --gathering-band-fade: rgb(28 22 16 / 0.34);
+  --gathering-band-surface: rgb(26 20 14 / 0.78);
+  --gathering-band-deep: rgb(20 15 10 / 0.90);
+  --gathering-band-rim: rgb(240 178 74 / 0.34);
+  --gathering-divider-color: rgb(240 178 74 / 0.30);
+  --gathering-cradle-fill-center: rgb(255 241 207 / 0.14);
+  --gathering-cradle-fill-mid: rgb(28 22 16 / 0.34);
+  --gathering-cradle-fill-edge: rgb(28 22 16 / 0.56);
+  --gathering-cradle-border: rgb(240 178 74 / 0.50);
+  --gathering-cradle-inset: rgb(255 241 207 / 0.14);
+  --gathering-vignette-shadow: 0 8px 22px rgb(0 0 0 / 0.50);
+  --gathering-vignette-hover-shadow: 0 10px 24px rgb(0 0 0 / 0.55), 0 0 14px var(--shelf-glow);
+  --gathering-sigil-ink: var(--day-accent-bright);
+  --gathering-sigil-lit: var(--day-sun);
+  --gathering-sigil-shadow: drop-shadow(0 1px 2px rgb(24 18 12 / 0.85));
+  --gathering-sigil-lit-shadow: drop-shadow(0 1px 2px rgb(24 18 12 / 0.85)) drop-shadow(0 0 8px rgb(242 217 152 / 0.65));
+}
+
+.gathering-spots {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 24px;
+  padding: 40px 32px 24px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    var(--gathering-band-fade) 14%,
+    var(--gathering-band-surface) 38%,
+    var(--gathering-band-deep) 100%
+  );
+  pointer-events: auto;
+}
+
+.gathering-spots::before {
+  content: "";
+  position: absolute;
+  top: 22px;
+  left: 44px;
+  right: 44px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--gathering-band-rim) 12%,
+    var(--gathering-band-rim) 88%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.gathering-group {
+  display: flex;
+  align-items: flex-start;
+  flex: 0 0 auto;
+}
+
+.gathering-group[data-gathering-group="standard"] {
+  gap: 20px;
+}
+
+.gathering-group[data-gathering-group="cradle"] {
+  gap: 18px;
+}
+
+.gathering-group-divider {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 188px;
+  margin-top: 14px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    var(--gathering-divider-color) 22%,
+    var(--gathering-divider-color) 78%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.gathering-spot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 0 0 auto;
+  width: 174px;
+}
+
+.gathering-spot[data-gathering-group="cradle"] {
+  width: 170px;
+}
+
+.gathering-vignette {
+  position: relative;
+  display: block;
+  width: 124px;
+  height: 124px;
+  flex: 0 0 auto;
+}
+
+.gathering-vignette-image {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 2px solid var(--shelf-line);
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: var(--gathering-vignette-shadow);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, box-shadow 180ms ease, opacity 180ms ease;
+}
+
+/* 星の揺り籠の所の円の左上に添える三日月のしるし。所の絵を覆わない小ささに留める。 */
+.gathering-cradle-mark {
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  box-sizing: border-box;
+  width: 34px;
+  height: 34px;
+  padding: 4px;
+  border: 1.5px solid var(--gathering-cradle-border);
+  border-radius: 50%;
+  object-fit: contain;
+  background: radial-gradient(
+    circle,
+    var(--gathering-cradle-fill-center) 0%,
+    var(--gathering-cradle-fill-mid) 64%,
+    var(--gathering-cradle-fill-edge) 100%
+  );
+  box-shadow: inset 0 0 8px var(--gathering-cradle-inset);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.gathering-spot[data-stock="some"]:is(:hover, :focus-within) .gathering-vignette-image {
+  transform: translateY(-3px) scale(1.025);
+  border-color: var(--shelf-star);
+  box-shadow: var(--gathering-vignette-hover-shadow);
+}
+
+/* 山林マップに戻る: 右上の角の戻る（昼の標準アイコン・daySigils.css の .day-sigil-button）を、ほかの画面の角の戻ると同じ 30px で。
+   色の役を採取の棚の色から写し、棚の画面のボタンの既定（shelf.css の .shelf-screen button）が消す字の色と余白を部品のものに戻す
+   （部品の触れたときの光 daySigils.css の規則より弱い詳しさに留める）。 */
+.gathering-screen .shelf-cluster .day-sigil-button {
+  --day-sigil-ink: var(--shelf-ink);
+  --day-sigil-lit: var(--shelf-star);
+  --day-sigil-ground: var(--shelf-ground-bg);
+  --day-sigil-size: 30px;
+  padding: 4px;
+  color: var(--day-sigil-ink);
+}
+
+.gathering-screen .shelf-sigil svg {
+  color: var(--gathering-sigil-ink);
+  filter: var(--gathering-sigil-shadow);
+}
+
+.gathering-screen .shelf-sigil:is(:hover, :focus-visible) svg {
+  color: var(--gathering-sigil-lit);
+  filter: var(--gathering-sigil-lit-shadow);
+}
+
+.gathering-screen .gathering-harvest {
+  position: absolute;
+  right: -5px;
+  bottom: -4px;
+  width: 44px;
+  height: 44px;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease, border-color 180ms ease, opacity 160ms ease;
+}
+
+.gathering-screen .gathering-harvest svg {
+  width: 26px;
+  height: 26px;
+}
+
+.gathering-screen .gathering-harvest:is(:hover, :focus-visible) {
+  transform: translateY(-2px) scale(1.06);
+}
+
+.gathering-screen .gathering-harvest:active {
+  transform: translateY(1px) scale(0.94);
+}
+
+/* 在庫の尽きた所は円が灰に沈む（籠のアイコンは置かれない）。 */
+.gathering-spot[data-stock="none"] :is(.gathering-vignette-image, .gathering-cradle-mark) {
+  opacity: 0.46;
+  filter: grayscale(0.92) brightness(0.82);
+}
+
+.gathering-spot[data-stock="none"] .gathering-label {
+  opacity: 0.64;
+}
+
+#gathering-screen .gathering-label {
+  width: 100%;
+  min-height: 98px;
+  justify-content: flex-start;
+  gap: 5px;
+  margin-top: 10px;
+  border-image: none;
+  text-shadow: var(--shelf-ellipse-shadow);
+  transition: opacity 180ms ease;
+}
+
+#gathering-screen .gathering-label .shelf-label-name {
+  font-size: var(--fs-sm);
+  line-height: 1.3;
+  letter-spacing: 0.03em;
+}
+
+#gathering-screen .gathering-spot[data-gathering-group="cradle"] .gathering-label .shelf-label-name {
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.02em;
+}
+
+.gathering-yield {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  gap: 6px;
+  font-size: var(--fs-sm);
+}
+
+.gathering-yield .shelf-label-value { margin-left: 6px; }
+
+.gathering-yield .shelf-sigil-mark,
+.gathering-yield .shelf-item-image {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+
+.gathering-stock {
+  min-height: 14px;
+  padding: 2px 0;
+  gap: 7px;
+}
+
+.gathering-stock .shelf-diamond { width: 9px; height: 9px; }
+
+/* 採取の通知（#economy-message-box）は下部棚帯（#gathering-points・下端に固定で高さ 296px）に重ねず、その上の空きに表示する。 */
+body:has(#gathering-screen.active) .economy-message-box {
+  bottom: 310px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body:has(#gathering-screen.active) .economy-message-box,
+  body:has(#gathering-screen.active) .economy-message-box.visible {
+    transform: translateX(-50%);
+    transition: opacity 140ms ease;
+  }
+
+  .gathering-vignette-image,
+  .gathering-screen .gathering-harvest {
+    transition: opacity 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  }
+
+  .gathering-spot[data-stock="some"]:is(:hover, :focus-within) .gathering-vignette-image,
+  .gathering-screen .gathering-harvest:is(:hover, :focus-visible),
+  .gathering-screen .gathering-harvest:active {
+    transform: none;
+  }
+}
+

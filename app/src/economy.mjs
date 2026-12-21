@@ -1,42 +1,32 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { createStorageApi } from './storage.mjs';
 import { loadStageFlags } from './stageFlags.mjs';
-import { abilityParameterDefinitions, magicParameterDefinitions } from './parameters.mjs';
 import { loadWorldSettings, updatePlayerParameters } from './worldSettings.mjs';
 import { loadAlchemyDefinitions } from './alchemyDefinitions.mjs';
-import { loadDungeonMaterialDefinitions } from './dungeonMaterialCatalog.mjs';
+import { MATERIAL_ELEMENTS, MATERIAL_TIERS, loadDungeonMaterialDefinitions, materialItemId } from './dungeonMaterialCatalog.mjs';
+import {
+  WEEKLY_GATHERING_SLOT_COUNT,
+  WEEKLY_SHOP_SLOT_TIERS,
+  weeklyGatheringMaterialIds,
+  weeklyShopMaterialIds
+} from './weeklyMaterialRotation.mjs';
 import { loadAuctionInventoryItems } from './routingAuction.mjs';
 import { loadSelfBoostDefinitions } from './auctionEffectItems.mjs';
+import { resolveWeeklyBargainPool, selectWeeklyBargain, slotSeedIdentity } from './weeklyShopBargain.mjs';
 
 const inventoryPath = 'game_data/player_inventory.json';
 const catalogPath = 'game_data/shop_catalog.json';
 const gatheringDefinitionsPath = 'game_data/gathering_points.json';
 const gatheringStockPath = 'game_data/gathering_stock.json';
+const runtimeStatePath = 'game_data/runtime_state.json';
+const weeklyBargainPurchasedWeekKey = 'shop_weekly_bargain_purchased_week';
+const keepsakeItemsFilename = 'keepsake_items.json';
+const keepsakeItemKeys = ['item_id', 'name', 'description', 'icon', 'unsellable'];
 
-const statItemPrice = 10000;
-
-const statItemDefinitions = [
-  ...magicParameterDefinitions.map(({ key, label }) => ({
-    item_id: `${key}_mastery_elixir`,
-    name: `${label.replace('習熟度', '')}の霊薬`,
-    description: `使うと${label}が1上がる。`,
-    buy_price: statItemPrice,
-    sell_price: 0,
-    stat_effect: { group: 'magic', key, amount: 1 }
-  })),
-  ...abilityParameterDefinitions.map(({ key, label }) => ({
-    item_id: `${key}_tonic`,
-    name: `${label}の霊薬`,
-    description: `使うと${label}が1上がる。`,
-    buy_price: statItemPrice,
-    sell_price: 0,
-    stat_effect: { group: 'abilities', key, amount: 1 }
-  }))
-];
-
-const fallbackCatalog = {
-  shop_name: '学院購買部',
-  items: statItemDefinitions
-};
+const dungeonMaterialItemIds = new Set(
+  MATERIAL_ELEMENTS.flatMap((element) => MATERIAL_TIERS.map((tier) => materialItemId(element, tier)))
+);
 
 const fallbackInventory = {
   money: 150,
@@ -50,7 +40,8 @@ const specialRewardItems = [
     name: '妖精さんの人形',
     description: '禁書庫の静かなティータイムのあと、鞄に紛れていた小さな妖精の人形。淡い茶葉の香りがする。',
     buy_price: 0,
-    sell_price: 0
+    sell_price: 0,
+    unsellable: true
   },
   {
     item_id: 'necromancy_book',
@@ -118,6 +109,12 @@ function findCatalogItem(catalog, itemId) {
   return item;
 }
 
+// Lookups over this list take the first definition with a matching item_id, so when an item is defined in
+// more than one source (the star cradle seeds/eggs are in both the shop catalog and the gathering
+// definitions), only the earliest one reaches the decorated inventory and the sell path; the later
+// definitions' fields are not used for that item. The shop catalog comes first because it is the definition
+// the player sees on the shop shelf and the one buyShopItem prices from, so an owned item keeps the shop's
+// name, description, icon, and sell price.
 function sellableItemDefinitions(catalog, stageRewardItems = []) {
   return [...(catalog.items ?? []), ...specialRewardItems, ...stageRewardItems];
 }
@@ -125,6 +122,7 @@ function sellableItemDefinitions(catalog, stageRewardItems = []) {
 function findSellableItem(catalog, stageRewardItems, itemId) {
   const item = sellableItemDefinitions(catalog, stageRewardItems).find((candidate) => candidate.item_id === itemId);
   if (!item) throw new Error('unknown_inventory_item');
+  if (item.unsellable === true) throw new Error('unsellable_item');
   return item;
 }
 
@@ -161,6 +159,7 @@ async function loadAlchemyItems({ root }) {
     item_id: item.item_id,
     name: item.name,
     description: item.description,
+    category: item.category,
     buy_price: 0,
     sell_price: item.category === 'product' ? item.sell_price : 0
   }));
@@ -184,7 +183,26 @@ function nonNegativeInteger(value, fieldName) {
   return normalized;
 }
 
-function normalizeGatheringDefinitions(rawDefinitions) {
+function normalizeGatheringPointMaterial(material) {
+  const hasItemId = Object.prototype.hasOwnProperty.call(material, 'item_id');
+  const hasWeeklySlot = Object.prototype.hasOwnProperty.call(material, 'weekly_material_slot');
+  if (hasItemId === hasWeeklySlot) {
+    throw new Error('gathering_material_requires_exactly_one_of_item_id_or_weekly_material_slot');
+  }
+  const quantity = positiveInteger(material.quantity ?? 1, 'gathering_material_quantity');
+  if (hasItemId) return { item_id: requiredString(material.item_id, 'gathering_material_item_id'), quantity };
+  const slot = material.weekly_material_slot;
+  if (!Number.isInteger(slot) || slot < 0 || slot >= WEEKLY_GATHERING_SLOT_COUNT) {
+    throw new Error(`gathering_weekly_material_slot_out_of_range: ${slot}`);
+  }
+  return { weekly_material_slot: slot, quantity };
+}
+
+// Validates gathering_points.json against the dungeon material catalog. A point supplies either a fixed
+// gathering material (item_id listed in this file's materials) or the week's T1 magic material of one
+// rotation slot (weekly_material_slot, resolved from dungeon_materials.json at load time). Each weekly
+// slot is used by at most one point.
+function normalizeGatheringDefinitions(rawDefinitions, dungeonMaterials) {
   const materials = (rawDefinitions.materials ?? []).map((material) => ({
     item_id: requiredString(material.item_id, 'material_item_id'),
     name: requiredString(material.name ?? material.item_id, 'material_name'),
@@ -195,14 +213,14 @@ function normalizeGatheringDefinitions(rawDefinitions) {
   }));
   const materialIds = new Set();
   for (const material of materials) {
+    if (dungeonMaterialItemIds.has(material.item_id)) throw new Error(`gathering_material_shadows_dungeon_material: ${material.item_id}`);
     if (materialIds.has(material.item_id)) throw new Error(`duplicate_material_item_id: ${material.item_id}`);
     materialIds.add(material.item_id);
   }
 
   const points = (rawDefinitions.points ?? []).map((point) => {
-    const material = point.material ?? {};
-    const itemId = requiredString(material.item_id, 'gathering_material_item_id');
-    if (!materialIds.has(itemId)) throw new Error(`unknown_gathering_material: ${itemId}`);
+    const material = normalizeGatheringPointMaterial(point.material ?? {});
+    if (material.item_id && !materialIds.has(material.item_id)) throw new Error(`unknown_gathering_material: ${material.item_id}`);
     return {
       point_id: requiredString(point.point_id, 'gathering_point_id'),
       location_id: requiredString(point.location_id, 'gathering_location_id'),
@@ -210,22 +228,44 @@ function normalizeGatheringDefinitions(rawDefinitions) {
       description: String(point.description ?? ''),
       image: requiredString(point.image, 'gathering_image'),
       stock_max: positiveInteger(point.stock_max, 'gathering_stock_max'),
-      material: {
-        item_id: itemId,
-        quantity: positiveInteger(material.quantity ?? 1, 'gathering_material_quantity')
-      }
+      material
     };
   });
   const pointIds = new Set();
+  const weeklySlots = new Set();
   for (const point of points) {
     if (pointIds.has(point.point_id)) throw new Error(`duplicate_gathering_point_id: ${point.point_id}`);
     pointIds.add(point.point_id);
+    if (point.material.weekly_material_slot === undefined) continue;
+    if (weeklySlots.has(point.material.weekly_material_slot)) {
+      throw new Error(`duplicate_gathering_weekly_material_slot: ${point.material.weekly_material_slot}`);
+    }
+    weeklySlots.add(point.material.weekly_material_slot);
   }
-  return { materials, points };
+  return {
+    materials,
+    points,
+    dungeonMaterialById: new Map(dungeonMaterials.map((material) => [material.item_id, material]))
+  };
 }
 
-function gatheringMaterialsById(definitions) {
-  return new Map(definitions.materials.map((material) => [material.item_id, material]));
+// Resolves every point's material for the given week: a weekly slot becomes that week's
+// material_<element>_t1, carried with its dungeon_materials.json definition. The returned material
+// lookup covers exactly the materials the week's points supply.
+function resolveGatheringWeek(definitions, elapsedWeeks) {
+  const weeklyIds = definitions.points.some((point) => point.material.weekly_material_slot !== undefined)
+    ? weeklyGatheringMaterialIds(elapsedWeeks)
+    : [];
+  const fixedMaterialById = new Map(definitions.materials.map((material) => [material.item_id, material]));
+  const materialById = new Map();
+  const points = definitions.points.map((point) => {
+    const itemId = point.material.item_id ?? weeklyIds[point.material.weekly_material_slot];
+    const material = fixedMaterialById.get(itemId) ?? definitions.dungeonMaterialById.get(itemId);
+    if (!material) throw new Error(`unknown_gathering_material: ${itemId}`);
+    materialById.set(itemId, material);
+    return { ...point, material: { item_id: itemId, quantity: point.material.quantity } };
+  });
+  return { points, materialById };
 }
 
 function fullGatheringStock(definitions) {
@@ -278,10 +318,9 @@ function decorateGatheringPoint(point, stock, materialById) {
   };
 }
 
-function decorateGathering(definitions, stock) {
-  const materialById = gatheringMaterialsById(definitions);
+function decorateGathering(week, stock) {
   return {
-    points: definitions.points.map((point) => decorateGatheringPoint(point, stock, materialById))
+    points: week.points.map((point) => decorateGatheringPoint(point, stock, week.materialById))
   };
 }
 
@@ -299,6 +338,8 @@ function decorateInventory(inventory, catalog, stageRewardItems = []) {
         sell_price: catalogItem?.sell_price ?? 0,
         ...(catalogItem?.icon ? { icon: catalogItem.icon } : {}),
         ...(catalogItem?.stat_effect ? { stat_effect: catalogItem.stat_effect } : {}),
+        // unsellable is present only on keepsake definitions and the fairy doll; the shop's sell path rejects these.
+        ...(catalogItem?.unsellable === true ? { unsellable: true } : {}),
         // element/tier are present only on dungeon material definitions; their absence
         // is the honest "this item is not a dungeon material", not a masked default.
         ...(catalogItem?.element ? { element: catalogItem.element } : {}),
@@ -347,58 +388,221 @@ function applyRewardGrants(inventory, rewards) {
   return nextInventory;
 }
 
-export async function loadShopCatalog({ root }) {
-  const catalog = await readJsonIfExists(root, catalogPath, fallbackCatalog);
+async function loadElapsedWeeks(root) {
+  const state = await readJson(root, runtimeStatePath);
+  return state.elapsed_weeks;
+}
+
+// The week the save last bought its weekly bargain: absent / null means never; otherwise a non-negative
+// integer no later than the current week (weeks only advance, so a later week is a corrupt save).
+function weeklyBargainPurchasedWeek(state, elapsedWeeks) {
+  const value = state[weeklyBargainPurchasedWeekKey];
+  if (value === undefined || value === null) return null;
+  if (!Number.isInteger(value) || value < 0 || value > elapsedWeeks) {
+    throw new Error(`invalid_${weeklyBargainPurchasedWeekKey}: ${value}`);
+  }
+  return value;
+}
+
+function normalizeWeeklyMaterialSlots(rawSlots) {
+  if (!Array.isArray(rawSlots) || rawSlots.length !== WEEKLY_SHOP_SLOT_TIERS.length) {
+    throw new Error(`shop_weekly_material_slots_must_be_array_of_${WEEKLY_SHOP_SLOT_TIERS.length}`);
+  }
+  return rawSlots.map((slot, index) => {
+    if (slot?.tier !== WEEKLY_SHOP_SLOT_TIERS[index]) {
+      throw new Error(`shop_weekly_material_slot_${index}_tier_must_be_${WEEKLY_SHOP_SLOT_TIERS[index]}`);
+    }
+    return { tier: slot.tier, buy_price: positiveInteger(slot.buy_price, `shop_weekly_material_slot_${index}_buy_price`) };
+  });
+}
+
+// The authored shop shelf from shop_catalog.json: the fixed items only. A missing file is fail-fast.
+// Dungeon materials are never authored here — the weekly material slots borrow dungeon_materials.json
+// entries, so an items[] entry carrying a material_* id is rejected rather than allowed to shadow the
+// catalog's sell_price / icon / element / tier.
+async function loadShopDefinitions({ root }) {
+  const catalog = await readJson(root, catalogPath);
   return {
     shop_name: catalog.shop_name ?? '学院購買部',
-    items: (catalog.items ?? []).map((item) => ({
-      item_id: item.item_id,
-      name: item.name ?? item.item_id,
-      description: item.description ?? '',
-      buy_price: Math.max(0, Math.floor(Number(item.buy_price ?? 0))),
-      sell_price: Math.max(0, Math.floor(Number(item.sell_price ?? 0))),
-      ...(item.stat_effect ? {
-        stat_effect: {
-          group: item.stat_effect.group,
-          key: item.stat_effect.key,
-          amount: Math.max(1, Math.floor(Number(item.stat_effect.amount ?? 1)))
-        }
-      } : {})
-    })).filter((item) => item.item_id)
+    items: (catalog.items ?? []).map((item) => {
+      if (dungeonMaterialItemIds.has(item.item_id)) throw new Error(`shop_item_shadows_dungeon_material: ${item.item_id}`);
+      return {
+        item_id: item.item_id,
+        name: item.name ?? item.item_id,
+        description: item.description ?? '',
+        buy_price: Math.max(0, Math.floor(Number(item.buy_price ?? 0))),
+        sell_price: Math.max(0, Math.floor(Number(item.sell_price ?? 0))),
+        ...(item.icon !== undefined ? { icon: requiredString(item.icon, 'shop_item_icon') } : {}),
+        ...(item.stat_effect ? {
+          stat_effect: {
+            group: item.stat_effect.group,
+            key: item.stat_effect.key,
+            amount: Math.max(1, Math.floor(Number(item.stat_effect.amount ?? 1)))
+          }
+        } : {})
+      };
+    }).filter((item) => item.item_id),
+    weekly_material_slots: catalog.weekly_material_slots
   };
 }
 
+// The week's shelf: the fixed items followed by one dungeon material per weekly slot, carried with its
+// dungeon_materials.json name / description / sell_price / icon / element / tier and the slot's buy
+// price. A buy price at or under the material's sell price would be a resale profit and is fail-fast.
+function weeklyShelf({ definitions, dungeonMaterials, elapsedWeeks }) {
+  const slots = normalizeWeeklyMaterialSlots(definitions.weekly_material_slots);
+  const materialById = new Map(dungeonMaterials.map((material) => [material.item_id, material]));
+  const weeklyItems = weeklyShopMaterialIds(elapsedWeeks).map((itemId, index) => {
+    const material = materialById.get(itemId);
+    if (!material) throw new Error(`unknown_weekly_shop_material: ${itemId}`);
+    if (slots[index].buy_price <= material.sell_price) {
+      throw new Error(`shop_weekly_material_slot_${index}_buy_price_must_exceed_sell_price`);
+    }
+    return { ...material, buy_price: slots[index].buy_price };
+  });
+  return {
+    shop_name: definitions.shop_name,
+    items: [...definitions.items, ...weeklyItems]
+  };
+}
+
+async function loadShopShelf({ root }) {
+  const [definitions, dungeonMaterials, elapsedWeeks] = await Promise.all([
+    loadShopDefinitions({ root }),
+    loadDungeonMaterialDefinitions({ root }),
+    loadElapsedWeeks(root)
+  ]);
+  return weeklyShelf({ definitions, dungeonMaterials, elapsedWeeks });
+}
+
+// The week's 今週の掘り出し物 for this save, resolved against the authored catalogs, plus the runtime
+// state it was read from. sold_out is true once the save bought it this week; a new week draws a new
+// item that is not sold out.
+async function loadWeeklyBargain({ root, definitions, dungeonMaterials, state }) {
+  const [alchemyItems, rawGatheringDefinitions] = await Promise.all([
+    loadAlchemyItems({ root }),
+    readJson(root, gatheringDefinitionsPath)
+  ]);
+  const elapsedWeeks = state.elapsed_weeks;
+  const purchasedWeek = weeklyBargainPurchasedWeek(state, elapsedWeeks);
+  const pool = resolveWeeklyBargainPool({
+    shopItems: definitions.items,
+    dungeonMaterials,
+    alchemyItems,
+    gatheringMaterials: normalizeGatheringDefinitions(rawGatheringDefinitions, dungeonMaterials).materials
+  });
+  const bargain = selectWeeklyBargain({ pool, slotIdentity: slotSeedIdentity(storageApiFor(root)), elapsedWeeks });
+  return { ...bargain, sold_out: purchasedWeek === elapsedWeeks, week: elapsedWeeks };
+}
+
+// The week's shop: the shelf (items) and the save's weekly bargain (weekly_bargain).
+export async function loadShopCatalog({ root }) {
+  const [definitions, dungeonMaterials, state] = await Promise.all([
+    loadShopDefinitions({ root }),
+    loadDungeonMaterialDefinitions({ root }),
+    readJson(root, runtimeStatePath)
+  ]);
+  const shelf = weeklyShelf({ definitions, dungeonMaterials, elapsedWeeks: state.elapsed_weeks });
+  const weeklyBargain = await loadWeeklyBargain({ root, definitions, dungeonMaterials, state });
+  return { ...shelf, weekly_bargain: weeklyBargain };
+}
+
+async function loadGatheringDefinitionsWith({ root, dungeonMaterials }) {
+  return normalizeGatheringDefinitions(await readJson(root, gatheringDefinitionsPath), dungeonMaterials);
+}
+
 export async function loadGatheringDefinitions({ root }) {
-  return normalizeGatheringDefinitions(await readJson(root, gatheringDefinitionsPath));
+  return loadGatheringDefinitionsWith({ root, dungeonMaterials: await loadDungeonMaterialDefinitions({ root }) });
+}
+
+async function loadGatheringWeek({ root }) {
+  const [definitions, elapsedWeeks] = await Promise.all([
+    loadGatheringDefinitions({ root }),
+    loadElapsedWeeks(root)
+  ]);
+  return { definitions, week: resolveGatheringWeek(definitions, elapsedWeeks) };
 }
 
 export async function loadGathering({ root }) {
-  const definitions = await loadGatheringDefinitions({ root });
-  const rawStock = await readJsonIfExists(root, gatheringStockPath, null);
+  const [{ definitions, week }, rawStock] = await Promise.all([
+    loadGatheringWeek({ root }),
+    readJsonIfExists(root, gatheringStockPath, null)
+  ]);
   const stock = normalizeGatheringStock(rawStock, definitions);
-  return decorateGathering(definitions, stock);
+  return decorateGathering(week, stock);
 }
 
 export async function resetGatheringStocks({ root }) {
-  const definitions = await loadGatheringDefinitions({ root });
+  const { definitions, week } = await loadGatheringWeek({ root });
   const stock = fullGatheringStock(definitions);
   await writeJson(root, gatheringStockPath, stock);
-  return decorateGathering(definitions, stock);
+  return decorateGathering(week, stock);
+}
+
+// Authored keepsake items (学院生ゆかりの品): rare finds from a deep dungeon run that open an event with one
+// academy student while held. Strict: every entry has exactly item_id / name / description / icon / unsellable:true,
+// icon is a non-empty string (the item's picture, carried onto the decorated inventory), ids are unique, and a
+// missing file fails fast like the other authored catalogs read from the definitions root.
+function normalizeKeepsakeItems(file) {
+  if (!file || typeof file !== 'object' || Array.isArray(file) || !Array.isArray(file.items)) {
+    throw new Error('keepsake_items.json must be an object with an items array');
+  }
+  if (file.items.length === 0) throw new Error('keepsake_items.json items must not be empty');
+  const seen = new Set();
+  return file.items.map((entry, index) => {
+    const label = `keepsake_items.json items[${index}]`;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error(`${label} must be an object`);
+    const keys = Object.keys(entry).sort();
+    if (keys.join(',') !== [...keepsakeItemKeys].sort().join(',')) {
+      throw new Error(`${label} must have exactly ${keepsakeItemKeys.join(', ')} (got ${keys.join(', ')})`);
+    }
+    for (const key of ['item_id', 'name', 'description']) {
+      if (typeof entry[key] !== 'string' || !entry[key].trim()) throw new Error(`${label}.${key} is required`);
+    }
+    if (typeof entry.icon !== 'string' || !entry.icon.trim()) throw new Error('keepsake_item_icon_required');
+    if (entry.unsellable !== true) throw new Error(`${label}.unsellable must be true`);
+    if (seen.has(entry.item_id)) throw new Error(`${label}.item_id is duplicated: ${entry.item_id}`);
+    seen.add(entry.item_id);
+    return {
+      item_id: entry.item_id,
+      name: entry.name,
+      description: entry.description,
+      icon: entry.icon,
+      unsellable: true,
+      buy_price: 0,
+      sell_price: 0
+    };
+  });
+}
+
+export async function loadKeepsakeItemDefinitions({ root }) {
+  if (!root) throw new Error('root is required');
+  const storage = createStorageApi({ root });
+  const definitionsPath = path.join(storage.paths.definitionsRoot, keepsakeItemsFilename);
+  let raw;
+  try {
+    raw = await fs.readFile(definitionsPath, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') throw new Error(`keepsake items file is missing: ${definitionsPath}`);
+    throw error;
+  }
+  return normalizeKeepsakeItems(JSON.parse(raw));
 }
 
 // The single source of the full non-shop item definition set (stage rewards + gathering
-// materials + alchemy products + dungeon materials) used to enrich a decorated inventory.
+// materials + alchemy products + dungeon materials + auction items + keepsakes) used to enrich a decorated inventory.
 // Every path that returns an inventory rendered directly by the client — loadInventory and
 // the buy/use/sell/consume responses — decorates with this same set so item names,
 // descriptions, sell prices, and dungeon element/tier survive without a GET refetch.
 async function loadFullExtraItemDefinitions({ root }) {
-  const [definitions, gatheringDefinitions, alchemyItems, dungeonMaterials, auctionItems] = await Promise.all([
+  const [definitions, alchemyItems, dungeonMaterials, auctionItems, keepsakeItems] = await Promise.all([
     loadStageFlags({ root }),
-    loadGatheringDefinitions({ root }),
     loadAlchemyItems({ root }),
     loadDungeonMaterialDefinitions({ root }),
-    loadAuctionInventoryItems({ root })
+    loadAuctionInventoryItems({ root }),
+    loadKeepsakeItemDefinitions({ root })
   ]);
+  const gatheringDefinitions = await loadGatheringDefinitionsWith({ root, dungeonMaterials });
   // The star cradle seed/egg items are inventory-defined through the shop catalog (buyable) and the gathering
   // definitions (山林採集), both already merged above, so they enrich and are consumable without a separate
   // source here — no core inventory path takes a hard dependency on the star cradle catalog.
@@ -407,14 +611,15 @@ async function loadFullExtraItemDefinitions({ root }) {
     ...gatheringDefinitions.materials,
     ...alchemyItems,
     ...dungeonMaterials,
-    ...auctionItems
+    ...auctionItems,
+    ...keepsakeItems
   ];
 }
 
 export async function loadInventory({ root }) {
   const [rawInventory, catalog, extraItems] = await Promise.all([
     readJsonIfExists(root, inventoryPath, fallbackInventory),
-    loadShopCatalog({ root }),
+    loadShopDefinitions({ root }),
     loadFullExtraItemDefinitions({ root })
   ]);
   return decorateInventory(normalizeInventory(rawInventory), catalog, extraItems);
@@ -426,7 +631,7 @@ export async function grantInventoryRewards({ root, rewards = [] }) {
     .filter(Boolean);
   const [rawInventory, catalog, definitions] = await Promise.all([
     readJsonIfExists(root, inventoryPath, fallbackInventory),
-    loadShopCatalog({ root }),
+    loadShopDefinitions({ root }),
     loadStageFlags({ root })
   ]);
   const stageRewardItems = stageRewardCatalogItems(definitions);
@@ -489,7 +694,7 @@ export async function grantAllDungeonMaterials({ root }) {
 export async function buyShopItem({ root, itemId, quantity }) {
   const amount = normalizeQuantity(quantity);
   const [catalog, rawInventory, extraItems] = await Promise.all([
-    loadShopCatalog({ root }),
+    loadShopShelf({ root }),
     readJsonIfExists(root, inventoryPath, fallbackInventory),
     loadFullExtraItemDefinitions({ root })
   ]);
@@ -502,10 +707,50 @@ export async function buyShopItem({ root, itemId, quantity }) {
   return { item, quantity: amount, inventory: decorateInventory(next, catalog, extraItems) };
 }
 
+// Buys this week's bargain: one unit, once per week. Sold out (already bought this week) is rejected
+// before anything is read for the purchase; insufficient money is rejected by the inventory
+// transaction before any write. The item grant, the money debit, and the purchased-week record are
+// one transaction: runtime_state is written in beforeWrite, and if the inventory write fails the rollback re-reads
+// runtime_state and puts back only the purchased-week key (every other field stays as the fresh read holds it). A
+// purchased-week key no longer holding this week's stamp means another write took it over: nothing is written and
+// the rollback throws.
+export async function buyWeeklyShopBargain({ root }) {
+  const [definitions, dungeonMaterials, state] = await Promise.all([
+    loadShopDefinitions({ root }),
+    loadDungeonMaterialDefinitions({ root }),
+    readJson(root, runtimeStatePath)
+  ]);
+  const bargain = await loadWeeklyBargain({ root, definitions, dungeonMaterials, state });
+  if (bargain.sold_out) throw new Error('weekly_bargain_sold_out');
+  const nextState = { ...state, [weeklyBargainPurchasedWeekKey]: bargain.week };
+  const result = await consumeInventoryItems({
+    root,
+    itemCosts: [],
+    moneyCost: bargain.buy_price,
+    rewards: [{ item_id: bargain.item_id, quantity: 1 }],
+    beforeWrite: async () => { await writeJson(root, runtimeStatePath, nextState); },
+    rollbackBeforeWrite: async () => {
+      const latest = await readJson(root, runtimeStatePath);
+      if (latest[weeklyBargainPurchasedWeekKey] !== bargain.week) {
+        throw new Error(`runtime_state ${weeklyBargainPurchasedWeekKey} changed before its rollback`);
+      }
+      const restored = { ...latest };
+      if (Object.hasOwn(state, weeklyBargainPurchasedWeekKey)) restored[weeklyBargainPurchasedWeekKey] = state[weeklyBargainPurchasedWeekKey];
+      else delete restored[weeklyBargainPurchasedWeekKey];
+      await writeJson(root, runtimeStatePath, restored);
+    }
+  });
+  return {
+    weekly_bargain: { ...bargain, sold_out: true },
+    inventory: result.inventory,
+    state: nextState
+  };
+}
+
 export async function sellShopItem({ root, itemId, quantity }) {
   const amount = normalizeQuantity(quantity);
   const [catalog, rawInventory, sellableExtraItems] = await Promise.all([
-    loadShopCatalog({ root }),
+    loadShopDefinitions({ root }),
     readJsonIfExists(root, inventoryPath, fallbackInventory),
     loadFullExtraItemDefinitions({ root })
   ]);
@@ -535,7 +780,7 @@ export async function consumeInventoryItems({ root, itemCosts, moneyCost, moneyR
   const money = nonNegativeInteger(moneyCost, 'money_cost');
   const reward = nonNegativeInteger(moneyReward, 'money_reward');
   const [catalog, rawInventory, extraItems] = await Promise.all([
-    loadShopCatalog({ root }),
+    loadShopDefinitions({ root }),
     readJsonIfExists(root, inventoryPath, fallbackInventory),
     loadFullExtraItemDefinitions({ root })
   ]);
@@ -589,15 +834,15 @@ export async function consumeInventoryItems({ root, itemCosts, moneyCost, moneyR
 
 export async function collectGatheringPoint({ root, pointId }) {
   const normalizedPointId = requiredString(pointId, 'gathering_point_id');
-  const definitions = await loadGatheringDefinitions({ root });
-  const point = definitions.points.find((candidate) => candidate.point_id === normalizedPointId);
+  const { definitions, week } = await loadGatheringWeek({ root });
+  const point = week.points.find((candidate) => candidate.point_id === normalizedPointId);
   if (!point) throw new Error('unknown_gathering_point');
 
-  const [rawStock, rawInventory, catalog, stageFlagDefinitions] = await Promise.all([
+  const [rawStock, rawInventory, catalog, extraItems] = await Promise.all([
     readJsonIfExists(root, gatheringStockPath, null),
     readJsonIfExists(root, inventoryPath, fallbackInventory),
-    loadShopCatalog({ root }),
-    loadStageFlags({ root })
+    loadShopDefinitions({ root }),
+    loadFullExtraItemDefinitions({ root })
   ]);
   const stock = normalizeGatheringStock(rawStock, definitions);
   const remaining = stock.stocks[point.point_id];
@@ -616,17 +861,13 @@ export async function collectGatheringPoint({ root, pointId }) {
     point.material.item_id,
     itemQuantity(inventory, point.material.item_id) + point.material.quantity
   );
-  const extraItems = [
-    ...stageRewardCatalogItems(stageFlagDefinitions),
-    ...definitions.materials
-  ];
 
   await writeJson(root, gatheringStockPath, nextStock);
   await writeJson(root, inventoryPath, nextInventory);
   return {
-    point: decorateGatheringPoint(point, nextStock, gatheringMaterialsById(definitions)),
+    point: decorateGatheringPoint(point, nextStock, week.materialById),
     gathered_item: structuredClone(point.material),
-    gathering: decorateGathering(definitions, nextStock),
+    gathering: decorateGathering(week, nextStock),
     inventory: decorateInventory(nextInventory, catalog, extraItems)
   };
 }
@@ -653,7 +894,7 @@ export async function useInventoryItem({ root, itemId, quantity }) {
   // fail-fast）。「全部使う」は所持数を quantity として渡すだけで、専用フラグや silent fallback を持たない。
   const useCount = normalizeQuantity(quantity);
   const [catalog, rawInventory, world, extraItems, selfBoostDefinitions] = await Promise.all([
-    loadShopCatalog({ root }),
+    loadShopDefinitions({ root }),
     readJsonIfExists(root, inventoryPath, fallbackInventory),
     loadWorldSettings({ root }),
     loadFullExtraItemDefinitions({ root }),
@@ -714,7 +955,7 @@ export async function useInventoryItem({ root, itemId, quantity }) {
 
 export async function applyPlayerMoneyDelta({ root, conversationId = null, delta }) {
   const [catalog, rawInventory] = await Promise.all([
-    loadShopCatalog({ root }),
+    loadShopDefinitions({ root }),
     readJsonIfExists(root, inventoryPath, fallbackInventory)
   ]);
   const inventory = normalizeInventory(rawInventory);

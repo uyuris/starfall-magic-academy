@@ -17,7 +17,7 @@
 // atomic rename なので、中途半端な中身の file は残らない）。
 //
 // v2 の検証はこの module の内側に隔離する（exact 8-key・favorite は boolean）。v3 は runtime の現行
-// validator をそのまま通し、変換対象ではなく unchanged と明示する — したがって2回目の apply は変更0件になる。
+// validator でそのまま検証し、変換対象ではなく unchanged と明示する — したがって2回目の apply は変更0件になる。
 // version 1 以下・未知の version は fail（v1 -> v2 の経路は無い）。
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -150,14 +150,14 @@ export async function inspectLibraryCollectionFiles({ root } = {}) {
       afterSurface = upgradeV2Surface(parsed);
       changed = true;
     } else if (parsed.version === LIBRARY_COLLECTION_VERSION) {
-      // 既に v3。現行 validator を通して健全であることを確かめたうえで、変換対象ではないと明示する。
+      // 既に v3。現行 validator で健全であることを確認したうえで、変換対象ではないと明示する。
       validateLibraryCollection(parsed);
       afterSurface = parsed;
       changed = false;
     } else {
       throw new Error(`${relativePath}: unknown library collection version: ${JSON.stringify(parsed.version)}`);
     }
-    // 変換結果は必ず現行 runtime validator を通す（v2 経路も v3 経路も同じ関門を通る）。
+    // 変換結果は必ず現行 runtime validator で検証する（v2 経路も v3 経路も同じ関門を通る）。
     validateLibraryCollection(afterSurface);
 
     const afterText = changed ? serializeSurface(afterSurface) : beforeText;
@@ -185,7 +185,7 @@ export async function inspectLibraryCollectionFiles({ root } = {}) {
   return { root, scan_root: LIBRARY_COLLECTION_SCAN_ROOT, scan_root_present: scanRootPresent, plans };
 }
 
-// 1 file の書き込み: 検査時に読んだ bytes と現物が一致することを確かめてから、同じ directory の一時 file へ
+// 1 file の書き込み: 検査時に読んだ bytes と現物が一致することを確認してから、同じ directory の一時 file へ
 // 書いて rename する（storage.writeJsonAtomic と同じ流儀）。一致しなければ stale input として止める —
 // 変換の最中に save が書き換わったということなので、読み直した plan で判断し直すのが正しい。
 async function writePlanFile(plan) {
@@ -239,7 +239,7 @@ export async function migrateLibraryCollectionV3({ root, mode } = {}) {
 
 const USAGE = 'usage: node scripts/migrate-library-collection-v3.mjs --root <absolute-project-root> --mode <check|apply>';
 
-// 既定値を持たない: 足りない・重なる・知らない綴りは全部エラー。
+// 既定値を持たない: 足りない・重なる・未知の表記は全部エラー。
 export function parseMigrationArgs(argv) {
   let root = null;
   let mode = null;

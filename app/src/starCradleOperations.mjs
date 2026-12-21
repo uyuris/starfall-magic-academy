@@ -2,15 +2,18 @@
 // domain logic. Each operation loads the surface(s), derives the current truth, mutates, and — where inventory
 // is involved — binds the surface write and the inventory write into the ONE atomic economy transaction
 // (consumeInventoryItems' beforeWrite / rollback seam), so a failed inventory write never leaves a half-planted
-// pot or an un-granted harvest. Growth/reveal are pure reads; only the player actions here ever write.
+// pot or an un-granted harvest. Growth/reveal are pure reads; only the player actions here ever write. Every garden
+// write — forward and rollback — is a locked single-slot compare-and-swap (updateStarCradleSlot) against the record
+// read up front, so an action never overwrites another slot and a rollback only undoes its own slot.
 
 import { MATERIAL_ELEMENTS } from './dungeonMaterialCatalog.mjs';
 import { consumeInventoryItems } from './economy.mjs';
 import {
   loadStarCradleSurface,
-  writeStarCradleSurface,
+  updateStarCradleSlot,
   loadStarCradleCreaturesSurface,
-  writeStarCradleCreaturesSurface,
+  appendStarCradleCagedInstance,
+  withdrawStarCradleCagedInstance,
   firstFreeSlot
 } from './starCradleSurface.mjs';
 import {
@@ -95,17 +98,15 @@ export async function plantStarCradleSeed({ root, storage, catalog, itemId, curr
   const record = isPlant
     ? { slot_index: slotIndex, item_id: itemId, planted_week: currentWeek, seed, feed: {} }
     : { slot_index: slotIndex, item_id: itemId, planted_week: currentWeek, seed, feed: {}, name: null, last_byproduct_week: currentWeek };
-  const nextSurface = isPlant
-    ? { ...surface, pots: [...surface.pots, record] }
-    : { ...surface, creatures: [...surface.creatures, record] };
+  const kind = isPlant ? 'pot' : 'creature';
 
   const result = await consumeInventoryItems({
     root,
     itemCosts: [{ item_id: itemId, quantity: 1 }],
     moneyCost: 0,
     rewards: [],
-    beforeWrite: () => writeStarCradleSurface({ storage, surface: nextSurface }),
-    rollbackBeforeWrite: () => writeStarCradleSurface({ storage, surface })
+    beforeWrite: () => updateStarCradleSlot({ storage, kind, slotIndex, expected: null, next: record }),
+    rollbackBeforeWrite: () => updateStarCradleSlot({ storage, kind, slotIndex, expected: record, next: null })
   });
   return { planted: { kind: seedItem.kind, slot_index: slotIndex }, inventory: result.inventory };
 }
@@ -128,16 +129,15 @@ export async function feedStarCradleIndividual({ root, storage, catalog, kind, s
   if (!view.feedable) throw statusError('this individual has already revealed and can no longer be fed', 409, 'STAR_CRADLE_NOT_FEEDABLE');
 
   const nextRecord = { ...record, feed: { ...record.feed, [element]: (record.feed[element] ?? 0) + 1 } };
-  const nextRecords = records.map((entry) => (entry.slot_index === slotIndex ? nextRecord : entry));
-  const nextSurface = isPlant ? { ...surface, pots: nextRecords } : { ...surface, creatures: nextRecords };
+  const slotKind = isPlant ? 'pot' : 'creature';
 
   const result = await consumeInventoryItems({
     root,
     itemCosts: [{ item_id: materialItemId, quantity: 1 }],
     moneyCost: 0,
     rewards: [],
-    beforeWrite: () => writeStarCradleSurface({ storage, surface: nextSurface }),
-    rollbackBeforeWrite: () => writeStarCradleSurface({ storage, surface })
+    beforeWrite: () => updateStarCradleSlot({ storage, kind: slotKind, slotIndex, expected: record, next: nextRecord }),
+    rollbackBeforeWrite: () => updateStarCradleSlot({ storage, kind: slotKind, slotIndex, expected: nextRecord, next: record })
   });
   const nextView = isPlant ? plantView(catalog, nextRecord, currentWeek) : creatureView(catalog, nextRecord, currentWeek);
   return { fed_element: element, individual: nextView, inventory: result.inventory };
@@ -151,15 +151,14 @@ export async function harvestStarCradlePlant({ root, storage, catalog, slotIndex
   const view = plantView(catalog, record, currentWeek);
   if (!view.revealed) throw statusError('the plant has not bloomed yet', 409, 'STAR_CRADLE_NOT_HARVESTABLE');
   const rewards = plantHarvestRewards(catalog, record);
-  const nextSurface = { ...surface, pots: surface.pots.filter((entry) => entry.slot_index !== slotIndex) };
 
   const result = await consumeInventoryItems({
     root,
     itemCosts: [],
     moneyCost: 0,
     rewards,
-    beforeWrite: () => writeStarCradleSurface({ storage, surface: nextSurface }),
-    rollbackBeforeWrite: () => writeStarCradleSurface({ storage, surface })
+    beforeWrite: () => updateStarCradleSlot({ storage, kind: 'pot', slotIndex, expected: record, next: null }),
+    rollbackBeforeWrite: ({ beforeWriteResult: index }) => updateStarCradleSlot({ storage, kind: 'pot', slotIndex, expected: null, next: record, index })
   });
   return { harvested: view.variety, golden: view.golden, rewards: result.granted_rewards, inventory: result.inventory };
 }
@@ -174,42 +173,33 @@ export async function claimStarCradleByproduct({ root, storage, catalog, slotInd
   const { rewards, claimed_weeks } = creatureByproductRewards(catalog, record, currentWeek);
   if (claimed_weeks === 0) throw statusError('no byproducts are due this week', 409, 'STAR_CRADLE_NO_BYPRODUCT');
   const nextRecord = { ...record, last_byproduct_week: currentWeek };
-  const nextSurface = { ...surface, creatures: surface.creatures.map((entry) => (entry.slot_index === slotIndex ? nextRecord : entry)) };
 
   const result = await consumeInventoryItems({
     root,
     itemCosts: [],
     moneyCost: 0,
     rewards,
-    beforeWrite: () => writeStarCradleSurface({ storage, surface: nextSurface }),
-    rollbackBeforeWrite: () => writeStarCradleSurface({ storage, surface })
+    beforeWrite: () => updateStarCradleSlot({ storage, kind: 'creature', slotIndex, expected: record, next: nextRecord }),
+    rollbackBeforeWrite: () => updateStarCradleSlot({ storage, kind: 'creature', slotIndex, expected: nextRecord, next: record })
   });
   return { claimed_weeks, rewards: result.granted_rewards, inventory: result.inventory };
 }
 
-// Names a creature (creatures only; plants show their variety name). Idempotent surface write, no inventory.
+// Names a creature (creatures only; plants show their variety name). One slot write, no inventory.
 export async function nameStarCradleCreature({ storage, catalog, slotIndex, name, currentWeek }) {
   const surface = await loadStarCradleSurface({ storage });
   const record = findRecord(surface.creatures, slotIndex, 'creature');
   const validName = validateStarCradleName(name);
   const nextRecord = { ...record, name: validName };
-  const nextSurface = { ...surface, creatures: surface.creatures.map((entry) => (entry.slot_index === slotIndex ? nextRecord : entry)) };
-  await writeStarCradleSurface({ storage, surface: nextSurface });
+  await updateStarCradleSlot({ storage, kind: 'creature', slotIndex, expected: record, next: nextRecord });
   return { creature: creatureView(catalog, nextRecord, currentWeek) };
 }
 
-// Restores one surface after a two-surface move fails so no half-move persists.
-async function restoreGarden(storage, surface) {
-  await writeStarCradleSurface({ storage, surface });
-}
-
 // Puts an adult resident into a one-off cage item (preserving its seed / feed / name for a lossless round-trip),
-// freeing its garden slot. The garden write lands first; if the caged-surface write fails the garden is restored.
+// freeing its garden slot. The garden slot is emptied first; if the locked caged-surface append fails the creature
+// is put back into that one slot.
 export async function cageStarCradleCreature({ storage, catalog, slotIndex, currentWeek }) {
-  const [surface, cagedSurface] = await Promise.all([
-    loadStarCradleSurface({ storage }),
-    loadStarCradleCreaturesSurface({ storage })
-  ]);
+  const surface = await loadStarCradleSurface({ storage });
   const record = findRecord(surface.creatures, slotIndex, 'creature');
   const view = creatureView(catalog, record, currentWeek);
   if (!view.adult) throw statusError('only an adult creature can be caged', 409, 'STAR_CRADLE_NOT_ADULT');
@@ -221,20 +211,20 @@ export async function cageStarCradleCreature({ storage, catalog, slotIndex, curr
     name: record.name,
     caged_week: currentWeek
   };
-  const nextSurface = { ...surface, creatures: surface.creatures.filter((entry) => entry.slot_index !== slotIndex) };
-  const nextCaged = { ...cagedSurface, instances: [...cagedSurface.instances, instance] };
-  await writeStarCradleSurface({ storage, surface: nextSurface });
+  const index = await updateStarCradleSlot({ storage, kind: 'creature', slotIndex, expected: record, next: null });
   try {
-    await writeStarCradleCreaturesSurface({ storage, surface: nextCaged });
+    await appendStarCradleCagedInstance({ storage, instance });
   } catch (error) {
-    await restoreGarden(storage, surface);
+    await updateStarCradleSlot({ storage, kind: 'creature', slotIndex, expected: null, next: record, index });
     throw error;
   }
   return { caged: cagedView(catalog, instance) };
 }
 
 // Releases a caged creature back into the garden at adulthood (the round-trip reproduces the exact same
-// creature). Fails fast with zero consumption when the creature slots are full or the instance is unknown.
+// creature). Fails fast with zero consumption when the creature slots are full or the instance is unknown. The
+// garden slot is filled first; if the locked caged-surface withdraw fails (the instance changed or left meanwhile)
+// that one slot is emptied again.
 export async function releaseStarCradleCreature({ storage, catalog, instanceId, currentWeek }) {
   const [surface, cagedSurface] = await Promise.all([
     loadStarCradleSurface({ storage }),
@@ -255,13 +245,11 @@ export async function releaseStarCradleCreature({ storage, catalog, instanceId, 
     name: instance.name,
     last_byproduct_week: currentWeek
   };
-  const nextSurface = { ...surface, creatures: [...surface.creatures, record] };
-  const nextCaged = { ...cagedSurface, instances: cagedSurface.instances.filter((entry) => entry.instance_id !== instanceId) };
-  await writeStarCradleSurface({ storage, surface: nextSurface });
+  await updateStarCradleSlot({ storage, kind: 'creature', slotIndex, expected: null, next: record });
   try {
-    await writeStarCradleCreaturesSurface({ storage, surface: nextCaged });
+    await withdrawStarCradleCagedInstance({ storage, source: instance });
   } catch (error) {
-    await restoreGarden(storage, surface);
+    await updateStarCradleSlot({ storage, kind: 'creature', slotIndex, expected: record, next: null });
     throw error;
   }
   return { released: creatureView(catalog, record, currentWeek) };

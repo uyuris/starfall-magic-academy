@@ -1,0 +1,381 @@
+/* ── 表の部屋（調合・工房・錬成室 — .table-room）で分け合う作り ─────────────────────────────────────────────
+   三画面は同じ五つの部品を同じ値で使い、画面ごとに違うのは表の中身の並べ方だけ:
+   1. 地は場所の絵を画面いっぱいに敷く（ぼかさず cover・center）。絵は送り出しの幕と場所の絵の上の待機幕と同じ一枚（app.js が
+      hubTerrace.js の destinationArt から --table-room-art に置く）なので、待つあいだの絵が位置も変えずにそのまま画面の地になる。
+   2. 表の下だけを沈める暗がり。表の矩形から --table-room-pool-margin 広げた角丸の矩形が芯で、その外側の --table-room-pool-feather
+      で部屋の絵へ溶かす（.table-room-table::before が表の実寸についてくる — 表の短い錬成室では暗がりも短い）。箱・枠・板にしない。
+   3. 字は四つの色と細い夜の縁取り（--table-room-halo）で書く。足りる行は左の縁の金の一本線で見分け、足りない値は薔薇色。
+   4. 左上に場所の名（placeHeading.css の .place-heading を見出しの箱 .table-room-place に並べる。その座だけを小さな空気の暗がりで
+      沈める）。状態の行（失敗のアイコン・失敗の一行）は名の脇に出る。
+   5. 右上に出るアイコン（ハブの「今日はここまで」と同じアイコン・名は読み上げにだけ）。 */
+
+/* 表の部屋のアイコンを写す格納先（body の直下・symbol だけを持ち、描かない。待機アイコンも引く）。 */
+.table-room-sigil-symbols {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.table-room {
+  /* 地の絵の置き方（単一舞台 1440×900 基準・#place-veil も読む）: 舞台を覆う大きさで、真ん中。 */
+  --place-art-size: cover;
+  --place-art-position: center;
+  --table-room-night: var(--night-bg-0);
+  --table-room-pool: rgb(5 6 15 / 0.8);
+  --table-room-pool-margin: 36px;
+  --table-room-pool-feather: 72px;
+  --table-room-word: var(--night-ink-strong);
+  --table-room-word-quiet: #c9d1e4;
+  --table-room-word-lack: #b9c0d1;
+  --table-room-word-lack-quiet: #a9b1c4;
+  --table-room-short: #ffaab2;
+  --table-room-amber: #f3d9a6;
+  --table-room-amber-chip: rgb(240 178 74 / 0.16);
+  --table-room-gold: var(--night-gold);
+  --table-room-line: rgb(221 227 246 / 0.12);
+  --table-room-ring: rgb(221 227 246 / 0.28);
+  --table-room-mark-border: rgb(221 227 246 / 0.22);
+  --table-room-mark-glow: rgb(232 200 119 / 0.35);
+  --table-room-scrollbar: rgb(221 227 246 / 0.24);
+  --table-room-row-hover: rgb(232 200 119 / 0.07);
+  --table-room-corner-dusk: radial-gradient(ellipse 250px 110px at 60px 36px, rgb(5 6 15 / 0.86), rgb(5 6 15 / 0.62) 50%, transparent 100%);
+  --table-room-control: rgb(5 6 15 / 0.35);
+  --table-room-halo: 0 0 2px rgb(5 6 15), 0 0 6px rgb(5 6 15 / 0.85);
+  /* 左上の場所の名（placeHeading.css）へ渡す字と暈の色。 */
+  --place-heading-ink: var(--table-room-word-quiet);
+  --place-heading-halo: rgb(5 6 15);
+}
+
+/* 錬成室の添えの字は月光の色。 */
+.academy-atelier-screen.table-room {
+  --table-room-word-quiet: #c7d3e6;
+}
+
+/* Stage-fit: the layout fills #stage-frame so the rows' internal scroll absorbs into the stage height, with no
+   inset (the room's art fills the layout edge to edge). */
+body:has(.table-room.active) .layout {
+  box-sizing: border-box;
+  height: 100%;
+  max-width: none;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.table-room.active {
+  display: block;
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--table-room-night);
+  color: var(--table-room-word);
+  font-family: var(--runtime-reading-font);
+}
+
+/* [hidden] guard: the status lines, the popups, the filtered-out rows and the atelier's room / synthesis box toggle via
+   the hidden attribute; keep the UA [hidden] rule authoritative over every author display rule (id-scoped). */
+#academy-alchemy-screen [hidden],
+#academy-workshop-screen [hidden],
+#academy-atelier-screen [hidden] {
+  display: none;
+}
+
+.table-room button {
+  font: inherit;
+  color: inherit;
+}
+
+.table-room-stage {
+  position: absolute;
+  inset: 0;
+  background: var(--table-room-art) var(--place-art-position) / var(--place-art-size) no-repeat;
+}
+
+.table-room-corner-dusk {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--table-room-corner-dusk);
+}
+
+.table-room-place {
+  position: absolute;
+  top: 23px;
+  left: 26px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(38.9% - 56px);
+  text-shadow: var(--table-room-halo);
+}
+
+.table-room-status {
+  margin: 0;
+  color: var(--table-room-word-quiet);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.table-room-status[data-tone='error'] {
+  color: var(--table-room-short);
+}
+
+/* 錬成室の失敗のアイコン（ハブ・依頼と同じ途切れた星の道）は routing の失敗の色で光る。 */
+.academy-atelier-status[data-tone='error'] {
+  color: var(--routing-error);
+}
+
+.table-room-exit {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  z-index: 3;
+}
+
+/* 調合室・工房の帰還ボタンは昼の標準アイコン（daySigils.css の .day-sigil-button）。色の役を部屋の色から写す。 */
+#academy-alchemy-screen .day-sigil-button {
+  --day-sigil-ink: var(--alchemy-ink);
+  --day-sigil-lit: var(--alchemy-amber);
+  --day-sigil-ground: var(--alchemy-bg-0);
+  --day-sigil-size: 30px;
+}
+
+#academy-workshop-screen .day-sigil-button {
+  --day-sigil-ink: var(--workshop-ink);
+  --day-sigil-lit: var(--workshop-amber);
+  --day-sigil-ground: var(--workshop-bg-0);
+  --day-sigil-size: 30px;
+}
+
+.table-room :focus-visible:not(.day-sigil-button):not(.terrace-sigil-button) {
+  outline: 2px solid var(--table-room-gold);
+  outline-offset: 2px;
+}
+
+/* 表: 画面の右の六割。上に札の段、下に行（内側だけがスクロールし、下の縁は暗がりへ溶ける）。右上の帰還ボタンと重ならないよう上端を空ける。 */
+.table-room-table {
+  position: absolute;
+  z-index: 1;
+  top: 66px;
+  left: 38.9%;
+  right: 28px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-shadow: var(--table-room-halo);
+}
+
+/* 表の下だけを沈める暗がり: 表の矩形から芯の広げ（margin）と縁の溶け（feather）だけ外へ置き、縁を部屋の絵へ溶かす。 */
+.table-room-table::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * (var(--table-room-pool-margin) + var(--table-room-pool-feather)));
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 48px;
+  background: var(--table-room-pool);
+  -webkit-mask-image:
+    linear-gradient(90deg, transparent 0, #000 var(--table-room-pool-feather), #000 calc(100% - var(--table-room-pool-feather)), transparent 100%),
+    linear-gradient(180deg, transparent 0, #000 var(--table-room-pool-feather), #000 calc(100% - var(--table-room-pool-feather)), transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+.table-room-controls {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+}
+
+.table-room-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.table-room-filter-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+
+.table-room-chip {
+  padding: 4px 12px;
+  border: 1px solid var(--table-room-ring);
+  border-radius: var(--radius-pill);
+  background: var(--table-room-control);
+  font-size: var(--fs-quiet);
+  text-shadow: none;
+  cursor: pointer;
+}
+
+.table-room-chip[aria-pressed='true'] {
+  border-color: var(--table-room-gold);
+  box-shadow: inset 0 0 0 1px var(--table-room-gold);
+}
+
+.table-room-mark-button {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 3px;
+  border: 1px solid var(--table-room-mark-border);
+  border-radius: 50%;
+  background: var(--table-room-control);
+  cursor: pointer;
+}
+
+.table-room-mark-button[aria-pressed='true'] {
+  border-color: var(--table-room-gold);
+  box-shadow: inset 0 0 0 1px var(--table-room-gold), 0 0 8px var(--table-room-mark-glow);
+}
+
+.table-room-craftable-chip {
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.table-room-craftable-chip[aria-pressed='true'] {
+  background: var(--table-room-amber-chip);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .table-room-craftable-chip {
+    transition: none;
+  }
+}
+
+.table-room-sigil {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.table-room-purse {
+  color: var(--table-room-amber);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 行の帳面: 内側だけがスクロールし、下の縁は暗がりへ溶ける（最後の行は溶けの上までスクロールできる）。 */
+.table-room-rows {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0 0 56px;
+  list-style: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--table-room-scrollbar) transparent;
+  -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 56px), transparent 100%);
+  mask-image: linear-gradient(180deg, #000 calc(100% - 56px), transparent 100%);
+}
+
+.table-room-row {
+  border-bottom: 1px solid var(--table-room-line);
+}
+
+.table-room-row-body {
+  box-sizing: border-box;
+  display: grid;
+  align-items: center;
+  column-gap: 14px;
+  width: 100%;
+  padding: 10px 6px;
+  border: 0;
+  background: none;
+  text-align: left;
+  text-shadow: inherit;
+}
+
+button.table-room-row-body {
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+button.table-room-row-body:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+button.table-room-row-body:hover:not(:disabled) {
+  background: var(--table-room-row-hover);
+}
+
+/* 足りる行は、行の左の縁の金の一本線で見分ける。 */
+.table-room-row:not([data-lack]) .table-room-row-body {
+  box-shadow: inset 3px 0 0 var(--table-room-gold);
+}
+
+.table-room-cell {
+  min-width: 0;
+}
+
+.table-room-name {
+  display: block;
+  color: var(--table-room-word);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.table-room-desc {
+  display: block;
+  margin-top: 2px;
+  color: var(--table-room-word-quiet);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+.table-room-effect,
+.academy-workshop-row .academy-workshop-effect {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--table-room-amber-chip);
+  color: var(--table-room-amber);
+  font-size: var(--fs-quiet);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.table-room-cost {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--table-room-word-quiet);
+  font-size: var(--fs-quiet);
+}
+
+.table-room-cost-amount {
+  color: var(--table-room-word);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-room-cost[data-short='true'] .table-room-cost-amount {
+  color: var(--table-room-short);
+}
+
+/* 足りない行: 押せない。字の色を一段沈めるだけで、足りない値は薔薇色のまま（行ごとの「素材・費用が足りません」は置かない）。 */
+.table-room-row[data-lack] .table-room-name {
+  color: var(--table-room-word-lack);
+  font-weight: 500;
+}
+
+.table-room-row[data-lack] :is(.table-room-desc, .table-room-cost, .table-room-cost:not([data-short='true']) .table-room-cost-amount) {
+  color: var(--table-room-word-lack-quiet);
+}
+

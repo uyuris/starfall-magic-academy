@@ -29,7 +29,7 @@ class LeftScene extends Error {
   }
 }
 
-// ── 動きの性格: 行き過ぎを持たない ease-out と、紙・革・灯りの速さ ────────────────────────────────
+// ── 動きの性格: 行き過ぎを持たない ease-out と、紙・革・照明の速さ ────────────────────────────────
 const EASE = 'cubic-bezier(0.22, 0.61, 0.36, 1)';
 const REDUCED_FADE_MS = 120;
 
@@ -75,7 +75,7 @@ function stripe(from, to, color) {
   return `linear-gradient(180deg, transparent ${from.toFixed(1)}%, ${color} ${from.toFixed(1)}%, ${color} ${to.toFixed(1)}%, transparent ${to.toFixed(1)}%)`;
 }
 
-// 背の綴じ目の盛り上がり（金の線を掛けたものと、空押しの暗い筋）。
+// 背の綴じ目の盛り上がり（金の線を掛けたものと、箔なし刻印の暗い筋）。
 function raisedBand(at, gilt) {
   return gilt
     ? `linear-gradient(180deg, transparent ${at.toFixed(1)}%, rgb(0 0 0 / 0.5) ${at.toFixed(1)}%, rgb(230 190 110 / 0.55) ${(at + 0.6).toFixed(1)}%, rgb(255 220 160 / 0.18) ${(at + 1.2).toFixed(1)}%, transparent ${(at + 2).toFixed(1)}%)`
@@ -180,9 +180,9 @@ function applyLookVars(el, look) {
   for (const [name, value] of Object.entries(look.vars)) el.style.setProperty(name, value);
 }
 
-// ── 灯り（絵の上の層。座標は書庫の絵の中の位置） ─────────────────────────────────────────────────
-// depth は通路の手前から奥への順（待ちの移ろいと退出の消灯の順）。depth の無い灯り（吊り灯）は待ちの間は落とす。
-// depth のある灯りは絵の燭台の硝子の真ん中に置く（depth 4 は奥の格子扉の上の灯り）。
+// ── 照明（絵の上の層。座標は大書庫の絵の中の位置） ─────────────────────────────────────────────────
+// depth は通路の手前から奥への順（待機中の移ろいと退出の消灯の順）。depth の無い照明（吊り明かり）は待機中は落とす。
+// depth のある照明は絵の燭台の硝子の真ん中に置く（depth 4 は奥の格子扉の上の照明）。
 const LAMPS = [
   { x: 5.0, y: 51.25, size: 8, depth: 0 },
   { x: 42.5, y: 51.94, size: 6.5, depth: 0 },
@@ -199,17 +199,17 @@ const LAMPS = [
 ];
 const LAMP_DEPTHS = 5;
 
-// 待つ: 灯りの明るみが手前（depth 0）から奥へ送られ、奥の格子扉の上の灯りで一度強まり、また手前へ戻る（書庫番が灯りを手に
-// 奥へ探しに行く気配）。明るみは depth のある灯りに重ねた暈（燭台の硝子に締まった芯と壁に落ちる小さな暈）の不透明度で、
-// 灯りそのものの息はそのまま続く。1周のうち SEEK_OUT を奥へ行き、残りで戻る。明るみの中心は奥の灯りを少し越えた
-// SEEK_REACH まで届く。暈の強さは中心からの depth の距離のガウスで、奥の灯りだけ SEEK_FAR_GAIN 倍強い（その強さが不透明度 1）。
+// 待つ: 照明の明るみが手前（depth 0）から奥へ送られ、奥の格子扉の上の照明で一度強まり、また手前へ戻る（司書が明かりを手に
+// 奥へ探しに行く気配）。明るみは depth のある照明に重ねた暈（燭台の硝子に締まった芯と壁に落ちる小さな暈）の不透明度で、
+// 照明そのものの息はそのまま続く。1周のうち SEEK_OUT を奥へ行き、残りで戻る。明るみの中心は奥の照明を少し越えた
+// SEEK_REACH まで届く。暈の強さは中心からの depth の距離のガウスで、奥の照明だけ SEEK_FAR_GAIN 倍強い（その強さが不透明度 1）。
 const SEEK_CYCLE_MS = 3200;
 const SEEK_OUT = 0.6;
 const SEEK_REACH = LAMP_DEPTHS - 0.4;
 const SEEK_SPREAD = 0.55;
 const SEEK_FAR_GAIN = 1.35;
 const SEEK_STEPS = 64;
-// 暈は待ちに入ると SEEK_FADE_MS で現れ、応答が来るとその時の明るさのまま SEEK_FADE_MS で引く。
+// 暈は待機に入ると SEEK_FADE_MS で現れ、応答が来るとその時の明るさのまま SEEK_FADE_MS で引く。
 const SEEK_FADE_MS = 400;
 
 function seekKeyframes(depth) {
@@ -222,7 +222,7 @@ function seekKeyframes(depth) {
   });
 }
 
-// ── 棚: 書庫の絵の右の書架の 3 段に、本を絵の背の一本ずつの姿で並べる ─────────────────────────────────────────
+// ── 棚: 大書庫の絵の右の書架の 3 段に、本を絵の背の一本ずつの姿で並べる ─────────────────────────────────────────
 // 右の書架は一点透視で、横の線（段の板の縁・本の天・金の帯）は消失点 SHELF_VP へ集まり、縦の線（背の縁）は縦のまま。値はどれも
 // stage.jpg の上の実測で、単位は絵の幅を ART_UNIT としたときの絵の px。
 // - 上の段（7 冊）と下の段（2 冊）: 本は絵の背の枠（左右の縁 xs・背の真ん中の列での天 tops と足もと floors）に当たる。背の地は
@@ -461,9 +461,9 @@ function buildShadeNode(points, { duration, delay }) {
 
 // 表紙の面の絵: 素材（900×1200 px）を面の丈に合わせて一様に縮め、背の側（左上）に付ける。面は絵より横に広いので、小口の側
 // （右）に足りない COVER_FILL px（絵の px）を、外の罫より外の模様の無い帯（strip: 絵の x の [始め, 終わり)）で補う。絵を帯の
-// 右端で縦に切ってそこから右の縁（擦れ・角の丸み）を面の右端へ付け、間は帯の列を鏡写しの順に並べて埋め、縁の手前では縁へ向かう
+// 右端で縦に切ってそこから右の縁（擦れ・角の丸み）を面の右端へ付け、間は帯の列を左右反転の順に並べて埋め、縁の手前では縁へ向かう
 // 並びへ帯の幅でぼかして移る。帯の擦れの横筋が横へ繰り返されないよう、列ごとに縦へ最大 COVER_FILL_SHIFT px ずらす（ずれは天地と
-// 両端で 0 へ細る）。組んだ一枚は絵の種類ごとに一度だけ作り、画面の root の --library-cover-face-<種類> に置く。生成の本も
+// 両端で 0 へ細る）。組んだ表紙画像は絵の種類ごとに一度だけ作り、画面の root の --library-cover-face-<種類> に置く。生成の本も
 // 同じ二枚（革は中核・布は周縁）を装丁の色に染めて使う。
 const COVER_ART = {
   core: { src: '/canonical/library/cover_core.jpg', strip: [880, 887], seed: 11 },
@@ -525,7 +525,7 @@ function layCoverFaces(root) {
 }
 
 // 表紙の金の題（棚で引き出したときと、手の中の表紙で同じもの）。副題は背と同じく小さな字で続ける。題のまとまりは、面の上の
-// 内側の枠（中核の絵は額縁の中・周縁の絵は空押しの内枠の中）の真ん中に、左右も上下も揃えて置く。列は語の切れ目（仮名・約物・
+// 内側の枠（中核の絵は額縁の中・周縁の絵は箔なし刻印の内枠の中）の真ん中に、左右も上下も揃えて置く。列は語の切れ目（仮名・約物・
 // 空白の後ろで、仮名でない字が始まる所と、副題の頭）でだけ折る。一列で収まる大きさが下限に届かない題は、列の丈がいちばん
 // 揃う切れ目で列を左へ足し、収まるいちばん大きい字にする。内側の枠は絵（900×1200 px）の中の真ん中と、真ん中に置いた長方形が
 // 模様から 20px 離れて収まる大きさ（room: 半幅がその値以下なら、その半丈まで収まる）。額縁は天地が弧で細るので、幅の広い
@@ -561,7 +561,7 @@ const boxesMeet = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < 
 const isPhraseTail = (char) => /[\p{Script=Hiragana}\s]/u.test(char) || (/\p{P}/u.test(char) && !/\p{Ps}/u.test(char));
 const isPhraseHead = (char) => !isPhraseTail(char);
 
-// 題を語の切れ目で句に分ける。句は字（text）・副題か（sub）・字の送りで数えた丈（length: 本題の字 1・副題の字 0.72。副題の
+// 題を語の切れ目で句に分ける。句は字（text）・副題か（sub）・字の送りで算出した丈（length: 本題の字 1・副題の字 0.72。副題の
 // 頭の「 — 」の分は最初の句に足す）。tooLong に当たる句は、その中の字の境目でも分けて一字ずつの句にする。
 function coverTitlePhrases(title, tooLong = () => false) {
   const at = title.indexOf(SUBTITLE_SEPARATOR);
@@ -586,8 +586,8 @@ function coverTitlePhrases(title, tooLong = () => false) {
   return phrases;
 }
 
-// 句の並びを columns 列に分ける。最も長い列の丈がいちばん短くなる切り方（同じ丈なら前の列を長く）。(句の頭, 残りの列数) ごとに
-// 一度だけ求める（句 m 個・columns 列で m²・columns 回の比べ）。
+// 句の配列を columns 列に分ける。最も長い列の丈がいちばん短くなる切り方（同じ丈なら前の列を長く）。(句の頭, 残りの列数) ごとに
+// 一度だけ求める（句 m 個・columns 列で計算量は m²×columns 程度）。
 function splitCoverColumns(phrases, columns) {
   const start = [0];
   for (const phrase of phrases) start.push(start[start.length - 1] + phrase.length);
@@ -619,7 +619,7 @@ function titleHalves(title) {
   return splitCoverColumns(phrases, 2).columns.map((column) => column.map((phrase) => phrase.text).join(''));
 }
 
-// 題の字の大きさ・列（句の並びの並び）と、題を置く長方形（面の % の left・right・top・bottom）。
+// 題の字の大きさ・列（句の列の配列）と、題を置く長方形（面の % の left・right・top・bottom）。
 // 長さは面の幅を 1 とした値。絵は面の丈に合わせて左上に付いているので、絵の 1 px は面の丈 ÷ 1200。
 // 語の切れ目で 0.62 倍以上に組める最少の列数をとる。どの列数でも届かない題に限り、一列に置いても 0.62 倍に届かない句をその
 // 中の字の境目でも折り、0.62 倍以上に組める最少の列数をとる。
@@ -720,7 +720,7 @@ function pulledOut(reach) {
   };
 }
 
-// 引き出した姿の逆（CSS の [data-drawn]::before）。本の当たりは、引き出しているあいだも棚に収まった箱に残る
+// 引き出した姿の逆（CSS の [data-drawn]::before）。本のクリック判定は、引き出しているあいだも棚に収まった箱に残る
 // （指を置いた所から本が左へ離れても、指はまだ本の上にある）。
 function pulledBack() {
   return `scale(${1 / PULL_SCALE}) translate(calc(var(--pull-dx) * var(--pull-x) * -1), calc(var(--pull-dx) * var(--pull-y) * -1))`;
@@ -728,7 +728,7 @@ function pulledBack() {
 
 // ── 頁の紙: 見開きの絵（book_spread.jpg・2000×1250）の上で測った頁の形 ─────────────────────────────────────────
 // 開いた本は手前（下）ほど広い台形に描かれ、紙は綴じ目から頁の幅の 1/4 ほどの所で盛り上がって、外の縁と綴じ目へ落ちる。
-// 頁に書かれるものは全部この紙の上に載せる: 平らに組んだ頁（頁の箱）を一枚として紙の反りの網で持ち上げ、紙の内側に取った
+// 頁に書かれるものは全部この紙の上に載せる: 平らに組んだ頁（頁の箱）を単一シートとして紙の反りの網で持ち上げ、紙の内側に取った
 // 字の台形へ射影で写す（奥ほど小さく細い）。値はどれも絵の px。
 const SPREAD_IMAGE = { width: 2000, height: 1250 };
 // 字を置く台形。角は頁の箱の [左上, 右上, 右下, 左下] に当たる。外の縁・綴じ目・天地から、手前ほど広い余白を取り（奥の余白は
@@ -772,7 +772,7 @@ function paperLift(side, [x, y]) {
 }
 
 // 幅 width・高さ height の箱を四辺形 quad（[左上, 右上, 右下, 左下]・同じ座標系の px）へ写す射影。forward / inverse は点を、
-// css はその写しの matrix3d（transform-origin 0 0）を返す。
+// css はその射影の matrix3d（transform-origin 0 0）を返す。
 function quadProjection(width, height, quad) {
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = quad;
   const dx1 = x1 - x2;
@@ -804,7 +804,7 @@ function quadProjection(width, height, quad) {
   return { forward: (point) => apply(m, point), inverse: (point) => apply(inv, point), css };
 }
 
-// 見開きの絵を敷いた要素（見開き・めくる一枚の面）の上で、絵がどこにどの倍率で描かれているか（背景の大きさと位置は % で
+// 見開きの絵を敷いた要素（見開き・めくるページの面）の上で、絵がどこにどの倍率で描かれているか（背景の大きさと位置は % で
 // 書かれている）。
 function percentPair(value, label) {
   const parts = value.trim().split(/\s+/);
@@ -826,8 +826,8 @@ function paintedFrame(painter) {
   };
 }
 
-// 字は一字ずつの span（.academy-library-glyph）に入れて組む（墨の一枚へ一字ずつ書き写し、見えない span は紙の上の字の場所へ
-// 動かして当たりと選択を持たせるため）。改行はそのまま置く。
+// 字は一字ずつの span（.academy-library-glyph）に入れて組む（墨シートへ一字ずつ書き写し、見えない span は紙の上の字の場所へ
+// 動かしてクリック判定と選択を持たせるため）。改行はそのまま置く。
 function glyphText(text) {
   const fragment = document.createDocumentFragment();
   for (const char of text) {
@@ -843,7 +843,7 @@ function glyphText(text) {
   return fragment;
 }
 
-// 頁の上の細い線（題の下・脚注の上）。線は頁を紙へ載せるときに墨の一枚へ書く。
+// 頁の上の細い線（題の下・脚注の上）。線は頁を紙へ載せるときに墨シートへ書く。
 function pageRule() {
   const rule = document.createElement('span');
   rule.className = 'academy-library-page-rule';
@@ -853,9 +853,9 @@ function pageRule() {
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-// 頁の箱（平らに組む面）と紙の対応。箱を描いた要素（見開きか、めくる一枚の面の紙）が offsetParent で、紙の形はその要素の上の
+// 頁の箱（平らに組む面）と紙の対応。箱を描いた要素（見開きか、めくるページの面の紙）が offsetParent で、紙の形はその要素の上の
 // 絵から取る。projection は箱の上の点を紙の上の字の台形へ写し、lift は組みの上の一点を、紙の反りで持ち上がった先の点（同じ
-// 箱の上・projection を掛ける前）へ写す。頁の字の一枚・当たりの span・待ちの線はどれもこの二つで紙へ載る。箱の位置は絵の
+// 箱の上・projection を掛ける前）へ写す。頁の字のシート・判定用 span・待機中の線はどれもこの二つで紙へ載る。箱の位置は絵の
 // 位置と同じく作った時に一度だけ読む（lift は一画の点ごとに呼ばれ、DOM を書いた直後でも寸法を読み直さない）。
 function paperMap(boxEl, side) {
   const painter = boxEl.offsetParent;
@@ -872,17 +872,17 @@ function paperMap(boxEl, side) {
   return { projection, lift };
 }
 
-// ── 頁の墨: 組んだ頁を一枚の canvas に書き、紙の反りの網（三角形ごとの affine）で写す ─────────────────────────────
-// 字の span は組みと当たり・選択のために残し、見えない（opacity 0）。選んだ字には、その字の箱に淡い焦茶の地を一枚の上へ敷く
-// （地も字と同じく反りに沿う）。墨の一枚は頁のインク（.academy-library-page-ink）の中に
+// ── 頁の墨: 組んだ頁を単一の canvas に書き、紙の反りの網（三角形ごとの affine）で写す ─────────────────────────────
+// 字の span は組みと判定・選択のために残し、見えない（opacity 0）。選んだ字には、その字の箱に淡い焦茶の地をシート上へ敷く
+// （地も字と同じく反りに沿う）。墨シートは頁のインク（.academy-library-page-ink）の中に
 // 置かれ、インクと同じ射影（matrix3d）で紙へ載り、インクごと紙と乗算される。墨は焦茶で、ごく薄いにじみと字ごとの濃淡を持つ
-// （位置は動かさない）。濃淡は頁に書かれた字の並びから決まるので、同じ頁はめくる一枚の面の上でも同じ墨になる。
-const SHEET_SCALE = 2;                  // 一枚の解像度（CSS px あたりの画素・devicePixelRatio に掛ける）
+// （位置は動かさない）。濃淡は頁に書かれた字の並びから決まるので、同じ頁はめくるページの面の上でも同じ墨になる。
+const SHEET_SCALE = 2;                  // シートの解像度（CSS px あたりの画素・devicePixelRatio に掛ける）
 const SHEET_MESH = { columns: 40, rows: 28 };
 const SHEET_BLEED_BLUR = 0.37;          // にじみの幅（CSS px）
 const SHEET_DENSITY = [0.8, 0.94];      // 字ごとの墨の濃さの幅
 // 約物の詰め: Chrome は隣り合う約物の空きを半分に詰め、詰めた字の span は半分の幅になる。開き括弧は左の空きが詰められるので、
-// 詰めた分だけ左へ寄せて書く（閉じ括弧・句読点は右の空きなので、そのままの位置）。
+// 詰めた分だけ左へ寄せて書く（終わり括弧・句読点は右の空きなので、そのままの位置）。
 const SHEET_OPENERS = new Set([...'「『（〈《【〔']);
 const PRESSABLE = '.academy-library-footnote-link, .academy-library-page-retry';
 
@@ -920,7 +920,7 @@ function offsetIn(el, ancestor) {
   return [x, y];
 }
 
-// 一枚を書き直す（頁を載せたとき・押せる題の上で指や focus が出入りして下線の色が変わったとき）。
+// シートを書き直す（頁を載せたとき・押せる題の上で指や focus が出入りして下線の色が変わったとき）。
 function paintSheet(ink) {
   const state = sheets.get(ink);
   const selection = window.getSelection();
@@ -930,7 +930,7 @@ function paintSheet(ink) {
 }
 
 // 頁の字と罫（letters・rules・頁の全部かその一部）を target の canvas に書いて紙の反りの網で写す。band（平らな頁の y の範囲）を
-// 渡すと、その範囲に掛かる網の段だけを写し、canvas もその範囲の大きさになる（訳しで一行ずつ墨を結ぶため）。flat は平らな一枚に
+// 渡すと、その範囲に掛かる網の段だけを写し、canvas もその範囲の大きさになる（訳しで一行ずつ墨を結ぶため）。flat は平らな面に
 // 使い回す canvas。
 function drawSheet(ink, target, { letters, rules, selection = null, band = null, flat = document.createElement('canvas') }) {
   const { map, letters: all } = sheets.get(ink);
@@ -983,7 +983,7 @@ function drawSheet(ink, target, { letters, rules, selection = null, band = null,
     f.stroke();
   }
 
-  // 網: 平らな一枚の格子の点を紙の反りで持ち上げた先へ、三角形ごとの affine で写す。
+  // 網: 平らな面の格子の点を紙の反りで持ち上げた先へ、三角形ごとの affine で写す。
   const { columns, rows } = SHEET_MESH;
   const flatAt = (i, j) => [(i / columns) * (width + 2 * margin) - margin, (j / rows) * (height + 2 * margin) - margin];
   const nodes = Array.from({ length: rows + 1 }, (_r, j) => Array.from({ length: columns + 1 }, (_c, i) => map.lift(flatAt(i, j))));
@@ -1034,7 +1034,7 @@ function drawSheet(ink, target, { letters, rules, selection = null, band = null,
   }
 }
 
-// 押せる題・再試行の上で指や focus が出入りすると下線の色が変わるので、一枚を次の描画で書き直す。
+// 押せる題・再試行の上で指や focus が出入りすると下線の色が変わるので、シートを次の描画で書き直す。
 function watchPressable(ink) {
   let queued = false;
   const repaint = (event) => {
@@ -1051,7 +1051,7 @@ function watchPressable(ink) {
   for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) ink.addEventListener(type, repaint);
 }
 
-// 選択が変わったら、選択に掛かった頁と、前に描いたとき掛かっていた頁の一枚を次の描画で描き直す。
+// 選択が変わったら、選択に掛かった頁と、前に描いたとき掛かっていた頁のシートを次の描画で描き直す。
 let selectionQueued = false;
 function repaintSelection() {
   if (selectionQueued) return;
@@ -1071,13 +1071,13 @@ function repaintSelection() {
 }
 document.addEventListener('selectionchange', repaintSelection);
 
-// 頁（.academy-library-page）の字を紙へ載せる。頁の大きさが変わったら（窓の大きさが変わったら）載せ直す。
+// 頁（.academy-library-page）の字を紙へ載せる。頁の大きさが変わったら（ウィンドウの大きさが変わったら）載せ直す。
 function layPageOnPaper(pageEl, side) {
   const ink = pageEl.querySelector('.academy-library-page-ink');
   if (!ink) return;
   const map = paperMap(pageEl, side);
   ink.style.transform = map.projection.css;
-  // 罫の span には高さ 1 の svg を置く（組みの深さは罫の上の margin と頭の下の margin が潰れずに足された深さ）。線は一枚に書く。
+  // 罫の span には高さ 1 の svg を置く（組みの深さは罫の上の margin と頭の下の margin が潰れずに足された深さ）。線はシートに書く。
   for (const rule of ink.querySelectorAll('.academy-library-page-rule')) {
     if (rule.firstElementChild) continue;
     const line = document.createElementNS(SVG_NS, 'svg');
@@ -1100,7 +1100,7 @@ function layPageOnPaper(pageEl, side) {
     const [left, top] = offsetIn(rule, ink);
     return { left, top, width: rule.offsetWidth, color: getComputedStyle(rule).color };
   });
-  // 見えない字の span を、一枚の上でその字が書かれた所（字の中心を持ち上げた先）へ動かす: 押せる題の当たりと字の選択は、見えて
+  // 見えない字の span を、シート上でその字が書かれた所（字の中心を持ち上げた先）へ動かす: 押せる題のクリック判定と字の選択は、見えて
   // いる字の上にある。
   for (const { glyph, x, y, w, h } of letters) {
     const centre = [x + w / 2, y + h / 2];
@@ -1121,7 +1121,7 @@ function layPageOnPaper(pageEl, side) {
   paintSheet(ink);
 }
 
-// 字の基線（字の span の箱の上端 top・高さ h から。墨の一枚の字と同じ決め方）。
+// 字の基線（字の span の箱の上端 top・高さ h から。墨シートの字と同じ算出方法）。
 function letterBaseline(context, glyph, top, h) {
   const style = getComputedStyle(glyph);
   context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
@@ -1165,7 +1165,7 @@ function pageLines(ink) {
   return lines.sort((a, b) => a.base - b.base);
 }
 
-// 頁の一行ぶんの墨を、頁の一枚と同じ網で写した一枚（.academy-library-page-line）に書く。頁のインクへ置くのは呼ぶ側（描くのは
+// 頁の一行ぶんの墨を、頁シートと同じ網で写した行シート（.academy-library-page-line）に書く。頁のインクへ置くのは呼ぶ側（描くのは
 // 頁の寸法と字の style を読むので、DOM を書く前にまとめて描く）。
 function paintPageLine(ink, line, flat) {
   const canvas = document.createElement('canvas');
@@ -1184,13 +1184,13 @@ function drain(steps) {
   }
 }
 
-// ── 応答の形: DOM に触れる前に確かめる（壊れた応答で半端な棚や頁を出さない） ─────────────────────────
+// ── 応答の形: DOM に触れる前に検証する（壊れた応答で半端な棚や頁を出さない） ─────────────────────────
 function requireString(value, label) {
   if (typeof value !== 'string' || value.trim() === '') throw new Error(`library: missing ${label}`);
   return value;
 }
 
-// 目録 N＋補充 (9−N)＝9、自由 6 の 15 冊。件数は DOM に触れる前に確かめる。
+// 目録 N＋補充 (9−N)＝9、自由 6 の 15 冊。件数は DOM に触れる前に検証する。
 function validateSearch(result) {
   if (!result || typeof result !== 'object') throw new Error('library search: malformed result');
   const { catalog_books: catalog, generated_books: generated, free_books: free } = result;
@@ -1336,7 +1336,7 @@ export function createLibraryScreen(deps) {
     return deps.redirectRuntimeError(error) === true;
   }
 
-  // ── 灯り ─────────────────────────────────────────────────────────────────────────────────────
+  // ── 照明 ─────────────────────────────────────────────────────────────────────────────────────
   function buildLamps() {
     els.lamps.replaceChildren();
     for (const [index, lamp] of LAMPS.entries()) {
@@ -1360,8 +1360,8 @@ export function createLibraryScreen(deps) {
     }
   }
 
-  // 待ちの間だけ、depth のある灯りの暈に明るみの送りを走らせる（応答まで途切れない）。動きを減らす設定では走らせない
-  // （そのときの待ちの灯りは CSS の三か所の順の灯り）。場面か動きの設定が変わるたびに sync で合わせ直す。
+  // 待機中だけ、depth のある照明の暈に明るみの送りを走らせる（応答まで途切れない）。動きを減らす設定では走らせない
+  // （そのときの待機中の演出は CSS の三か所の順の点灯）。場面か動きの設定が変わるたびに sync で合わせ直す。
   // 現れと引きは filter の opacity で掛け、送りの opacity とは別の値にする。
   const seek = (() => {
     let sweeps = [];
@@ -1385,13 +1385,37 @@ export function createLibraryScreen(deps) {
     return { sync };
   })();
 
-  // 消失点（通路の奥）の画面座標。
+  const STAGE_FRAME_WIDTH = 1440;
+  const STAGE_FRAME_HEIGHT = 900;
+
+  function getStageFrameElement() {
+    const frame = document.getElementById('stage-frame');
+    if (!frame) throw new Error('library screen: missing #stage-frame');
+    return frame;
+  }
+
+  function stageLocalRect(node) {
+    const zoom = node.currentCSSZoom;
+    if (!(zoom > 0)) throw new Error('library screen: currentCSSZoom must be a positive number');
+    const stageRect = getStageFrameElement().getBoundingClientRect();
+    const r = node.getBoundingClientRect();
+    return {
+      left: (r.left - stageRect.left) / zoom,
+      top: (r.top - stageRect.top) / zoom,
+      right: (r.right - stageRect.left) / zoom,
+      bottom: (r.bottom - stageRect.top) / zoom,
+      width: r.width / zoom,
+      height: r.height / zoom
+    };
+  }
+
+  // 消失点（通路の奥）の舞台論理座標。
   function vanishingPoint() {
-    const box = els.art.getBoundingClientRect();
+    const box = stageLocalRect(els.art);
     return { x: box.left + box.width * 0.232, y: box.top + box.height * 0.5 };
   }
 
-  // ── 塵: 窓からの光の筋と灯りのまわりを、奥ほど小さく遅く漂う ───────────────────────────────────
+  // ── 塵: 窓からの光の筋と照明のまわりを、奥ほど小さく遅く漂う ───────────────────────────────────
   const dust = (() => {
     const canvas = els.dust;
     const context = canvas.getContext('2d');
@@ -1402,7 +1426,7 @@ export function createLibraryScreen(deps) {
     let last = 0;
 
     function spawn(forceInBeam) {
-      const art = els.art.getBoundingClientRect();
+      const art = stageLocalRect(els.art);
       const z = random();
       const inBeam = forceInBeam ?? random() < 0.6;
       // 光の筋（絵の窓 x≈23〜33%・y≈12% から床の窓影 x≈20〜30%・y≈68% へ）の中か、画面全体に薄く。
@@ -1410,8 +1434,8 @@ export function createLibraryScreen(deps) {
       const beamX = art.left + art.width * (0.23 + 0.1 * random() - 0.02 * t);
       const beamY = art.top + art.height * (0.12 + 0.56 * t);
       return {
-        x: inBeam ? beamX : random() * window.innerWidth,
-        y: inBeam ? beamY : random() * window.innerHeight,
+        x: inBeam ? beamX : random() * STAGE_FRAME_WIDTH,
+        y: inBeam ? beamY : random() * STAGE_FRAME_HEIGHT,
         z,
         vx: (random() - 0.4) * (4 + z * 10),
         vy: (random() - 0.55) * (3 + z * 8),
@@ -1422,14 +1446,14 @@ export function createLibraryScreen(deps) {
 
     function resize() {
       const ratio = window.devicePixelRatio;
-      canvas.width = Math.round(window.innerWidth * ratio);
-      canvas.height = Math.round(window.innerHeight * ratio);
+      canvas.width = Math.round(STAGE_FRAME_WIDTH * ratio);
+      canvas.height = Math.round(STAGE_FRAME_HEIGHT * ratio);
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
       particles = Array.from({ length: 150 }, () => spawn());
     }
 
     function draw(time) {
-      context.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      context.clearRect(0, 0, STAGE_FRAME_WIDTH, STAGE_FRAME_HEIGHT);
       for (const p of particles) {
         const twinkle = 0.55 + 0.45 * Math.sin(time / 1000 * (0.6 + p.z) + p.phase);
         const alpha = (p.beam ? 0.5 : 0.22) * (0.35 + p.z * 0.65) * twinkle;
@@ -1447,7 +1471,7 @@ export function createLibraryScreen(deps) {
       for (const [index, p] of particles.entries()) {
         p.x += p.vx * dt;
         p.y += p.vy * dt + Math.sin(time / 1700 + p.phase) * 0.06;
-        if (p.x < -10 || p.x > window.innerWidth + 10 || p.y < -10 || p.y > window.innerHeight + 10) particles[index] = spawn(p.beam);
+        if (p.x < -10 || p.x > STAGE_FRAME_WIDTH + 10 || p.y < -10 || p.y > STAGE_FRAME_HEIGHT + 10) particles[index] = spawn(p.beam);
       }
       draw(time);
       frame += 1;
@@ -1490,8 +1514,8 @@ export function createLibraryScreen(deps) {
     }
   });
 
-  // ── 請求票と机の灯り: 票は机の上に置いたまま動かない。渡すと、票を照らしていた机の灯りが票を離れて通路の奥へ移り、
-  // 票は暗がりに沈む。本が並ぶと灯りが戻り、票は白紙になっている（字を消すのは票の中身の入れ替え）。
+  // ── 請求票と机の照明: 票は机の上に置いたまま動かない。渡すと、票を照らしていた机の照明が票を離れて通路の奥へ移り、
+  // 票は暗がりに沈む。本が並ぶと照明が戻り、票は白紙になっている（字を消すのは票の中身の入れ替え）。
   function slipCentre() {
     const slip = els.slip;
     return { x: slip.offsetLeft + slip.offsetWidth / 2, y: slip.offsetTop + slip.offsetHeight / 2 };
@@ -1530,7 +1554,7 @@ export function createLibraryScreen(deps) {
     ]);
   }
 
-  // blank: 本が並んだときは、灯りが戻る前に票の字を消しておく。問いが届かなかったときは書いた票のまま灯りが戻る。
+  // blank: 本が並んだときは、照明が戻る前に票の字を消しておく。問いが届かなかったときは書いた票のまま照明が戻る。
   async function slipReturns({ blank }) {
     const centre = slipCentre();
     const vp = vanishingPoint();
@@ -1553,7 +1577,7 @@ export function createLibraryScreen(deps) {
   }
 
   // ── 棚 ────────────────────────────────────────────────────────────────────────────────────────
-  // lays は本ごとの背の面を今の絵の大きさで組み直す手続き（射影は px で書くので、窓の大きさが変わると組み直す）。
+  // lays は本ごとの背の面を今の絵の大きさで組み直す手続き（射影は px で書くので、ウィンドウの大きさが変わると組み直す）。
   const shelfState = { books: [], nodes: [], lays: [] };
 
   // 題を一列に書いた長さ（字の大きさ 1em あたり）を画面の字そのもので測る。
@@ -1563,7 +1587,7 @@ export function createLibraryScreen(deps) {
     els.shelf.append(measure);
     const em = (fill) => {
       fill();
-      return measure.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(measure).fontSize);
+      return stageLocalRect(measure).height / Number.parseFloat(getComputedStyle(measure).fontSize);
     };
     try {
       return books.map((book) => {
@@ -1601,7 +1625,7 @@ export function createLibraryScreen(deps) {
   // 背の面（平らに組んだ背の地・色・題箋）を背の四辺形へ写す。単位は絵の px を今の絵の大きさの px に直したもの。背の地は絵の
   // source の四辺形を背の面へ写したもの（上と下の段では背そのものの所）。
   function layFace({ face, paint, label, text }, { slot, label: size, scale }, box) {
-    const unit = els.art.getBoundingClientRect().width / ART_UNIT;
+    const unit = stageLocalRect(els.art).width / ART_UNIT;
     const px = (value) => `${(value * unit).toFixed(3)}px`;
     const { width, height } = slot.face;
     face.style.width = px(width);
@@ -1786,7 +1810,7 @@ export function createLibraryScreen(deps) {
   }
 
   // ── 問いを渡す → 待つ → 本が並ぶ ─────────────────────────────────────────────────────────────────
-  // 空の票は渡らない（票は動かず、机の灯りも移らない）。待ちの間にもう一度渡す操作は受け付けない。
+  // 空の票は渡らない（票は動かず、机の照明も移らない）。待機中にもう一度渡す操作は受け付けない。
   let searchInFlight = false;
 
   async function handOver() {
@@ -1822,7 +1846,7 @@ export function createLibraryScreen(deps) {
       if (error instanceof LeftScene || v !== visit) throw new LeftScene();
       if (redirected(error)) return;
       console.error(error);
-      // 通路の灯りが戻って消え、票の字が机に戻る。棚は空のまま、票の上に一文。票を渡し直せば再試行になる。
+      // 通路の照明が戻って消え、票の字が机に戻る。棚は空のまま、票の上に一文。票を渡し直せば再試行になる。
       root.dataset.scene = 'returning';
       seek.sync();
       await keep(slipReturns({ blank: false }));
@@ -1838,7 +1862,7 @@ export function createLibraryScreen(deps) {
   }
 
   // ── 手の中の本 ────────────────────────────────────────────────────────────────────────────────
-  // body は本文を頁に割ったもの、pages は見開きに並べる頁（body の後ろに脚注・頁の一文の置き場を足し、頁の対に揃えたもの）、
+  // body は本文を頁に分割したもの、pages は見開きに並べる頁（body の後ろに脚注・頁の一文の配置先を足し、頁の対に揃えたもの）、
   // tail は脚注・頁の一文を書く頁の index（書くものが無ければ null）。
   const reading = {
     book: null,
@@ -1864,10 +1888,10 @@ export function createLibraryScreen(deps) {
   // 筆の運びは書き手の緩急を持つ: 画の頭で穂を置き（入り）、送りで速め、画の終わりは止め（速さを落として沈む）か払い（速めたまま
   // 浮いて抜ける）。紙から離れている間は重さが無く、画と画の間は宙を弧を描いて滑り、行の終わりでは運んできた向きへふわりと漂って
   // から次の行の頭へ舞い戻る。筆の傾きは運ぶ向きへゆるやかに移ろう。
-  // 本文が届くと（書き終わりの流れ・一呼吸）: 筆はすぐ紙から浮いて左の頁の天の上へ振りかぶり、その間に頁を割り付けて紙に載せ、
+  // 本文が届くと（書き終わりの流れ・一呼吸）: 筆はすぐ紙から浮いて左の頁の天の上へ振りかぶり、その間に頁を組版して紙に載せ、
   // 訳しを支度する（支度はフレームごとに区切り、筆は動き続ける）。支度が済むと筆が見開きの上を一度大きく払うように滑り、その跡に
   // 沿ってまだ書いていない行のこの世界の文字が浮かぶ。筆が抜けるのと同時に、琥珀の光が同じ跡を追って行ごとに字をほどき、同じ行に
-  // 日本語の墨（頁の一枚の一行）が結ぶ。まだ書いていなかった行は届いた頁の行に組んで浮かばせ、書いた行は訳しの光の中で頁の行へ移る。
+  // 日本語の墨（頁シートの一行）が結ぶ。まだ書いていなかった行は届いた頁の行に組んで浮かばせ、書いた行は訳しの光の中で頁の行へ移る。
   // 動きを減らす設定では筆を出さず、見開きの全部の行の字が淡く現れて濃くなり、届くと字がほどけて頁のインクが浮かぶ。
   const X_HEIGHT = 0.62;                // この世界の文字の体の高さ（行の字の大きさに対する割合）
   const INK_WIDTH = 0.14;               // 画の太さ（体の高さに対する割合）
@@ -2101,7 +2125,7 @@ export function createLibraryScreen(deps) {
       stroke.next = d;
     }
 
-    // 行の canvas（行の画の全部を囲む範囲・持ち上げた先の組みの px）を、行の置き場（.academy-library-sketch-row）へ置く。
+    // 行の canvas（行の画の全部を囲む範囲・持ち上げた先の組みの px）を、行の配置先（.academy-library-sketch-row）へ置く。
     function rowCanvas(row, parent, widen = 1) {
       const pad = Math.max(...row.strokes.map((stroke) => stroke.width)) * widen + 2;
       const points = row.strokes.flatMap((stroke) => stroke.lifted);
@@ -2176,7 +2200,7 @@ export function createLibraryScreen(deps) {
       return placed;
     }
 
-    // 一行（罫か字の行）を組み、画と行の置き場を作る。行の置き場の data-script は並べた字の形（語の頭に |）。
+    // 一行（罫か字の行）を組み、画と行の配置先を作る。行の配置先の data-script は並べた字の形（語の頭に |）。
     function makeRow(plan, line, mode) {
       const map = plan.maps[line.side];
       const row = { side: line.side, kind: line.kind, base: line.base, strokes: [], script: [] };
@@ -2215,7 +2239,7 @@ export function createLibraryScreen(deps) {
 
     // 見開きひとつぶんの字を組む: 題の行・層の名前の行・罫・本文の行。書く順に時刻を割り当てる（start は最初の行の前の間）。
     // from・fromLift は書き始める前の筆の所と高さ（無ければ最初の画の頭の上から降りる）。頁の箱の位置と大きさ・頁の紙の 1cm の
-    // px は組んだ時に一度だけ読む（窓の大きさが変わると組み直す）。
+    // px は組んだ時に一度だけ読む（ウィンドウの大きさが変わると組み直す）。
     function compose(headTitle, { start, from, fromLift }) {
       const random = seededRandom(hash32(`${headTitle}|${seed}`));
       seed += 1;
@@ -2345,7 +2369,7 @@ export function createLibraryScreen(deps) {
       const e = easeInOut(u);
       const s = plan.pxPerCm;
       const rise = Math.min(BRUSH.travelLift, 0.25 + (Math.hypot(to[0] - from[0], to[1] - from[1]) / s) * 0.32);
-      // 書き始め: 持ち上がった所から最初の画の頭へ降りる。ほかは宙を弧を描いて滑る（道の中ほどで持ち上がり、画面の上へ膨らむ）。
+      // 書き始め: 持ち上がった所から最初の画の頭へ降りる。ほかは宙を弧を描いて滑る（軌道の中ほどで持ち上がり、画面の上へ膨らむ）。
       const z = !previous && !plan.from ? (1 - e) * BRUSH.travelLift : fromLift * (1 - e) + Math.sin(Math.PI * u) * rise;
       const tip = lerp(from, to, e);
       return { tip: [tip[0], tip[1] - Math.sin(Math.PI * e) * rise * 0.3 * s], z, dir: heading(from, to), press: 0, opacity: 1 };
@@ -2475,9 +2499,9 @@ export function createLibraryScreen(deps) {
       return { units, kept, fresh };
     }
 
-    // 書き終わりの流れの支度（区切りごとに yield）: 頁を割り付けて紙に載せる（laying）→ 読む段（頁の行・光の色・頁の一行ずつの
+    // 書き終わりの流れの支度（区切りごとに yield）: 頁を組版して紙に載せる（laying）→ 読む段（頁の行・光の色・頁の一行ずつの
     // 墨を、DOM を書く前に読んで描く）→ 書く段（届いた頁の行への組み直し・まだ書いていない画の一枚・光の一枚・頁の一行の墨を、
-    // どれも見えないまま置く）。返すのは訳しの単位（見開きの上の位置 point・頁の一行の墨 ink を持つ）と、行ごとの浮かぶ一枚と光の一枚。
+    // どれも見えないまま置く）。返すのは訳しの単位（見開きの上の位置 point・頁の一行の墨 ink を持つ）と、行ごとの浮かぶシートと光のシート。
     function* preparing(laying) {
       yield* laying;
       const pages = [['left', els.pageLeft], ['right', els.pageRight]].map(([side, page]) => {
@@ -2496,7 +2520,7 @@ export function createLibraryScreen(deps) {
       }
       const { units, kept, fresh } = yield* relay(pages);
       const inkOf = Object.fromEntries(pages.map(({ side, ink }) => [side, ink]));
-      // まだ書いていない画の一枚: 書いた画のある行は書き残しの画だけを別の一枚に、新しく組んだ行は行の一枚に書く。
+      // まだ書いていない画のシート: 書いた画のある行は書き残しの画だけを別のシートに、新しく組んだ行は行シートに書く。
       const blooms = new Map();
       for (const row of kept) {
         const rest = row.strokes.filter((stroke) => stroke.next < stroke.len);
@@ -2514,7 +2538,7 @@ export function createLibraryScreen(deps) {
         blooms.set(row, row.g.canvas);
         yield;
       }
-      // 光の一枚は置く前に filter を掛けて描く（置いた canvas に filter を掛けると、そこで style の再計算を強いる）。
+      // 光のシートは置く前に filter を掛けて描く（置いた canvas に filter を掛けると、そこで style の再計算を強いる）。
       const glows = new Map();
       for (const row of units.flatMap((unit) => unit.rows)) {
         if (!row.g) continue;
@@ -2576,10 +2600,10 @@ export function createLibraryScreen(deps) {
       moving() {
         return plan !== null && els.book.dataset.writing === 'moving';
       },
-      // 本文が届いた（筆が書いている）: 書き終わりの流れで筆の字を頁の字へ訳す。laying は頁を割り付けて見開きを紙に載せる支度
+      // 本文が届いた（筆が書いている）: 書き終わりの流れで筆の字を頁の字へ訳す。laying は頁を組版して見開きを紙に載せる支度
       // （区切りごとに yield する generator）で、振りかぶりの間にフレームごとに区切って進める（data-writing が lifting）。支度が
       // 済むと筆が払い（sweeping・data-ink が translating）、跡に沿って行が浮かび、筆が抜けるのと同時に光が跡を追って訳す。訳し
-      // 終えると頁のインクは頁の一枚に戻り（data-ink が ready）、返した promise が落着する。支度が throw したら筆が退いて字が
+      // 終えると頁のインクは頁シートに戻り（data-ink が ready）、返した promise が落着する。支度が throw したら筆が退いて字が
       // ほどけ、promise はその error で落ちる。
       translate(laying) {
         if (!this.moving()) throw new Error('library screen: the 本文 is translated while the brush is not writing');
@@ -2634,7 +2658,7 @@ export function createLibraryScreen(deps) {
             const wave = (2 * Math.PI * (elapsed - ARRIVAL.windup)) / 1400;
             return { tip: [crest[0] + Math.sin(wave) * 0.25 * s, crest[1] + Math.sin(2 * wave) * 0.1 * s], z: BRUSH.sweepLift + Math.sin(wave) * 0.12, dir: [1, 0], press: 0, opacity: 1 };
           };
-          // 払いを始める: いまの筆の所から払いの跡を通る道を引き、訳しの単位ごとに筆が最も近くを通る時刻（跡の上の割合 p）から、
+          // 払いを始める: いまの筆の所から払いの跡を通る軌道を引き、訳しの単位ごとに筆が最も近くを通る時刻（跡の上の割合 p）から、
           // 行の浮かぶ時刻（筆が通る時刻）と訳しの時刻（光が跡を p の順に追う）を決める。
           const startSweep = (now, from) => {
             const path = catmull([from.tip, ...trail], 12);
@@ -2763,8 +2787,8 @@ export function createLibraryScreen(deps) {
           if (mine === generation) clear();
         });
       },
-      // 窓の大きさが変わった: 書いている途中なら、新しい頁の大きさで字を組み直して天から書き直す。書き終わりの流れの途中なら、
-      // 支度を区切らずに済ませて訳し終えた姿にする（頁の一枚は呼ぶ側が載せ直す）。
+      // ウィンドウの大きさが変わった: 書いている途中なら、新しい頁の大きさで字を組み直して天から書き直す。書き終わりの流れの途中なら、
+      // 支度を区切らずに済ませて訳し終えた姿にする（頁シートは呼ぶ側が載せ直す）。
       relayout() {
         if (finishTranslation) {
           finishTranslation();
@@ -2814,13 +2838,13 @@ export function createLibraryScreen(deps) {
   }
 
   function leafRect() {
-    return els.coverLeaf.getBoundingClientRect();
+    return stageLocalRect(els.coverLeaf);
   }
 
   // 棚の本の位置と手元（閉じた表紙の位置）とのあいだを動かす。
   async function moveBookBetween(fromBox, toBox, { duration }) {
     const book = els.book;
-    const bookBox = book.getBoundingClientRect();
+    const bookBox = stageLocalRect(book);
     const leaf = leafRect();
     book.style.transformOrigin = `${leaf.left - bookBox.left}px ${leaf.top - bookBox.top}px`;
     const toTransform = (box) => `translate(${box.left - leaf.left}px, ${box.top - leaf.top}px) scale(${box.width / leaf.width}, ${box.height / leaf.height})`;
@@ -2843,7 +2867,7 @@ export function createLibraryScreen(deps) {
     els.spread.style.opacity = '';
   }
 
-  // heavy: 禁書の封の気配。灯りの引いた頁の上で、表紙がゆっくり重く閉じる。
+  // heavy: 禁書の封の気配。光の引いた頁の上で、表紙がゆっくり重く閉じる。
   async function closeCover({ heavy = false, duration = 700 } = {}) {
     if (reduced()) {
       await run(els.spread, [{ opacity: '1' }, { opacity: '0' }], { duration: REDUCED_FADE_MS });
@@ -2892,7 +2916,7 @@ export function createLibraryScreen(deps) {
     root.dataset.reading = 'open';
     // 手に取るのは引き出して見えている表紙から（表紙の面の全体の位置。棚の本は引き出したまま隠れる）。
     node.dataset.drawn = 'true';
-    const from = node.querySelector('.academy-library-book-cover').getBoundingClientRect();
+    const from = stageLocalRect(node.querySelector('.academy-library-book-cover'));
     node.dataset.taken = 'true';
     try {
       if (!reduced()) await keep(moveBookBetween(from, null, { duration: 600 }));
@@ -2921,7 +2945,7 @@ export function createLibraryScreen(deps) {
     }
   }
 
-  // 本文の見開き割り。頁の大きさは頁の箱（平らに組んだ字の大きさ）から取る。
+  // 本文の見開き組版。頁の大きさは頁の箱（平らに組んだ字の大きさ）から取る。
   function pageHead(result) {
     const head = document.createElement('div');
     head.className = 'academy-library-page-head';
@@ -2935,7 +2959,7 @@ export function createLibraryScreen(deps) {
     return head;
   }
 
-  // 頁に書くもの: 最初の頁なら題と層の名前、本文、脚注・頁の一文の置き場の頁ならその後ろに tail。
+  // 頁に書くもの: 最初の頁なら題と層の名前、本文、脚注・頁の一文の配置先の頁ならその後ろに tail。
   function pageContent(page, tail) {
     return [...(page.head ? [pageHead(reading.result)] : []), glyphText(page.text), ...tail];
   }
@@ -3048,7 +3072,7 @@ export function createLibraryScreen(deps) {
     els.book.dataset.footnotes = state;
   }
 
-  // 頁の紙の上のインクの一文（脚注の待ち・失敗、綴じられなかった本文、移れなかった本）。箱や帯には入れない。
+  // 頁の紙の上のインクの一文（脚注の待機・失敗、綴じられなかった本文、移れなかった本）。箱や帯には入れない。
   function pageNoteLine(text) {
     const line = document.createElement('p');
     line.className = 'academy-library-page-note';
@@ -3082,7 +3106,7 @@ export function createLibraryScreen(deps) {
     return item;
   }
 
-  // 待つ間は画面の中の待ちの印（右下で待ちのアイコンが回る）、確定は見出しと題の並び、失敗は見出しと一文と「再試行」。0 件は脚注を書かない。
+  // 待つ間は画面の中の待機印（右下で待機アイコンが回る）、確定は見出しと題の並び、失敗は見出しと一文と「再試行」。0 件は脚注を書かない。
   function buildFootnotes() {
     const { state, references } = reading.footnotes;
     if (state === 'idle' || (state === 'ready' && references.length === 0)) return null;
@@ -3177,13 +3201,13 @@ export function createLibraryScreen(deps) {
     drain(renderingSpread());
   }
 
-  // 脚注・頁の一文が変わったら置き場を決め直し、いまの見開きを書き直す（めくっている間は、めくり終わりに書き直す）。
+  // 脚注・頁の一文が変わったら配置先を決め直し、いまの見開きを書き直す（めくっている間は、めくり終わりに書き直す）。
   function refreshTail() {
     placeTail();
     if (root.dataset.scene !== 'turning') renderSpread();
   }
 
-  // 本文を頁に載せる: 割り付け → 脚注の置き場 → 見開きを紙に載せる → 脚注の要求。筆が書いていたら、この支度を書き終わりの流れ
+  // 本文を頁に載せる: 組版 → 脚注の配置先 → 見開きを紙に載せる → 脚注の要求。筆が書いていたら、この支度を書き終わりの流れ
   // の振りかぶりの間に区切って進め、筆の字を頁の字へ訳し、訳し終えたら落着する promise を返す（筆が書いていなければ、支度を
   // 区切らずに進め、インクが頁に浮かび、null を返す）。
   function showBook(result) {
@@ -3199,7 +3223,7 @@ export function createLibraryScreen(deps) {
       yield;
       yield* renderingSpread();
     })();
-    // 脚注は頁が読めるようになってから頼む: 届いた脚注は見開きを書き直すので、訳しの間に頁の一行ずつの墨を差し替えない。
+    // 脚注は頁が読めるようになってから要求する: 届いた脚注は見開きを書き直すので、訳しの間に頁の一行ずつの墨を差し替えない。
     if (writer.moving()) return writer.translate(laying).then(() => { requestFootnotes(result, generation); });
     try {
       drain(laying);
@@ -3240,8 +3264,8 @@ export function createLibraryScreen(deps) {
     refreshTail();
   }
 
-  // 関連する本へ: 題を押した瞬間に次の本の本文を頼み、書き上がりを待たずに移る。いまの頁のインクが引き（INK_RECEDE_MS）、
-  // 本が閉じ（RELATE_CLOSE_MS）、表紙の題がいまの本の題から次の本の題へ書き直され（TITLE_MORPH_MS）、本が開く
+  // 関連する本へ: 題を押した瞬間に次の本の本文を要求し、書き上がりを待たずに移る。いまの頁のインクが引き（INK_RECEDE_MS）、
+  // 本を閉じて（RELATE_CLOSE_MS）、表紙の題がいまの本の題から次の本の題へ書き直され（TITLE_MORPH_MS）、本が開く
   // （RELATE_OPEN_MS）。その間も本文の書き上げは裏で進み、開き終えてまだ届いていなければ筆が走って待つ。届かなかったら、開いた
   // 次の本の頁に一文（禁書は「「題」今は開けない」）を書く。
   const INK_RECEDE_MS = 300;
@@ -3354,8 +3378,8 @@ export function createLibraryScreen(deps) {
     }
   }
 
-  // ── めくる: 一枚の頁が背を軸に返る（0.7 秒）。スクロールはしない ───────────────────────────────────
-  // めくる一枚の表は右頁の紙、裏は左頁の紙。面の中に見開きと同じ大きさ・同じ絵の置き方の紙（.academy-library-turn-paper）を
+  // ── めくる: 単一の頁が背を軸に返る（0.7 秒）。スクロールはしない ───────────────────────────────────
+  // めくるページの表は右頁の紙、裏は左頁の紙。面の中に見開きと同じ大きさ・同じ絵の置き方の紙（.academy-library-turn-paper）を
   // 敷き、静止した頁と同じ箱の頁を載せるので、改行・字の大きさと遠近・綴じ目の反りはその頁と同じになり、めくり始めと着地で
   // 字が動かない。
   function buildTurnFace(className, index, side) {
@@ -3422,7 +3446,7 @@ export function createLibraryScreen(deps) {
     }
   }
 
-  // ── 閉じる: 表紙を閉じ、蔵書票が押されて琥珀の光、本は棚へ戻る ──────────────────────────────────────
+  // ── 閉じる: 表紙を閉じて、蔵書票が押されて琥珀の光、本は棚へ戻る ──────────────────────────────────────
   async function stampExLibris() {
     if (reduced()) {
       await run(els.exLibris, [{ opacity: '0' }, { opacity: '1' }], { duration: REDUCED_FADE_MS });
@@ -3443,7 +3467,7 @@ export function createLibraryScreen(deps) {
     els.coverLeaf.style.boxShadow = '';
   }
 
-  // sealed: 禁書の封の気配（筆が離れて頁が暗み、表紙が重く閉じ、本はゆっくり棚へ戻る）。頁の明るさと本の動きだけで、印は描かない。
+  // sealed: 禁書の封の気配（筆が離れて頁が暗み、表紙が重く閉じて、本はゆっくり棚へ戻る）。頁の明るさと本の動きだけで、印は描かない。
   async function returnBook({ stamp, sealed = false }) {
     const keep = stay(visit);
     root.dataset.scene = 'closing';
@@ -3457,7 +3481,7 @@ export function createLibraryScreen(deps) {
     root.dataset.reading = 'closing';
     if (node && node.isConnected) {
       // 引き出したままの棚の本の表紙の位置へ戻し、そこから同じ向きの逆で棚へ収まる（指が乗っていれば引き出したまま）。
-      const to = node.querySelector('.academy-library-book-cover').getBoundingClientRect();
+      const to = stageLocalRect(node.querySelector('.academy-library-book-cover'));
       if (!reduced()) await keep(moveBookBetween(null, to, { duration: sealed ? 1000 : 600 }));
       node.dataset.taken = 'false';
       if (sealed || !node.matches(':hover')) delete node.dataset.drawn;
@@ -3506,7 +3530,7 @@ export function createLibraryScreen(deps) {
     }
   }
 
-  // ── 退出: 書庫の画面のまま、帰り道の待ち（app.js の帰りの入り口）がこの画面の上で浮かび、ハブへ戻る。書庫は自前の暗転を持たない。
+  // ── 退出: 大書庫の画面のまま、帰り道の待機（app.js の帰りの入り口）がこの画面の上で浮かび、ハブへ戻る。大書庫は自前の暗転を持たない。
   async function leaveLibrary() {
     if (!['arrival', 'shelf'].includes(root.dataset.scene)) return;
     await deps.leave();
@@ -3546,7 +3570,7 @@ export function createLibraryScreen(deps) {
       layTurnFaces();
     }
   });
-  // 画面の倍率が変わった（窓を倍率の違う画面へ移した）: 頁の墨の一枚を新しい倍率で載せ直す。
+  // 画面の倍率が変わった（ウィンドウを倍率の違う画面へ移した）: 頁の墨シートを新しい倍率で載せ直す。
   const watchResolution = () => {
     matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => {
       watchResolution();
@@ -3566,7 +3590,7 @@ export function createLibraryScreen(deps) {
     cancelMotion();
   }
 
-  // ── 到着: 絵は動かさず、奥の灯りがゆっくり明るみ、光の筋の中を塵が漂う ───────────────────────────
+  // ── 到着: 絵は動かさず、奥の照明がゆっくり明るみ、光の筋の中を塵が漂う ───────────────────────────
   async function enter() {
     suspend();
     const v = visit;
@@ -3598,7 +3622,7 @@ export function createLibraryScreen(deps) {
       run(els.dust, [{ opacity: '0' }, { opacity: '1' }], { duration: 2600 }).catch(quietly);
     }
     try {
-      // 表紙の面の絵（COVER_FACES）は最初の訪れで一度だけ組み、組み上がるまで書庫を開けない。
+      // 表紙の面の絵（COVER_FACES）は最初の訪れで一度だけ組み、組み上がるまで大書庫を開けない。
       coverFaces ??= layCoverFaces(root);
       await Promise.all([deps.loadArrival(), coverFaces]);
     } catch (error) {

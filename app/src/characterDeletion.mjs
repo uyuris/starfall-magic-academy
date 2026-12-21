@@ -210,7 +210,6 @@ async function collectAffectedFiles(root, plan, flagsFullPath) {
     await requireDirectory(root, toVisualDir, `missing visual set directory: ${move.visual_to}`);
     await requireFile(root, path.join(fromContentDir, 'profile.json'), 'moved character profile');
     await requireFile(root, path.join(fromVisualDir, 'manifest.json'), 'moved visual manifest');
-    await requireFile(root, path.join(fromVisualDir, 'identity_notes.md'), 'moved visual identity notes');
 
     affected.add(displayPath(root, fromContentDir));
     affected.add(displayPath(root, toContentDir));
@@ -359,14 +358,6 @@ function rewrittenVisualManifest(manifest, move) {
   return next;
 }
 
-function rewrittenIdentityNotes(source, move) {
-  const expectedHeading = /^# visual_set_\d{3} Identity Notes/m;
-  if (!expectedHeading.test(source)) {
-    throw new Error(`moved identity notes missing visual_set heading: ${move.visual_from}`);
-  }
-  return source.replace(expectedHeading, `# ${move.visual_to} Identity Notes`);
-}
-
 async function prepareMovedContentWrites(root, plan) {
   const writes = [];
   for (const move of plan.moves) {
@@ -386,13 +377,6 @@ async function prepareMovedContentWrites(root, plan) {
       type: 'json',
       path: path.join(toVisualDir, 'manifest.json'),
       value: rewrittenVisualManifest(manifest, move)
-    });
-
-    const identityNotes = await readTextFile(path.join(fromVisualDir, 'identity_notes.md'), `identity notes for ${move.visual_from}`);
-    writes.push({
-      type: 'text',
-      path: path.join(toVisualDir, 'identity_notes.md'),
-      value: rewrittenIdentityNotes(identityNotes, move)
     });
   }
   return writes;

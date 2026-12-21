@@ -1,0 +1,1046 @@
+/* ── Great Library screen (#academy-library-screen) ─────────────────────────────────────────────────
+   The routing "library" (大書庫) destination: the 大書庫の絵 laid edge-to-edge as one scene, with the 請求票 on the painted
+   desk, books standing in the painted bays, and the 見開き floated over a night wash while reading. Its own --library-*
+   token layer (ink-and-old-leather dark + amber lamplight), a deliberately separate scope from the other screens. The
+   scene and its motion are libraryScreen.js; the book-shape values (SHELF_BAYS / the spine and cover sizes) live there.
+   Only light, dust and books move — the frame and the controls never do — and every motion is an ease-out with no
+   overshoot, or a lamp's slow breath. */
+.academy-library-screen {
+  --library-ink: var(--day-ink);
+  --library-ink-strong: var(--day-ink-strong);
+  --library-amber: var(--day-accent-warm);
+  --library-amber-soft: rgb(229 180 90 / 0.3);
+  --library-parchment-ink: #4a3826;
+  --library-parchment-ink-dim: rgb(74 56 38 / 0.72);
+  --library-parchment-ink-faint: rgb(74 56 38 / 0.46);
+  --library-parchment-rule: rgb(74 56 38 / 0.34);
+  --library-page-ink: #2a1c12;
+  --library-page-ink-bleed: rgb(52 32 18 / 0.45);
+  /* 選んだ字の地。墨のレイヤは紙と乗算されるので、淡い焦茶（rgb(122 84 46) の 0.22）と同じ姿の不透明の色で持つ
+     （網の三角形の重なりで二度塗りの筋が出ない）。 */
+  --library-page-selection: rgb(226 217 209);
+  /* 本文が届いて、筆の書いたこの世界の文字が日本語へ訳されるときの淡い琥珀の光（紙の上で screen で重ねる）。 */
+  --library-translate-glow: #f3c46e;
+  --library-spread-shadow: drop-shadow(9px 16px 28px rgb(0 0 0 / 0.7));
+  --library-slip-ink: #3b2414;
+  --library-slip-note-ink: #7a2a14;
+  --library-ground: #050403;
+  --library-night-wash: rgb(4 3 2);
+  --library-art-depth-bg:
+    radial-gradient(ellipse 9% 12% at 23.2% 50%, rgb(6 4 2 / 0.38), transparent 100%),
+    radial-gradient(ellipse 80% 70% at 40% 40%, transparent 55%, rgb(5 3 2 / 0.55) 100%),
+    linear-gradient(180deg, rgb(5 3 2 / 0.2), transparent 30%, transparent 70%, rgb(5 3 2 / 0.35));
+  --library-lamp-bg: radial-gradient(circle, rgb(255 214 140 / 0.85) 0%, rgb(255 180 90 / 0.35) 28%, rgb(255 160 70 / 0.08) 58%, transparent 72%);
+  --library-lamp-glow-bg:
+    radial-gradient(circle closest-side, rgb(255 236 190) 0%, rgb(255 200 130 / 0) 16.4%),
+    radial-gradient(circle closest-side, rgb(255 196 120) 0%, rgb(220 150 80 / 0.4) 35%, rgb(120 70 30 / 0) 100%);
+  --library-seek-spot-bg:
+    radial-gradient(circle, rgb(255 236 186) 0%, rgb(255 206 128 / 0.85) 5%, rgb(255 176 88 / 0.4) 12%, transparent 24%),
+    radial-gradient(closest-side, rgb(255 196 116 / 0.38), rgb(255 170 90 / 0.14) 55%, transparent);
+  --library-book-drawn-filter: brightness(1.14) drop-shadow(5px 8px 6px rgb(0 0 0 / 0.7));
+  --library-book-reveal-shade: linear-gradient(90deg, rgb(0 0 0 / 0.35), transparent 30%, transparent 70%, rgb(0 0 0 / 0.55));
+  --library-slip-shadow: 9px 14px 22px rgb(0 0 0 / 0.6), inset 0 0 22px rgb(90 60 30 / 0.35);
+  --library-slip-heading-rule: rgb(74 56 38 / 0.35);
+  --library-slip-lines: repeating-linear-gradient(180deg, transparent 0 28px, rgb(74 56 38 / 0.28) 28px 29px);
+  --library-desk-light-bg: radial-gradient(ellipse, rgb(255 206 130 / 0.32), rgb(255 180 100 / 0.12) 42%, transparent 70%);
+  --library-slip-shade-bg: radial-gradient(ellipse 50% 50% at 50% 50%, rgb(4 3 2 / 0.9) 0%, rgb(4 3 2 / 0.86) 62%, rgb(4 3 2 / 0.5) 84%, transparent 100%);
+  --library-cover-leaf-shadow: 11px 18px 27px rgb(0 0 0 / 0.65);
+  --library-cover-title-ink: #e2c47e;
+  --library-cover-title-shadow: 0 0 0.04em rgb(255 236 180 / 0.6), 0.05em 0.06em 0.04em rgb(0 0 0 / 0.75);
+  --library-turn-front-shadow: -4px 0 11px rgb(0 0 0 / 0.25);
+  --library-turn-back-shadow: 4px 0 11px rgb(0 0 0 / 0.25);
+  --fs-library-subtitle: 0.72em;
+  --library-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --library-font: var(--stage-font);
+  /* 大書庫の背景絵（正方形）の敷き方（単一舞台 1440×900 基準）: 横幅いっぱいに敷き、通路の奥の消失点（絵の 23.2% / 50%）を画面の上 1/3 に置く。 */
+  --library-art-size: var(--stage-w);
+  --library-vp-y: 0.5;
+  --library-art-top: clamp(calc(var(--stage-h) - var(--library-art-size)), calc(var(--stage-h) / 3 - var(--library-art-size) * var(--library-vp-y)), 0px);
+  /* 地の絵の置き方（単一舞台座標・#place-veil が読む）: 大書庫の背景絵の配置先そのもの。 */
+  --place-art-size: var(--library-art-size) var(--library-art-size);
+  --place-art-position: 0px var(--library-art-top);
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: var(--library-ground);
+  font-family: var(--library-font);
+  color: var(--library-ink);
+}
+
+#academy-library-screen.active {
+  display: block;
+}
+
+/* Stage-fit: fill #stage-frame edge-to-edge. */
+body:has(#academy-library-screen.active) .layout {
+  box-sizing: border-box;
+  height: 100%;
+  max-width: none;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* [hidden] guard: the reading view, the slip note and the 栞 box toggle via the hidden attribute. */
+#academy-library-screen [hidden] {
+  display: none;
+}
+
+#academy-library-screen *,
+#academy-library-screen *::before,
+#academy-library-screen *::after {
+  box-sizing: border-box;
+}
+
+/* The scene's controls are paper, ink and cloth, not the generic rounded control chips. */
+#academy-library-screen button,
+#academy-library-screen textarea {
+  border-radius: 0;
+}
+
+/* ── 大書庫の絵と照明 ─────────────────────────────────────────────────────────────────────────── */
+.academy-library-art {
+  position: absolute;
+  left: 0;
+  width: var(--library-art-size);
+  height: var(--library-art-size);
+  top: var(--library-art-top);
+}
+
+.academy-library-art-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* 奥ほど暗く: 消失点のまわりを沈め、手前の縁も落として絵の下端と要素を同じ暗がりでつなぐ。 */
+.academy-library-art-depth {
+  position: absolute;
+  inset: 0;
+  background: var(--library-art-depth-bg);
+  pointer-events: none;
+}
+
+.academy-library-lamps {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.academy-library-lamp {
+  position: absolute;
+  width: var(--lamp-size);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--library-lamp-bg);
+  mix-blend-mode: screen;
+  opacity: 0.55;
+  animation: academy-library-breathe var(--breath) ease-in-out var(--breath-delay) infinite alternate;
+}
+
+@keyframes academy-library-breathe {
+  from { opacity: 0.38; }
+  to { opacity: 0.78; }
+}
+
+/* 待つ: depth のある照明に重ねる暈。燭台の硝子に締まった芯（暈の半径の 16%）と壁の本に落ちる小さな暈で、明るみの送り
+   （不透明度）は待機の間だけ libraryScreen.js が走らせる。吊り明かりは待機の間は落とす。 */
+.academy-library-lamp-glow {
+  position: absolute;
+  width: calc(var(--lamp-size) * 2.2);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--library-lamp-glow-bg);
+  mix-blend-mode: screen;
+  opacity: 0;
+}
+
+.academy-library-screen[data-scene="waiting"] .academy-library-lamp:not([data-depth]) {
+  opacity: 0.22;
+  animation: none;
+}
+
+/* 動きを減らす設定の待機: 照明は動かず、奥・左の棚・右の棚の三か所で順に点滅する。 */
+.academy-library-seek-spot {
+  position: absolute;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--library-seek-spot-bg);
+  mix-blend-mode: screen;
+  opacity: 0;
+  pointer-events: none;
+  display: none;
+}
+
+.academy-library-seek-spot-a { left: 23%; top: 49.6%; width: 11%; }
+.academy-library-seek-spot-b { left: 16.2%; top: 50%; width: 20%; }
+.academy-library-seek-spot-c { left: 31.2%; top: 50.2%; width: 22%; }
+
+@keyframes academy-library-spot {
+  0% { opacity: 0; }
+  15% { opacity: 0.95; }
+  33% { opacity: 0.9; }
+  48% { opacity: 0; }
+  100% { opacity: 0; }
+}
+
+.academy-library-dust {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.academy-library-night {
+  position: absolute;
+  inset: 0;
+  background: var(--library-night-wash);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 16;
+  transition: opacity 700ms var(--library-ease);
+}
+
+.academy-library-screen[data-reading="open"] .academy-library-night { opacity: 0.8; }
+
+/* 四隅の飾り（動かさない）。 */
+.academy-library-corner {
+  position: absolute;
+  width: 135px;
+  height: 135px;
+  background: url('/canonical/library/corner_library.png') center / contain no-repeat;
+  opacity: 0.8;
+  pointer-events: none;
+  z-index: 30;
+}
+.academy-library-corner-tl { left: 0; top: 0; }
+.academy-library-corner-tr { right: 0; top: 0; transform: rotate(90deg); }
+.academy-library-corner-br { right: 0; bottom: 0; transform: rotate(180deg); }
+.academy-library-corner-bl { left: 0; bottom: 0; transform: rotate(270deg); }
+
+/* ── 棚: 本は大書庫の絵の右の書架の段に、絵の背の一本ずつの姿で立つ。層は絵と同じ大きさ・位置で、段と本の位置は絵の座標（%）。
+   背の形と題箋の寸法は libraryScreen.js の PAINTED_BAYS・MIDDLE_BAY・LABEL。 ── */
+.academy-library-shelf {
+  position: absolute;
+  inset: 0;
+  /* 背の地（絵の背の画素）・本ごとに寄せる色の地（中核と周縁は表紙の絵の平均の色、生成は装丁の色）・段の奥の暗がり・題箋。 */
+  --library-shelf-stage: url('/canonical/library/stage.jpg');
+  --library-spine-core: #29180f;
+  --library-spine-periphery: #2a3622;
+  --library-shelf-gap: rgb(3 3 3);
+  --library-label-leather: linear-gradient(90deg, rgb(10 6 3 / 0.66), rgb(16 10 6 / 0.52) 35%, rgb(16 10 6 / 0.52) 65%, rgb(8 5 2 / 0.7));
+  --library-label-rule: rgb(214 176 104 / 0.55);
+  --library-label-gold: linear-gradient(180deg, #f0d79a, #c99a4c 45%, #e7c27a);
+  --library-label-shade: rgb(10 6 3 / 0.85);
+  /* 絵の px（絵の幅を 1440 としたときの 1px）。 */
+  --library-shelf-unit: calc(var(--library-art-size) / 1440);
+}
+
+/* 段の奥の暗がり: 真ん中の段の口（背が縮んで空いた所）と、上と下の段の本の跡（引き出したときに見える）。形は四隅で切り、
+   満ちる長さと遅れ（--shade-duration・--shade-delay）は libraryScreen.js の renderShelf が書く。 */
+.academy-library-bay {
+  position: absolute;
+  background: var(--library-shelf-gap);
+  pointer-events: none;
+  animation: academy-library-shelf-lit var(--shade-duration) var(--library-ease) var(--shade-delay) both;
+}
+
+.academy-library-shelf[data-leaving="true"] .academy-library-bay {
+  animation: academy-library-shelf-dark 600ms var(--library-ease) both;
+}
+
+@keyframes academy-library-shelf-lit {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes academy-library-shelf-dark {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* ── 本: 背は絵の背の画素に本ごとの色を寄せ、題箋に金の題を押したもの。背の面（.academy-library-book-face）を平らに組み、
+   背の四辺形へ射影で写す（transform は libraryScreen.js の layFace）。
+   指を乗せると、本は自分の載っている板の線に沿って通路の側（左）へ --pull-dx だけ引き出されながら少し手前へ寄り、背の右の縁から、右隣の本の陰だった
+   所に表紙の面（.academy-library-book-reveal の中の .academy-library-cover-face）が引き出した分だけ見えてくる。重く静かに（0.8 秒・行き過ぎなし）。 ── */
+.academy-library-book-item {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  z-index: calc(2 + var(--order));
+  transform-origin: 100% 100%;
+  transition: transform 800ms var(--library-ease), filter 800ms var(--library-ease);
+  outline: none;
+}
+
+.academy-library-book-item[data-drawn="true"] {
+  transform: var(--drawn-transform);
+  filter: var(--library-book-drawn-filter);
+  z-index: 40;
+}
+
+/* 本の当たり: 引き出した姿の逆（--rest-transform）を同じ速さで掛け、棚に収まった箱に残す。背の上端に置いた指は、本が
+   左へ引き出されても本の上にあるので、本は引き出されたまま静まる。 */
+.academy-library-book-item::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform-origin: 100% 100%;
+  transition: transform 800ms var(--library-ease);
+}
+
+.academy-library-book-item[data-drawn="true"]::before { transform: var(--rest-transform); }
+
+.academy-library-book-item[data-taken="true"] { visibility: hidden; }
+
+.academy-library-book-spine {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.academy-library-book-face {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  transform-origin: 0 0;
+  isolation: isolate;
+}
+
+/* 背の地: 絵の背の画素（絵の source の四辺形を背の面へ写したもの）。 */
+.academy-library-book-paint {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  background-image: var(--library-shelf-stage);
+  background-repeat: no-repeat;
+}
+
+/* 本ごとの色: 色の合成で、絵の背の丸みの陰影・金の帯・光源側の明るみはそのまま。 */
+.academy-library-book-tint {
+  position: absolute;
+  inset: 0;
+  background-color: var(--paper);
+  filter: hue-rotate(var(--hue)) saturate(var(--sat)) brightness(var(--bright));
+  mix-blend-mode: color;
+  opacity: 0.42;
+}
+
+.academy-library-book-item[data-cover="core"] .academy-library-book-tint { background-color: var(--library-spine-core); }
+.academy-library-book-item[data-cover="periphery"] .academy-library-book-tint { background-color: var(--library-spine-periphery); }
+
+/* 題箋: 背の丸みに合わせて縁へ向かって暗い革に、金の罫と明朝の金の字（影を落とす）。字の大きさは layFace が書く。 */
+.academy-library-book-label {
+  position: absolute;
+  display: flex;
+  justify-content: center;
+  padding-top: 0.55em;
+  background: var(--library-label-leather);
+}
+
+.academy-library-book-label::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--library-shelf-unit) * 1.1);
+  border: calc(var(--library-shelf-unit) * 0.8) solid var(--library-label-rule);
+}
+
+.academy-library-book-title-text {
+  display: block;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-family: var(--library-font);
+  font-weight: 600;
+  font-size: inherit;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: transparent;
+  background: var(--library-label-gold);
+  background-clip: text;
+  -webkit-background-clip: text;
+  filter: drop-shadow(0.055em 0.073em 0 var(--library-label-shade));
+}
+
+/* 副題は同じ列に小さな字で続ける。 */
+.academy-library-book-subtitle {
+  font-size: var(--fs-library-subtitle);
+  padding-inline-start: 0.5em;
+}
+
+/* 下の段の 2 列の題: 題の列（右）と副題の細い列（左）、または 2 列に折った題を並べ、短い列は長い列の天地の真ん中に置く。
+   縦書きの中の flex なので、列を右から左へ並べるのは column の向き。 */
+.academy-library-book-title-columns {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5em;
+  background: none;
+  filter: none;
+}
+
+.academy-library-book-title-column {
+  display: block;
+  background: var(--library-label-gold);
+  background-clip: text;
+  -webkit-background-clip: text;
+  filter: drop-shadow(0.055em 0.073em 0 var(--library-label-shade));
+}
+
+.academy-library-book-subtitle-column {
+  --fs-library-subtitle-column: calc(1em * var(--subtitle-scale));
+  font-size: var(--fs-library-subtitle-column);
+}
+
+/* 題の一列の長さを測る（画面に出さない）。 */
+.academy-library-book-title-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-size: var(--fs-xl);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.academy-library-book-reveal {
+  position: absolute;
+  width: 0;
+  overflow: hidden;
+  pointer-events: auto;
+  transition: width 800ms var(--library-ease);
+}
+
+.academy-library-book-item[data-drawn="true"] .academy-library-book-reveal { width: calc(var(--pull-dx) * var(--pull-x) * -1); }
+
+/* 右隣の本の落とす影: 引き出しはじめの表紙は陰の中にあり、出るにつれて光に入る。 */
+.academy-library-book-reveal::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--library-book-reveal-shade);
+  pointer-events: none;
+}
+
+.academy-library-book-cover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  aspect-ratio: var(--cover-aspect);
+}
+
+/* ── 請求票（紙地は見開きの絵の切り出し・インクは鉄褐色）。大書庫の絵の机の上に置く。 ─────────── */
+.academy-library-slip {
+  position: absolute;
+  left: 439px;
+  bottom: 27px;
+  width: 414px;
+  height: 180px;
+  padding: 14px 18px 13px;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  grid-template-columns: 1fr auto;
+  column-gap: 11px;
+  background: url('/canonical/library/book_spread.jpg') 34% 42% / 560% auto;
+  color: var(--library-parchment-ink);
+  box-shadow: var(--library-slip-shadow);
+  transform: rotate(-1.2deg);
+  filter: brightness(0.86) saturate(0.95);
+  z-index: 12;
+}
+
+.academy-library-slip-heading {
+  grid-column: 1 / -1;
+  margin: 0 0 5px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.5em;
+  color: var(--library-parchment-ink-dim);
+  border-bottom: 1px solid var(--library-slip-heading-rule);
+  padding-bottom: 5px;
+}
+
+/* Scoped by the screen id so the shared textarea rule (textarea:not(.stage-underline-input)) never paints over the paper. */
+#academy-library-screen .academy-library-slip-input {
+  grid-column: 1 / 2;
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: var(--library-slip-lines);
+  color: var(--library-slip-ink);
+  font: inherit;
+  font-size: var(--fs-md);
+  line-height: 29px;
+  padding: 0;
+}
+
+#academy-library-screen .academy-library-slip-input::placeholder {
+  color: var(--library-parchment-ink-faint);
+  font-size: var(--fs-sm);
+}
+
+.academy-library-slip .day-sigil-button {
+  --day-sigil-ink: var(--library-slip-ink);
+  --day-sigil-lit: var(--library-parchment-ink);
+  --day-sigil-ground: transparent;
+  --day-sigil-size: 26px;
+}
+
+.academy-library-slip-hand {
+  grid-column: 2 / 3;
+  grid-row: 2 / 3;
+  align-self: end;
+}
+
+/* 票の上のインクの一文（検索が届かなかった・到着できなかったときだけ）。紙の上の字で、箱や帯には入れない。 */
+.academy-library-slip-note {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+  font-size: var(--fs-quiet);
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  color: var(--library-slip-note-ink);
+}
+
+.academy-library-desk-light {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 630px;
+  height: 396px;
+  margin: -198px 0 0 -315px;
+  border-radius: 50%;
+  background: var(--library-desk-light-bg);
+  mix-blend-mode: screen;
+  pointer-events: none;
+  z-index: 14;
+}
+
+/* 票を沈める暗がり: 机の照明が票を離れると、票のまわりの机が暗がりに沈む（票そのものは動かさない）。 */
+.academy-library-slip-shade {
+  position: absolute;
+  left: 313px;
+  bottom: -63px;
+  width: 612px;
+  height: 360px;
+  background: var(--library-slip-shade-bg);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 13;
+}
+
+/* ── ルーティングハブへ戻る・本を閉じる（昼の標準アイコン .day-sigil-button） ────────────────────────────────────────── */
+#academy-library-screen .day-sigil-button {
+  --day-sigil-ink: var(--library-ink);
+  --day-sigil-lit: var(--library-amber);
+  --day-sigil-ground: var(--library-ground);
+  --day-sigil-size: 30px;
+}
+
+.academy-library-exit {
+  position: absolute;
+  left: 144px;
+  bottom: 36px;
+  z-index: 14;
+}
+
+/* ── 手の中の本 ───────────────────────────────────────────────────────────────────────── */
+.academy-library-reading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 20;
+}
+
+.academy-library-reading[hidden] { display: none; }
+
+.academy-library-book {
+  position: relative;
+  height: 666px;
+  width: calc(666px * 1.699);
+  perspective: 2340px;
+}
+
+/* 見開きの絵から本の部分（x 60〜1980・y 80〜1210 / 2000×1250）だけを切り出す置き方。めくるページの面の紙も同じ置き方で描く。
+   見開きは置き方だけを持ち（libraryScreen.js が頁の紙の形をこの値から取る）、絵は ::before が描く。 */
+.academy-library-spread,
+.academy-library-turn-paper { background: 75% 66.7% / 104.17% 110.62% no-repeat; }
+
+.academy-library-turn-paper,
+.academy-library-spread::before { background-image: url('/canonical/library/book_spread.jpg'); }
+
+/* 見開きの絵は本の革の縁（絵の上でなぞった多角形・下の中央は留め金）で切り抜き、机・ランプ・器は出さない。綴じ目の両側で
+   紙が革の縁より上へ膨らむ所は、紙の上の縁に沿って切り抜き、頁を膨らみの頂まで見せる。本の外は大書庫の舞台のまま見え、本は舞台に
+   右下へ影を落とす（閉じた表紙の影と同じ向き）。 */
+.academy-library-spread {
+  position: absolute;
+  inset: 0;
+  filter: var(--library-spread-shadow);
+  perspective: 2340px;
+  opacity: 0;
+}
+
+.academy-library-spread::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-position: inherit;
+  background-size: inherit;
+  background-repeat: inherit;
+  clip-path: polygon(5.28% 1.65%, 27.02% 1.05%,
+    30.2% 1%, 31.25% 0.7%, 32.3% 0.6%, 33.3% 0.43%, 34.4% 0.17%, 35.4% 0.08%, 36.5% 0%, 41.7% 0%, 42.7% 0.17%, 43.75% 0.43%, 44.8% 0.7%, 45.3% 0.81%,
+    49.65% 0.75%,
+    54.17% 0.78%, 55.2% 0.43%, 56.25% 0.17%, 57.3% 0%, 62.5% 0%, 63.5% 0.08%, 64.6% 0.25%, 65.6% 0.43%, 66.7% 0.61%, 67.7% 0.78%, 68.75% 1.05%,
+    72.09% 1.2%, 93.04% 1.95%, 94.36% 28.38%, 98.78% 72.67%, 100.02% 97.3%,
+    51.77% 98.05%, 50.71% 99.55%, 48.59% 99.55%, 47.53% 98.05%, 0.16% 97.6%, 1.39% 72.67%, 4.04% 28.38%);
+}
+
+.academy-library-book[data-open="true"] .academy-library-spread { opacity: 1; }
+
+/* 禁書の封の気配: 頁の上の光が引いて見開きと表紙が暗み、表紙が重く閉じる（印は描かない）。 */
+.academy-library-spread,
+.academy-library-cover-leaf { transition: filter 900ms var(--library-ease); }
+
+.academy-library-book[data-sealed="true"] .academy-library-spread { filter: var(--library-spread-shadow) brightness(0.5) saturate(0.8); }
+.academy-library-book[data-sealed="true"] .academy-library-cover-leaf { filter: brightness(0.62); }
+
+.academy-library-book[data-sealed="true"] .academy-library-sketch,
+.academy-library-book[data-sealed="true"] .academy-library-brush {
+  opacity: 0;
+  transition: opacity 700ms var(--library-ease);
+}
+
+/* 頁の箱（平らに組む面）。筆の線の配置先（.academy-library-sketch）も同じ箱で、同じ射影で紙へ載る。 */
+.academy-library-page,
+.academy-library-sketch {
+  position: absolute;
+  top: 8.5%;
+  height: 77%;
+  width: 36.4%;
+}
+
+.academy-library-page {
+  color: var(--library-slip-ink);
+  font-size: var(--fs-md);
+  line-height: 1.95;
+  letter-spacing: 0.02em;
+  white-space: pre-wrap;
+  word-break: break-all;
+  cursor: pointer;
+}
+
+.academy-library-page-left,
+.academy-library-sketch-left { left: 10%; }
+.academy-library-page-right,
+.academy-library-sketch-right { left: 52.6%; }
+
+/* 頁の字: 頁の箱の中に平らに組み、libraryScreen.js が組んだ頁を単一の墨シート（canvas・.academy-library-page-sheet）に書いて紙の
+   反りの網で持ち上げ、インクごと紙の上の字の台形へ射影で写す（transform: matrix3d・奥ほど小さく細い）。インクは紙と乗算する。
+   いちばん奥の行は約 0.87 倍に縮むので、頁の上の字は 1.6vh より小さくしない（奥の行でも 1440×900 で 12px・1920×1080 で 14px
+   を下回らない）。 */
+.academy-library-page-ink {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+  mix-blend-mode: multiply;
+  transition: opacity 900ms var(--library-ease), filter 900ms var(--library-ease);
+}
+
+.academy-library-page-sheet {
+  position: absolute;
+  pointer-events: none;
+}
+
+.academy-library-book[data-ink="waiting"] .academy-library-page-ink { opacity: 0; filter: blur(3px); }
+
+/* 訳しの間: 頁のインクはすぐに出て、墨は全体シートではなく行ごとのシート（.academy-library-page-line）が行の順に結ぶ。 */
+.academy-library-book[data-ink="translating"] .academy-library-page-ink { transition: none; }
+.academy-library-book[data-ink="translating"] .academy-library-page-sheet { visibility: hidden; }
+
+.academy-library-page-line {
+  position: absolute;
+  pointer-events: none;
+}
+
+.academy-library-page-head { margin: 0 0 13px; }
+
+/* 字の span は見えない: 字は墨シートに書かれ、span はシート上のその字の所へ left・top で動いてクリック判定と選択だけを持つ。
+   選んだ字の地（--library-page-selection）もシート上に敷く。 */
+.academy-library-glyph { position: relative; opacity: 0; }
+
+/* 頁の上の細い線（題の下・脚注の上）: 線は墨シートに、この色で書く。 */
+.academy-library-page-rule {
+  display: block;
+  height: 0;
+  color: var(--library-parchment-rule);
+}
+
+.academy-library-page-head .academy-library-page-rule { margin-top: 9px; }
+
+.academy-library-page-rule svg { display: block; }
+
+.academy-library-page-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  line-height: 1.4;
+  font-weight: 600;
+  white-space: normal;
+}
+
+.academy-library-page-category {
+  margin: 4px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--library-parchment-ink-dim);
+  letter-spacing: 0.12em;
+}
+
+/* 本文の待ち: 白い見開きの行の上を小筆がこの世界の文字を一画ずつ書く（字と筆の動きは libraryScreen.js）。字は行ごとの canvas
+   （.academy-library-sketch-row の中）に書かれ、頁の箱と同じ大きさの層が頁の字と同じ射影（matrix3d）で紙へ載る。墨の層は紙と
+   乗算し、訳しの光の層は頁のインクの上で screen で重なる。 */
+.academy-library-sketch { pointer-events: none; }
+
+.academy-library-sketch-ink,
+.academy-library-sketch-glow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+}
+
+.academy-library-sketch-ink { mix-blend-mode: multiply; }
+.academy-library-sketch-glow { mix-blend-mode: screen; z-index: 1; }
+
+.academy-library-sketch-row,
+.academy-library-sketch-row canvas,
+.academy-library-sketch-glow canvas { position: absolute; left: 0; top: 0; }
+
+/* 筆: 筆先のまわりを写す二枚の canvas（影と筆）を、筆先の位置へ動かす（要素の原点は見開きの左上）。影は紙と乗算する。
+   書いている間（moving）・本文が届いて振りかぶる間（lifting）・頁の上を払って抜けるまで（sweeping）見える。 */
+.academy-library-brush {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.academy-library-book[data-writing="moving"] .academy-library-brush,
+.academy-library-book[data-writing="lifting"] .academy-library-brush,
+.academy-library-book[data-writing="sweeping"] .academy-library-brush { opacity: 1; }
+
+.academy-library-brush-shadow,
+.academy-library-brush-body {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+}
+
+.academy-library-brush-shadow { mix-blend-mode: multiply; }
+
+/* 続きの手掛かり: 見開きが二つ以上ある本の一つ目の見開きで、右の頁の小口に残りの頁の重なりが見え、右下の角がわずかに反る。
+   svg の座標は見開きの絵の px（2000×1250）で、箱は見開きの背景の置き方（位置 75% 66.7%・大きさ 104.17% 110.62%）と同じ所に
+   同じ大きさで敷く。 */
+.academy-library-more {
+  position: absolute;
+  left: calc((100% - 104.17%) * 0.75);
+  top: calc((100% - 110.62%) * 0.667);
+  width: 104.17%;
+  height: 110.62%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 600ms var(--library-ease);
+}
+
+.academy-library-book[data-more="true"] .academy-library-more { opacity: 1; }
+
+/* 表紙（閉じた本）: 背を軸に左へ開く。 */
+.academy-library-cover-leaf {
+  position: absolute;
+  left: 49.5%;
+  top: 0.5%;
+  width: 47%;
+  height: 99%;
+  transform-origin: 0 50%;
+  backface-visibility: hidden;
+  box-shadow: var(--library-cover-leaf-shadow);
+}
+
+.academy-library-book[data-open="true"] .academy-library-cover-leaf { transform: rotateY(-180deg); }
+
+.academy-library-cover-face {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+}
+
+/* 表紙の地: 本ごとの色合い（filter）はこの層だけに掛け、金の題（兄弟の .academy-library-cover-title）には掛けない。 */
+.academy-library-cover-paint {
+  position: absolute;
+  inset: 0;
+  background-color: var(--paper);
+  /* 面の縦横比に組み直した表紙の絵（COVER_FACES）を面いっぱいに敷く。 */
+  background-image: var(--cover-face);
+  background-blend-mode: var(--blend);
+  background-size: 100% 100%;
+  filter: hue-rotate(var(--hue)) saturate(var(--sat)) brightness(var(--bright)) sepia(var(--sepia));
+  /* 角の丸みは面の大きさに対する %（棚の小さな表紙と手の中の表紙で同じ姿）。 */
+  border-radius: 0.5% 1.35% 1.35% 0.5% / 0.4% 1.1% 1.1% 0.4%;
+}
+
+/* 表紙の金の題: 縦書きの列のまとまりを、本ごとの内側の枠の真ん中に置く。left・right・top・bottom は題を置ける長方形（真ん中が
+   枠の真ん中・buildCoverTitle が本ごとに書く）で、まとまりはその中で自分の大きさになり、上下左右の余りが等しく分かれる。
+   列は語の切れ目で折り、背の側（左）へ足す。字の大きさは面の幅に対する割合（棚で引き出した表紙と手の中の表紙で同じ姿）。 */
+.academy-library-cover-title {
+  --fs-library-cover-title: calc(10.5cqw * var(--cover-title-scale));
+  position: absolute;
+  width: fit-content;
+  height: fit-content;
+  margin: auto;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  /* 列は天から揃える（棚の本は button なので、指定しないと中央揃えを受け継いで引き出した表紙だけ列の頭がずれる）。 */
+  text-align: start;
+  /* 列は buildCoverTitle が語の切れ目に置いた改行でだけ折る。 */
+  white-space: nowrap;
+  font-size: var(--fs-library-cover-title);
+  line-height: 1.25;
+  letter-spacing: 0.08em;
+  color: var(--library-cover-title-ink);
+  text-shadow: var(--library-cover-title-shadow);
+  z-index: 1;
+}
+
+.academy-library-cover-paint::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--wear);
+  mix-blend-mode: multiply;
+  border-radius: inherit;
+}
+
+/* 蔵書票（素材）が押されて琥珀の光。押す位置はどの本でも内枠の右下の角で、箱の真ん中（left・top）と一辺（面の幅の 27%）は
+   EX_LIBRIS と同じ値。 */
+.academy-library-ex-libris {
+  position: absolute;
+  left: 80%;
+  top: 77%;
+  width: 27%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  background: url('/canonical/library/ex_libris.png') center / contain no-repeat;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 本を閉じる: 本の下の独立した位置。本の左端の下で、机（絵の x 27% から右）と請求票より左、大書庫を出るより上に置き、
+   奥の請求票にも絵の中の物にも掛からない。見た目は昼の標準アイコン（.day-sigil-button）に委ねる。 */
+.academy-library-close {
+  position: absolute;
+  top: calc(50% + 337px);
+  right: calc(100% - var(--library-art-size) * 0.265);
+}
+
+/* 頁めくりの一枚。綴じ目（見開きの 49.6%）を軸に返り、表は右頁、裏は着地したときの左頁（見開きの 6.5%〜49.6%）に重なる。 */
+.academy-library-turn {
+  --turn-left: 49.6;
+  --turn-top: 0.7;
+  --turn-width: 43.1;
+  --turn-height: 91.8;
+  position: absolute;
+  left: calc(var(--turn-left) * 1%);
+  top: calc(var(--turn-top) * 1%);
+  width: calc(var(--turn-width) * 1%);
+  height: calc(var(--turn-height) * 1%);
+  transform-origin: 0 50%;
+  transform-style: preserve-3d;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.academy-library-turn[data-direction="back"] { transform: rotateY(-180deg); }
+
+.academy-library-turn-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  overflow: hidden;
+}
+
+.academy-library-turn-front { box-shadow: var(--library-turn-front-shadow); }
+.academy-library-turn-back { transform: rotateY(180deg); box-shadow: var(--library-turn-back-shadow); }
+
+/* 面の紙: 見開きと同じ大きさで、面の下にある見開きの場所へ置く（裏は返ったあとの左頁の場所）。頁は見開きの頁と同じ箱に組む。 */
+.academy-library-turn-paper {
+  position: absolute;
+  top: calc(var(--turn-top) / var(--turn-height) * -100%);
+  width: calc(100% / var(--turn-width) * 100);
+  height: calc(100% / var(--turn-height) * 100);
+}
+
+.academy-library-turn-front .academy-library-turn-paper { left: calc(var(--turn-left) / var(--turn-width) * -100%); }
+.academy-library-turn-back .academy-library-turn-paper { left: calc((var(--turn-left) - var(--turn-width)) / var(--turn-width) * -100%); }
+
+/* ── 脚注（関連する本）: 本文の終わりの下に細い線、控えめな見出し、題は頁と同じインクの字。 ─────────────────────
+   禁書は淡いインクの題に「今は開けない」の字を添えるだけで、枠も札も付けない。字の場所は紙の反りで持ち上がるので、押せる題の
+   クリック判定は題の箱ではなく一字ずつの span が持ち（箱は持ち上がらない元の位置に残る）、下線はその span の text-decoration の値で
+   墨シートに書く。 */
+.academy-library-footnotes {
+  margin-top: 20px;
+  white-space: normal;
+}
+
+.academy-library-footnotes > .academy-library-page-rule { margin-bottom: 9px; }
+
+.academy-library-footnotes-heading {
+  margin: 0 0 3px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  letter-spacing: 0.14em;
+  color: var(--library-parchment-ink-dim);
+}
+
+.academy-library-footnotes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.academy-library-footnotes-item {
+  font-size: var(--fs-body);
+  line-height: 1.8;
+}
+
+.academy-library-footnote-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--library-parchment-ink);
+  text-align: left;
+  pointer-events: none;
+}
+
+.academy-library-footnote-link .academy-library-glyph,
+.academy-library-page-retry .academy-library-glyph {
+  pointer-events: auto;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--library-parchment-rule);
+  text-underline-offset: 0.28em;
+}
+
+.academy-library-footnote-link:hover .academy-library-glyph,
+.academy-library-footnote-link:focus-visible .academy-library-glyph,
+.academy-library-page-retry:hover .academy-library-glyph,
+.academy-library-page-retry:focus-visible .academy-library-glyph { text-decoration-color: var(--library-parchment-ink); }
+
+.academy-library-footnote-link:focus-visible,
+.academy-library-page-retry:focus-visible { outline: none; }
+
+.academy-library-footnote-sealed { color: var(--library-parchment-ink-faint); }
+
+.academy-library-footnote-sealed-note {
+  margin-left: 11px;
+  font-size: var(--fs-sm);
+  letter-spacing: 0.1em;
+  color: var(--library-parchment-ink-dim);
+}
+
+/* 頁の紙の上のインクの一文（脚注の待機・失敗、綴じられなかった本文、移れなかった本）。箱や帯には入れず、本文と同じインクで書く。 */
+.academy-library-page-note {
+  margin: 5px 0 0;
+  font-size: var(--fs-popup);
+  line-height: 1.7;
+  white-space: normal;
+  color: var(--library-parchment-ink);
+}
+
+.academy-library-footnotes[data-state="pending"] .academy-library-page-note { color: var(--library-parchment-ink-dim); }
+
+/* 再試行: インクの字に下線だけ。 */
+.academy-library-page-retry {
+  margin-left: 13px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--library-parchment-ink);
+  font: inherit;
+  font-size: var(--fs-sm);
+  letter-spacing: 0.12em;
+  pointer-events: none;
+}
+
+.academy-library-measure {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  visibility: hidden;
+  font-family: var(--library-font);
+  color: var(--library-slip-ink);
+  font-size: var(--fs-md);
+  line-height: 1.95;
+  letter-spacing: 0.02em;
+  white-space: pre-wrap;
+  word-break: break-all;
+  overflow: hidden;
+}
+
+/* ── 動きを減らす設定: 移ろいは止め、待機の間は照明の明るさだけがゆっくり上下する。 ──────────── */
+@media (prefers-reduced-motion: reduce) {
+  .academy-library-book-item,
+  .academy-library-book-item::before,
+  .academy-library-book-reveal,
+  .academy-library-night,
+  .academy-library-page-ink { transition-duration: 120ms; }
+
+  .academy-library-bay,
+  .academy-library-shelf[data-leaving="true"] .academy-library-bay { animation-duration: 120ms; animation-delay: 0ms; }
+
+  .academy-library-lamp { animation: none; opacity: 0.58; }
+
+  .academy-library-screen[data-scene="waiting"] .academy-library-lamp,
+  .academy-library-screen[data-scene="waiting"] .academy-library-lamp[data-depth] {
+    animation: academy-library-breathe 4.8s ease-in-out infinite alternate;
+  }
+
+  .academy-library-screen[data-scene="waiting"] .academy-library-seek-spot {
+    display: block;
+    animation: academy-library-spot 9s ease-in-out infinite;
+  }
+
+  .academy-library-screen[data-scene="waiting"] .academy-library-seek-spot-b { animation-delay: 3s; }
+  .academy-library-screen[data-scene="waiting"] .academy-library-seek-spot-c { animation-delay: 6s; }
+
+  .academy-library-more { transition-duration: 120ms; }
+}
+

@@ -160,6 +160,72 @@ export async function writeStarCradleSurface({ root, storage, surface } = {}) {
   return surface;
 }
 
+// ----- garden surface write serialization -----
+//
+// star_cradle.json is written with a plain read-modify-write (no storage-level lock, and the HTTP server does not
+// serialize requests). Every domain write of the garden — each action's slot update and each one's rollback — goes
+// through updateStarCradleSlot, which reads the surface afresh inside this per-file async mutex and changes exactly
+// one slot, so none of them can interleave with another and none overwrites another slot. The routing finalize's
+// whole-slot copy-back does not take this lock. The lock is not re-entrant: a section never calls another locked
+// function.
+const gardenSurfaceLockChains = new Map();
+
+function withGardenSurfaceLock(api, fn) {
+  const key = api.resolveWritePath(STAR_CRADLE_SURFACE_PATH);
+  const prior = gardenSurfaceLockChains.get(key) ?? Promise.resolve();
+  const run = prior.then(fn, fn); // a prior section's failure must not stall the chain
+  gardenSurfaceLockChains.set(key, run.then(() => {}, () => {})); // the stored tail never rejects the next waiter
+  return run;
+}
+
+const SLOT_KINDS = new Map([
+  ['pot', { key: 'pots', validate: validatePotRecord }],
+  ['creature', { key: 'creatures', validate: validateCreatureRecord }]
+]);
+
+// Changes one garden slot in one locked read-modify-write, leaving every other record as the fresh read holds it.
+// `kind` is 'pot' or 'creature'; `expected` is the record the slot must hold right now (null = the slot must be
+// empty) and `next` the record it holds afterwards (null = the slot is emptied); at least one is non-null and each
+// non-null record sits at `slotIndex`. When the slot does not hold exactly `expected`, nothing is written and it
+// throws `star_cradle_slot_changed`. A new record is inserted at `index` (default: the end) — the rollback of an
+// emptying passes back the index the emptying returned. Returns the array index the slot occupied (or now occupies).
+export async function updateStarCradleSlot({ root, storage, kind, slotIndex, expected, next, index } = {}) {
+  const api = storageFor({ root, storage });
+  const slotKind = SLOT_KINDS.get(kind);
+  if (!slotKind) fail(`slot kind must be pot or creature: ${kind}`);
+  nonNegativeInteger(slotIndex, `${kind} slotIndex`);
+  if (expected === null && next === null) fail('a slot update needs an expected or a next record');
+  for (const record of [expected, next]) {
+    if (record === null) continue;
+    slotKind.validate(record);
+    if (record.slot_index !== slotIndex) fail(`${kind} record slot_index ${record.slot_index} is not slot ${slotIndex}`);
+  }
+  if (index !== undefined) {
+    if (expected !== null) fail('an insert index applies only to filling an empty slot');
+    nonNegativeInteger(index, `${kind} insert index`);
+  }
+  const expectedJson = expected === null ? null : JSON.stringify(expected);
+  return withGardenSurfaceLock(api, async () => {
+    const surface = await loadStarCradleSurface({ storage: api });
+    const records = surface[slotKind.key];
+    const position = records.findIndex((record) => record.slot_index === slotIndex);
+    const currentJson = position === -1 ? null : JSON.stringify(records[position]);
+    if (currentJson !== expectedJson) throw new Error('star_cradle_slot_changed');
+    let nextRecords;
+    let affected;
+    if (expected === null) {
+      affected = Math.min(index ?? records.length, records.length);
+      nextRecords = records.toSpliced(affected, 0, next);
+    } else {
+      affected = position;
+      nextRecords = next === null ? records.toSpliced(position, 1) : records.with(position, next);
+    }
+    const nextSurface = validateStarCradleSurface({ ...surface, [slotKind.key]: nextRecords });
+    await api.writeJson(STAR_CRADLE_SURFACE_PATH, nextSurface);
+    return affected;
+  });
+}
+
 export async function loadStarCradleCreaturesSurface({ root, storage } = {}) {
   const raw = await storageFor({ root, storage }).readJsonIfExists(STAR_CRADLE_CREATURES_SURFACE_PATH);
   if (raw === null || raw === undefined) return emptyStarCradleCreaturesSurface();
@@ -171,6 +237,65 @@ export async function writeStarCradleCreaturesSurface({ root, storage, surface }
   validateStarCradleCreaturesSurface(surface);
   await api.writeJson(STAR_CRADLE_CREATURES_SURFACE_PATH, surface);
   return surface;
+}
+
+// ----- caged surface write serialization -----
+//
+// star_cradle_creatures.json is written with a plain read-modify-write (no storage-level lock, and the HTTP server
+// does not serialize requests). Every domain write of the caged surface — a cage / auction-award append, a release /
+// consignment-payout withdraw, and each one's rollback — reads the surface afresh inside this per-file async mutex,
+// so none of them can interleave with another. The routing finalize's whole-slot copy-back does not take this lock.
+// The lock is not re-entrant: a section never calls another locked function.
+const cagedSurfaceLockChains = new Map();
+
+function withCagedSurfaceLock(api, fn) {
+  const key = api.resolveWritePath(STAR_CRADLE_CREATURES_SURFACE_PATH);
+  const prior = cagedSurfaceLockChains.get(key) ?? Promise.resolve();
+  const run = prior.then(fn, fn); // a prior section's failure must not stall the chain
+  cagedSurfaceLockChains.set(key, run.then(() => {}, () => {})); // the stored tail never rejects the next waiter
+  return run;
+}
+
+// Appends a caged instance in one locked read-modify-write. A duplicate instance_id throws before any write.
+export async function appendStarCradleCagedInstance({ root, storage, instance } = {}) {
+  const api = storageFor({ root, storage });
+  validateCagedInstance(instance);
+  return withCagedSurfaceLock(api, async () => {
+    const surface = await loadStarCradleCreaturesSurface({ storage: api });
+    if (surface.instances.some((candidate) => candidate.instance_id === instance.instance_id)) {
+      fail(`caged instance_id already exists: ${instance.instance_id}`);
+    }
+    return await writeStarCradleCreaturesSurface({ storage: api, surface: { version: 1, instances: [...surface.instances, instance] } });
+  });
+}
+
+// Takes one caged instance off the surface in one locked read-modify-write, leaving every other instance as the
+// fresh read holds it. The instance must still be on the surface exactly as `source`; otherwise nothing is written
+// and it throws `star_cradle_creature_changed`. Returns the index it was taken from (for a later restore).
+export async function withdrawStarCradleCagedInstance({ root, storage, source } = {}) {
+  const api = storageFor({ root, storage });
+  const sourceJson = JSON.stringify(validateCagedInstance(source));
+  return withCagedSurfaceLock(api, async () => {
+    const surface = await loadStarCradleCreaturesSurface({ storage: api });
+    const index = surface.instances.findIndex((candidate) => candidate.instance_id === source.instance_id);
+    if (index === -1 || JSON.stringify(surface.instances[index]) !== sourceJson) throw new Error('star_cradle_creature_changed');
+    await writeStarCradleCreaturesSurface({ storage: api, surface: { version: 1, instances: surface.instances.toSpliced(index, 1) } });
+    return index;
+  });
+}
+
+// Puts a withdrawn caged instance back at `index` in one locked read-modify-write, leaving every other instance as
+// the fresh read holds it. An instance already back on the surface throws before any write.
+export async function restoreStarCradleCagedInstance({ root, storage, instance, index } = {}) {
+  const api = storageFor({ root, storage });
+  validateCagedInstance(instance);
+  return withCagedSurfaceLock(api, async () => {
+    const surface = await loadStarCradleCreaturesSurface({ storage: api });
+    if (surface.instances.some((candidate) => candidate.instance_id === instance.instance_id)) {
+      fail(`caged instance ${instance.instance_id} is already on the surface`);
+    }
+    return await writeStarCradleCreaturesSurface({ storage: api, surface: { version: 1, instances: surface.instances.toSpliced(index, 0, instance) } });
+  });
 }
 
 // The lowest slot index in [0, maxSlots) not occupied by any record, or null when full. The garden fills

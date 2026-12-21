@@ -17,7 +17,7 @@ import { applyCharacterParameterEffects } from './characterCatalog.mjs';
 import {
   applyCharacterAffinityDelta,
   characterAffinityPath,
-  defaultCharacterAffinityFile
+  normalizeCharacterAffinityFile
 } from './affinityState.mjs';
 
 // The only item categories that can be handed over in conversation. Every other category (self_boost /
@@ -77,17 +77,17 @@ export async function assertGiftItemOwned({ root, itemId }) {
   if (owned < 1) throw giftError(`gift item is not owned: ${itemId}`, 400, 'GIFT_ITEM_NOT_OWNED');
 }
 
-// Applies the item's effect and returns a rollback closure that restores the exact prior surface. Gift raises
-// the recipient's affinity (independent idempotency key); ally_boost raises the recipient's per-slot
-// parameters. The prior surface is captured before the write so a downstream failure leaves no partial effect.
+// Applies the item's effect and returns a rollback closure that undoes only that effect, so a downstream failure
+// leaves no partial effect. Gift raises the recipient's affinity (independent idempotency key); ally_boost raises
+// the recipient's per-slot parameters.
 async function applyGiftEffect({ storage, root, authoringRoot, item, conversation, characterId }) {
   if (item.category === 'gift') {
     const affinityRelativePath = characterAffinityPath(characterId);
-    const priorAffinity = await storage.readJsonIfExists(affinityRelativePath);
+    const giftKey = giftAffinityIdempotencyKey(conversation.id);
     const applied = await applyCharacterAffinityDelta({
       root,
       characterId,
-      conversationId: giftAffinityIdempotencyKey(conversation.id),
+      conversationId: giftKey,
       conversationDelta: item.affinity_bonus,
       buddyDelta: 0,
       enemyDelta: 0
@@ -98,11 +98,21 @@ async function applyGiftEffect({ storage, root, authoringRoot, item, conversatio
         affinity_after: applied.after_affinity,
         bonus: item.affinity_bonus
       },
+      // Re-reads the affinity file and, while it still holds this gift's result (the after value with the gift key
+      // applied), puts back the before value and drops the gift key, leaving every other applied key as read.
+      // Anything else means another write moved the affinity: nothing is written and it throws. An already-applied
+      // key wrote nothing, so there is nothing to undo.
       rollback: async () => {
-        await storage.writeJson(
-          affinityRelativePath,
-          priorAffinity ?? defaultCharacterAffinityFile(characterId)
-        );
+        if (applied.already_applied) return;
+        const latest = normalizeCharacterAffinityFile(await storage.readJsonIfExists(affinityRelativePath), characterId);
+        if (latest.affinity !== applied.after_affinity || !latest.applied_affinity_conversation_ids.includes(giftKey)) {
+          throw new Error(`affinity of ${characterId} changed before the gift rollback`);
+        }
+        await storage.writeJson(affinityRelativePath, {
+          ...latest,
+          affinity: applied.before_affinity,
+          applied_affinity_conversation_ids: latest.applied_affinity_conversation_ids.filter((id) => id !== giftKey)
+        });
       }
     };
   }
@@ -114,9 +124,7 @@ async function applyGiftEffect({ storage, root, authoringRoot, item, conversatio
   });
   return {
     effect: { parameter_effects: applied.effects },
-    rollback: async () => {
-      await storage.writeJson(applied.profile_relative_path, applied.prior_profile);
-    }
+    rollback: applied.rollback
   };
 }
 
@@ -183,9 +191,28 @@ export async function applyConversationGift({
         throw error;
       }
     },
+    // Re-reads the conversation and takes back only this delivery: the gift gate marker and the two appended
+    // messages (which must still be in place exactly as written, else nothing is written and it throws), and
+    // updated_at when it still carries this delivery's stamp. Every other field stays as the fresh read holds it.
+    // Then the effect is undone the same way.
     rollbackBeforeWrite: async ({ beforeWriteResult }) => {
-      if (!beforeWriteResult) return;
-      await storage.writeJson(conversationRelativePath, beforeWriteResult.priorConversation);
+      const { priorConversation, nextConversation } = beforeWriteResult;
+      const latest = await storage.readJson(conversationRelativePath);
+      const appendedAt = (priorConversation.messages ?? []).length;
+      const appended = nextConversation.messages.slice(appendedAt);
+      const latestMessages = latest.messages ?? [];
+      if (
+        JSON.stringify(latest.gift_given) !== JSON.stringify(nextConversation.gift_given)
+        || JSON.stringify(latestMessages.slice(appendedAt, appendedAt + appended.length)) !== JSON.stringify(appended)
+      ) {
+        throw new Error(`conversation ${conversation.id} gift delivery changed before its rollback`);
+      }
+      const restored = { ...latest, messages: latestMessages.toSpliced(appendedAt, appended.length) };
+      for (const key of ['gift_given', ...(latest.updated_at === nextConversation.updated_at ? ['updated_at'] : [])]) {
+        if (Object.hasOwn(priorConversation, key)) restored[key] = priorConversation[key];
+        else delete restored[key];
+      }
+      await storage.writeJson(conversationRelativePath, restored);
       await beforeWriteResult.effectRollback();
     }
   });

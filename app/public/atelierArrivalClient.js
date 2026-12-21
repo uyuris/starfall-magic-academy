@@ -65,15 +65,6 @@ export function validateAtelierParameters(parameters, label = 'parameters') {
   };
 }
 
-// Flatten a validated parameter shape into the ordered rows the parameter panels render: the 6 magic keys followed by
-// the 5 ability keys, each { key, label, value }. The label is the server label (no frontend label map); the order is
-// the server's insertion order (magic light→wind, abilities strength→charisma).
-export function atelierParameterRows(parameters, label = 'parameters') {
-  const validated = validateAtelierParameters(parameters, label);
-  return [...Object.entries(validated.magic), ...Object.entries(validated.abilities)]
-    .map(([key, stat]) => ({ key, label: stat.label, value: stat.value }));
-}
-
 // One synthesized/active child's visual + identity fields, shared by the active slot, the synthesis result, the
 // farewell result, and the conversation-start payload (the server resolves face_url from the closed face pool).
 function validateAtelierHomunculusVisual(entry, label) {
@@ -93,7 +84,7 @@ function validateAtelierActiveEntry(entry) {
   const visual = validateAtelierHomunculusVisual(entry, 'active slot');
   return {
     ...visual,
-    created_week: atelierInteger(entry.created_week, 'active slot.created_week', { min: 0 }),
+    created_week: atelierInteger(entry.created_week, 'active slot.created_week', { min: 1 }),
     affinity: atelierInteger(entry.affinity, 'active slot.affinity', { min: 0 }),
     // is_buddy marks the active child that is the current buddy (a boolean the backend sets on arrival). It is
     // validated fail-fast (missing / non-boolean throws — no default-value fill) so a broken response never hides
@@ -108,7 +99,7 @@ function validateAtelierNameplateEntry(entry) {
   return {
     ...visual,
     epitaph: atelierString(entry.epitaph, 'nameplate.epitaph'),
-    farewell_week: atelierInteger(entry.farewell_week, 'nameplate.farewell_week', { min: 0 })
+    farewell_week: atelierInteger(entry.farewell_week, 'nameplate.farewell_week', { min: 1 })
   };
 }
 
@@ -175,7 +166,7 @@ export function validateAtelierArrivalPayload(payload) {
     throw new Error(`atelier arrival: active count ${active.length} exceeds max_active ${maxActive}`);
   }
   return {
-    week: atelierInteger(payload.week, 'arrival.week', { min: 0 }),
+    week: atelierInteger(payload.week, 'arrival.week', { min: 1 }),
     active,
     nameplates: payload.nameplates.map(validateAtelierNameplateEntry),
     maxActive,
@@ -183,6 +174,7 @@ export function validateAtelierArrivalPayload(payload) {
     materials: payload.materials.map(validateAtelierMaterialEntry),
     requiredMaterialTotal: atelierInteger(payload.required_material_total, 'arrival.required_material_total', { min: 1 }),
     conversationSpent: atelierBoolean(payload.conversation_spent, 'arrival.conversation_spent'),
+    contentEntered: atelierBoolean(payload.content_entered, 'arrival.content_entered'),
     postContentScreen: atelierString(payload.post_content_screen, 'arrival.post_content_screen')
   };
 }
@@ -214,7 +206,7 @@ export function validateAtelierSynthesisResult(payload) {
   return {
     homunculus: {
       ...homunculus,
-      created_week: atelierInteger(result.homunculus.created_week, 'synthesize result.homunculus.created_week', { min: 0 }),
+      created_week: atelierInteger(result.homunculus.created_week, 'synthesize result.homunculus.created_week', { min: 1 }),
       parameters: validateAtelierParameters(result.homunculus.parameters, 'synthesize result.homunculus.parameters')
     },
     mode: result.mode,
@@ -236,7 +228,7 @@ export function validateAtelierFarewellResult(payload) {
     face_url: atelierString(result.face_url, 'farewell result.face_url'),
     farewell_speech: atelierString(result.farewell_speech, 'farewell result.farewell_speech'),
     epitaph: atelierString(result.epitaph, 'farewell result.epitaph'),
-    farewell_week: atelierInteger(result.farewell_week, 'farewell result.farewell_week', { min: 0 })
+    farewell_week: atelierInteger(result.farewell_week, 'farewell result.farewell_week', { min: 1 })
   };
 }
 

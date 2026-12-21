@@ -1,4 +1,4 @@
-// 昼の会話画面の見せ方の層。見せ方だけを持ち、会話の中身・進み方・送信・終了・SSE は製品のまま通す（製品の要素を押し、製品の描いた
+// 昼の会話画面の見せ方の層。見せ方だけを持ち、会話の中身・進み方・送信・終了・SSE は製品のまま委譲する（製品の要素を押し、製品の描いた
 // 言葉を読む）。app.js が #conversation-day-screen の data-conversation-kind に会話の種類を立てる — 学院マップから相手を選んで
 // 入る会話（学院の人・山林の生き物）は field、依頼は errand、研究会は study-circle、ホムンクルスは atelier、出来事は event。印の立った
 // 会話はどれも一つの形で見せ、種類ごとに違うのは地にする場所の絵と場所の名だけ。印が無い会話（卒業）では何も描かず何も押さず、
@@ -6,7 +6,7 @@
 // - 地: 会話の画面に着いたら、いまの会話の舞台（app.js の読み口の conversationStage()）の絵を --cl-stage-art に置く。依頼・研究会・
 //   ホムンクルスは種類ごとに決まった場所の絵、学院の会話と出来事はいま居る舞台（出来事はイベントの場所）の横長の絵。
 //   会話の途中で場所が移ったら（app.js が stageMoves() を呼ぶ）、人を光へ溶かし、地と名を新しい場所へ置き直し、人を現す。
-//   移動を知らせたターンが失敗したら（app.js が stageReturns() を呼ぶ）、地と名がいる場所と違うときだけ、同じ見せ方でいる場所へ戻す。
+//   移動を通知したターンが失敗したら（app.js が stageReturns() を呼ぶ）、地と名がいる場所と違うときだけ、同じ見せ方でいる場所へ戻す。
 //   場所が移るのはいま居る舞台を地にする会話（field・event）だけで、ほかの種類で移れば落ちる。
 //   行先は地図のピンの外（山林・雪の中庭）にもなり得るので、地は地図のピンではなく舞台そのものから引く。絵の無い舞台は落ちる。
 // - 舞台の名: 週の字の脇にその舞台の名を置き、押すと製品の額のボタン（#conversation-day-stage-image・この層では見えない）を押して、
@@ -21,13 +21,17 @@
 // - 閉じる: 会話を終えるを押すと、製品のボタンの前でいったん受け、人が光へ溶けて消えてから（動きを減らす設定では待たずに）製品の
 //   会話を終えるを押す。製品が自分で会話を終えるとき（相手が会話を切り上げた）は、製品が partnerLeaves() を待ってから終える。
 //   どちらも消えるあいだは場所だけが残る。
-// - 書く口・送る・終える: 札と使い方の一文を外し、露台のアイコン（製品の露台のボタンのアイコンの写し）を置く。名は aria-label に持たせる。
+// - 書く口: 札と使い方の一文を外し、ハブの書く口の細線アイコンのコピーを置く。
+// - 差し出す／見せる・送る: 昼の標準アイコン（daySigils.js の dressDaySigilButton の give・go）を着せる。名は製品のボタンの字を
+//   aria-label に持たせる。会話を終える（#conversation-day-end）は app.js の dressDayScreenSigils() が昼の標準アイコン（end-talk）を着せる。
 // - 左の印: 製品の六つの印そのもの。字は CSS で消すので、読み上げの名をボタンに持たせる。
 // - 会話へ移るあいだ（passage*）: 学院の会話・出来事・ホムンクルスへ移る読み込みは、箱・字・夜の絵・星座を出さず、読み込みの画面の上で場へ入って
-//   いく移り変わりにする。夜から行き先の場所が満ち、舞台の名が灯り、相手が立つ左下の隅の明るみが LM を待つあいだ息をする。応答が
+//   いく移り変わりにする。夜から行き先の場所が満ち、舞台の名が表示され、相手が立つ左下の隅の明るみが LM を待つあいだ息をする。応答が
 //   始まると（app.js が passageArrives を呼ぶ）、場所が満ちきってから明るみが顔へ譲り、顔が現れきったところで返る。app.js がそこで
 //   会話の画面へ移り、層は読み込みの顔と同じ絵をそのまま現れた姿で受け取る（場所・顔・名は同じ場所にあり、移っても何も動かない）。
-//   待ちが長引くと場所が少し沈んで明るみの息がゆっくりになり、失敗すると明るみが消えて場所が夜へ沈む（passageStops）。
+//   待機が長引くと場所が少し沈んで明るみの息がゆっくりになり、失敗すると明るみが消えて場所が夜へ沈む（passageStops）。
+
+import { dressDaySigilButton } from './daySigils.js';
 
 function requireNode(selector, root = document) {
   const node = root.querySelector(selector);
@@ -73,6 +77,7 @@ function keepChildren(node) {
 
 function copyTerraceMark(sourceSelector, className) {
   const mark = requireNode(sourceSelector).cloneNode(true);
+  mark.removeAttribute('id');
   mark.setAttribute('class', className);
   return mark;
 }
@@ -93,16 +98,21 @@ function dressControls() {
   composer.prepend(writeMark);
   restorers.push(() => writeMark.remove());
   keepAttributes(input, ['placeholder', 'aria-label']);
+  restorers.push(() => {
+    input.style.removeProperty('height');
+  });
   input.removeAttribute('placeholder');
   input.setAttribute('aria-label', '話しかける');
-  for (const [buttonSelector, markSelector] of [['#conversation-day-send', '#routing-hub-send svg'], ['#conversation-day-end', '#routing-hub-end svg']]) {
+  for (const [buttonSelector, sigil] of [
+    ['#conversation-day-showcase-open', 'give'],
+    ['#conversation-day-send', 'go']
+  ]) {
     const button = requireNode(buttonSelector);
     const label = button.textContent.trim();
     if (!label) throw new Error(`conversation layer: product button ${buttonSelector} has no name`);
-    keepAttributes(button, ['aria-label']);
+    keepAttributes(button, ['aria-label', 'class']);
     keepChildren(button);
-    button.setAttribute('aria-label', label);
-    button.replaceChildren(copyTerraceMark(markSelector, 'cl-way-mark'));
+    dressDaySigilButton(button, sigil, label);
   }
   for (const button of document.querySelectorAll('.conversation-day-category-button')) {
     keepAttributes(button, ['aria-label']);
@@ -179,22 +189,22 @@ stageName.addEventListener('click', () => requireNode('#conversation-day-stage-i
 // - 地の色: 外周の淡い縁（絵の端の数画素）を避けた内側の輪を区画に分け、揃った区画が輪に沿って続くいちばん長い連なりを地とする。
 //   地でない区画（髪や服がかかった所）は輪に沿って両隣の地の区画から補い、四辺の色から面を張る（場所ごとの地の色）。
 // - 抜く所: 輪の地の区画から地続きで、その場の地の色に近い所。顔の中の地に近い色（肌・白目）は地続きでないので抜かない。
-//   地続きは幅のある道だけで辿る: 地に近い所を半径 MATTE_OPEN だけ削った芯の中を辿り、そこから MATTE_REACH 画素だけ地に近い所へ
+//   地続きは幅のある経路だけで辿る: 地に近い所を半径 MATTE_OPEN だけ削った芯の中を辿り、そこから MATTE_REACH 画素だけ地に近い所へ
 //   広げる。地と同じ色の髪や服は、輪郭の線の切れ目（芯の通らない細い隙間）でしか地とつながらないので、抜けが中へ流れ込まない。
-//   外周の淡い縁は道に使わず、内側で抜けた所の真外と地にごく近い所だけを抜く（絵の下の縁に沿う地の帯から服の裾へ回り込まない）。髪の房の間や
+//   外周の淡い縁は経路に使わず、内側で抜けた所の真外と地にごく近い所だけを抜く（絵の下の縁に沿う地の帯から服の裾へ回り込まない）。髪の房の間や
 //   首の脇に閉じ込められた地は、地にごく近い色の塊のうち、広げた所がほぼ一様なもの（肌や髪の陰影は一様でない）だけを抜く。
 //   毛先と毛先のあいだの地は、口が芯の通らない細さでも外の抜けに接している袋なので、地に近い色の塊のうち、輪から地続きに抜けた所に
 //   接し、広げた所の多くが地に近いものを抜く。絵の下の縁から地続きの抜けが届く深さに触れる塊は、縁の外へ続く服とみて抜かない。
-//   はぐれた毛束と髪の本体に両端まで挟まれた地は、外の抜けに接しない細長い袋なので、広げた所の多くが地に近く、長い辺が
+//   はぐれた毛房と髪の本体に両端まで挟まれた地は、外の抜けに接しない細長い袋なので、広げた所の多くが地に近く、長い辺が
 //   MATTE_SLIVER_LENGTH 以上で、平均の幅（広さを長い辺で割った値）が MATTE_SLIVER_WIDTH 以下で、外の抜けから MATTE_SLIVER_GAP 画素の内に
-//   届く（はぐれた毛束は細い）ものを抜く（肌や地と同じ色の服の面は幅があり、地と同じ色の髪の筋は髪の奥にあって外の抜けから遠い）。
+//   届く（はぐれた毛房は細い）ものを抜く（肌や地と同じ色の服の面は幅があり、地と同じ色の髪の筋は髪の奥にあって外の抜けから遠い）。
 // - 際: 抜けきった所に接する画素は地と輪郭の色の混ざりとみて、混ざりの割合を透明度にし、どの透ける画素も色から地の色を差し引く
 //   （地の色が細い縁として残らない）。
-// - かけら: 抜けの縁には、地の揺らぎ（絵の圧縮の滲み）が幅 1 画素の切れ端として残る。周り 8 画素のうち 5 以上が抜けている
+// - かけら: 抜けの縁には、地のノイズ（絵の圧縮の滲み）が幅 1 画素の切れ端として残る。周り 8 画素のうち 5 以上が抜けている
 //   画素は、地から近ければ（全員・全表情の切れ端は地から 160 未満）抜き、抜いて新たにそうなった隣も同じに見る。
 //   地から遠い画素（線の芯・毛先・光の粒）は細くても残る。
 // - 体の範囲: 体の内側が地と同じ色で透けて描かれた絵は、その範囲（FACE_BODIES）の中を毛先のあいだの地としては抜かない。範囲の外と
-//   ほかの段は同じ決まりで抜く。
+//   ほかの段は同じ規則で抜く。
 const MATTE_INSET = 8;
 const MATTE_DEPTH = 8;
 const MATTE_SEGMENTS = 10;
@@ -233,14 +243,14 @@ export function faceBody(src) {
 }
 
 // 印（汗の粒・渦・驚きの線・ため息の雲など、頭の脇に描かれた気持ちの印）のある人の顔: visual set の id → 表情の一覧。頭と髪を
-// 景色へ溶かすと印まで溶けて消えるので、この顔は窓の溶かしのまま描く。一覧が読めなければ落ちる。
+// 景色へ溶かすと印まで溶けて消えるので、この顔は枠の溶かしのまま描く。一覧が読めなければ落ちる。
 const faceMarks = fetch(new URL('./conversationFaceMarks.json', import.meta.url)).then(async (response) => {
   if (!response.ok) throw new Error(`conversation layer: face marks answered ${response.status}`);
   return new Map(Object.entries(await response.json()).map(([set, expressions]) => [set, new Set(expressions)]));
 });
 
-// 顔の溶かし（顔の窓の data-face-fade）: 地を切り抜いた人の顔（visual_set_<番号> の印の無い表情）は頭と髪を景色へ溶かす head、
-// 印のある顔と、切り抜いていない顔（生き物・ホムンクルス・案内人など）は窓の溶かしの window。
+// 顔の溶かし（顔の枠の data-face-fade）: 地を切り抜いた人の顔（visual_set_<番号> の印の無い表情）は頭と髪を景色へ溶かす head、
+// 印のある顔と、切り抜いていない顔（生き物・ホムンクルス・案内人など）は枠の溶かしの window。
 export async function faceFade(src) {
   const match = /\/character_visual_sets\/([^/]+)\/face_emotions\/([^/.]+)\.jpg$/.exec(src);
   if (!match) throw new Error(`conversation layer: face ${src} is not a character visual set face`);
@@ -500,7 +510,7 @@ export function matteFace(data, width, height, label, body) {
   // 4 近傍の塊そのものなので、塊ごとに一度だけ判定する。MATTE_BAG_NEAR 以上が地に近く、絵の下の縁から MATTE_BAG_FLOOR の内に触れず、
   // 地に近い色の画素が輪から地続きに抜けた所に接するか、接しなくても細長く（長い辺が MATTE_SLIVER_LENGTH 以上で、広さが長い辺の
   // MATTE_SLIVER_WIDTH 倍以下）、輪から地続きに抜けた所から MATTE_SLIVER_GAP 画素（8 近傍の歩数）の内に届くなら抜く。
-  // 抜けた所からの歩数は、閉じた細長い袋が出たときに一度だけ数える。
+  // 抜けた所からの歩数は、閉じた細長い袋が出たときに一度だけ計測する。
   let gap = null;
   const reachGap = () => {
     const steps = new Uint8Array(count).fill(MATTE_SLIVER_GAP + 1);
@@ -618,7 +628,7 @@ export function matteFace(data, width, height, label, body) {
   }
   for (let p = 0; p < count; p += 1) if (edge[p] >= 0) alpha[p] = Math.min(alpha[p], edge[p]);
 
-  // かけら: 周り 8 画素のうち 5 以上が抜けている地に近い画素を抜き、抜いた所の隣を見直す。
+  // かけら: 周り 8 画素のうち 5 以上が抜けている地に近い画素を抜き、抜いた所の隣を再評価する。
   const isFragment = (p) => {
     if (alpha[p] < MATTE_FRAGMENT_CLEAR || distance[p] >= MATTE_FRAGMENT_NEAR) return false;
     let open = 0;
@@ -730,7 +740,7 @@ function latestPartnerRow() {
   return rows.length ? rows[rows.length - 1] : null;
 }
 
-// 製品は相手の言葉の行の data-expression に、その行の顔の表情を書く。表情の名は撮影の確かめに使う。
+// 製品は相手の言葉の行の data-expression に、その行の顔の表情を書く。表情の名は撮影の確認に使う。
 function expressionOf(row) {
   const { expression } = row.dataset;
   if (!expression) throw new Error('conversation layer: a partner row has no data-expression');
@@ -933,7 +943,7 @@ export async function stageMoves(locationId) {
 }
 
 // ── 失敗したターンの後: 地と名をいる場所へ戻す ─────────────────────────────────────────────────────────────
-// 移動を知らせたターンが失敗したら、app.js がサーバーから読み直したいる場所でこれを呼ぶ。地がすでにいる場所なら何もしない。違えば
+// 移動を通知したターンが失敗したら、app.js がサーバーから読み直したいる場所でこれを呼ぶ。地がすでにいる場所なら何もしない。違えば
 // 途中の移動と同じ見せ方（人が溶ける → 地と名 → 人が現れる）でいる場所へ移す。
 export async function stageReturns(locationId) {
   if (!layerActive || screen.dataset.clStage === locationId) return;
@@ -961,7 +971,7 @@ passageFaceSlot.append(passageFace);
 const passageFaceLayer = requireNode('.cl-face-layer', passageFace);
 const passageFaceName = requireNode('.cl-face-name', passageFace);
 
-// 応答が始まらないまま、場所が満ちはじめてからこれだけ経つと「待ちが長引いた」に移る。LM の応答の始まりは、開幕の言葉を流す会話
+// 応答が始まらないまま、場所が満ちはじめてからこれだけ経つと「待ちが長引いた」に移る。LM の応答の始まりは、開幕の言葉を配信する会話
 // （学院・出来事）で数秒、開幕の言葉を一度に返す会話（ホムンクルス）でも十数秒に収まる。
 export const PASSAGE_LONG_WAIT_MS = 20000;
 

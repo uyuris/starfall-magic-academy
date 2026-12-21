@@ -86,9 +86,11 @@ export async function handleFlagDebugApi({ req, res, url, context, sendJson, rea
   if (req.method === 'POST' && url.pathname === '/api/event-flags/start') {
     const body = await readBody(req);
     try {
-      sendJson(res, await startEventFlagInteraction({ root, flagId: body.flag_id, screen: body.screen }));
+      // partner_character_id is the counterpart of an interaction.partner event (one student at its stage);
+      // startEventFlagInteraction refuses it on every other event and requires it on those.
+      sendJson(res, await startEventFlagInteraction({ root, flagId: body.flag_id, screen: body.screen, partnerCharacterId: body.partner_character_id ?? null }));
     } catch (error) {
-      sendJson(res, { error: error.message }, 400);
+      sendJson(res, { error: error.message, ...(error.errorCode ? { error_code: error.errorCode } : {}) }, 400);
     }
     return true;
   }

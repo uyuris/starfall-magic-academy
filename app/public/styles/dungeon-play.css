@@ -1,0 +1,659 @@
+/* 盤の駒: 顔と下の目盛りを自分の升目の中に収める（隣の升目の駒とは重ならない）。 */
+.dn-token {
+  position: absolute;
+  inset: 3% 16% 29%;
+  border-radius: 50%;
+  box-shadow: 0 5px 7px rgb(var(--dungeon-shade-rgb) / 0.55);
+}
+
+.dn-token-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: rgb(var(--dungeon-obsidian-rgb) / 0.7);
+}
+
+.dn-token-face img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 主人公の駒は紋そのもの（丸い台と縁を持たない）。影と灯の滲みは紋の形に落とす。 */
+.dn-token--self { box-shadow: none; }
+.dn-token--self .dn-token-face {
+  inset: -6%;
+  overflow: visible;
+  border-radius: 0;
+  background: none;
+}
+.dn-token--self .dm-crest {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 4px 4px rgb(var(--dungeon-shade-rgb) / 0.6)) drop-shadow(0 0 5px rgb(var(--dungeon-amber-rgb) / 0.4));
+}
+
+.dn-token--ally .dn-token-face { box-shadow: 0 0 0 2px rgb(var(--dungeon-ally-rgb) / 0.8); }
+
+.dn-token--enemy .dn-token-face {
+  background: radial-gradient(circle, rgb(var(--dungeon-shade-rgb) / 0) 55%, rgb(var(--dungeon-shade-rgb) / 0.35));
+  box-shadow: 0 0 0 2px var(--dn-el, var(--dungeon-enemy-ring));
+}
+.dn-token--enemy .dn-token-face img { object-fit: contain; }
+.dn-token--elite .dn-token-face { box-shadow: 0 0 0 2px var(--dn-el, var(--dungeon-enemy-ring)), 0 0 12px var(--dn-el, var(--dungeon-enemy-ring)); }
+
+/* 体力と魔力の目盛り（駒の下と柱で同じ仕立て）: 駒の紋章と同じ金の縁、黒い地。満ちた所は深い色に上面の照り、1 割ごとに刻み。減った
+   分は淡い削れ（lag）として一拍残ってから落ちる。 */
+.dn-gauge {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(var(--dungeon-gauge-track), var(--dungeon-badge));
+}
+.dn-gauge--hp .dn-gauge-fill {
+  background:
+    linear-gradient(to bottom, rgb(var(--dungeon-white-rgb) / 0.28), rgb(var(--dungeon-white-rgb) / 0) 45%, rgb(var(--dungeon-shade-rgb) / 0.25)),
+    linear-gradient(90deg, var(--dungeon-hp-deep), var(--dungeon-hp-mid) 70%, var(--dungeon-hp-bright));
+}
+.dn-gauge--mp .dn-gauge-fill {
+  background:
+    linear-gradient(to bottom, rgb(var(--dungeon-white-rgb) / 0.3), rgb(var(--dungeon-white-rgb) / 0) 45%, rgb(var(--dungeon-shade-rgb) / 0.25)),
+    linear-gradient(90deg, var(--dungeon-mp-deep), var(--dungeon-mp-mid) 70%, var(--dungeon-mp-bright));
+}
+.dn-gauge::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), rgb(var(--dungeon-shade-rgb) / 0.5) calc(10% - 1px) 10%);
+  pointer-events: none;
+}
+
+/* 駒の下: 金の縁の枠に体力（と魔力）を重ねる。敵の駒も同じ枠（魔力は持たない）。枠は升目の幅近くまで広げ、太さは升目に比例させて、
+   盤の上でも減り具合が一目で読める大きさにする。 */
+.dn-token-gauges {
+  position: absolute;
+  left: -19%;
+  right: -19%;
+  top: calc(100% + 2px);
+  display: grid;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 2px;
+  background: var(--dungeon-gauge-frame);
+  box-shadow: 0 0 0 1px rgb(var(--dungeon-amber-rgb) / 0.85), 0 2px 5px rgb(var(--dungeon-shade-rgb) / 0.7);
+}
+.dn-token-gauges .dn-gauge--hp { height: calc(var(--dn-cell) * 0.12); }
+.dn-token-gauges .dn-gauge--mp { height: calc(var(--dn-cell) * 0.065); }
+
+/* ── 演出 ───────────────────────────────────────────────────────────────────────────────────────────── */
+.dn-ghost, .dn-draw-in {
+  position: absolute;
+  width: var(--combat-fx-size);
+  height: var(--combat-fx-size);
+  transform: translate(-50%, -50%);
+  object-fit: contain;
+}
+.dn-ghost { transform: translate(-50%, -50%); }
+.dn-draw-in { z-index: 1; filter: drop-shadow(0 0 6px rgb(var(--dungeon-amber-rgb) / 0.8)); }
+
+
+.dn-mote {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--dn-el, var(--dungeon-white));
+  box-shadow: 0 0 6px var(--dn-el, var(--dungeon-white));
+}
+
+.dn-veil {
+  position: absolute;
+  inset: 0;
+  background: var(--dungeon-black);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease-in;
+  z-index: 5;
+}
+.dn-veil.is-dark { opacity: 1; }
+
+.dn-floor-mark {
+  position: absolute;
+  left: 50%;
+  top: 38%;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  font-family: var(--dungeon-serif);
+  font-size: var(--fs-xl);
+  letter-spacing: 0.2em;
+  color: var(--dungeon-ink-strong);
+  text-shadow: 0 0 18px rgb(var(--dungeon-amber-rgb) / 0.6);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 260ms ease-out, translate 900ms ease-out;
+  z-index: 6;
+}
+.dn-floor-mark.is-shown { opacity: 1; translate: 0 -10px; }
+
+
+/* 盤の上の声。 */
+.dn-voice {
+  position: absolute;
+  margin: 0;
+  max-width: 240px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgb(var(--dungeon-ground-rgb) / 0.86);
+  box-shadow: 0 0 0 1px rgb(var(--dungeon-ally-rgb) / 0.45), 0 4px 14px rgb(var(--dungeon-shade-rgb) / 0.5);
+  color: var(--dungeon-ink-strong);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dn-voice-face { display: none; width: 22px; height: 22px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px rgb(var(--dungeon-ally-rgb) / 0.8); }
+.dn-voice.is-afar .dn-voice-face { display: block; }
+/* 一言の尾: 話している人の駒の側を指す（同行者がビューポートの外なら、その向きを指す）。 */
+.dn-voice::after {
+  content: "";
+  position: absolute;
+  width: 0;
+  height: 0;
+  border: 6px solid transparent;
+}
+.dn-voice[data-side="above"]::after { bottom: -12px; left: calc(50% - 6px); border-top-color: rgb(var(--dungeon-ally-rgb) / 0.7); }
+.dn-voice[data-side="below"]::after { top: -12px; left: calc(50% - 6px); border-bottom-color: rgb(var(--dungeon-ally-rgb) / 0.7); }
+.dn-voice[data-side="right"]::after { left: -12px; top: calc(50% - 6px); border-right-color: rgb(var(--dungeon-ally-rgb) / 0.7); }
+.dn-voice[data-side="left"]::after { right: -12px; top: calc(50% - 6px); border-left-color: rgb(var(--dungeon-ally-rgb) / 0.7); }
+.dn-voice[data-side="toward-down"]::after { bottom: -12px; left: calc(50% - 6px); border-top-color: rgb(var(--dungeon-ally-rgb) / 0.7); }
+.dn-voice[data-side="toward-up"]::after { top: -12px; left: calc(50% - 6px); border-bottom-color: rgb(var(--dungeon-ally-rgb) / 0.7); }
+.dn-voice[data-side="toward-right"]::after { right: -12px; top: calc(50% - 6px); border-left-color: rgb(var(--dungeon-ally-rgb) / 0.7); }
+.dn-voice[data-side="toward-left"]::after { left: -12px; top: calc(50% - 6px); border-right-color: rgb(var(--dungeon-ally-rgb) / 0.7); }
+
+/* 話している間、同行者の駒の縁が静かに明滅する。 */
+.dungeon-screen[data-speaking="companion"] .dn-entity--companion .dn-token-face { animation: dn-speaking 1.1s ease-in-out infinite; }
+@keyframes dn-speaking {
+  0%, 100% { box-shadow: 0 0 0 2px rgb(var(--dungeon-ally-rgb) / 0.8), 0 0 6px rgb(var(--dungeon-ally-rgb) / 0.3); }
+  50% { box-shadow: 0 0 0 2px rgb(var(--dungeon-ally-rgb) / 1), 0 0 16px rgb(var(--dungeon-ally-rgb) / 0.75); }
+}
+
+/* 照準（投げ物の着弾点）。升目は塗らない: 届く升目は淡い琥珀の縁、巻き込む範囲（一度でも見た床だけ）は外周の線、着弾の点は縁と
+   中央の小さな印で示し、明るさと闇の濃さは盤のまま見せる。 */
+.dn-aim {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--dn-cols), var(--dn-cell));
+  grid-auto-rows: var(--dn-cell);
+  gap: var(--dn-gap);
+  z-index: 5;
+  cursor: crosshair;
+}
+.dn-aim-cell.is-valid { box-shadow: inset 0 0 0 1px rgb(var(--dungeon-amber-rgb) / 0.35); }
+.dn-aim-cell.is-blast { border: 0 solid rgb(var(--dungeon-danger-rgb) / 0.75); }
+.dn-aim-cell.is-blast[data-edge*="t"] { border-top-width: 2px; }
+.dn-aim-cell.is-blast[data-edge*="r"] { border-right-width: 2px; }
+.dn-aim-cell.is-blast[data-edge*="b"] { border-bottom-width: 2px; }
+.dn-aim-cell.is-blast[data-edge*="l"] { border-left-width: 2px; }
+.dn-aim-cell.is-point { position: relative; box-shadow: inset 0 0 0 2px rgb(var(--dungeon-danger-rgb) / 0.9); }
+.dn-aim-cell.is-point::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22%;
+  height: 22%;
+  transform: translate(-50%, -50%) rotate(45deg);
+  border: 2px solid rgb(var(--dungeon-danger-rgb) / 0.95);
+}
+
+/* ── 柱 ────────────────────────────────────────────────────────────────────────────────────────────── */
+.dn-rail {
+  position: relative;
+  flex: 0 0 var(--dn-rail-w);
+  width: var(--dn-rail-w);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 20px 16px 8px;
+  background: linear-gradient(90deg, var(--dungeon-bg-0), rgb(var(--dungeon-rail-rgb)));
+}
+
+.dn-rail-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* 階と手目は二段に分けて置く（どちらも一行で折れない）。 */
+.dn-depth {
+  margin: 0;
+  display: grid;
+  gap: 2px;
+  font-family: var(--dungeon-serif);
+  white-space: nowrap;
+}
+.dn-depth-floor { font-size: var(--fs-md); letter-spacing: 0.06em; color: var(--dungeon-ink-strong); }
+.dn-depth-turn { font-size: var(--fs-xs); letter-spacing: 0.08em; color: var(--dungeon-ink-dim); font-variant-numeric: tabular-nums; }
+
+.dn-rail-buttons { display: flex; gap: 6px; align-items: center; flex: 0 0 auto; }
+
+.dn-quiet {
+  border: 0;
+  background: none;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: var(--dungeon-ink-dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dn-quiet:hover:not(:disabled) { color: var(--dungeon-ink-strong); background: rgb(var(--dungeon-amber-rgb) / 0.1); }
+.dn-quiet:disabled { opacity: 0.4; cursor: default; }
+
+/* 柱の操作のアイコンのボタン（撤退・操作案内・戦況の記録）: 黒曜の丸い地に琥珀の線のアイコン。字は持たず、名は寄せたときに出る
+   （data-hint）。会話を送る・帰還は昼の標準アイコン（daySigils.css の .day-sigil-button）で、寄せたときの名だけを同じ形で持つ。 */
+.dn-sigil-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(var(--dungeon-obsidian-rgb) / 0.55);
+  box-shadow: inset 0 0 0 1px var(--dungeon-amber-line);
+  color: var(--dungeon-amber);
+  cursor: pointer;
+  transition: background-color 160ms ease-out, box-shadow 160ms ease-out;
+}
+.dn-sigil-button .dm-sigil { display: block; width: 20px; height: 20px; }
+.dn-sigil-button:is(:hover, :focus-visible):not(:disabled) {
+  outline: none;
+  background: rgb(var(--dungeon-amber-rgb) / 0.14);
+  box-shadow: inset 0 0 0 1px var(--dungeon-amber), 0 0 12px rgb(var(--dungeon-amber-rgb) / 0.3);
+}
+.dn-sigil-button:disabled { opacity: 0.4; cursor: default; }
+.dn-rail .day-sigil-button[data-hint] { position: relative; }
+/* 撤退ボタン（昼の標準アイコン .day-sigil-button）: .dn-rail-head の幅に収まるコンパクト寸法。
+   撤退できる升（入口・階段の上）では琥珀が静かに光り、ほかの升では沈んで押せない（aria-disabled。寄せると案内の名が出る）。 */
+.dn-retreat-button {
+  position: relative;
+  flex: 0 0 auto;
+  --day-sigil-size: 26px;
+}
+#dungeon-retreat-button[aria-disabled="false"] {
+  color: var(--dungeon-amber);
+}
+#dungeon-retreat-button[aria-disabled="false"] .day-sigil {
+  opacity: 0.96;
+  filter: drop-shadow(0 1px 2px var(--day-sigil-ground)) drop-shadow(0 0 8px rgb(var(--dungeon-amber-rgb) / 0.45));
+}
+#dungeon-retreat-button[aria-disabled="true"] {
+  opacity: 0.34;
+  cursor: default;
+}
+
+/* 寄せたときに出る名: アイコンのボタンと魔法の札の上に、黒曜の小さな札で一語だけ出す（柱の右の端と上の端では内側へ寄せる）。 */
+.dn-rail [data-hint]::after {
+  content: attr(data-hint);
+  position: absolute;
+  z-index: 3;
+  bottom: calc(100% + 3px);
+  left: 0;
+  translate: 0 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgb(var(--dungeon-obsidian-rgb) / 0.94);
+  box-shadow: 0 0 0 1px var(--dungeon-amber-line), 0 4px 10px rgb(var(--dungeon-shade-rgb) / 0.55);
+  color: var(--dungeon-ink-strong);
+  font-family: var(--dungeon-sans);
+  font-size: var(--fs-2xs);
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease-out, translate 140ms ease-out;
+}
+.dn-rail [data-hint]:is(:hover, :focus-visible)::after { opacity: 1; translate: 0 0; }
+.dn-rail-head [data-hint]::after { top: calc(100% + 6px); bottom: auto; left: auto; right: 0; translate: 0 -4px; }
+.dn-talk-input-row [data-hint]::after,
+.dn-battle [data-hint]::after,
+.dn-card:not(.dn-card--craft):nth-child(n+4)::after,
+.dn-card--craft:last-child::after { left: auto; right: 0; }
+
+/* 札: 駒と同じ顔（主人公は紋章）の横に、名前と、体力・魔力の目盛りと数。名前も数も一行で折れない。 */
+.dn-party { flex: 0 0 auto; display: grid; gap: 12px; }
+
+.dn-member {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 4px;
+  align-items: center;
+}
+.dn-member.is-down { opacity: 0.5; }
+.dn-member.is-down .dn-member-token { filter: grayscale(1); }
+.dn-member-token {
+  position: relative;
+  grid-row: 1 / span 3;
+  width: 44px;
+  height: 44px;
+  inset: auto;
+  box-shadow: 0 3px 6px rgb(var(--dungeon-shade-rgb) / 0.55);
+}
+.dn-member-token.dn-token--self { box-shadow: none; }
+.dn-member-name {
+  justify-self: start;
+  max-width: 100%;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: var(--fs-quiet);
+  line-height: 1.3;
+  color: var(--dungeon-ink);
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+.dn-member-name:hover { color: var(--dungeon-amber); }
+.dn-member-gauge {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 5.4em;
+  align-items: center;
+  gap: 6px;
+}
+.dn-member-tag { font-size: var(--fs-2xs); color: var(--dungeon-ink-faint); white-space: nowrap; }
+.dn-member-gauge .dn-gauge {
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgb(var(--dungeon-amber-rgb) / 0.8), 0 0 0 2px var(--dungeon-gauge-frame), 0 2px 6px rgb(var(--dungeon-shade-rgb) / 0.6);
+}
+.dn-member-gauge--hp .dn-gauge { height: 11px; }
+.dn-member-gauge--mp .dn-gauge { height: 7px; }
+.dn-member-value {
+  font-family: var(--dungeon-serif);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  line-height: 1.1;
+}
+.dn-member-gauge--hp .dn-member-value { font-size: var(--fs-quiet); color: var(--dungeon-ink-strong); }
+.dn-member-gauge--mp .dn-member-value { font-size: var(--fs-xs); color: var(--dungeon-ink-dim); }
+.dungeon-screen[data-speaking="companion"] .dn-member--companion .dn-token-face { animation: dn-speaking 1.1s ease-in-out infinite; }
+
+/* 同行者との会話: 戦況ログと魔法 9 ボタンの間を埋める可変の対話領域。上の持ち物・照準案内・戦況ログの伸縮をここで吸収し、
+   下端の入力行と最下端の魔法 9 ボタンの縦位置を常時固定する。ひとりのときは対話の領域ごと畳み、戦況ログが可変領域を引き継ぐ。 */
+.dn-talk {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dungeon-screen[data-companion="none"] .dn-talk { display: none; }
+
+.dn-journal {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+  outline: none;
+}
+.dn-talk-block { display: contents; }
+.dn-event {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 1px solid rgb(var(--dungeon-amber-rgb) / 0.18);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--dungeon-ink-dim);
+}
+.dn-event.is-note { color: var(--dungeon-amber); }
+.dn-event--floor {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 0;
+  border-left: 0;
+  font-family: var(--dungeon-serif);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.2em;
+  color: var(--dungeon-amber);
+}
+.dn-event--floor::after { content: ""; flex: 1 1 auto; height: 1px; background: linear-gradient(90deg, rgb(var(--dungeon-amber-rgb) / 0.35), transparent); }
+/* 探索の始まりを告げる地の文（同行者との合流の一文）: 階の区切りと同じ明朝と琥珀の字で、罫は引かずに折って全文を見せる。 */
+.dn-event--passage {
+  padding-left: 0;
+  border-left: 0;
+  font-family: var(--dungeon-serif);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  color: var(--dungeon-amber);
+}
+/* 溢れて上へ遡れるときだけ、上端が地へ溶ける。 */
+:is(.dn-journal, .dn-battle-log).is-scrolled { mask-image: linear-gradient(to bottom, transparent 0, var(--dungeon-black) 32px); }
+
+/* 会話の行は共有の createMessageRows（.chat-message・.message-face・.message-bubble）のまま、記録の中でだけ細い一行の見え方に
+   寄せる: 同行者の行は小さな丸い顔と字、主人公の行は右寄せの主人公の言葉の色、語り（地の文）は淡い斜体。吹き出しの面と名札は出さない。 */
+.dn-journal .chat-message { gap: 8px; }
+.dn-journal .message-face {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  box-shadow: 0 0 0 1px rgb(var(--dungeon-ally-rgb) / 0.5);
+}
+.dn-journal .message-bubble {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+.dn-journal .message-speaker { display: none; }
+.dn-journal .character-message .message-bubble { color: var(--dungeon-ink-strong); }
+.dn-journal .narration-message .message-bubble,
+.dn-journal .player-narration-message .message-bubble { color: var(--dungeon-ink-dim); font-size: var(--fs-quiet); font-style: italic; }
+.dn-journal .narration-message .message-bubble { margin-left: 0; padding-left: 42px; }
+.dn-journal .player-message .message-bubble { text-align: right; }
+.dn-journal .player-narration-message .message-bubble { text-align: right; }
+.dn-journal .chat-message.pop-in { animation: dn-line-in 220ms ease-out; }
+@keyframes dn-line-in { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
+
+.dn-line { display: flex; gap: 8px; align-items: flex-start; }
+.dn-line--waiting { padding-left: 42px; gap: 5px; align-items: center; height: 18px; }
+.dn-wait-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--dungeon-ally);
+  opacity: 0.35;
+  animation: dn-wait 1.2s ease-in-out infinite;
+}
+.dn-wait-dot:nth-child(2) { animation-delay: 0.2s; }
+.dn-wait-dot:nth-child(3) { animation-delay: 0.4s; }
+@keyframes dn-wait { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.9; } }
+
+.dn-talk-input-row { display: flex; gap: 6px; align-items: flex-end; }
+#dungeon-talk-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  height: calc(1.5em + 7px);
+  min-height: calc(1.5em + 7px);
+  max-height: calc(6em + 7px);
+  margin: 6px 0 0;
+  border: 0;
+  border-bottom: 1px solid var(--dungeon-amber-line);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  padding: 0 2px 6px;
+  overflow-y: auto;
+  resize: none;
+  color: var(--dungeon-ink-strong);
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  outline: none;
+}
+#dungeon-talk-input:focus { border-bottom-color: var(--dungeon-amber); }
+#dungeon-talk-input::placeholder { color: var(--dungeon-ink-faint); }
+#dungeon-talk-input:disabled { opacity: 0.45; }
+
+/* 戦況の帯: 手番ごとの出来事（与えた傷・受けた傷・拾った物）を持ち物一覧の下・同行会話の上に置く。畳んでいる間は末尾の 2 行だけ
+   （一行は折らずに端で切る）、帯か右のアイコンを押すと履歴が開いて上へ遡れる。単独で探索するときは帯が柱の可変領域を引き継ぎ、
+   履歴をそのまま見せる。 */
+.dn-battle {
+  flex: 0 0 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: end;
+  gap: 8px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  border-top: 1px solid var(--dungeon-line-soft);
+  border-bottom: 1px solid var(--dungeon-line-soft);
+}
+.dn-battle .dn-sigil-button { order: 1; width: 28px; height: 28px; }
+.dn-battle .dn-sigil-button .dm-sigil { width: 17px; height: 17px; }
+.dn-battle[data-open="true"] .dn-sigil-button { background: rgb(var(--dungeon-amber-rgb) / 0.14); box-shadow: inset 0 0 0 1px var(--dungeon-amber); }
+.dn-battle-log {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-right: 4px;
+  outline: none;
+}
+.dn-battle-log .dn-event { flex: 0 0 auto; font-size: var(--fs-xs); }
+.dn-battle[data-open="false"] .dn-battle-log { justify-content: flex-end; height: calc(var(--fs-xs) * 3 + 3px); overflow: hidden; cursor: pointer; }
+.dn-battle[data-open="false"] .dn-event { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dn-battle[data-open="true"] .dn-battle-log { max-height: 160px; overflow-y: auto; }
+.dungeon-screen[data-companion="none"] .dn-battle { flex: 1 1 0; grid-template-columns: minmax(0, 1fr); align-items: stretch; padding-top: 8px; padding-bottom: 0; border-bottom: 0; }
+.dungeon-screen[data-companion="none"] .dn-battle .dn-sigil-button { display: none; }
+.dungeon-screen[data-companion="none"] .dn-battle .dn-battle-log { justify-content: flex-start; height: auto; max-height: none; overflow-y: auto; cursor: auto; }
+.dungeon-screen[data-companion="none"] .dn-battle .dn-event { white-space: normal; }
+
+/* 照準案内・魔法の札・持ち物一覧。魔法の札は柱の最下端に固定し、上に寄せたときの名が収まる間を保つ。 */
+.dn-targeting {
+  flex: 0 0 auto;
+  margin: 0;
+  display: grid;
+  gap: 6px;
+  font-size: var(--fs-quiet);
+  color: var(--dungeon-amber);
+}
+.dn-targeting-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.dn-spells {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+  padding-top: 4px;
+}
+/* 魔法の札: 黒曜の地に琥珀の線のアイコン。下の縁の細い線だけが属性の色で、左上に数字キーの番号、右下に MP の消費。名は寄せると出る。 */
+.dn-card {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: rgb(var(--dungeon-obsidian-rgb) / 0.6);
+  box-shadow: inset 0 0 0 1px var(--dungeon-line-soft), inset 0 -2px 0 var(--dn-el, var(--dungeon-amber-line));
+  color: var(--dungeon-amber);
+  cursor: pointer;
+  transition: background-color 160ms ease-out;
+}
+.dn-card .dm-sigil { display: block; width: 24px; height: 24px; }
+.dn-card:is(:hover, :focus-visible):not(:disabled) { outline: none; background: rgb(var(--dungeon-amber-rgb) / 0.12); }
+.dn-card:disabled { opacity: 0.35; cursor: default; }
+.dn-card-key,
+.dn-card-cost { position: absolute; line-height: 1; font-variant-numeric: tabular-nums; }
+.dn-card-key { top: 4px; left: 5px; font-size: var(--fs-2xs); color: var(--dungeon-ink-faint); }
+.dn-card-cost { right: 5px; bottom: 5px; font-size: var(--fs-2xs); color: var(--dungeon-ink-dim); }
+.dn-card--craft { grid-column: span 2; }
+/* ひとりで探索するときの細い柱では、アイコンを一回り小さくして番号と消費に重ねない。 */
+.dungeon-screen[data-companion="none"] .dn-card .dm-sigil { width: 20px; height: 20px; }
+.dungeon-screen[data-companion="none"] .dn-card-key { top: 3px; left: 4px; }
+.dungeon-screen[data-companion="none"] .dn-card-cost { right: 4px; bottom: 4px; }
+/* 盤の敵を押して撃つ魔法の札: 琥珀の細い縁。 */
+.dn-card.is-aim { box-shadow: inset 0 0 0 1px rgb(var(--dungeon-amber-rgb) / 0.6), inset 0 -2px 0 var(--dn-el, var(--dungeon-amber-line)); }
+.dn-card.is-active { box-shadow: inset 0 0 0 1px var(--dungeon-line-soft), inset 0 -2px 0 var(--dungeon-amber), 0 0 10px rgb(var(--dungeon-amber-rgb) / 0.3); }
+
+.dn-carry {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 2px;
+  max-height: 120px;
+  padding-top: 8px;
+  padding-right: 4px;
+  border-top: 1px solid var(--dungeon-line-soft);
+  overflow-y: auto;
+}
+.dn-carry[hidden] { display: none; }
+
+/* 柱のスクロール領域（会話履歴・戦況ログ履歴・持ち物一覧）のスクロールバー意匠を細身・暗色琥珀トーンへ統一する。 */
+:is(.dn-journal, .dn-battle-log, .dn-carry) {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--dungeon-amber-rgb) / 0.25) transparent;
+}
+:is(.dn-journal, .dn-battle-log, .dn-carry)::-webkit-scrollbar {
+  width: 6px;
+}
+:is(.dn-journal, .dn-battle-log, .dn-carry)::-webkit-scrollbar-track {
+  background: transparent;
+}
+:is(.dn-journal, .dn-battle-log, .dn-carry)::-webkit-scrollbar-thumb {
+  background: rgb(var(--dungeon-amber-rgb) / 0.25);
+  border-radius: 999px;
+}
+:is(.dn-journal, .dn-battle-log, .dn-carry)::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--dungeon-amber-rgb) / 0.42);
+}
+.dn-carry-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-size: var(--fs-xs);
+  text-align: left;
+}
+.dn-carry-row--use { cursor: pointer; }
+.dn-carry-row--use:hover:not(:disabled) { background: rgb(var(--dungeon-amber-rgb) / 0.1); }
+.dn-carry-row:disabled { opacity: 0.4; }
+.dn-carry-row[data-armed="true"] { box-shadow: inset 0 0 0 1px var(--dungeon-amber); }
+.dn-carry-icon { width: 22px; height: 22px; object-fit: contain; flex: 0 0 22px; }
+.dn-carry-name { flex: 1 1 auto; color: var(--dungeon-ink); }
+.dn-carry-note { color: var(--dungeon-ink-faint); font-size: var(--fs-2xs); }
+.dn-carry-count { color: var(--dungeon-ink-dim); font-variant-numeric: tabular-nums; }
+

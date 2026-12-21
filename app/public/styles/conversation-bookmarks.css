@@ -1,0 +1,188 @@
+/* ── 会話の栞（昼の会話ホバー栞アイコン・左ドロワー「日記｜栞」切替） ────────────────────── */
+#conversation-day-screen .conversation-day-message-stream .character-message {
+  align-items: flex-start;
+}
+
+#conversation-day-screen .conversation-day-message-stream .character-message .quote-bookmark-button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--cd-ink-dim);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease, color 160ms ease, filter 160ms ease;
+}
+
+#conversation-day-screen .conversation-day-message-stream .character-message:hover .quote-bookmark-button,
+#conversation-day-screen .conversation-day-message-stream .character-message:focus-within .quote-bookmark-button {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#conversation-day-screen .conversation-day-message-stream .character-message.is-bookmarked .quote-bookmark-button {
+  opacity: 0.72;
+  pointer-events: auto;
+  color: var(--cd-amber);
+  filter: drop-shadow(0 0 6px var(--cd-glow));
+}
+
+#conversation-day-screen .conversation-day-message-stream .character-message.is-bookmarked:hover .quote-bookmark-button,
+#conversation-day-screen .conversation-day-message-stream .character-message.is-bookmarked:focus-within .quote-bookmark-button {
+  opacity: 1;
+}
+
+#conversation-day-screen .conversation-day-message-stream .character-message .quote-bookmark-button:hover,
+#conversation-day-screen .conversation-day-message-stream .character-message .quote-bookmark-button:focus-visible {
+  color: var(--cd-amber);
+  outline: none;
+  filter: drop-shadow(0 0 6px var(--cd-glow));
+}
+
+#conversation-day-screen .conversation-day-message-stream .quote-bookmark-icon {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#conversation-day-screen .conversation-day-message-stream .quote-bookmark-button.is-bookmarked .quote-bookmark-icon {
+  fill: currentColor;
+}
+
+#conversation-day-screen .conversation-day-message-stream .character-message.is-bookmarked .message-bubble p {
+  text-shadow: 0 0 12px var(--cd-glow);
+}
+
+#conversation-day-screen[data-graduation-road] .quote-bookmark-button {
+  display: none;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-drawer-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-drawer-tab {
+  padding: 2px 4px;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--cd-ink-dim);
+  font-size: var(--fs-quiet);
+  letter-spacing: 0.14em;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-drawer-tab:hover,
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-drawer-tab:focus-visible {
+  color: var(--cd-ink-strong);
+  outline: none;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-drawer-tab.is-active {
+  color: var(--cd-ink-strong);
+  border-bottom-color: var(--cd-amber);
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-drawer-tab-sep {
+  color: var(--cd-line-strong);
+  font-size: var(--fs-xs);
+  user-select: none;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-drawer-panel {
+  display: grid;
+  gap: 12px;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-loading {
+  min-height: 48px;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-empty {
+  margin: 12px 0 0;
+  color: var(--cd-ink-dim);
+  font-size: var(--fs-quiet);
+  line-height: 1.7;
+  letter-spacing: 0.04em;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-list {
+  display: grid;
+  gap: 16px;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-item {
+  display: grid;
+  gap: 8px;
+  padding: 2px 0 14px 12px;
+  border-left: 1px solid var(--cd-line);
+  border-bottom: 1px solid var(--cd-line);
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-item:last-child {
+  border-bottom: 0;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-text {
+  margin: 0;
+  color: var(--cd-ink-strong);
+  font-size: var(--fs-sm);
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--cd-ink-dim);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-delete {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--cd-ink-dim);
+  font-size: var(--fs-body);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.68;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-delete:hover,
+#conversation-day-screen .conversation-day-info-popup-body .quote-bookmark-delete:focus-visible {
+  opacity: 1;
+  color: var(--cd-amber);
+  outline: none;
+}
+

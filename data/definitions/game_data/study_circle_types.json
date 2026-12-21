@@ -13,6 +13,20 @@
       "max": 8
     }
   },
+  "reward_money_bands": {
+    "early": {
+      "min": 120,
+      "max": 220
+    },
+    "middle": {
+      "min": 200,
+      "max": 350
+    },
+    "late": {
+      "min": 280,
+      "max": 480
+    }
+  },
   "types": [
     {
       "id": "star_missing_search",
@@ -43,7 +57,7 @@
       "theme_id": "star_observation",
       "name": "明け方までの粘り観測",
       "scene_brief": "雲間が切れる一瞬を待って、望遠鏡の前で夜通し粘る。主催者は今夜を逃すと次が数ヶ月先の現象を狙っている。",
-      "condition_text": "主人公が観測を明け方の区切りまで付き合い切り、観測の成否を主催者と確かめ合った。",
+      "condition_text": "主人公が観測を明け方の区切りまで付き合い切り、観測の成否を主催者と確認し合った。",
       "reward_band": "large"
     },
     {
@@ -59,7 +73,7 @@
       "theme_id": "star_observation",
       "name": "星降りの前兆さがし",
       "scene_brief": "星降り祭の言い伝えにある「前兆の並び」が本当に現れるのか、星図に印をつけながら追う。",
-      "condition_text": "主人公が前兆とされる並びを星図上で一つ照合し、言い伝えと合うか否かを主催者と結論づけた。",
+      "condition_text": "主人公が前兆とされる星の配列を星図上で一つ照合し、言い伝えと合うか否かを主催者と結論づけた。",
       "reward_band": "medium"
     },
     {
@@ -99,7 +113,7 @@
       "theme_id": "potion_brewing",
       "name": "幻の配合レシピの復元",
       "scene_brief": "先輩が残した断片メモから、失われた配合を一晩がかりで復元してみる。主催者はこの復元に部の存続発表を懸けている。",
-      "condition_text": "主人公が断片から欠けた工程を一つ推定して復元を最後まで試し、結果を主催者と検分した。",
+      "condition_text": "主人公が断片から欠けた工程を一つ推定して復元を最後まで試行し、結果を主催者と検分した。",
       "reward_band": "large"
     },
     {
@@ -123,7 +137,7 @@
       "theme_id": "potion_brewing",
       "name": "夜明け前の薬草の下拵え",
       "scene_brief": "夜明け前にしか摘めない薬草の下処理を、鮮度が落ちる前にふたりで捌き切る。",
-      "condition_text": "主人公が下拵えを一区切りまでやり終え、仕上がりの良し悪しを主催者と確かめた。",
+      "condition_text": "主人公が下拵えを一区切りまでやり終え、仕上がりの良し悪しを主催者と確認した。",
       "reward_band": "small"
     },
     {
@@ -131,22 +145,22 @@
       "theme_id": "physical_drills",
       "name": "白線タイムトライアル",
       "scene_brief": "走り込み白線で自己記録更新に挑む主催者の計時係と声かけ役。次の実技考査の合格線がかかっている。",
-      "condition_text": "主人公が計時と声かけで一本付き合い、記録が縮んだか否かを主催者と確かめた。",
+      "condition_text": "主人公が計時と声かけで一本付き合い、記録が縮んだか否かを主催者と確認した。",
       "reward_band": "small"
     },
     {
       "id": "breakfall_thousand",
       "theme_id": "physical_drills",
       "name": "受け身千本の付き合い",
-      "scene_brief": "マットの上で受け身を数を決めて反復し、崩れを見合う。",
-      "condition_text": "主人公が受け身の崩れを一つ指摘し、主催者が直して見せた。",
+      "scene_brief": "マットの上で受け身を回数を決めて反復し、姿勢の乱れを見合う。",
+      "condition_text": "主人公が受け身の姿勢の乱れを一つ指摘し、主催者が直して見せた。",
       "reward_band": "medium"
     },
     {
       "id": "strength_remeasure",
       "theme_id": "physical_drills",
       "name": "測定記録の測り直し会",
-      "scene_brief": "部の測定記録に疑わしい数字があり、器具から見直して測り直す。",
+      "scene_brief": "部の測定記録に疑わしい数字があり、器具から再点検して測り直す。",
       "condition_text": "主人公が再計測を一区切り手伝い、記録の食い違いの有無を主催者と確認した。",
       "reward_band": "small"
     },
@@ -170,8 +184,8 @@
       "id": "breathing_compare",
       "theme_id": "physical_drills",
       "name": "走りの呼吸くらべ",
-      "scene_brief": "走りながらの呼吸の刻み方を二種試して楽さを比べる。",
-      "condition_text": "主人公が試した刻み方の差を述べ、どちらを採るか主催者と決めた。",
+      "scene_brief": "走りながらの呼吸の刻み方を二種試行して楽さを比べる。",
+      "condition_text": "主人公が試行した刻み方の差を述べ、どちらを採るか主催者と決めた。",
       "reward_band": "small"
     },
     {
@@ -274,7 +288,7 @@
       "id": "endurance_glow",
       "theme_id": "mana_control",
       "name": "途切れさせない持久灯",
-      "scene_brief": "灯りを一定に保ち続け、途切れた回数を数える持久戦。",
+      "scene_brief": "明かりを一定に保ち続け、途切れた回数を計測する持久戦。",
       "condition_text": "主人公が持久灯に挑み、途切れた瞬間の原因を自分で言い当てた。",
       "reward_band": "medium"
     },
@@ -298,7 +312,7 @@
       "id": "affinity_field_test",
       "theme_id": "elemental_sparring",
       "name": "属性相性の実地検分",
-      "scene_brief": "教本で語られる相性が本当か、小規模の撃ち合いで確かめる。",
+      "scene_brief": "教本で語られる相性が本当か、小規模の撃ち合いで検証する。",
       "condition_text": "主人公が一組の相性について実地の結果を根拠に結論を述べ、主催者が受け止めた。",
       "reward_band": "medium"
     },
@@ -330,7 +344,7 @@
       "id": "shortcast_limit",
       "theme_id": "elemental_sparring",
       "name": "詠唱短縮の危なげ検証",
-      "scene_brief": "短縮詠唱がどこまで安全かを段階を刻んで確かめる。",
+      "scene_brief": "短縮詠唱がどこまで安全かを段階を刻んで検証する。",
       "condition_text": "主人公が短縮の限度についての見立てを述べ、主催者と安全線を引いた。",
       "reward_band": "medium"
     },
@@ -339,7 +353,7 @@
       "theme_id": "elemental_sparring",
       "name": "二属性の継ぎ目練習",
       "scene_brief": "属性を切り替える瞬間の澱みをなくす練習。",
-      "condition_text": "主人公が切り替えの澱みの原因を一つ特定し、直す試しを一度やった。",
+      "condition_text": "主人公が切り替えの澱みの原因を一つ特定し、修正の試行を一度行った。",
       "reward_band": "medium"
     },
     {
@@ -370,7 +384,7 @@
       "id": "silence_handling",
       "theme_id": "salon_practice",
       "name": "沈黙の受け流し稽古",
-      "scene_brief": "会話が途切れた時の受け方・繋ぎ方をわざと沈黙を作って試す。",
+      "scene_brief": "会話が途切れた時の受け方・繋ぎ方をわざと沈黙を作って演習する。",
       "condition_text": "主人公が沈黙の場面を一度受けて繋ぎ、主催者がその繋ぎ方を講評した。",
       "reward_band": "medium"
     },
@@ -379,7 +393,7 @@
       "theme_id": "salon_practice",
       "name": "誉め言葉の言い換え百本",
       "scene_brief": "「すごい」を使わずに誉める語彙を増やす。",
-      "condition_text": "主人公が言い換えを三つ実演し、主催者が一番効くものを選んだ。",
+      "condition_text": "主人公が言い換えを三つ実演し、主催者が一番効果的なものを選んだ。",
       "reward_band": "small"
     },
     {
@@ -387,7 +401,7 @@
       "theme_id": "salon_practice",
       "name": "聞き役七割の稽古",
       "scene_brief": "相手に七割話させる聞き回しの練習。",
-      "condition_text": "主人公が聞き役に回って主催者から話を引き出し、効いた鍵の質問を自分で挙げた。",
+      "condition_text": "主人公が聞き役に回って主催者から話を引き出し、効果的だった鍵の質問を自分で挙げた。",
       "reward_band": "medium"
     },
     {
@@ -402,7 +416,7 @@
       "id": "debut_rehearsal",
       "theme_id": "salon_practice",
       "name": "大広間デビューの通し稽古",
-      "scene_brief": "近い行事での挨拶回りを本番さながらに通す。主催者には本番で失敗できない事情がある。",
+      "scene_brief": "近い行事での挨拶回りを本番さながらに一通り実演する。主催者には本番で失敗できない事情がある。",
       "condition_text": "主人公が通し稽古の相手役を最後まで務め、主催者が本番の形を固めた。",
       "reward_band": "large"
     },
@@ -467,7 +481,7 @@
       "theme_id": "shadow_control",
       "name": "影絵の一人二役",
       "scene_brief": "影で二役を演じ分ける稽古。",
-      "condition_text": "主人公が影の演じ分けを一度やり切り、見分けが付いたか主催者に確かめた。",
+      "condition_text": "主人公が影の演じ分けを一度やり切り、見分けが付いたか主催者に確認した。",
       "reward_band": "small"
     },
     {
@@ -490,7 +504,7 @@
       "id": "shadow_clock",
       "theme_id": "shadow_control",
       "name": "影の長さで時刻当て",
-      "scene_brief": "影の伸びから時刻を読む古い技を試す。",
+      "scene_brief": "影の伸びから時刻を読む古い技を実践する。",
       "condition_text": "主人公が影から時刻を推定し、答え合わせの誤差を主催者と確認した。",
       "reward_band": "small"
     },
@@ -507,7 +521,7 @@
       "theme_id": "shadow_control",
       "name": "影送りの伝言リレー",
       "scene_brief": "離れた壁へ影の形で合図を送る練習。",
-      "condition_text": "主人公が影の合図を一往復成立させ、崩れた回の原因を言い当てた。",
+      "condition_text": "主人公が影の合図を一往復成立させ、崩れた試行の原因を言い当てた。",
       "reward_band": "medium"
     },
     {
@@ -570,7 +584,7 @@
       "id": "three_heats_cooking",
       "theme_id": "flame_focus",
       "name": "火加減三段の茶と軽食",
-      "scene_brief": "学んだ火加減の使い分けを茶と軽食で試す息抜き回。",
+      "scene_brief": "学んだ火加減の使い分けを茶と軽食で実践する息抜き会。",
       "condition_text": "主人公が火加減を使い分けて一品を仕上げ、主催者の講評を受けた。",
       "reward_band": "small"
     },
@@ -594,7 +608,7 @@
       "id": "half_hour_listening",
       "theme_id": "water_meditation",
       "name": "半刻の水音聴き",
-      "scene_brief": "半刻のあいだ水音だけに耳を澄まし、湧いた雑念を数える。",
+      "scene_brief": "半刻のあいだ水音だけに耳を澄まし、湧いた雑念の回数を把握する。",
       "condition_text": "主人公が半刻をやり抜き、雑念の数と中身の傾向を主催者と共有した。",
       "reward_band": "medium"
     },
@@ -618,7 +632,7 @@
       "id": "tears_talk",
       "theme_id": "water_meditation",
       "name": "水鏡の前の打ち明け話",
-      "scene_brief": "水鏡の前で、最近心が揺れたことを静かに話す回。",
+      "scene_brief": "水鏡の前で、最近心が揺れたことを静かに話す会。",
       "condition_text": "主人公が自分の心の揺れを一つ打ち明け、主催者が受け止めた。",
       "reward_band": "medium"
     },
@@ -643,7 +657,7 @@
       "theme_id": "earth_barrier",
       "name": "杭四本の張り比べ",
       "scene_brief": "同じ杭四本でどれだけ広く強く張れるか、工夫を競う。",
-      "condition_text": "主人公が自分の張り方を試し、強度の差の理由を主催者と検分した。",
+      "condition_text": "主人公が自分の張り方を試行し、強度の差の理由を主催者と検分した。",
       "reward_band": "medium"
     },
     {
@@ -651,7 +665,7 @@
       "theme_id": "earth_barrier",
       "name": "崩し役と守り役",
       "scene_brief": "交互に壁を崩す側・守る側に回り、攻守両面から弱点を学ぶ。",
-      "condition_text": "主人公が崩し役として弱点を一つ突き、守りの直しを主催者と話し合った。",
+      "condition_text": "主人公が崩し役として弱点を一つ突き、守りの修正を主催者と話し合った。",
       "reward_band": "medium"
     },
     {
@@ -666,16 +680,16 @@
       "id": "stake_sound_check",
       "theme_id": "earth_barrier",
       "name": "杭打ちの音診断",
-      "scene_brief": "打った時の音で杭の効きを判定する職人技を学ぶ。",
-      "condition_text": "主人公が音から効きの判定を一度下し、答え合わせを受け止めた。",
+      "scene_brief": "打った時の音で杭の効力を判定する職人技を学ぶ。",
+      "condition_text": "主人公が音から効力の判定を一度下し、答え合わせを受け止めた。",
       "reward_band": "small"
     },
     {
       "id": "mud_foundation",
       "theme_id": "earth_barrier",
       "name": "泥濘での基礎固め",
-      "scene_brief": "悪条件の地面での基礎の作り方を実地で試す。",
-      "condition_text": "主人公が泥濘での工夫を一つ試し、効いたかどうかを主催者と確認した。",
+      "scene_brief": "悪条件の地面での基礎の作り方を実地で検証する。",
+      "condition_text": "主人公が泥濘での工夫を一つ試行し、効果があったかどうかを主催者と確認した。",
       "reward_band": "medium"
     },
     {
@@ -707,14 +721,14 @@
       "theme_id": "wind_step",
       "name": "紙一枚の受け渡し",
       "scene_brief": "走りながら紙一枚を風で崩さず受け渡す。",
-      "condition_text": "主人公が受け渡しを一度成功させるか、落とした原因を風の読みで説明した。",
+      "condition_text": "主人公が受け渡しを一度成功させるか、落とした原因を風の予測で説明した。",
       "reward_band": "small"
     },
     {
       "id": "headwind_posture",
       "theme_id": "wind_step",
       "name": "向かい風の姿勢研究",
-      "scene_brief": "向かい風で最も削られない姿勢を試し比べる。",
+      "scene_brief": "向かい風で最も削られない姿勢を比較検証する。",
       "condition_text": "主人公が姿勢の差による違いを体感で述べ、採る形を主催者と決めた。",
       "reward_band": "medium"
     },
@@ -723,7 +737,7 @@
       "theme_id": "wind_step",
       "name": "風向きの先読み当て",
       "scene_brief": "リボンの揺れから次の風の変わり目を当てる。",
-      "condition_text": "主人公が変わり目を一度言い当てるか、外れた読みの誤りを自分で特定した。",
+      "condition_text": "主人公が変わり目を一度言い当てるか、外れた予測の誤算を自分で特定した。",
       "reward_band": "small"
     },
     {
@@ -739,7 +753,7 @@
       "theme_id": "wind_step",
       "name": "歩法の型の読み合わせ",
       "scene_brief": "古い歩法書の型を読み、その場で再現してみる。",
-      "condition_text": "主人公が型を一つ再現してみせ、書との違いを主催者と確かめた。",
+      "condition_text": "主人公が型を一つ再現してみせ、書との違いを主催者と確認した。",
       "reward_band": "small"
     },
     {
@@ -779,14 +793,14 @@
       "theme_id": "ritual_research",
       "name": "儀式円の描き稽古",
       "scene_brief": "儀式円を狂いなく描く基礎稽古。",
-      "condition_text": "主人公が円陣を一つ描き上げ、狂いの箇所の直しを主催者と確認した。",
+      "condition_text": "主人公が円陣を一つ描き上げ、狂いの箇所の修正を主催者と確認した。",
       "reward_band": "small"
     },
     {
       "id": "offering_meanings",
       "theme_id": "ritual_research",
       "name": "供物の意味談義",
-      "scene_brief": "儀式の供物ひとつひとつの意味を資料で確かめ合う。",
+      "scene_brief": "儀式の供物ひとつひとつの意味を資料で確認し合う。",
       "condition_text": "主人公が供物一つの意味の解釈を述べ、主催者と結論を出した。",
       "reward_band": "small"
     },
@@ -794,7 +808,7 @@
       "id": "broken_rite_whodunit",
       "theme_id": "ritual_research",
       "name": "効かない儀式の犯人捜し",
-      "scene_brief": "昔から効かないと言われる儀式の、どこが誤伝なのかを突き止める。",
+      "scene_brief": "昔から発動しないと言われる儀式の、どこが誤伝なのかを突き止める。",
       "condition_text": "主人公が誤伝の疑い箇所を一つ特定し、根拠を挙げて主催者が納得した。",
       "reward_band": "medium"
     },
@@ -859,7 +873,7 @@
       "theme_id": "barrier_weaving",
       "name": "一本糸の張り初め",
       "scene_brief": "光る糸一本を狂いなく枠に張る基礎。",
-      "condition_text": "主人公が張り初めを一本やり終え、たわみの直しを主催者と確認した。",
+      "condition_text": "主人公が張り初めを一本やり終え、たわみの修正を主催者と確認した。",
       "reward_band": "small"
     },
     {
@@ -898,8 +912,8 @@
       "id": "old_weave_pattern",
       "theme_id": "barrier_weaving",
       "name": "古い織り紋の解読",
-      "scene_brief": "伝統の織り紋が持つ意味と効きを、資料と実物で確かめる。",
-      "condition_text": "主人公が織り紋一つの意味の見立てを述べ、実物の効きと突き合わせた。",
+      "scene_brief": "伝統の織り紋が持つ意味と効力を、資料と実物で確認する。",
+      "condition_text": "主人公が織り紋一つの意味の見立てを述べ、実物の効力と突き合わせた。",
       "reward_band": "medium"
     },
     {
@@ -915,7 +929,7 @@
       "theme_id": "broom_flight",
       "name": "旗読みの離陸判断",
       "scene_brief": "風読み旗から離陸の可否とタイミングを判断する練習。",
-      "condition_text": "主人公が離陸判断を一度下し、その根拠の旗の読みを主催者と確認した。",
+      "condition_text": "主人公が離陸判断を一度下し、その根拠となる旗の解読を主催者と確認した。",
       "reward_band": "small"
     },
     {
@@ -962,7 +976,7 @@
       "id": "grounded_day_talk",
       "theme_id": "broom_flight",
       "name": "風待ちの過ごし方談義",
-      "scene_brief": "飛べない風の日に何を積むかを語り合う回。",
+      "scene_brief": "飛べない風の日に何を積むかを語り合う会。",
       "condition_text": "主人公が風待ち日の練習案を一つ出し、主催者と次の風待ち日の予定を決めた。",
       "reward_band": "small"
     },
@@ -986,8 +1000,8 @@
       "id": "shy_one_bridging",
       "theme_id": "familiar_bonding",
       "name": "人見知りの子の顔つなぎ",
-      "scene_brief": "人に慣れない使い魔に、少しずつ距離を縮める根気の回。",
-      "condition_text": "主人公が距離を一段縮めることに成功し、効いた接し方を主催者と確認した。",
+      "scene_brief": "人に慣れない使い魔に、少しずつ距離を縮める根気の会。",
+      "condition_text": "主人公が距離を一段縮めることに成功し、効果的だった接し方を主催者と確認した。",
       "reward_band": "medium"
     },
     {
@@ -1074,8 +1088,8 @@
       "id": "working_vs_ornament",
       "theme_id": "rune_calligraphy",
       "name": "効くルーン・飾りのルーン談義",
-      "scene_brief": "実効のある字と装飾の字の境目を実例で確かめる。",
-      "condition_text": "主人公が一字について効く/飾りの判定を述べ、検証の結果を主催者と確認した。",
+      "scene_brief": "実効のある字と装飾の字の境目を実例で検証する。",
+      "condition_text": "主人公が一字について実効/装飾の判定を述べ、検証の結果を主催者と確認した。",
       "reward_band": "medium"
     },
     {
@@ -1083,7 +1097,7 @@
       "theme_id": "spirit_listening",
       "name": "灯明ひとつの気配当て",
       "scene_brief": "灯明の揺れだけで室内の気配の在り処を言い当てる。",
-      "condition_text": "主人公が気配の在り処を一度言い当てるか、外した理由を灯の読みで説明した。",
+      "condition_text": "主人公が気配の在り処を一度言い当てるか、外した理由を灯火の観察で説明した。",
       "reward_band": "medium"
     },
     {
@@ -1107,7 +1121,7 @@
       "theme_id": "spirit_listening",
       "name": "返事をしてはいけない稽古",
       "scene_brief": "何かに呼ばれても返事をしない、傾聴の作法を身につける。",
-      "condition_text": "主人公が稽古を最後まで作法どおりに通し、呼ばれた感覚の有無を主催者と共有した。",
+      "condition_text": "主人公が稽古を最後まで作法どおりに完遂し、呼ばれた感覚の有無を主催者と共有した。",
       "reward_band": "medium"
     },
     {

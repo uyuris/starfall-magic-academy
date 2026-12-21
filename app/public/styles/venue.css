@@ -1,0 +1,199 @@
+/* ── 会場（闘技会・競売場・奏楽堂）で分け合う作り ──────────────────────────────────────────────────────────────────
+   三つの会場は、会場の絵いっぱいの一枚（.venue-ground・絵は app.js が destinationArt から --venue-art に置く = 送り出しの幕と
+   入るときの待機幕と同じ一枚）の上で、段ごとの面が入れ替わる。左上の場所の名・上の中ほどのステップ列・右上の出るアイコンは三つで同じ。
+   絵はぼかさず、字とアイコンが乗る所だけを空気の暗がり（.venue-dusk の radial の沈め）と行ごとの夜の楕円（--venue-ellipse）で読める
+   ようにする。字の色・影・楕円は会話の層（conversationLayer.css）の値、アイコンの塗りはハブのアイコンの塗り。会場ごとの差し色は
+   --venue-accent（各画面のトークンの宣言で置く）。 */
+.venue-screen {
+  --venue-night: var(--night-bg-0);
+  --venue-word: var(--night-ink-strong);
+  --venue-word-quiet: var(--night-ink);
+  --venue-word-warm: var(--day-ink-strong);
+  --venue-halo: 0 0 2px rgb(5 6 15), 0 0 5px rgb(5 6 15 / 0.95), 0 0 12px rgb(5 6 15 / 0.85), 0 0 24px rgb(5 6 15 / 0.6);
+  --venue-ellipse: radial-gradient(ellipse 50% 50% at 50% 50%, rgb(5 6 15 / 0.62), rgb(5 6 15 / 0.38) 58%, transparent 100%) 0 fill / 0 / 13px 29px;
+  --venue-shade: var(--night-shadow);
+  --venue-shade-deep: rgb(5 6 15 / 0.78);
+  --venue-shade-soft: rgb(5 6 15 / 0.32);
+  --venue-sigil-shadow: drop-shadow(0 0 2px rgb(5 6 15 / 0.9)) drop-shadow(0 0 6px rgb(5 6 15 / 0.7));
+  --venue-sigil-core-shadow: drop-shadow(0 0 2px rgb(5 6 15 / 0.9));
+  --venue-path-shadow: drop-shadow(0 0 3px rgb(5 6 15)) drop-shadow(0 0 8px rgb(5 6 15 / 0.8));
+  --venue-road: rgb(221 227 246 / 0.38);
+  --venue-star-ahead: rgb(221 227 246 / 0.6);
+  --venue-star-core: #fff6dc;
+  --venue-failure: var(--night-danger);
+  /* 左上の場所の名（placeHeading.css）へ渡す字と暈の色。 */
+  --place-heading-ink: var(--venue-word-quiet);
+  --place-heading-halo: rgb(5 6 15);
+  /* 地の絵の置き方（ビューポート座標・待機層 #place-veil も読む）: 画面を覆う大きさ。縦の位置は会場ごとに置き換える。 */
+  --place-art-size: cover;
+  --place-art-position: center;
+  position: relative;
+  color: var(--venue-word);
+  font-family: var(--runtime-reading-font);
+}
+
+.venue-ground {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: var(--venue-art) var(--place-art-position) / var(--place-art-size) no-repeat;
+}
+
+/* 上の縁と下の縁は三つの会場で同じ。中ほどの沈めは画面・段ごとに --venue-dusk-middle で足す。 */
+.venue-dusk {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, var(--venue-shade), transparent 15%),
+    var(--venue-dusk-middle, linear-gradient(transparent, transparent)),
+    linear-gradient(0deg, var(--venue-shade-deep), var(--venue-shade-soft) 18%, transparent 34%);
+}
+
+/* 段の道筋: 済んだ段は塗った星と線、いまの段は大きく光った星、先の段は輪郭だけ。失敗は途切れた線と、その右の言い直しのアイコン。 */
+.venue-way {
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  z-index: 3;
+  transform: translateX(-50%);
+}
+
+.venue-path {
+  filter: var(--venue-path-shadow);
+}
+
+.venue-path-art { display: block; overflow: visible; }
+.venue-path-road { fill: none; stroke: var(--venue-road); stroke-width: 1.1; stroke-linecap: round; }
+.venue-path-road[data-state="done"] { stroke: var(--venue-accent); stroke-opacity: 0.8; }
+.venue-path-road[data-state="broken"],
+.venue-path-break { fill: none; stroke: var(--venue-failure); stroke-width: 1.1; stroke-linecap: round; }
+.venue-path-star { fill: none; stroke: var(--venue-star-ahead); stroke-width: 0.9; stroke-linejoin: round; }
+.venue-path-star[data-state="done"] { fill: var(--venue-accent); stroke: var(--venue-accent); fill-opacity: 0.75; }
+.venue-path-star[data-state="current"] { fill: var(--venue-accent); stroke: var(--venue-star-core); stroke-width: 0.6; filter: drop-shadow(0 0 4px var(--venue-accent)); }
+.venue-path-star[data-state="failed"] { fill: var(--venue-failure); stroke: var(--venue-failure); filter: drop-shadow(0 0 4px var(--venue-failure)); }
+
+.venue-retry {
+  position: absolute;
+  top: 50%;
+  left: 100%;
+  margin-left: 10px;
+  transform: translateY(-50%);
+}
+
+/* アイコンのボタン（venueSigils.svg のアイコン・ハブの戻るアイコン）: 枠も地も置かず、アイコンだけ。 */
+.venue-screen .venue-sigil-button,
+.venue-screen .terrace-sigil-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  color: inherit;
+  opacity: 0.9;
+  cursor: pointer;
+}
+
+.venue-screen .venue-sigil-mark,
+.venue-screen .terrace-sigil {
+  display: block;
+  width: 30px;
+  height: 30px;
+  overflow: visible;
+  filter: var(--venue-sigil-shadow);
+  transition: filter 0.8s ease, opacity 0.8s ease, transform 0.2s ease;
+}
+
+.venue-screen :is(.venue-sigil-button, .terrace-sigil-button):is(:hover, :focus-visible, :active):not(:disabled):not([aria-disabled='true']) {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  opacity: 1;
+}
+
+.venue-screen :is(.venue-sigil-button, .terrace-sigil-button):is(:hover, :active):not(:disabled):not([aria-disabled='true']) :is(.venue-sigil-mark, .terrace-sigil) {
+  filter: var(--venue-sigil-core-shadow) drop-shadow(0 0 8px var(--venue-accent));
+}
+
+.venue-screen :is(.venue-sigil-button, .terrace-sigil-button):focus-visible {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+}
+
+.venue-screen :is(.venue-sigil-button, .terrace-sigil-button):focus-visible:not(:disabled):not([aria-disabled='true']) :is(.venue-sigil-mark, .terrace-sigil) {
+  filter: var(--venue-sigil-core-shadow) drop-shadow(0 0 12px var(--venue-accent));
+  transform: scale(1.06);
+}
+
+.venue-screen :is(.venue-sigil-button, .terrace-sigil-button):is(:disabled, [aria-disabled='true']) {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.venue-exit {
+  position: absolute;
+  top: 16px;
+  right: 22px;
+  z-index: 3;
+}
+
+/* アイコンを写す格納先（symbol だけを持ち、描かない）。 */
+.venue-sigil-symbols {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+/* 待つあいだの印: 三つの点がゆっくり光る（工房の orbit dots と同じ間）。 */
+.venue-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 2px;
+}
+
+.venue-busy-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--venue-accent);
+  box-shadow: 0 0 6px var(--venue-accent);
+  animation: venue-busy-pulse 1.4s ease-in-out infinite;
+}
+
+.venue-busy-dot:nth-child(2) { animation-delay: 0.2s; }
+.venue-busy-dot:nth-child(3) { animation-delay: 0.4s; }
+
+@keyframes venue-busy-pulse {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .venue-busy-dot { animation: none; opacity: 0.7; }
+  .venue-screen .venue-sigil-mark,
+  .venue-screen .terrace-sigil { transition: none; }
+  .venue-screen :is(.venue-sigil-button, .terrace-sigil-button):focus-visible:not(:disabled):not([aria-disabled='true']) :is(.venue-sigil-mark, .terrace-sigil) { transform: none; }
+}
+
+/* 生成の失敗を受けたその場所に立つ失敗のアイコン（字は持たない）。 */
+.venue-failure-mark {
+  color: var(--venue-failure);
+}
+
+.venue-failure-mark .routing-failure-glyph {
+  filter: drop-shadow(0 0 4px var(--venue-failure));
+}
+

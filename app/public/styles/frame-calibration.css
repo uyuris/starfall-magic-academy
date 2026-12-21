@@ -1,0 +1,162 @@
+/* ── Dev-only frame-decoration drag calibration overlay ──────────────────────────────────────────────
+   Injected into the DOM by app.js ONLY when ?calibrate=<screen> is present, so normal play carries none
+   of this markup or behaviour. The layer itself is click-through (pointer-events:none); only the handles
+   and the export panel take pointer events, so the surface being calibrated stays interactive. */
+.frame-decoration-calibration-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  font-family: system-ui, sans-serif;
+}
+
+.frame-decoration-calibration-handle {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2px solid #ffe27a;
+  background: rgb(255 226 122 / 0.35);
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.55), 0 0 12px rgb(255 226 122 / 0.7);
+  cursor: grab;
+  pointer-events: auto;
+  padding: 0;
+  touch-action: none;
+}
+
+.frame-decoration-calibration-handle:hover,
+.frame-decoration-calibration-handle:focus-visible {
+  background: rgb(255 226 122 / 0.6);
+  outline: none;
+}
+
+.frame-decoration-calibration-handle[data-dragging='true'] {
+  cursor: grabbing;
+  background: rgb(255 226 122 / 0.85);
+}
+
+.frame-decoration-calibration-handle-label {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 4px);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.2;
+  color: #fff8e6;
+  background: rgb(5 6 15 / 0.82);
+  border: 1px solid rgb(255 226 122 / 0.6);
+  border-radius: 6px;
+  padding: 2px 6px;
+  pointer-events: none;
+}
+
+/* Map-pin handles (?calibrate=academy-map) label by locationId. With ~30 pins on the map the labels would
+   overlap into noise, so a pin handle shows its label only on hover / while dragging (corner handles, few and
+   fixed, keep their always-on label). */
+.frame-decoration-calibration-handle--pin .frame-decoration-calibration-handle-label {
+  display: none;
+}
+
+.frame-decoration-calibration-handle--pin:hover .frame-decoration-calibration-handle-label,
+.frame-decoration-calibration-handle--pin:focus-visible .frame-decoration-calibration-handle-label,
+.frame-decoration-calibration-handle--pin[data-dragging='true'] .frame-decoration-calibration-handle-label {
+  display: block;
+}
+
+.frame-decoration-calibration-section-label {
+  margin: 4px 0 6px;
+  font-weight: 600;
+  color: rgb(255 248 230 / 0.86);
+}
+
+/* A calibration-only marker stands in for a stage the normal map does not draw (event stages / stages absent
+   from the current field) so ?calibrate=academy-map can position every pin. A dashed ring marks it apart from
+   the live pins. Injected by app.js only under ?calibrate=academy-map — never in normal play. */
+.academy-map-node--calibration-synthetic {
+  opacity: 0.7;
+  outline: 2px dashed rgb(255 226 122 / 0.85);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+.frame-decoration-calibration-panel {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 320px;
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
+  pointer-events: auto;
+  background: rgb(5 6 15 / 0.92);
+  border: 1px solid rgb(255 226 122 / 0.5);
+  border-radius: 12px;
+  padding: 12px 14px;
+  color: #fff8e6;
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: 0 18px 44px rgb(0 0 0 / 0.6);
+}
+
+.frame-decoration-calibration-panel h2 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+
+.frame-decoration-calibration-panel p {
+  margin: 0 0 8px;
+  color: rgb(255 248 230 / 0.72);
+}
+
+.frame-decoration-calibration-readout {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.frame-decoration-calibration-readout li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.frame-decoration-calibration-export {
+  width: 100%;
+  min-height: 132px;
+  resize: vertical;
+  box-sizing: border-box;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  color: #fff8e6;
+  background: rgb(0 0 0 / 0.5);
+  border: 1px solid rgb(255 226 122 / 0.4);
+  border-radius: 8px;
+  padding: 8px;
+}
+
+.frame-decoration-calibration-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.frame-decoration-calibration-actions button {
+  flex: 1 1 auto;
+  cursor: pointer;
+  color: #05060f;
+  background: #ffe27a;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-weight: 600;
+}
+
+.frame-decoration-calibration-actions button:hover,
+.frame-decoration-calibration-actions button:focus-visible {
+  background: #fff0b0;
+  outline: none;
+}
+
