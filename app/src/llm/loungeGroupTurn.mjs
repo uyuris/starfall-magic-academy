@@ -16,7 +16,7 @@ import {
   selectableCharacterDisplaySummary,
   selectableCharacterPromptProfile
 } from '../characterCatalog.mjs';
-import { characterAffinityPath, normalizeCharacterAffinityFile } from '../affinitySchema.mjs';
+import { characterAffinityPath, finalizedConversationIds, normalizeCharacterAffinityFile } from '../affinitySchema.mjs';
 import { loadWorldSettings } from '../worldSettings.mjs';
 import { buildCharacterPrompt } from './promptBuilder.mjs';
 import { buildConversationActorContextSnapshot } from './conversationActorContext.mjs';
@@ -148,7 +148,7 @@ async function loungeRelationshipRoster({ root, authoringRoot }) {
       is_buddy: choice.id === buddyId,
       is_enemy: enemyIds.has(choice.id),
       affinity: affinityFile.affinity,
-      has_conversation_history: affinityFile.applied_affinity_conversation_ids.length > 0
+      has_conversation_history: finalizedConversationIds(affinityFile).length > 0
     };
   }));
 }
@@ -330,7 +330,7 @@ export async function runLoungeGroupTurn({
   let departurePrompt = null;
   if (!continueParticipation) {
     departurePrompt = buildCharacterPrompt({
-      ...provisionalPromptArgs,
+      ...promptArgs,
       turnType: 'lounge_departure_reply',
       generatedAssistantText: content
     });

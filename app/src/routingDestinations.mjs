@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createStorageApi } from './storage.mjs';
 
-// The places the 学院マップ holds, built once per process from the product definitions (locations.json の
+// The places the 学園マップ holds, built once per process from the product definitions (locations.json の
 // field 舞台, gathering_points.json の採取の地点, shop_catalog.json の購買の名). The map shows two regions; a
 // location of any other region, a gathering point on a location the map does not show, or a missing shop name
 // is a broken definition and fails fast at load. Event-screen locations are 出来事の舞台, not map places.
-const ACADEMY_MAP_REGION_LABELS = Object.freeze({ academy: '学院', sanrin: '山林' });
+const ACADEMY_MAP_REGION_LABELS = Object.freeze({ academy: '学園', sanrin: '山林' });
 
 function readDefinitionJson(definitionsRoot, filename) {
   return JSON.parse(readFileSync(path.join(definitionsRoot, filename), 'utf8'));
@@ -80,23 +80,32 @@ function renderAcademyMapDescription(places) {
     .filter((place) => place.gathering_point_names.length > 0)
     .map((place) => `${region.label}の${place.display_name}（${place.gathering_point_names.join('、')}）`));
   return [
-    '学院内と山林の場所を選んで、そこにいるキャラクターと会って話したり、採取の地点で素材を採ったり、購買で品を売り買いしたりする。',
-    '特定のキャラクターと話すには、学院マップでその人のいる場所を選ぶ。',
-    `学院マップにある場所: ${regionLines.join('。')}。`,
+    '学園内と山林の場所を選んで、そこにいるキャラクターと会って話したり、採取の地点で素材を採ったり、購買で品を売り買いしたりする。',
+    '特定のキャラクターと話すには、学園マップでその人のいる場所を選ぶ。',
+    `学園マップにある場所: ${regionLines.join('。')}。`,
     `採取の地点: ${gatheringLines.join('、')}。`,
     `購買: ${places.shop_name}。`
   ].join('');
 }
 
+// The academy map facility where a destination's activity takes place, by the display name the map shows. The guide's
+// material and the destination judgment both read it. A name the map does not hold fails fast at load.
+function academyMapFacility(displayName) {
+  const held = academyMapPlaces.regions.some((region) => region.locations.some((place) => place.display_name === displayName));
+  if (!held) throw new Error(`routing destination facility is not an academy map place: ${displayName}`);
+  return displayName;
+}
+
 export const routingDestinations = Object.freeze([
   Object.freeze({
     id: 'academy-map',
-    label: '学院マップ',
+    label: '学園マップ',
     description: renderAcademyMapDescription(academyMapPlaces)
   }),
   Object.freeze({
     id: 'training',
     label: '鍛錬',
+    facility: academyMapFacility('魔法訓練場'),
     description: '六つの行動で一週間の鍛錬を進めて、魔法習熟度と基礎能力のパラメーターを増減させる。'
   }),
   Object.freeze({
@@ -112,6 +121,7 @@ export const routingDestinations = Object.freeze([
   Object.freeze({
     id: 'alchemy',
     label: '調合',
+    facility: academyMapFacility('錬金術実習室'),
     description: '調合室にこもって、常設のレシピブックから素材と所持金をまかなえるものを滞在中に何度でも調合する。できあがる品は贈り物・仲間強化・自分用強化・消耗品・換金品のいずれかで、そのまま所持品に加わる。'
   }),
   Object.freeze({
@@ -122,17 +132,20 @@ export const routingDestinations = Object.freeze([
   Object.freeze({
     id: 'workshop',
     label: '工房',
-    description: '学院の工房で、ダンジョンで集めた属性素材と所持金を使って武器や護符を作成する。腕前と素材の階級に応じた出来栄えで仕上がった装備は、ダンジョンの戦闘値に反映される。手持ちの一点物を一段上の階級へ打ち直すこともできる。打ち直しで出来栄えが下がることはない。'
+    facility: academyMapFacility('魔道具工房'),
+    description: '学園の工房で、ダンジョンで集めた属性素材と所持金を使って武器や護符を作成する。腕前と素材の階級に応じた出来栄えで仕上がった装備は、ダンジョンの戦闘値に反映される。手持ちの一点物を一段上の階級へ打ち直すこともできる。打ち直しで出来栄えが下がることはない。'
   }),
   Object.freeze({
     id: 'library',
     label: '大書庫',
-    description: '学院の大書庫にこもって、読みたいテーマの本を探して読む。世界のロアに触れて断片を収蔵庫に残すだけの一週間で、パラメーターや習熟度は動かない。'
+    facility: academyMapFacility('大図書館の閲覧ホール'),
+    description: '学園の大書庫にこもって、読みたいテーマの本を探して読む。世界のロアに触れて断片を収蔵庫に残すだけの一週間で、パラメーターや習熟度は動かない。'
   }),
   Object.freeze({
     id: 'arena',
     label: '闘技会',
-    description: '学院公認の武闘催事に出場する。週替わりの16枠トーナメントに一人・二人・バディー観戦のいずれかで臨む。実戦の戦闘で勝ち抜いて、賞金と素材を得る。'
+    facility: academyMapFacility('決闘場'),
+    description: '学園公認の武闘催事に出場する。週替わりの16枠トーナメントに一人・二人・バディー観戦のいずれかで臨む。実戦の戦闘で勝ち抜いて、賞金と素材を得る。'
   }),
   Object.freeze({
     id: 'auction',
@@ -142,17 +155,19 @@ export const routingDestinations = Object.freeze([
   Object.freeze({
     id: 'lounge',
     label: '談話室',
+    facility: academyMapFacility('寮の談話室'),
     description: '寮の談話室に立ち寄って、居合わせた学友三人と車座になって他愛のない語らいに加わる。相手一人と向き合う会話ではなく、複数人での掛け合いを楽しむ一週間。'
   }),
   Object.freeze({
     id: 'concert_hall',
     label: '奏楽堂',
-    description: '学院の奏楽堂に常駐する楽師を訪ねて、いまの気分や思い浮かぶ景色を言葉で伝えて一曲を作ってもらう。出来上がった曲はその場で演奏されたあと収蔵棚に残って、いつでも再演できる。曲を聴いて過ごす一週間で、パラメーターや習熟度は動かない。'
+    facility: academyMapFacility('音楽室'),
+    description: '学園の奏楽堂に常駐する楽師を訪ねて、いまの気分や思い浮かぶ景色を言葉で伝えて一曲を作ってもらう。出来上がった曲はその場で演奏されたあと収蔵棚に残って、いつでも再演できる。曲を聴いて過ごす一週間で、パラメーターや習熟度は動かない。'
   }),
   Object.freeze({
     id: 'homunculus',
     label: '錬成室',
-    description: '学院の建前の外にある錬成室にこもって、重い素材と大金を注いで自分だけのホムンクルスを錬成する。生まれた子は錬成室に住んで、会いに行けば言葉を交わせる。'
+    description: '学園の建前の外にある錬成室にこもって、重い素材と大金を注いで自分だけのホムンクルスを錬成する。生まれた子は錬成室に住んで、会いに行けば言葉を交わせる。'
   }),
   Object.freeze({
     id: 'title',
@@ -191,7 +206,8 @@ export function validateRoutingDestinations(destinations) {
     seenIds.add(id);
     seenLabels.add(label);
     seenDescriptions.add(description);
-    return { id, label, description };
+    if (destination.facility === undefined) return { id, label, description };
+    return { id, label, description, facility: requiredDefinitionString(destination.facility, `routing destination.facility ${id}`) };
   });
 }
 

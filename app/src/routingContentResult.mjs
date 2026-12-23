@@ -6,8 +6,6 @@
 // on the next hub entry, what the player actually did where they were sent.
 //
 // Invariants:
-// - Only routing mode writes this record. Loop-mode training/dungeon never
-//   touches it, so loop runtime_state stays byte-identical.
 // - The slot holds only the latest result (no history); every new content result
 //   destructively replaces it.
 // - The record carries `week` + `destination_id` + `trigger` (+ `recorded_at`) so
@@ -1081,7 +1079,7 @@ export function buildStudyCircleRoutingContentResult({
 }
 
 // Builds a workshop content result from a finished craft instance (the object
-// completeCraft/craftWithLlmNaming returns) plus its recipe id. The detail is a
+// completeCraft returns, named by generateCraftNaming) plus its recipe id. The detail is a
 // faithful summary of the finished item; the validator enforces the shape.
 export function buildWorkshopContentResult({ week, now, recipeId, instance }) {
   if (!instance || typeof instance !== 'object' || Array.isArray(instance)) {

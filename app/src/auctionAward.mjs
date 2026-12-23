@@ -7,12 +7,12 @@
 // bid eligibility check needs (錬成室解放済み かつ 空き枠あり), and fails fast (409) BEFORE any consume.
 //
 // This layer calls no LLM: the equipment 銘/来歴 and the being 紹介文/話し方 are inputs, generated upstream and
-// passed in. It only writes state.
+// passed in. It only writes state, through the `storage` of the save the request was accepted on: every writer runs inside
+// that save's section (server/conversationTurnExclusion.mjs captureSave), together with the write that records it.
 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
-import { createStorageApi } from './storage.mjs';
 import { consumeInventoryItems } from './economy.mjs';
 import { addEquipmentInstance, loadEquipmentSurface, findEquipmentInstance } from './equipment.mjs';
 import { equippedInstanceIds, restoreEquipmentInstance, withdrawEquipmentInstance } from './equipmentSale.mjs';
@@ -41,10 +41,6 @@ import {
 
 const RUNTIME_STATE_PATH = 'game_data/runtime_state.json';
 const PLAYER_PARAMETERS_PATH = 'game_data/runtime/player_parameters.json';
-
-function storageFor({ root, storage }) {
-  return storage ?? createStorageApi({ root });
-}
 
 function requiredString(value, label) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${label} is required`);
@@ -80,18 +76,18 @@ function nextHomunculusId(surface) {
 // 銘/来歴), then debits the winning bid and appends the instance in one transaction. A failure leaves money and
 // the surface untouched. The append and its rollback (taking the appended piece back off) each read the surface
 // afresh inside the equipment surface lock. Returns the appended instance and the resulting inventory.
-export async function awardAuctionEquipmentToPlayer({ root, storage, item, week, price, name, flavor } = {}) {
-  const api = storageFor({ root, storage });
+export async function awardAuctionEquipmentToPlayer({ storage, item, week, price, name, flavor } = {}) {
   const amount = positiveInteger(price, 'auction winning price');
   const instance = deriveAuctionEquipmentInstance({ item, week, name, flavor });
 
   const transaction = await consumeInventoryItems({
-    root: api.paths.projectRoot,
+    root: storage.paths.projectRoot,
+    storage,
     itemCosts: [],
     moneyCost: amount,
     rewards: [],
-    beforeWrite: () => addEquipmentInstance({ storage: api, instance }),
-    rollbackBeforeWrite: () => withdrawEquipmentInstance({ storage: api, source: instance })
+    beforeWrite: () => addEquipmentInstance({ storage, instance }),
+    rollbackBeforeWrite: () => withdrawEquipmentInstance({ storage, source: instance })
   });
 
   return { instance, price: amount, inventory: transaction.inventory };
@@ -102,15 +98,15 @@ export async function awardAuctionEquipmentToPlayer({ root, storage, item, week,
 // Awards a treasure or flavor lot to the player: debits the winning bid and grants the item to the inventory in
 // one transaction (the item is a known auction inventory definition, so the grant passes the economy gate). A
 // failure leaves money and inventory untouched. Returns the granted item id and the resulting inventory.
-export async function awardAuctionItemToPlayer({ root, storage, catalog, itemId, price } = {}) {
-  const api = storageFor({ root, storage });
+export async function awardAuctionItemToPlayer({ storage, catalog, itemId, price } = {}) {
   const amount = positiveInteger(price, 'auction winning price');
   const item = auctionCatalogItem(catalog, itemId);
   if (item.category !== 'treasure' && item.category !== 'flavor') {
     throw new Error(`auction item grant requires a treasure or flavor item: ${item.category}`);
   }
   const transaction = await consumeInventoryItems({
-    root: api.paths.projectRoot,
+    root: storage.paths.projectRoot,
+    storage,
     itemCosts: [],
     moneyCost: amount,
     rewards: [{ item_id: item.item_id, quantity: 1 }]
@@ -122,9 +118,8 @@ export async function awardAuctionItemToPlayer({ root, storage, catalog, itemId,
 
 // The 錬成室 unlock state for the auction's being gate, read from the live player parameters through the C-24 single
 // predicate (`isAtelierUnlocked`, fail-closed: absent parameters read as locked).
-export async function readAuctionAtelierUnlocked({ root, storage } = {}) {
-  const api = storageFor({ root, storage });
-  return isAtelierUnlocked(await api.readJsonIfExists(PLAYER_PARAMETERS_PATH));
+export async function readAuctionAtelierUnlocked({ storage }) {
+  return isAtelierUnlocked(await storage.readJsonIfExists(PLAYER_PARAMETERS_PATH));
 }
 
 function requireAdoptionInputs({ surface, atelierUnlocked }) {
@@ -164,15 +159,16 @@ export function assertAuctionBeingAdoptable({ surface, atelierUnlocked } = {}) {
   if ((surface.active?.length ?? 0) >= MAX_ACTIVE_HOMUNCULI) throw beingRosterFullError();
 }
 
-async function seedBeingActorDirectory({ api, homunculusId, profile }) {
+async function seedBeingActorDirectory({ storage, homunculusId, profile }) {
   const base = `game_data/homunculi/${homunculusId}`;
-  await api.writeJson(`${base}/profile.json`, profile);
-  await api.writeJson(`${base}/flags.json`, { character_id: homunculusId, flags: {} });
-  await api.writeJson(`${base}/skills.json`, { character_id: homunculusId, skills: [] });
+  await storage.writeJson(`${base}/profile.json`, profile);
+  await storage.writeJson(`${base}/flags.json`, { character_id: homunculusId, flags: {} });
+  await storage.writeJson(`${base}/skills.json`, { character_id: homunculusId, skills: [] });
 }
 
-async function removeBeingActorDirectory({ api, homunculusId }) {
-  const profilePath = api.resolveWritePath(`game_data/homunculi/${homunculusId}/profile.json`);
+// Takes away the actor directory of a being whose award did not stand.
+export async function removeBeingActorDirectory({ storage, homunculusId }) {
+  const profilePath = storage.resolveWritePath(`game_data/homunculi/${homunculusId}/profile.json`);
   await fs.rm(path.dirname(profilePath), { recursive: true, force: true });
 }
 
@@ -183,18 +179,17 @@ async function removeBeingActorDirectory({ api, homunculusId }) {
 // seed, and surface append are one atomic transaction; a failure leaves money, the surface, and the directory
 // untouched. The append and its rollback (taking the appended entry back off) each read the surface afresh inside
 // the homunculi surface lock. Returns the minted being and the resulting inventory.
-export async function awardAuctionBeingToPlayer({ root, storage, catalog, itemId, price, promptDescription, speakingBasis } = {}) {
-  const api = storageFor({ root, storage });
+export async function awardAuctionBeingToPlayer({ storage, catalog, itemId, price, promptDescription, speakingBasis } = {}) {
   const amount = positiveInteger(price, 'auction winning price');
   const item = auctionCatalogItem(catalog, itemId);
   if (item.category !== 'being') throw new Error(`auction being adoption requires a being item: ${item.category}`);
   const description = requiredString(promptDescription, 'auction being prompt_description');
   const speaking = requiredString(speakingBasis, 'auction being speaking_basis');
 
-  const surface = await loadHomunculiSurface({ storage: api });
-  assertAuctionBeingAdoptable({ surface, atelierUnlocked: await readAuctionAtelierUnlocked({ storage: api }) });
+  const surface = await loadHomunculiSurface({ storage });
+  assertAuctionBeingAdoptable({ surface, atelierUnlocked: await readAuctionAtelierUnlocked({ storage }) });
 
-  const state = await api.readJson(RUNTIME_STATE_PATH);
+  const state = await storage.readJson(RUNTIME_STATE_PATH);
   const week = resolveAcademyWeekNumber(state, { context: 'active_action' });
   const homunculusId = nextHomunculusId(surface);
   const parameters = generateAuctionBeingParameters({ band: item.band, itemId: item.item_id });
@@ -218,17 +213,23 @@ export async function awardAuctionBeingToPlayer({ root, storage, catalog, itemId
   const activeEntry = { homunculus_id: homunculusId, display_name: item.name, face_id: item.face_id, created_week: week };
 
   const transaction = await consumeInventoryItems({
-    root: api.paths.projectRoot,
+    root: storage.paths.projectRoot,
+    storage,
     itemCosts: [],
     moneyCost: amount,
     rewards: [],
     beforeWrite: async () => {
-      await seedBeingActorDirectory({ api, homunculusId, profile });
-      return await appendActiveHomunculus({ storage: api, entry: activeEntry });
+      try {
+        await seedBeingActorDirectory({ storage, homunculusId, profile });
+        return await appendActiveHomunculus({ storage, entry: activeEntry });
+      } catch (error) {
+        await removeBeingActorDirectory({ storage, homunculusId });
+        throw error;
+      }
     },
     rollbackBeforeWrite: async () => {
-      await withdrawActiveHomunculus({ storage: api, entry: activeEntry });
-      await removeBeingActorDirectory({ api, homunculusId });
+      await withdrawActiveHomunculus({ storage, entry: activeEntry });
+      await removeBeingActorDirectory({ storage, homunculusId });
     }
   });
 
@@ -257,8 +258,7 @@ export async function awardAuctionBeingToPlayer({ root, storage, catalog, itemId
 // check runs before the beforeWrite so an under-funded win never appends). The append and its rollback (taking the
 // appended instance back off) each read the surface afresh inside the caged surface lock. Returns the caged
 // instance + inventory.
-export async function awardAuctionCagedCreatureToPlayer({ root, storage, item, week, price } = {}) {
-  const api = storageFor({ root, storage });
+export async function awardAuctionCagedCreatureToPlayer({ storage, item, week, price } = {}) {
   const amount = positiveInteger(price, 'auction winning price');
   if (item?.category !== 'caged_creature') throw new Error(`auction caged creature award requires a caged_creature lot item: ${item?.category}`);
   const instance = {
@@ -271,12 +271,13 @@ export async function awardAuctionCagedCreatureToPlayer({ root, storage, item, w
   };
 
   const transaction = await consumeInventoryItems({
-    root: api.paths.projectRoot,
+    root: storage.paths.projectRoot,
+    storage,
     itemCosts: [],
     moneyCost: amount,
     rewards: [],
-    beforeWrite: () => appendStarCradleCagedInstance({ storage: api, instance }),
-    rollbackBeforeWrite: () => withdrawStarCradleCagedInstance({ storage: api, source: instance })
+    beforeWrite: () => appendStarCradleCagedInstance({ storage, instance }),
+    rollbackBeforeWrite: () => withdrawStarCradleCagedInstance({ storage, source: instance })
   });
 
   return { caged: instance, price: amount, inventory: transaction.inventory };
@@ -291,27 +292,27 @@ export async function awardAuctionCagedCreatureToPlayer({ root, storage, item, w
 // or an unknown instance (`unknown_equipment_instance`) is rejected before any write, the same guards as a sale, and
 // the equipment removal is the sale's locked compare-and-remove (`equipment_instance_changed` when the piece changed
 // or left after it was checked). Returns { source, amount, inventory }.
-export async function payoutConsignmentToPlayer({ root, storage, source, amount } = {}) {
-  const api = storageFor({ root, storage });
+export async function payoutConsignmentToPlayer({ storage, source, amount } = {}) {
   const credit = positiveInteger(amount, 'auction consignment payout amount');
   const kind = requiredString(source?.kind, 'auction consignment source.kind');
 
   if (kind === 'equipment') {
     const instanceId = requiredString(source.instance_id, 'auction consignment source.instance_id');
-    const surface = await loadEquipmentSurface({ storage: api });
+    const surface = await loadEquipmentSurface({ storage });
     const instance = findEquipmentInstance(surface, instanceId);
     if (!instance) throw new Error('unknown_equipment_instance');
-    const state = await api.readJson(RUNTIME_STATE_PATH);
+    const state = await storage.readJson(RUNTIME_STATE_PATH);
     if (equippedInstanceIds(state).has(instanceId)) throw new Error('equipment_instance_equipped');
 
     const transaction = await consumeInventoryItems({
-      root: api.paths.projectRoot,
+      root: storage.paths.projectRoot,
+      storage,
       itemCosts: [],
       moneyCost: 0,
       moneyReward: credit,
       rewards: [],
-      beforeWrite: () => withdrawEquipmentInstance({ storage: api, source: instance }),
-      rollbackBeforeWrite: ({ beforeWriteResult }) => restoreEquipmentInstance({ storage: api, instance, index: beforeWriteResult })
+      beforeWrite: () => withdrawEquipmentInstance({ storage, source: instance }),
+      rollbackBeforeWrite: ({ beforeWriteResult }) => restoreEquipmentInstance({ storage, instance, index: beforeWriteResult })
     });
     return { source: { kind: 'equipment', instance_id: instanceId }, amount: credit, inventory: transaction.inventory };
   }
@@ -321,7 +322,8 @@ export async function payoutConsignmentToPlayer({ root, storage, source, amount 
     // consumeInventoryItems' itemCosts gate rejects the removal if the item is not held (insufficient_*), so a
     // missing item is a 400-classified throw, never a partial write.
     const transaction = await consumeInventoryItems({
-      root: api.paths.projectRoot,
+      root: storage.paths.projectRoot,
+      storage,
       itemCosts: [{ item_id: itemId, quantity: 1 }],
       moneyCost: 0,
       moneyReward: credit,
@@ -337,18 +339,19 @@ export async function payoutConsignmentToPlayer({ root, storage, source, amount 
     // removal is a locked compare-and-remove (`star_cradle_creature_changed` when the instance changed or left after
     // it was checked) and its rollback puts the instance back inside the same lock.
     const instanceId = requiredString(source.instance_id, 'auction consignment source.instance_id');
-    const surface = await loadStarCradleCreaturesSurface({ storage: api });
+    const surface = await loadStarCradleCreaturesSurface({ storage });
     const instance = surface.instances.find((candidate) => candidate.instance_id === instanceId);
     if (!instance) throw new Error('unknown_star_cradle_creature');
 
     const transaction = await consumeInventoryItems({
-      root: api.paths.projectRoot,
+      root: storage.paths.projectRoot,
+      storage,
       itemCosts: [],
       moneyCost: 0,
       moneyReward: credit,
       rewards: [],
-      beforeWrite: () => withdrawStarCradleCagedInstance({ storage: api, source: instance }),
-      rollbackBeforeWrite: ({ beforeWriteResult }) => restoreStarCradleCagedInstance({ storage: api, instance, index: beforeWriteResult })
+      beforeWrite: () => withdrawStarCradleCagedInstance({ storage, source: instance }),
+      rollbackBeforeWrite: ({ beforeWriteResult }) => restoreStarCradleCagedInstance({ storage, instance, index: beforeWriteResult })
     });
     return { source: { kind: 'star_cradle_creature', instance_id: instanceId }, amount: credit, inventory: transaction.inventory };
   }

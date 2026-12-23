@@ -346,8 +346,8 @@ async function readDefinitionJson(definitionsRoot, filename) {
   return JSON.parse(rawText);
 }
 
-// Loads and validates the three authored files from the definitions root of `root` (a slot root or the
-// project root — both resolve the same authored definitions). One read per file, no caching, no default.
+// Loads and validates the three authored files from the definitions root of `root` (the project root or
+// the play root — both resolve the same authored definitions). One read per file, no caching, no default.
 export async function loadConcertHallCatalog({ root } = {}) {
   if (!root) throw new Error('root is required');
   const { definitionsRoot } = createStorageApi({ root }).paths;

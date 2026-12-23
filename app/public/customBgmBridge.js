@@ -12,8 +12,7 @@ export const CUSTOM_BGM_TARGET_SCREENS = Object.freeze([
   'routing-hub',
   'academy-map',
   'academy-library',
-  'conversation-day',
-  'academy-room'
+  'conversation-day'
 ]);
 
 const TEARDOWN_GRACE_MS = 80;

@@ -143,8 +143,8 @@ export async function appendLibraryCollectionEntry({ root, storage, entry, catal
 }
 
 // Sets one entry's shelf mark. Load → replace that one entry → validate the whole surface → write,
-// the same read-modify-write discipline `appendLibraryCollectionEntry` uses, so a favorite never
-// writes back a snapshot older than a concurrent append. An unknown entry_id throws (404) before
+// the same read-modify-write `appendLibraryCollectionEntry` does. A request runs each of these inside its save
+// section, so none writes back a snapshot older than another's change. An unknown entry_id throws (404) before
 // any write, and a rejected surface leaves the file byte-identical. Returns the saved entries in
 // storage (append) order.
 export async function setLibraryCollectionFavorite({ root, storage, entryId, favorite } = {}) {

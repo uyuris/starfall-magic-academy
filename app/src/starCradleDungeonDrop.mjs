@@ -1,7 +1,7 @@
-// The 星の揺り籠 dungeon acquisition seam: a routing-only kept-run may yield a ほのかに温かい卵 (the egg whose
+// The 星の揺り籠 dungeon acquisition seam: a kept run may yield a ほのかに温かい卵 (the egg whose
 // creatures are the rarer 気配系 pool). It is a deterministic per-run BONUS derived from the run seed through a
 // distinct namespace — it never touches the per-enemy combat material stream (rollEnemyMaterialDrop), so combat
-// resolution and loop-mode dungeon runs stay byte-identical. Only a kept routing run rolls it, and it deposits
+// resolution is unaffected. Only a kept run rolls it, and it deposits
 // through the ordinary additive inventory grant.
 
 import { createRng, deriveSeed } from './dungeon/dungeonRng.mjs';

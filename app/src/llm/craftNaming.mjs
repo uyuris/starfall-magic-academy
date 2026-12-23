@@ -2,16 +2,16 @@
 // place crafting talks to the language model at all.
 //
 // The domain (equipmentCraft.mjs) freezes the roll and treats name/flavor as
-// caller-supplied. This module is that caller. It runs the naming as a 2-stage
-// gate on top of the deterministic craft:
+// caller-supplied. This module supplies them. It runs the naming as a 2-stage
+// gate on top of the deterministic craft and writes nothing:
 //   1. previewCraft gives the confirmed roll (kind/element/tier/quality/bonus),
 //      which is deterministic and byte-identical to what completeCraft will build.
 //   2. buildCraftNamingPrompt turns that roll into a naming prompt; the LLM returns
 //      a { name, flavor } candidate through the lmStudioClient conventions.
 //   3. validateCraftNaming is the gate: exact { name, flavor } schema, non-empty,
 //      within the length caps, no quotation/bracket symbols.
-//   4. only once the candidate passes does completeCraft spend materials and append
-//      the instance atomically.
+// Only a candidate that passed is handed to completeCraft (by routingWorkshop.mjs), which
+// spends materials and appends the instance atomically.
 //
 // The prompt renders tier and quality as two independent axes — tier is the item's
 // standing (格), quality is only the finish precision (造りの精巧さ) — so a high-tier
@@ -29,7 +29,7 @@
 import { createStorageApi } from '../storage.mjs';
 import { magicParameterDefinitions } from '../parameters.mjs';
 import { WEAPON_TYPES, EQUIPMENT_QUALITIES, EQUIPMENT_EFFECT_KEYS, loadEquipmentSurface } from '../equipment.mjs';
-import { previewCraft, completeCraft } from '../equipmentCraft.mjs';
+import { previewCraft } from '../equipmentCraft.mjs';
 import { callLmStudioStructuredJson } from './lmStudioClient.mjs';
 
 // ----- tunable naming gate constants (not env-configurable) -----
@@ -234,7 +234,7 @@ export function buildCraftNamingPrompt(rollSummary, namingInputs = {}) {
   const inscription = normalizeCraftInscription(namingInputs.inscription);
 
   const lines = [
-    '星灯魔法学院の工房で、確定した装備が一つ仕上がった。あなたはこの工房で銘を刻む者として、この装備そのものに固有の名前とフレーバー文を与える。',
+    '星灯魔法学園の工房で、確定した装備が一つ仕上がった。あなたはこの工房で銘を刻む者として、この装備そのものに固有の名前とフレーバー文を与える。',
     '以下の確定した装備情報だけを根拠にする。',
     '',
     kindLine,
@@ -253,12 +253,12 @@ export function buildCraftNamingPrompt(rollSummary, namingInputs = {}) {
     ''
   ];
   if (flavorConstraint) {
-    lines.push(`この一振りの佇まいには「${flavorConstraint.value}」趣がある。名前とフレーバーの方向づけに活かし、世界観（星灯魔法学院・魔法と属性の世界）から外れる語や現代語・実在の地名人名は使わない。`);
+    lines.push(`この一振りの佇まいには「${flavorConstraint.value}」趣がある。名前とフレーバーの方向づけに活かし、世界観（星灯魔法学園・魔法と属性の世界）から外れる語や現代語・実在の地名人名は使わない。`);
     lines.push('');
   }
   if (inscription) {
     lines.push(`鍛える際に込められた想い・情景: ${inscription}`);
-    lines.push('この想い・情景をそのまま不自然に貼り付けるのではなく、その余韻や意図を汲み取って、装備の銘と来歴（フレーバー文）の双方に星灯魔法学院の世界観へ馴染む形で自然に宿す。装備の格・出来栄え・性能の事実とは矛盾させない。');
+    lines.push('この想い・情景をそのまま不自然に貼り付けるのではなく、その余韻や意図を汲み取って、装備の銘と来歴（フレーバー文）の双方に星灯魔法学園の世界観へ馴染む形で自然に宿す。装備の格・出来栄え・性能の事実とは矛盾させない。');
     lines.push('');
   }
   lines.push('陳腐な決まり文句や毎回同じ言い回し（同じ属性語の接頭・「輝きを宿す」「導き」等の反復）を避け、方向づけを毎回変えて名付ける。');
@@ -318,13 +318,11 @@ function craftNamingInputs({ preview, surface, inscription }) {
   };
 }
 
-// Runs the full naming pipeline for a craft: preview the confirmed roll, name it via
-// the LLM, gate the candidate, then complete the craft atomically with the validated
-// name/flavor. Returns completeCraft's result (recipe_id, week, quality, instance,
-// consumed_costs, inventory). The LLM transport (fetchImpl) is injectable per the
-// lmStudioClient convention. Any failure before completeCraft leaves materials
-// unconsumed; there is no automatic-naming fallback and no silent retry.
-export async function craftWithLlmNaming({ root, storage, recipe_id, inscription, config, fetchImpl } = {}) {
+// Names a craft: preview the confirmed roll, name it via the LLM, gate the candidate.
+// Returns the validated { name, flavor } for completeCraft; writes nothing. The LLM
+// transport (fetchImpl) is injectable per the lmStudioClient convention. There is no
+// automatic-naming fallback and no silent retry.
+export async function generateCraftNaming({ root, storage, recipe_id, inscription, config, fetchImpl } = {}) {
   const normalizedInscription = normalizeCraftInscription(inscription);
   if (!config) throw new Error('lmStudioConfig is required for craft naming');
   const api = storage ?? createStorageApi({ root });
@@ -338,6 +336,5 @@ export async function craftWithLlmNaming({ root, storage, recipe_id, inscription
     responseFormat: CRAFT_NAMING_RESPONSE_FORMAT,
     title: 'クラフト命名生成'
   });
-  const { name, flavor } = validateCraftNaming(candidate);
-  return completeCraft({ storage: api, recipe_id, name, flavor });
+  return validateCraftNaming(candidate);
 }

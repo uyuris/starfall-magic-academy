@@ -16,10 +16,9 @@
 // with each line named by its own speaker and names the target participant explicitly, instead of the 1:1
 // "every assistant line is the one actor" framing that would misattribute the other two speakers' words.
 //
-// The whole group finalizes as ONE staging transaction: all three participants complete inside a single
-// finalize-staging workspace and only then does one group finalization marker and one transcript discard land,
-// promoted atomically. Any participant's generation failure throws, the staging workspace is discarded by the
-// atomic machinery, and no partial finalize is ever promoted.
+// The whole group finalizes in ONE journaled commit: every answer of the model is generated first with nothing written,
+// and then all three participants, the one group finalization marker, the one transcript discard and what the lounge end
+// settles land together on the save as it stands. A failure on either side leaves the save as it was.
 //
 // Generation and application are two phases. The per-participant LLM chain (memory → skill necessity →
 // work record → [skill update] → affinity) reads only the shared record and the participant, never the state,
@@ -33,12 +32,12 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
-import { createStorageApi } from '../storage.mjs';
+import { captureSave } from '../server/conversationTurnExclusion.mjs';
 import { runIndependentBundle } from './llmConcurrency.mjs';
 import { resolveDialogueActor } from './dialogueActor.mjs';
 import { validateConversationRecordUpdates } from './validator.mjs';
 import { applyCharacterAffinityDelta, parseAffinityDeltaAnswer } from '../affinityState.mjs';
-import { runAtomicFinalizationWithStaging, runOutsideRoutingReadScope } from '../routingFinalizeQueue.mjs';
+import { runOutsideRoutingReadScope, trackFinalization } from '../routingFinalizeQueue.mjs';
 import { discardLoungeGroupRecord, validateLoungeGroupRecord } from './loungeGroupRecord.mjs';
 import { applyUnconsumedRoutingConversationPointerToState, LOUNGE_SOURCE_TYPE } from '../routingMetaContext.mjs';
 import { loadInventory } from '../economy.mjs';
@@ -404,7 +403,7 @@ async function generateLoungeParticipantRecords({ record, participant, now, prov
   return { workRecordId, memoryUpdate, skillUpdate, workRecordUpdate, rawAffinityDelta, affinityPrompt };
 }
 
-// Phase 2 (application) for one participant against the (staging) root: validates the generated records through
+// Phase 2 (application) for one participant on the save: validates the generated records through
 // the shared single-actor validator, writes the participant-scoped logs and accepted records, applies the accepted
 // work-record flags to that participant's actor flags, and applies the conversation affinity delta (idempotent per
 // conversation id inside the participant's own affinity file). Returns the state carrying this participant's
@@ -509,16 +508,26 @@ async function applyLoungeParticipantRecords({ storage, root, record, participan
   };
 }
 
-// Runs the aggregate lounge finalization against a given root (a finalize-staging workspace under the atomic
-// path, or a plain root in unit tests). Finalizes all three seated participants off the shared transcript and
-// applies the one table-wide event-flag judgment, then — only after every participant succeeds — writes exactly one
-// group finalization marker and discards the transcript once. A missing record, an already-present finalization
-// marker (re-finalization), any participant failure, or a broken judgment response shape throws; the caller's staging discards the workspace so no partial finalize is promoted.
-export async function runLoungeGroupFinalization({
+// Finalizes a lounge group conversation: all three seated participants off the shared transcript, and the one table-wide
+// event-flag judgment. The model answers everything first, and one journaled commit applies the answers to the save as it
+// stands then, so what the player changed meanwhile stays. A missing record, an already-present finalization marker
+// (re-finalization), any participant failure, or a broken judgment response shape throws with the save as it was; the
+// injected provider seams are the LM boundary. `settlement` ({ undo, run }) is what the lounge end settles in the same
+// commit: `run` gets the applied state and record, and `undo` names what it writes beyond the state.
+export async function finalizeLoungeGroupConversation(args) {
+  return await runOutsideRoutingReadScope(() => trackFinalization(() => finalizeLoungeGroupOnSave(args)));
+}
+
+async function assertLoungeNotFinalized({ storage, conversationId }) {
+  const existingMarker = await storage.readJsonIfExists(`game_data/logs/finalization/${conversationId}.json`);
+  if (existingMarker) throw new Error(`lounge conversation already finalized: ${conversationId}`);
+}
+
+async function finalizeLoungeGroupOnSave({
   root,
   conversationId,
   now = new Date().toISOString(),
-  finalStateTransform = (state) => state,
+  settlement,
   memoryUpdateProvider,
   skillNecessityProvider,
   skillUpdateProvider,
@@ -536,15 +545,10 @@ export async function runLoungeGroupFinalization({
   assertProvider(eventFlagJudgmentProvider, 'eventFlagJudgmentProvider');
   const providers = { memoryUpdateProvider, skillNecessityProvider, skillUpdateProvider, workRecordProvider, affinityDeltaProvider };
 
-  const policy = resolveLoungeGroupFinalizationPolicy();
-  const storage = createStorageApi({ root });
-
-  const existingMarker = await storage.readJsonIfExists(`game_data/logs/finalization/${normalizedConversationId}.json`);
-  if (existingMarker) throw new Error(`lounge conversation already finalized: ${normalizedConversationId}`);
-
+  const save = captureSave({ root });
+  const { storage } = save;
+  await assertLoungeNotFinalized({ storage, conversationId: normalizedConversationId });
   const record = await readLoungeRecordForFinalize({ storage, conversationId: normalizedConversationId });
-  let state = await storage.readJson('game_data/runtime_state.json');
-  const weekSnapshot = academyWeekSnapshotFromState(state);
 
   // v2 participant-scoped transcript projection: each participant's three-piece + affinity generation only sees
   // the transcript slice the participant was present for. active → the full transcript; exited → messages
@@ -563,20 +567,21 @@ export async function runLoungeGroupFinalization({
     return { participant, record: { ...record, messages: projectedMessages } };
   });
 
-  // The table-wide event-flag candidates are chosen once, from the state and inventory at finalization start,
-  // before any generation — the judgment itself then reads only the record, the participants, and these candidates.
+  // The table-wide event-flag candidates are chosen from the state and inventory at finalization start, before any
+  // generation — the judgment itself then reads only the record, the participants, and these candidates.
   const eventFlagDefinitions = await loadEventFlags({ root });
-  const eventFlagCandidates = selectLoungeEventFlagJudgmentTargets({
+  const selectEventFlagCandidates = async () => selectLoungeEventFlagJudgmentTargets({
     flags: eventFlagDefinitions.flags,
-    state,
+    state: await storage.readJson('game_data/runtime_state.json'),
     inventory: await loadInventory({ root }),
     record
   });
+  const askedCandidates = await selectEventFlagCandidates();
 
   // Phase 1: the three participant chains and the table-wide event-flag judgment are independent of each other
   // and of state, so they run as one bundle. The results come back in item order (participants, then the
   // judgment); any failure — a chain or a broken judgment shape — rejects the whole finalization before anything
-  // is written (the caller's staging then discards the workspace).
+  // is written.
   const bundleItems = [
     ...projections.map((projection) => ({ kind: 'participant', projection })),
     { kind: 'event_flags' }
@@ -584,13 +589,47 @@ export async function runLoungeGroupFinalization({
   const generatedItems = await runIndependentBundle(bundleItems, {
     run: (item) => (item.kind === 'participant'
       ? generateLoungeParticipantRecords({ record: item.projection.record, participant: item.projection.participant, now, providers })
-      : generateLoungeEventFlagJudgment({ record, candidateFlags: eventFlagCandidates, now, provider: eventFlagJudgmentProvider }))
+      : generateLoungeEventFlagJudgment({ record, candidateFlags: askedCandidates, now, provider: eventFlagJudgmentProvider }))
   });
   const generated = generatedItems.slice(0, projections.length);
   const generatedEventFlagJudgment = generatedItems[projections.length];
 
-  // Phase 2: apply strictly in participants order, threading the accepted flags through state exactly as a
-  // serial run would, so completion order of the chains above never reaches the persisted result.
+  // Phase 2, in the save section. Of the flags the model was asked about, only those still candidates on the save as it
+  // stands now can be raised.
+  const askedFlagIds = new Set(askedCandidates.map((flag) => flag.id));
+  return await save.commit(async () => {
+    await assertLoungeNotFinalized({ storage, conversationId: normalizedConversationId });
+    const candidateFlags = (await selectEventFlagCandidates()).filter((flag) => askedFlagIds.has(flag.id));
+    return await applyLoungeGroupFinalization({ root, storage, record, projections, generated, generatedEventFlagJudgment, candidateFlags, now, settlement });
+  }, {
+    undo: [...loungeFinalizationFiles(record), ...settlement.undo],
+    journal: normalizedConversationId
+  });
+}
+
+// Every path applyLoungeGroupFinalization writes, but for the settlement's own.
+function loungeFinalizationFiles(record) {
+  return [
+    'game_data/runtime_state.json',
+    loungeRecordPath(record.id),
+    `game_data/logs/event_flag_judgments/${record.id}.json`,
+    `game_data/logs/finalization/${record.id}.json`,
+    ...record.participants.flatMap(({ character_id: characterId }) => {
+      const { basePath } = resolveDialogueActor(characterId);
+      return [
+        ...['memory_updates', 'skill_updates', 'work_record_updates', 'validator', 'affinity_updates'].map((dir) => `game_data/logs/${dir}/${participantLogKey(record.id, characterId)}.json`),
+        ...['flags.json', 'skills.json', 'affinity.json', 'memory', 'work_records'].map((leaf) => `${basePath}/${leaf}`)
+      ];
+    })
+  ];
+}
+
+// Applies the generated answers strictly in participants order, threading the accepted flags through state exactly as a
+// serial run would, so completion order of the chains never reaches the persisted result.
+async function applyLoungeGroupFinalization({ root, storage, record, projections, generated, generatedEventFlagJudgment, candidateFlags, now, settlement }) {
+  const policy = resolveLoungeGroupFinalizationPolicy();
+  let state = await storage.readJson('game_data/runtime_state.json');
+  const weekSnapshot = academyWeekSnapshotFromState(state);
   const participantResults = [];
   for (let index = 0; index < projections.length; index += 1) {
     const { participant, record: projectedRecord } = projections[index];
@@ -604,48 +643,45 @@ export async function runLoungeGroupFinalization({
     storage,
     record,
     state,
-    candidateFlags: eventFlagCandidates,
+    candidateFlags,
     generated: generatedEventFlagJudgment,
     now
   });
-  state = eventFlagResult.state;
 
-  // Unconsumed routing-conversation pointer set: the lounge group finalization writes its pointer in the SAME
-  // atomic promotion as the group marker + per-participant validators. Applying it inside finalStateTransform
-  // (before the sole state write here) keeps the pointer in the atomic mirror; the outer loungeApi post-promote
-  // state write is a spread that preserves it. Applying it in the outer API instead would open a window where
-  // participants are promoted but the pointer is not — exactly the seam §5 warns against.
-  const nextState = finalStateTransform(applyUnconsumedRoutingConversationPointerToState({
-    state,
-    conversation: { id: normalizedConversationId, source_type: LOUNGE_SOURCE_TYPE },
+  // The unconsumed routing-conversation pointer lands in the SAME commit as the group marker + per-participant
+  // validators it points to.
+  const nextState = applyUnconsumedRoutingConversationPointerToState({
+    state: eventFlagResult.state,
+    conversation: { id: record.id, source_type: LOUNGE_SOURCE_TYPE },
     participants: record.participants.map((participant) => ({
       character_id: participant.character_id,
       character_name: participant.character_name
     })),
     terminalSignalAt: now
-  }));
+  });
   await storage.writeJson('game_data/runtime_state.json', nextState);
 
   // One group finalization marker for the whole talk (never one per participant): the per-participant validator
   // logs are keyed `<conversation_id>_<character_id>`, so this marker is the single group-level record that the
   // talk was finalized, carrying each participant's work-record id.
   const finalizationMarker = {
-    conversation_id: normalizedConversationId,
+    conversation_id: record.id,
     source_type: policy.source_type,
     finalized_at: now,
     participants: participantResults.map((result) => ({ character_id: result.participant_id, work_record_id: result.work_record_id }))
   };
-  await storage.writeJson(`game_data/logs/finalization/${normalizedConversationId}.json`, finalizationMarker);
+  await storage.writeJson(`game_data/logs/finalization/${record.id}.json`, finalizationMarker);
 
   // One transcript discard for the whole talk: the shared transcript is the finalization input, so it is dropped
   // exactly once after all three participants have consumed it. `discardLoungeGroupRecord` resets messages,
   // participant_lifecycle, and cursor together so the persisted empty-transcript record remains valid under
   // `validateLoungeGroupRecord` regardless of how many rounds elapsed or who exited mid-conversation.
   const discardedRecord = discardLoungeGroupRecord(record);
-  await storage.writeJson(loungeRecordPath(normalizedConversationId), discardedRecord);
+  await storage.writeJson(loungeRecordPath(record.id), discardedRecord);
+  await settlement.run({ state: nextState, record: discardedRecord });
 
   return {
-    conversation_id: normalizedConversationId,
+    conversation_id: record.id,
     policy,
     participants: participantResults,
     event_flags: eventFlagResult.judgment,
@@ -653,38 +689,4 @@ export async function runLoungeGroupFinalization({
     record: discardedRecord,
     state: nextState
   };
-}
-
-// Finalizes a lounge group conversation atomically: the three-participant aggregate runs inside one
-// finalize-staging workspace and is promoted in a single atomic mirror only if every participant succeeds. A
-// failure discards the staging workspace, leaving the live slot untouched (no partial finalize). Mirrors the 1:1
-// `finalizeConversationAtomic` staging contract; the injected provider seams are the LM boundary.
-export async function finalizeLoungeGroupConversationAtomic({
-  root,
-  conversationId,
-  now = new Date().toISOString(),
-  memoryUpdateProvider,
-  skillNecessityProvider,
-  skillUpdateProvider,
-  workRecordProvider,
-  affinityDeltaProvider,
-  eventFlagJudgmentProvider
-}) {
-  if (!root) throw new Error('root is required');
-  return await runOutsideRoutingReadScope(() => runAtomicFinalizationWithStaging({
-    root,
-    conversationId,
-    finalizer: ({ root: stagingRoot, finalStateTransform }) => runLoungeGroupFinalization({
-      root: stagingRoot,
-      conversationId,
-      now,
-      finalStateTransform,
-      memoryUpdateProvider,
-      skillNecessityProvider,
-      skillUpdateProvider,
-      workRecordProvider,
-      affinityDeltaProvider,
-      eventFlagJudgmentProvider
-    })
-  }));
 }

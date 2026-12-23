@@ -23,18 +23,19 @@ async function readJsonIfExists(targetPath) {
   }
 }
 
+// Places the template only when there is no config file. An existing file is never rewritten here, whatever it holds;
+// one that cannot be read stops the launch.
 async function ensureLmStudioConfig({ resourceRoot, lmStudioConfigPath }) {
+  try {
+    await fs.readFile(lmStudioConfigPath);
+    return;
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
   const template = await readJsonIfExists(path.join(resourceRoot, 'app/config/lmstudio.example.json'))
     ?? await readJsonIfExists(path.join(resourceRoot, 'app/config/lmstudio.json'))
     ?? {};
-  const existing = await readJsonIfExists(lmStudioConfigPath);
-  const normalized = normalizeLmStudioConfig({
-    ...template,
-    ...(existing ?? {})
-  });
-  if (JSON.stringify(existing) !== JSON.stringify(normalized)) {
-    await fs.writeFile(lmStudioConfigPath, `${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
-  }
+  await fs.writeFile(lmStudioConfigPath, `${JSON.stringify(normalizeLmStudioConfig(template), null, 2)}\n`, 'utf8');
 }
 
 // The packaged app keeps Electron's default userData; a dev launch (`!app.isPackaged`) gets a sibling dir

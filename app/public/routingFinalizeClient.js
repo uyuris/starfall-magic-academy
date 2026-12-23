@@ -9,8 +9,7 @@
 export const ROUTING_PERSONA_CHARACTER_ID = 'lina';
 
 // The ten selectable persona variants, in the same order as the backend ROUTING_PERSONA_VARIANTS
-// (fallen_star is the default, first). `id` is the backend variant id (the only value persisted via
-// PATCH /api/settings/play-mode); `display_name` is the variant's proper name (mirrors the backend
+// (fallen_star first). `id` is the backend variant id (the value a save persists); `display_name` is the variant's proper name (mirrors the backend
 // routingPersonaVariants display_name — fallen_star is「ルミ」with no surname); `label` / `blurb` are
 // display copy. The name follows the variant — each variant has its own name, memory-peek self-text,
 // and visual set; only the slot (`lina`) is shared.
@@ -29,13 +28,6 @@ export const ROUTING_PERSONA_VARIANT_OPTIONS = Object.freeze([
 
 export const ROUTING_PERSONA_VARIANT_IDS = Object.freeze(ROUTING_PERSONA_VARIANT_OPTIONS.map((option) => option.id));
 
-// The display name for a persona variant. An unknown variant fail-fasts (no default persona name),
-// mirroring the backend routingPersonaDisplayName.
-export function routingPersonaVariantDisplayName(variant) {
-  const option = ROUTING_PERSONA_VARIANT_OPTIONS.find((entry) => entry.id === assertKnownRoutingPersonaVariant(variant));
-  return option.display_name;
-}
-
 // A persona variant must be one of the known ids — an unknown/missing variant fail-fasts rather than
 // silently selecting a default (routing mode requires an explicit variant).
 export function assertKnownRoutingPersonaVariant(variant) {
@@ -43,15 +35,6 @@ export function assertKnownRoutingPersonaVariant(variant) {
     throw new Error(`unknown routing persona variant: ${JSON.stringify(variant)}`);
   }
   return variant;
-}
-
-// The canonical neutral-face icon URL for a persona variant, shown in the settings chooser so the player
-// can see which guide each option is. Mirrors the backend mechanical closed map (variant `<v>` → set
-// `routing_lumi_<v>`, app/src/routingPersonaVisual.mjs routingPersonaVisualSetId) and the canonical face
-// URL shape (app/src/characterCatalog.mjs publicCanonicalFaceUrl) without importing server code. An
-// unknown variant fail-fasts rather than pointing at a nonexistent set.
-export function routingPersonaVariantIconUrl(variant) {
-  return `/canonical/character_visual_sets/routing_lumi_${assertKnownRoutingPersonaVariant(variant)}/face_emotions/neutral.jpg`;
 }
 
 // Read runtime_state.pending_finalizations. Absent is an empty queue; a present non-array value is a
@@ -133,61 +116,4 @@ export async function runFailedFinalizationRetry({ characterId, retry, writeStat
   const parsed = parseFinalizeRetryResponse(await retry(id));
   if (typeof writeState === 'function') writeState(parsed.state);
   return parsed;
-}
-
-// Resolve which persona variant the settings chooser should pre-select from a play-mode settings
-// payload. A known variant returns itself. A persisted variant that is not in the current closed set
-// (e.g. left by an install predating a closed-set replacement) is NOT silently mapped or defaulted — it
-// resolves to null so the settings screen renders the chooser unselected and the player re-selects
-// (recovery); routing ops still fail-fast at the point of use. A routing payload MISSING the variant
-// key entirely is malformed and fail-fasts. A loop payload with no variant legitimately returns null.
-export function validatePlayModeSettingsVariant(settings) {
-  if (Object.prototype.hasOwnProperty.call(settings ?? {}, 'routing_persona_variant')) {
-    const variant = settings.routing_persona_variant;
-    return ROUTING_PERSONA_VARIANT_IDS.includes(variant) ? variant : null;
-  }
-  if (settings?.mode === 'routing') {
-    throw new Error('play mode settings: routing mode is missing routing_persona_variant');
-  }
-  return null;
-}
-
-// Decide the PATCH body for a play-mode save. Routing requires an explicit, known persona variant — an
-// unselected routing variant is reported as `{ ok: false, reason: 'variant-required' }` (the caller
-// prompts the player and does NOT PATCH a silent default); an unknown variant fail-fasts. Loop needs
-// no variant.
-export function planPlayModeSave({ mode, selectedVariant }) {
-  if (mode !== 'loop' && mode !== 'routing') {
-    throw new Error(`unknown play mode: ${JSON.stringify(mode)}`);
-  }
-  if (mode === 'loop') return { ok: true, body: { mode } };
-  if (!selectedVariant) return { ok: false, reason: 'variant-required' };
-  return { ok: true, body: { mode, routing_persona_variant: assertKnownRoutingPersonaVariant(selectedVariant) } };
-}
-
-// The (A) guard: a switch-to-loop PATCH is rejected with HTTP 409 while a routing finalize promotion is
-// still incomplete. Identified by status so the caller can surface the reason + keep the UI on routing.
-export function isPlayModeLoopGuardError(error) {
-  return error?.statusCode === 409;
-}
-
-// Decide how the UI should react to a play-mode save error. A 409 is the (A) guard: report
-// `{ kind: 'loop-guard', message }` so the caller shows the reason and keeps the UI on routing (the
-// choice is not silently lost). Any other error is `{ kind: 'error' }` — the caller surfaces it and
-// rethrows. Pure, so the 409-guard-vs-rethrow branch is verifiable without the DOM.
-export function planPlayModeSaveErrorReaction(error) {
-  if (isPlayModeLoopGuardError(error)) {
-    return { kind: 'loop-guard', message: String(error?.message ?? '') };
-  }
-  return { kind: 'error' };
-}
-
-// The confirmation message shown after a SUCCESSFUL play-mode save. A routing success means a persona
-// variant was already chosen (planPlayModeSave gated the save on it), so the confirmation must not
-// re-prompt the selection — the "案内役のペルソナを1つ選んでください。" prompt belongs only to the
-// variant-required (unsaved) state. Pure, so the save→message decision is verifiable without the DOM.
-export function playModeSaveConfirmation(mode) {
-  if (mode === 'routing') return 'モードをルーティングで保存しました。';
-  if (mode === 'loop') return 'モードをループで保存しました。';
-  throw new Error(`playModeSaveConfirmation: unknown play mode ${JSON.stringify(mode)}`);
 }

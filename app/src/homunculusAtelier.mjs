@@ -26,7 +26,7 @@ import { faceExpressions } from './faceExpressions.mjs';
 import { consumeInventoryItems } from './economy.mjs';
 import { loadDungeonMaterialDefinitions } from './dungeonMaterialCatalog.mjs';
 import { magicParameterDefinitions, abilityParameterDefinitions, normalizeParameters } from './parameters.mjs';
-import { buildHomunculusContentResult } from './routingContentResult.mjs';
+import { ROUTING_CONTENT_RESULT_STATE_KEY, buildHomunculusContentResult } from './routingContentResult.mjs';
 import { resolveAcademyWeekNumber } from './graduationEnding.mjs';
 import {
   HOMUNCULUS_ID_PATTERN,
@@ -279,7 +279,7 @@ async function seedActorDirectory({ api, homunculusId, profile }) {
   await api.writeJson(`${base}/skills.json`, { character_id: homunculusId, skills: [] });
 }
 
-// Removes a seeded actor directory (transaction rollback). Resolves the actor dir from the profile write
+// Removes a seeded actor directory (a failed seed or append, or the transaction rollback). Resolves the actor dir from the profile write
 // path and removes it recursively; a never-written dir is a no-op (force).
 async function removeActorDirectory({ api, homunculusId }) {
   const profilePath = api.resolveWritePath(`game_data/homunculi/${homunculusId}/profile.json`);
@@ -364,13 +364,16 @@ export async function buildAtelierArrivalView({ root, storage } = {}) {
 // material catalog+total+ownership / player parameters) BEFORE any LLM call, generates the child's parameters
 // from the hero + chosen materials, then generates the persona (+ skeleton for omakase), selects a face from
 // the used-excluded closed set, and binds the material spend (no money), actor-directory seed, and surface
-// append into ONE inventory transaction. A failure at any stage leaves materials untouched. Returns the minted
-// child (with parameters), the consumed costs (with display names), and the `created` content result.
-export async function synthesizeHomunculus({ root, storage, config, fetchImpl, mode, name, skeleton, materials, rng, now } = {}) {
+// append into ONE inventory transaction. A failure at any stage leaves materials untouched. `save` is the save the
+// request was accepted on (captureSave): the transaction and the `created` content result are one save section, which
+// reads the roster again — the id is minted and the roster, the face and the materials are judged there. Returns
+// { result, state }: the minted child (with parameters), the consumed costs (with display names) and the content result,
+// and the state as recorded.
+export async function synthesizeHomunculus({ save, config, fetchImpl, mode, name, skeleton, materials, rng, now } = {}) {
   if (!config) throw new Error('lmStudioConfig is required for homunculus synthesis');
   if (typeof now !== 'string' || !now) throw new Error('now (ISO timestamp) is required for homunculus synthesis');
   if (typeof rng !== 'function') throw new Error('rng function is required for homunculus synthesis');
-  const api = storageFor({ root, storage });
+  const api = save.storage;
   const projectRoot = api.paths.projectRoot;
   const validatedName = validateHomunculusName(name);
   const normalizedMode = validateSynthesisMode(mode);
@@ -415,62 +418,89 @@ export async function synthesizeHomunculus({ root, storage, config, fetchImpl, m
     candidates
   });
 
-  const homunculusId = nextHomunculusId(surface);
-  const week = await currentWeek(api);
-  const activeEntry = { homunculus_id: homunculusId, display_name: validatedName, face_id: faceId, created_week: week };
-  const profile = {
-    character_id: homunculusId,
-    display_name: validatedName,
-    visual_set_id: faceId,
-    prompt_description: persona.prompt_description,
-    speaking_basis: persona.speaking_basis,
-    available_expressions: [...faceExpressions],
-    parameters
-  };
-
-  // Atomic: seed the actor directory and append the surface in beforeWrite; if the inventory write then
-  // fails, rollback takes the appended entry back off (re-reading the surface inside the homunculi surface lock,
-  // so other entries written meanwhile stay) and removes the seeded directory, so nothing is half-applied.
-  const transaction = await consumeInventoryItems({
-    root: projectRoot,
-    itemCosts: resolvedMaterials.map((material) => ({ item_id: material.item_id, quantity: material.quantity })),
-    moneyCost: 0,
-    rewards: [],
-    beforeWrite: async () => {
-      await seedActorDirectory({ api, homunculusId, profile });
-      return await appendActiveHomunculus({ storage: api, entry: activeEntry });
-    },
-    rollbackBeforeWrite: async () => {
-      await withdrawActiveHomunculus({ storage: api, entry: activeEntry });
-      await removeActorDirectory({ api, homunculusId });
+  return await save.commit(async () => {
+    const latestSurface = await loadHomunculiSurface({ storage: api });
+    if (latestSurface.active.length >= MAX_ACTIVE_HOMUNCULI) throw rosterFullError();
+    if (!availableFaceLanes(latestSurface).some((lane) => lane.id === faceId)) {
+      throw save.supersededError(`the chosen face was taken while the homunculus was being generated: ${faceId}`);
     }
-  });
-
-  const contentResult = buildHomunculusContentResult({
-    week,
-    now,
-    action: 'created',
-    homunculusId,
-    displayName: validatedName,
-    faceId
-  });
-
-  return {
-    homunculus: {
-      homunculus_id: homunculusId,
+    const homunculusId = nextHomunculusId(latestSurface);
+    const week = await currentWeek(api);
+    const activeEntry = { homunculus_id: homunculusId, display_name: validatedName, face_id: faceId, created_week: week };
+    const profile = {
+      character_id: homunculusId,
       display_name: validatedName,
-      face_id: faceId,
-      created_week: week,
-      parameters,
-      ...visualSummaryFields(faceId)
-    },
-    mode: normalizedMode,
-    consumed_costs: {
-      item_costs: transaction.item_costs.map((cost) => ({ ...cost, name: catalogById.get(cost.item_id).name }))
-    },
-    inventory: transaction.inventory,
-    content_result: contentResult
-  };
+      visual_set_id: faceId,
+      prompt_description: persona.prompt_description,
+      speaking_basis: persona.speaking_basis,
+      available_expressions: [...faceExpressions],
+      parameters
+    };
+
+    // Atomic: seed the actor directory and append the surface in beforeWrite. When either fails there, the seeded
+    // directory goes with it; when the inventory write fails after them, rollback takes the appended entry back off
+    // (re-reading the surface inside the homunculi surface lock, so other entries written meanwhile stay) and removes the
+    // seeded directory, so nothing is half-applied.
+    const transaction = await consumeInventoryItems({
+      root: projectRoot,
+      storage: api,
+      itemCosts: resolvedMaterials.map((material) => ({ item_id: material.item_id, quantity: material.quantity })),
+      moneyCost: 0,
+      rewards: [],
+      beforeWrite: async () => {
+        try {
+          await seedActorDirectory({ api, homunculusId, profile });
+          return await appendActiveHomunculus({ storage: api, entry: activeEntry });
+        } catch (error) {
+          await removeActorDirectory({ api, homunculusId });
+          throw error;
+        }
+      },
+      rollbackBeforeWrite: async () => {
+        await withdrawActiveHomunculus({ storage: api, entry: activeEntry });
+        await removeActorDirectory({ api, homunculusId });
+      }
+    });
+
+    const contentResult = buildHomunculusContentResult({
+      week,
+      now,
+      action: 'created',
+      homunculusId,
+      displayName: validatedName,
+      faceId
+    });
+    const state = await recordHomunculusContentResult({ api, contentResult });
+
+    return {
+      result: {
+        homunculus: {
+          homunculus_id: homunculusId,
+          display_name: validatedName,
+          face_id: faceId,
+          created_week: week,
+          parameters,
+          ...visualSummaryFields(faceId)
+        },
+        mode: normalizedMode,
+        consumed_costs: {
+          item_costs: transaction.item_costs.map((cost) => ({ ...cost, name: catalogById.get(cost.item_id).name }))
+        },
+        inventory: transaction.inventory,
+        content_result: contentResult
+      },
+      state
+    };
+  });
+}
+
+// Records the atelier's content result, destructively replacing any earlier one this visit. The screen is unchanged: the
+// player stays in the atelier. Returns the state as recorded.
+async function recordHomunculusContentResult({ api, contentResult }) {
+  const state = await api.readJson(RUNTIME_STATE_PATH);
+  const nextState = { ...state, [ROUTING_CONTENT_RESULT_STATE_KEY]: contentResult };
+  await api.writeJson(RUNTIME_STATE_PATH, nextState);
+  return nextState;
 }
 
 // Clears every current-buddy / companion-equipment reference to a homunculus about to be farewelled, so no
@@ -506,31 +536,34 @@ async function clearFarewelledHomunculusReferences({ api, homunculusId }) {
 
 // ----- farewell (speech + 銘 → free slot + nameplate) -----
 
+async function requireActiveHomunculus({ api, homunculusId }) {
+  const surface = await loadHomunculiSurface({ storage: api });
+  const activeEntry = surface.active.find((entry) => entry.homunculus_id === homunculusId);
+  if (activeEntry) return activeEntry;
+  const error = new Error(`homunculus is not active in the atelier: ${homunculusId}`);
+  error.statusCode = 404;
+  error.errorCode = 'HOMUNCULUS_NOT_ACTIVE';
+  throw error;
+}
+
 // Farewells an active homunculus: generates the farewell speech (§6) and the short 銘文 from the child's
 // persona + affinity + verbatim memories, clears any buddy / companion-equipment reference to it (so nothing
 // dangles onto a now-inactive homunculus), then frees its active slot and appends its persistent nameplate.
 // One-way (no restore); the face id stays excluded from future candidates because it lives on in the
-// nameplate. A generation failure leaves the child active (fail-fast, retriable). Returns the speech + the
-// `farewell` content result for the caller to record.
-export async function farewellHomunculus({ root, storage, config, fetchImpl, homunculusId, now } = {}) {
+// nameplate. A generation failure leaves the child active (fail-fast, retriable). `save` is the save the request was
+// accepted on (captureSave): the move and the `farewell` content result are one save section, which looks the child up
+// again. Returns { result, state }: the speech with the content result, and the state as recorded.
+export async function farewellHomunculus({ save, config, fetchImpl, homunculusId, now } = {}) {
   if (!config) throw new Error('lmStudioConfig is required for homunculus farewell');
   if (typeof now !== 'string' || !now) throw new Error('now (ISO timestamp) is required for homunculus farewell');
-  const api = storageFor({ root, storage });
+  const api = save.storage;
   const normalizedId = assertHomunculusId(homunculusId);
-  const surface = await loadHomunculiSurface({ storage: api });
-  const activeEntry = surface.active.find((entry) => entry.homunculus_id === normalizedId);
-  if (!activeEntry) {
-    const error = new Error(`homunculus is not active in the atelier: ${normalizedId}`);
-    error.statusCode = 404;
-    error.errorCode = 'HOMUNCULUS_NOT_ACTIVE';
-    throw error;
-  }
+  const activeEntry = await requireActiveHomunculus({ api, homunculusId: normalizedId });
 
-  const [profile, affinity, memories, week] = await Promise.all([
+  const [profile, affinity, memories] = await Promise.all([
     api.readJson(`game_data/homunculi/${normalizedId}/profile.json`),
     readAffinityValue(api, normalizedId),
-    readMemoryTexts(api, normalizedId),
-    currentWeek(api)
+    readMemoryTexts(api, normalizedId)
   ]);
 
   const farewellSpeech = await generateHomunculusFarewell({
@@ -550,31 +583,39 @@ export async function farewellHomunculus({ root, storage, config, fetchImpl, hom
     affinity
   });
 
-  // Clear buddy / companion-equipment references BEFORE the surface move, so the farewell never leaves a
-  // buddy pointer or companion equipment slot dangling onto a now-inactive homunculus.
-  await clearFarewelledHomunculusReferences({ api, homunculusId: normalizedId });
-  await farewellActiveHomunculus({ storage: api, homunculusId: normalizedId, epitaph, farewellWeek: week });
+  return await save.commit(async () => {
+    await requireActiveHomunculus({ api, homunculusId: normalizedId });
+    const week = await currentWeek(api);
+    // Clear buddy / companion-equipment references BEFORE the surface move, so the farewell never leaves a
+    // buddy pointer or companion equipment slot dangling onto a now-inactive homunculus.
+    await clearFarewelledHomunculusReferences({ api, homunculusId: normalizedId });
+    await farewellActiveHomunculus({ storage: api, homunculusId: normalizedId, epitaph, farewellWeek: week });
 
-  const contentResult = buildHomunculusContentResult({
-    week,
-    now,
-    action: 'farewell',
-    homunculusId: normalizedId,
-    displayName: activeEntry.display_name,
-    faceId: activeEntry.face_id,
-    epitaph
+    const contentResult = buildHomunculusContentResult({
+      week,
+      now,
+      action: 'farewell',
+      homunculusId: normalizedId,
+      displayName: activeEntry.display_name,
+      faceId: activeEntry.face_id,
+      epitaph
+    });
+    const state = await recordHomunculusContentResult({ api, contentResult });
+
+    return {
+      result: {
+        homunculus_id: normalizedId,
+        display_name: activeEntry.display_name,
+        face_id: activeEntry.face_id,
+        farewell_speech: farewellSpeech,
+        epitaph,
+        farewell_week: week,
+        ...visualSummaryFields(activeEntry.face_id),
+        content_result: contentResult
+      },
+      state
+    };
   });
-
-  return {
-    homunculus_id: normalizedId,
-    display_name: activeEntry.display_name,
-    face_id: activeEntry.face_id,
-    farewell_speech: farewellSpeech,
-    epitaph,
-    farewell_week: week,
-    ...visualSummaryFields(activeEntry.face_id),
-    content_result: contentResult
-  };
 }
 
 // The visual summary for one child (the conversation-start / arrival face payload the frontend renders).

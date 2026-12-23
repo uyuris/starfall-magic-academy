@@ -196,7 +196,7 @@ function unknownRecipeError(recipeId) {
 // Crafts one item from a recipe: resolves the item cost (fixed, or the player's single-element choice),
 // atomically consumes materials + money and grants the crafted item, and builds the per-craft content
 // result. `now` is validated up front so a missing timestamp fails fast before any consume.
-export async function craftAlchemyRecipe({ root, storage, recipe_id, materials = null, now } = {}) {
+export async function craftAlchemyRecipe({ root, storage = createStorageApi({ root }), recipe_id, materials = null, now } = {}) {
   if (!root) throw new Error('root is required');
   if (typeof now !== 'string' || !now) throw new Error('alchemy craft requires a recorded_at timestamp');
   const recipeId = requiredString(recipe_id, 'recipe_id');
@@ -217,6 +217,7 @@ export async function craftAlchemyRecipe({ root, storage, recipe_id, materials =
 
   const transaction = await consumeInventoryItems({
     root,
+    storage,
     itemCosts,
     moneyCost: recipe.money_cost,
     rewards: [{ item_id: item.item_id, quantity: 1 }]

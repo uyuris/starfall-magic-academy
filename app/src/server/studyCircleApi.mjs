@@ -1,7 +1,11 @@
-import { ensureSelectableCharacterStorage, publicCanonicalFaceUrl } from '../characterCatalog.mjs';
-import { createStorageApi } from '../storage.mjs';
+import { ensureSelectableCharacterStorage, publicCanonicalFaceUrl, selectableCharacterPromptProfile } from '../characterCatalog.mjs';
+import { assertNoDungeonExploration } from '../dungeonExploration.mjs';
+import { isRoutingContentResultOfThisWeek } from '../graduationEnding.mjs';
+import { openStartedConversation } from '../routingUnstartedWeek.mjs';
 import { loadWorldSettings } from '../worldSettings.mjs';
 import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
+import { captureSave, runExclusiveConversationOpening, shareGeneration } from './conversationTurnExclusion.mjs';
+import { readStartedConversation } from './startedConversationReplay.mjs';
 import { generateStudyCircleOfferText } from '../llm/studyCircleOffer.mjs';
 import { buildOrLoadWeeklyStudyCircleOffers } from '../routingStudyCircleOffers.mjs';
 import { loadStudyCircleDefinitions } from '../studyCircleDefinitions.mjs';
@@ -13,6 +17,7 @@ import {
   loadStudyCircleTypeCatalog,
   makeStudyCircleConversationId,
   readActiveRoutingStudyCircle,
+  readStudyCircleInterruptedWeek,
   readWeeklyStudyCircleOffers,
   toPublicStudyCircleOffer
 } from '../routingStudyCircle.mjs';
@@ -51,11 +56,12 @@ export function canHandleStudyCircleApiRoute(method, pathname) {
 
 // The mock provider produces deterministic, gate-clean offer text without touching the LLM
 // (the ?provider=mock affordance for tests). It never embeds the type name, which may carry
-// parentheses that the offer gate forbids; the type id (an ascii slug) is safe. The appeal
+// parentheses that the offer gate forbids; the type id (an ascii slug) is safe. The title is
+// a fixed phrase, so its length never depends on the host's name. The appeal
 // is the own-voice invitation (persona is ignored by the mock — it is deterministic).
 function mockStudyCircleOfferText({ type, hostDisplayName }) {
   return {
-    title: `${hostDisplayName}の研究会`,
+    title: '研究会への誘い',
     situation: `実習台に、${type.id}の支度が種類ごとに並べて置かれている。`,
     motivation: `${hostDisplayName}が、会話を通じてこの研究会に付き合ってほしいと考えている。`,
     appeal: `ねえ、少し時間はあるかな。${type.id}の研究会を開くから、あなたにも一緒に来てほしいんだ。あなたとなら楽しくやれそうだと思って、声をかけたんだよ。`
@@ -101,13 +107,8 @@ async function studyCircleHostPersona({ root, authoringRoot, hostCharacterId }) 
 }
 
 // Decorates a public offer with the host's server-resolved face url. host_display_name is
-// already carried on the persisted offer; the visual_set_id / face url is resolved here.
-async function decorateStudyCircleOffer({ root, authoringRoot, offer }) {
-  const { profile } = await ensureSelectableCharacterStorage({
-    root,
-    authoringRoot,
-    characterId: offer.host_character_id
-  });
+// already carried on the persisted offer; the visual_set_id / face url is resolved here from the host's profile.
+function withHostFace({ offer, profile }) {
   const visualSetId = String(profile.visual_set_id ?? '').trim();
   if (!visualSetId) throw new Error(`study circle host visual_set_id is required: ${offer.host_character_id}`);
   const faceUrl = publicCanonicalFaceUrl(visualSetId, 'neutral');
@@ -117,6 +118,17 @@ async function decorateStudyCircleOffer({ root, authoringRoot, offer }) {
     host_face_url: faceUrl,
     host_selection_icon_url: faceUrl
   };
+}
+
+// The decorated offer of a host whose storage may not exist yet in the open save: it materializes that storage, so it
+// runs inside a save section.
+async function decorateStudyCircleOffer({ root, authoringRoot, offer }) {
+  const { profile } = await ensureSelectableCharacterStorage({
+    root,
+    authoringRoot,
+    characterId: offer.host_character_id
+  });
+  return withHostFace({ offer, profile });
 }
 
 export async function handleStudyCircleApi({
@@ -136,9 +148,10 @@ export async function handleStudyCircleApi({
   assertRoutingMode(activePlayMode);
   const root = context.activeRoot ?? context.root;
   const authoringRoot = context.root;
-  const storage = createStorageApi({ root });
+  const save = captureSave({ root });
 
   if (req.method === 'GET' && url.pathname === '/api/study-circle') {
+    const { storage } = save;
     const catalog = await loadStudyCircleTypeCatalog({ root });
     const definitions = await loadStudyCircleDefinitions({ root });
     const generateOfferText = resolveOfferTextGenerator({
@@ -151,17 +164,19 @@ export async function handleStudyCircleApi({
         return description;
       }
     });
-    const { week, offers } = await buildOrLoadWeeklyStudyCircleOffers({
-      storage,
+    // Requests that arrive while the week's offers are being generated get the offers being generated.
+    const { elapsed_weeks: currentWeek } = await storage.readJson('game_data/runtime_state.json');
+    const { week, offers } = await shareGeneration({ save, name: `study-circle-offers:${currentWeek}` }, () => buildOrLoadWeeklyStudyCircleOffers({
+      save,
       catalog,
       definitions,
       memoriesFor: (hostCharacterId) => storage.listJson(`game_data/characters/${hostCharacterId}/memory`),
-      personaFor: (hostCharacterId) => studyCircleHostPersona({ root, authoringRoot, hostCharacterId }),
+      personaFor: (hostCharacterId) => save.commit(() => studyCircleHostPersona({ root, authoringRoot, hostCharacterId })),
       generateOfferText
-    });
-    const decoratedOffers = await Promise.all(
+    }));
+    const decoratedOffers = await save.commit(() => Promise.all(
       offers.map((offer) => decorateStudyCircleOffer({ root, authoringRoot, offer: toPublicStudyCircleOffer(offer) }))
-    );
+    ));
     return sendJson(res, { week, offers: decoratedOffers });
   }
 
@@ -173,73 +188,120 @@ export async function handleStudyCircleApi({
     const body = await readBody(req);
     const requestedProvider = assertRecognizedRoutingProvider(body.provider);
     const themeId = requiredThemeId(body.theme_id);
-    const state = await storage.readJson('game_data/runtime_state.json');
-    const currentActiveStudyCircle = readActiveRoutingStudyCircle(state);
-    if (currentActiveStudyCircle) {
-      throw statusError(`routing study circle is already active: ${currentActiveStudyCircle.conversation_id}`, 409, {
-        errorCode: 'ROUTING_STUDY_CIRCLE_ALREADY_ACTIVE'
+    const openingSave = save.forConversationOpening();
+    const { storage } = openingSave;
+    return await runExclusiveConversationOpening({ save: openingSave, name: `study-circle-start:${themeId}` }, async ({ opened }) => {
+      const { state, started } = await openingSave.commit(async () => {
+        const currentState = await storage.readJson('game_data/runtime_state.json');
+        assertNoDungeonExploration(currentState);
+        const active = readActiveRoutingStudyCircle(currentState);
+        if (!active) {
+          // The week's one study circle conversation was finished or broken off.
+          if (isRoutingContentResultOfThisWeek(currentState, 'study_circle') || readStudyCircleInterruptedWeek(currentState) === currentState.elapsed_weeks) {
+            throw statusError(`the routing study circle of this week is already over: week ${currentState.elapsed_weeks}`, 409, {
+              errorCode: 'ROUTING_STUDY_CIRCLE_ALREADY_ACTIVE'
+            });
+          }
+          return { state: currentState, started: null };
+        }
+        const conversation = await readStartedConversation({
+          storage,
+          state: currentState,
+          active,
+          characterId: active.host_character_id,
+          sameStart: active.theme_id === themeId
+        });
+        if (!conversation) {
+          throw statusError(`routing study circle is already active: ${active.conversation_id}`, 409, {
+            errorCode: 'ROUTING_STUDY_CIRCLE_ALREADY_ACTIVE'
+          });
+        }
+        const offer = toPublicStudyCircleOffer(findPersistedStudyCircleOffer({ offers: readWeeklyStudyCircleOffers(currentState), themeId }));
+        const profile = await selectableCharacterPromptProfile({ root, authoringRoot, characterId: active.host_character_id });
+        return {
+          state: currentState,
+          started: { conversation, state: currentState, study_circle: withHostFace({ offer, profile }) }
+        };
       });
-    }
-    const currentActiveErrand = readActiveRoutingErrand(state);
-    if (currentActiveErrand) {
-      throw statusError(`routing errand is already active: ${currentActiveErrand.conversation_id}`, 409, {
-        errorCode: 'ROUTING_ERRAND_ALREADY_ACTIVE'
-      });
-    }
-    // Start resolves ONLY from the persisted weekly slot; it never (re)generates. A missing
-    // slot or a slot for a past week means the week's offers have not been fetched — the
-    // caller must GET /api/study-circle first.
-    const offers = readWeeklyStudyCircleOffers(state);
-    if (!offers) {
-      throw statusError('weekly study circle offers have not been generated yet', 409, { errorCode: 'STUDY_CIRCLE_OFFERS_NOT_READY' });
-    }
-    if (offers.week !== state.elapsed_weeks) {
-      throw statusError(`weekly study circle offers are stale: offers week ${offers.week} != current week ${state.elapsed_weeks}`, 409, {
-        errorCode: 'STUDY_CIRCLE_OFFERS_NOT_READY'
-      });
-    }
-    const offer = findPersistedStudyCircleOffer({ offers, themeId });
-    // decorateStudyCircleOffer already runs ensureSelectableCharacterStorage for the host, so
-    // the host's runtime storage is materialized before the conversation opening below.
-    const decoratedOffer = await decorateStudyCircleOffer({ root, authoringRoot, offer: toPublicStudyCircleOffer(offer) });
+      if (started) return sendJson(res, started);
+      const currentActiveErrand = readActiveRoutingErrand(state);
+      if (currentActiveErrand) {
+        throw statusError(`routing errand is already active: ${currentActiveErrand.conversation_id}`, 409, {
+          errorCode: 'ROUTING_ERRAND_ALREADY_ACTIVE'
+        });
+      }
+      // Start resolves ONLY from the persisted weekly slot; it never (re)generates. A missing
+      // slot or a slot for a past week means the week's offers have not been fetched — the
+      // caller must GET /api/study-circle first.
+      const offers = readWeeklyStudyCircleOffers(state);
+      if (!offers) {
+        throw statusError('weekly study circle offers have not been generated yet', 409, { errorCode: 'STUDY_CIRCLE_OFFERS_NOT_READY' });
+      }
+      if (offers.week !== state.elapsed_weeks) {
+        throw statusError(`weekly study circle offers are stale: offers week ${offers.week} != current week ${state.elapsed_weeks}`, 409, {
+          errorCode: 'STUDY_CIRCLE_OFFERS_NOT_READY'
+        });
+      }
+      const offer = findPersistedStudyCircleOffer({ offers, themeId });
+      // decorateStudyCircleOffer already runs ensureSelectableCharacterStorage for the host, so
+      // the host's runtime storage is materialized before the conversation opening below.
+      const decoratedOffer = await openingSave.commit(() => decorateStudyCircleOffer({ root, authoringRoot, offer: toPublicStudyCircleOffer(offer) }));
 
-    const now = new Date().toISOString();
-    const conversationId = makeStudyCircleConversationId({
-      now,
-      week: offers.week,
-      themeId: offer.theme_id,
-      hostCharacterId: offer.host_character_id
-    });
-    const activeStudyCircle = buildActiveRoutingStudyCircle({
-      offer,
-      conversationId,
-      week: offers.week,
-      startedAt: now
-    });
-    await startInteractionSession({ root, characterId: offer.host_character_id });
-    const providers = await resolveRuntimeProviders({ requestedProvider, context });
-    const opening = await runConversationOpening({
-      root,
-      id: conversationId,
-      characterId: offer.host_character_id,
-      now,
-      dungeonSceneContext: buildRoutingStudyCircleSceneContext(activeStudyCircle),
-      ...providers
-    });
+      const now = new Date().toISOString();
+      const conversationId = makeStudyCircleConversationId({
+        now,
+        week: offers.week,
+        themeId: offer.theme_id,
+        hostCharacterId: offer.host_character_id
+      });
+      const activeStudyCircle = buildActiveRoutingStudyCircle({
+        offer,
+        conversationId,
+        week: offers.week,
+        startedAt: now
+      });
+      let stateBeforeStart = null;
+      const { state: startedState } = await startInteractionSession({
+        root,
+        save: openingSave,
+        characterId: offer.host_character_id,
+        withinCommit: async () => {
+          stateBeforeStart = await storage.readJson('game_data/runtime_state.json');
+          assertNoDungeonExploration(stateBeforeStart);
+        }
+      });
+      let nextState = null;
+      const opening = await openStartedConversation({
+        save: openingSave,
+        before: stateBeforeStart,
+        after: startedState,
+        open: async () => runConversationOpening({
+          root,
+          save: openingSave,
+          id: conversationId,
+          characterId: offer.host_character_id,
+          now,
+          withinCommit: async () => {
+            nextState = {
+              ...await storage.readJson('game_data/runtime_state.json'),
+              current_screen: 'interaction',
+              current_interaction_character_id: offer.host_character_id,
+              last_conversation_id: conversationId,
+              [ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY]: activeStudyCircle
+            };
+            await storage.writeJson('game_data/runtime_state.json', nextState);
+          },
+          dungeonSceneContext: buildRoutingStudyCircleSceneContext(activeStudyCircle),
+          ...await resolveRuntimeProviders({ requestedProvider, context })
+        })
+      });
 
-    const stateAfterOpening = await storage.readJson('game_data/runtime_state.json');
-    const nextState = {
-      ...stateAfterOpening,
-      current_screen: 'interaction',
-      current_interaction_character_id: offer.host_character_id,
-      last_conversation_id: conversationId,
-      [ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY]: activeStudyCircle
-    };
-    await storage.writeJson('game_data/runtime_state.json', nextState);
-    return sendJson(res, {
-      ...opening,
-      state: nextState,
-      study_circle: decoratedOffer
+      opened();
+      return sendJson(res, {
+        ...opening,
+        state: nextState,
+        study_circle: decoratedOffer
+      });
     });
   }
 

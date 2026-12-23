@@ -58,5 +58,4 @@ __pycache__/
 data/mutable/
 app/config/lmstudio.json
 app/config/conversation-popup.json
-app/config/play-mode.json
 app/config/audio.json

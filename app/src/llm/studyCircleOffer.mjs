@@ -22,12 +22,16 @@
 //      symbols. The pure-scene ban applies to situation ONLY — appeal carries first-person
 //      feeling and a direct address, so the ban must never touch it.
 //
+// Each stage is gated and retried on its own through generateGatedOfferStageWithRetry.
+//
 // The reward amount, the reward band, and the achievement condition are NOT generated here —
-// they are authored/rolled and stay out of the model's hands. Any failure — LM unconfigured
-// or unreachable, malformed response, or a gate violation — throws with nothing persisted;
-// there is no authored-text fallback and no silent retry.
+// they are authored/rolled and stay out of the model's hands. The skeleton stage reads the
+// authored condition_text as the study circle's destination; the appeal stage never sees it.
+// Any failure — LM unconfigured or unreachable, malformed response, or a gate violation that
+// outlasts its stage's attempts — throws with nothing persisted; there is no authored-text fallback.
 
 import { callLmStudioStructuredJson, callLmStudioChat } from './lmStudioClient.mjs';
+import { generateGatedOfferStageWithRetry } from './offerGenerationRetry.mjs';
 import { forbiddenOfferContractTerm } from './offerContractWording.mjs';
 
 // A gate/shape failure on the generated offer text is surfaced as a structured 503 (the same
@@ -37,21 +41,27 @@ import { forbiddenOfferContractTerm } from './offerContractWording.mjs';
 // (buildStudyCircleOfferPrompt) stays a plain error — that is a caller/skeleton bug, not model output.
 export const STUDY_CIRCLE_GENERATION_FAILED_ERROR_CODE = 'STUDY_CIRCLE_GENERATION_FAILED';
 
-function studyCircleOfferGenerationError(message) {
+// `rejectionReason` is the plain-Japanese sentence a retried prompt carries (offerGenerationRetry). It
+// names the kind of violation, never the rejected wording itself, so the model is not led to repeat it.
+function studyCircleOfferGenerationError(message, rejectionReason) {
   const error = new Error(message);
+  error.rejectionReason = rejectionReason;
   error.statusCode = 503;
   error.errorCode = STUDY_CIRCLE_GENERATION_FAILED_ERROR_CODE;
   return error;
 }
 
 // ----- tunable gate constants (not env-configurable) -----
-// Character caps counted in Unicode code points. Title is a short headline phrase; situation
+// Character caps counted in Unicode code points. Title is a short headline phrase, capped at the
+// longest length that wraps to at most two lines on the card wherever its phrases break; situation
 // is a one-breath pure scene; motivation is the study circle's driving context; appeal is
-// the host's own-voice invitation (指示は200〜300字, cap は暴走 XL を弾く上限).
-export const STUDY_CIRCLE_OFFER_TITLE_MAX_LENGTH = 40;
+// the host's own-voice invitation (指示は200〜300字). Its cap is what keeps the
+// tallest card (offset middle card, wrapped title, venue, two rows of gains and money) inside a 1440×900
+// screen; it is lower than the errand cap because the study circle card carries more around the text.
+export const STUDY_CIRCLE_OFFER_TITLE_MAX_LENGTH = 15;
 export const STUDY_CIRCLE_OFFER_SITUATION_MAX_LENGTH = 120;
 export const STUDY_CIRCLE_OFFER_MOTIVATION_MAX_LENGTH = 160;
-export const STUDY_CIRCLE_OFFER_APPEAL_MAX_LENGTH = 450;
+export const STUDY_CIRCLE_OFFER_APPEAL_MAX_LENGTH = 280;
 
 // Quotation, bracket, and line-structure characters are rejected: injected quotes make the
 // model emit dialogue-like fragments, and brackets/newlines break a field into structured
@@ -149,8 +159,9 @@ function studyCircleOfferPersonaBlock(persona) {
 // Builds the offer-text prompt from a skeleton type (name + authored scene brief), the host's
 // display name, the host's persona (standing + character description + speaking basis), the
 // world description, and the host's memory materials. Pure: the same inputs render the same
-// prompt. The reward, band, and achievement condition are intentionally absent — they are not
-// the model's to decide. The persona and world are what make the skeleton character-fit
+// prompt. The reward and band are intentionally absent — they are not the model's to decide.
+// type.condition_text (required, fail-fast) is handed over as what the study circle accomplishes,
+// so the authored study circle leads there with the same person doing each part. The persona and world are what make the skeleton character-fit
 // (without them the model produces a generic study circle any host could open — measured);
 // both are required, fail-fast.
 export function buildStudyCircleOfferPrompt({ type, hostDisplayName, memories, persona, world }) {
@@ -159,6 +170,8 @@ export function buildStudyCircleOfferPrompt({ type, hostDisplayName, memories, p
   if (!name) throw new Error('study circle offer type name is required');
   const sceneBrief = String(type.scene_brief ?? '').trim();
   if (!sceneBrief) throw new Error('study circle offer type scene_brief is required');
+  const conditionText = String(type.condition_text ?? '').trim();
+  if (!conditionText) throw new Error('study circle offer type condition_text is required');
   const displayName = String(hostDisplayName ?? '').trim();
   if (!displayName) throw new Error('study circle offer hostDisplayName is required');
   const worldDescription = String(world ?? '').trim();
@@ -166,12 +179,13 @@ export function buildStudyCircleOfferPrompt({ type, hostDisplayName, memories, p
   const { displayName: personaName, schoolYear, identity, promptDescription, speakingBasis } = studyCircleOfferPersonaBlock(persona);
   const memoryBlock = memoryLines(memories);
   return [
-    '星灯魔法学院の一週間の研究会オファーを1件、文面だけ作成する。',
+    '星灯魔法学園の一週間の研究会オファーを1件、文面だけ作成する。',
     '研究会は「主催キャラと会話して進める」型で、以下の確定した骨組みを前提にする。',
     '',
     `活動: ${name}`,
     `場面の骨子: ${sceneBrief}`,
     `主催: ${displayName}`,
+    `この研究会で果たされること: ${conditionText}`,
     '',
     ...(memoryBlock.length > 0
       ? ['主催者の記憶（材料。使う・使わないは自由）:', ...memoryBlock, '']
@@ -187,14 +201,16 @@ export function buildStudyCircleOfferPrompt({ type, hostDisplayName, memories, p
     '',
     '制約:',
     `- ${THIRD_PARTY_CONSTRAINT}`,
-    '- situation は純情景文にする。見えている場面だけを地の文で描き、主催者の台詞・心情説明・呼びかけを混ぜない。',
-    '- 報酬・達成条件は書かない（システムが別に定める）。',
+    '- situation は純情景文にする。見えている場面だけを地の文で描写し、人物は主催者のほかに書かず、主催者の台詞・心情説明・呼びかけを混ぜない。不在の人物や持ち主、立ち去った人や席を外した人、見当たらない人や物、気配、推測、溜め息、温もりや温みや余熱、余韻や名残、願かけは書かず、誰という言葉も使わない。',
+    '- 研究会の中身は、上に示した、この研究会で果たされることへ、主人公と会話するだけで届くものにする。そこで主人公がすると書かれたことは主人公に、主催者がすると書かれたことは主催者にさせ、役を入れ替えない。',
+    '- motivation には、主催者の事情に続けて、主人公に何をしてほしいのかを書く。主人公がすることが二つあれば、二つとも書く。主催者自身が担う役割（見極める・聞く・語るなど）も、主語を省かずに書く。読んだ人が、自分は何をすればよいのか分かるようにする。果たされることの文は写さず、主催者の事情に引き寄せた言葉で書く。うまくいった後の様子は書かない。',
+    '- 報酬のことは書かない。',
     '- 研究会の内容（title・situation・motivation）は、上の主催者の人物像・立場・世界観に噛み合った、この主催者ならではのものにする。誰が主催しても成り立つ汎用的な内容にしない。',
     '',
     '出力は title と situation と motivation だけを持つ JSON オブジェクトを1つだけ返す。',
     `title はこの研究会の短い見出し。最大${STUDY_CIRCLE_OFFER_TITLE_MAX_LENGTH}文字。`,
     `situation は研究会の会場の純情景文。最大${STUDY_CIRCLE_OFFER_SITUATION_MAX_LENGTH}文字。`,
-    `motivation は主催者がこの研究会を開く動機・事情の地の文。最大${STUDY_CIRCLE_OFFER_MOTIVATION_MAX_LENGTH}文字。`,
+    `motivation は主催者がこの研究会を開く動機・事情と、主人公にしてほしいことの地の文。最大${STUDY_CIRCLE_OFFER_MOTIVATION_MAX_LENGTH}文字。`,
     '引用符・鉤括弧・各種括弧・改行などの記号は使わず、地の文で書く。',
     'title と situation と motivation 以外のキーは出力しない。'
   ].join('\n');
@@ -236,7 +252,7 @@ export function buildStudyCircleAppealPrompt({ type, persona, memories, kosshi }
   const { title, situation, motivation } = studyCircleAppealKosshiBlock(kosshi);
   const memoryBlock = memoryLines(memories);
   return [
-    `あなたは星灯魔法学院の生徒（または教職員）、${displayName}本人である。いま目の前の主人公に向けて、この研究会を自分の口から持ちかける。`,
+    `あなたは星灯魔法学園の生徒または教職員の、${displayName}本人である。いま目の前の主人公に向けて、この研究会を自分の口から持ちかける。`,
     '',
     'あなたの人物像:',
     `- 名前: ${displayName}`,
@@ -246,7 +262,7 @@ export function buildStudyCircleAppealPrompt({ type, persona, memories, kosshi }
     `- 一人称: ${firstPerson}`,
     `- 相手の呼び方: ${secondPerson}`,
     '',
-    `開く研究会（活動）: ${name}`,
+    `開く研究会の活動: ${name}`,
     `どんな場面か: ${sceneBrief}`,
     '',
     'この研究会はすでに内容が確定している。あなたはこの確定した研究会に、内容を別のものに変えず、あなた自身の口調で主人公を誘う:',
@@ -255,15 +271,16 @@ export function buildStudyCircleAppealPrompt({ type, persona, memories, kosshi }
     `- あなたがこの研究会を開く動機・事情: ${motivation}`,
     '',
     ...(memoryBlock.length > 0
-      ? ['あなたが覚えている主人公とのこと（材料。使う・使わないは自由）:', ...memoryBlock, '']
+      ? ['あなたが覚えている主人公とのこと。材料であり、使うかどうかは自由:', ...memoryBlock, '']
       : []),
     '書き方:',
-    '- 上の「確定した研究会」の内容（何をやる集まりか）をそのまま誘う。上の内容と違う別の活動・別の集まりを新しく作り出さない。',
-    '- その場で主人公に直接語りかけるように、呼びかけの口調で書く。ただし引用符や鉤括弧で自分の言葉を囲わず、語り全体をそのまま地の文として書く。',
-    '- 自分の口から、あなた自身の話し方（上の「話し方」）そのままの口調で語る。自分のことは上の「一人称」、主人公のことは上の「相手の呼び方」で指す。別人の声にならないようにする。',
+    '- 上の確定した研究会の内容をそのまま誘う。何をやる集まりで、誰が何をするのかを変えない。別の活動や別の集まりを新しく作り出さない。',
+    '- 書くのは、その場で主人公に直接語りかけて口から出る言葉だけにする。音や仕草や表情や沈黙の描写、場面の説明は書かない。手元のことに触れるなら、話す言葉の中で触れる。',
+    '- 括弧と引用符は、丸括弧も鉤括弧も、どんな用途でも使わない。言葉を強めるときも、物や集まりの名を言うときも、そのまま書く。',
+    '- 自分の口から、上の話し方のとおりの口調で語る。自分のことは上の一人称、主人公のことは上の相手の呼び方で指す。別人の声にならないようにする。',
     '- 何をしたくて研究会を開くのか、主人公に何を一緒にしてほしいのか、なぜ主人公を誘うのかが、あなた自身の言葉で自然に伝わるようにする。',
-    '- 主人公の名前は分からないので、名前では呼ばない。名前の空欄・伏字・記号（〇〇や（名前）など）は入れない。',
-    '- 報酬や達成条件、点数のことは書かない（それは別に決まる）。',
+    '- 主人公の名前は分からないので、名前では呼ばない。名前の空欄や伏字も入れない。',
+    '- 報酬や達成条件、点数のことは書かない。それは別に決まる。',
     '- 第三者は話題・想定相手としてのみ出す。その場に居させず、第三者本人の台詞は作らない。',
     '- 改行はせず、ひとつながりの文章として書く。',
     '- 見出し・題名・前置き・自分の名前の署名は書かず、語りの本文だけを書く。',
@@ -274,15 +291,19 @@ export function buildStudyCircleAppealPrompt({ type, persona, memories, kosshi }
 // ----- gate (pure) -----
 
 function assertOfferField(value, label, max) {
-  if (typeof value !== 'string') throw studyCircleOfferGenerationError(`study circle offer ${label} must be a string`);
-  if (value.trim().length === 0) throw studyCircleOfferGenerationError(`study circle offer ${label} must not be empty`);
-  if ([...value].length > max) throw studyCircleOfferGenerationError(`study circle offer ${label} must be at most ${max} characters`);
+  const field = label === 'appeal' ? '語り' : `${label} `;
+  if (typeof value !== 'string') throw studyCircleOfferGenerationError(`study circle offer ${label} must be a string`, `${field}が文章になっていなかった。`);
+  if (value.trim().length === 0) throw studyCircleOfferGenerationError(`study circle offer ${label} must not be empty`, `${field}が空だった。`);
+  if ([...value].length > max) throw studyCircleOfferGenerationError(`study circle offer ${label} must be at most ${max} characters`, `${field}が長すぎた。${max}文字以内に収める。`);
   const forbidden = value.match(FORBIDDEN_OFFER_CHARACTERS);
-  if (forbidden) throw studyCircleOfferGenerationError(`study circle offer ${label} must not contain quotation or bracket symbols: ${forbidden[0]}`);
+  if (forbidden) {
+    const kind = /[\r\n\t]/u.test(forbidden[0]) ? '改行かタブ文字' : '括弧か引用符';
+    throw studyCircleOfferGenerationError(`study circle offer ${label} must not contain quotation or bracket symbols: ${forbidden[0]}`, `${field}に${kind}が入っていた。`);
+  }
   // The achievement condition and reward are system-owned (surfaced by system-owned UI); a
   // generated field must not state them, or the screen would fake the hidden judgment contract.
   const contractTerm = forbiddenOfferContractTerm(value);
-  if (contractTerm) throw studyCircleOfferGenerationError(`study circle offer ${label} must not state the system-owned achievement condition or reward: ${contractTerm}`);
+  if (contractTerm) throw studyCircleOfferGenerationError(`study circle offer ${label} must not state the system-owned achievement condition or reward: ${contractTerm}`, `${field}に、研究会の中身と事情のほかの、別に決まる事柄が書かれていた。`);
   return value.trim();
 }
 
@@ -292,15 +313,20 @@ function assertOfferField(value, label, max) {
 // is written against and that the offer ultimately adopts (so a malformed skeleton fails
 // fast here, on the offer gate's message, without spending an appeal call).
 export function validateStudyCircleSkeletonText(candidate) {
-  if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) throw studyCircleOfferGenerationError('study circle offer skeleton must be an object');
+  if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) throw studyCircleOfferGenerationError('study circle offer skeleton must be an object', '出力が、title と situation と motivation を持つ一つのオブジェクトになっていなかった。');
   const keys = Object.keys(candidate);
   const exact = keys.length === 3 && keys.includes('title') && keys.includes('situation') && keys.includes('motivation');
-  if (!exact) throw studyCircleOfferGenerationError(`study circle offer skeleton keys must be exactly {title, situation, motivation}: got {${keys.sort().join(', ')}}`);
+  if (!exact) throw studyCircleOfferGenerationError(`study circle offer skeleton keys must be exactly {title, situation, motivation}: got {${keys.sort().join(', ')}}`, 'title と situation と motivation の三つだけがそろった形になっていなかった。');
   const title = assertOfferField(candidate.title, 'title', STUDY_CIRCLE_OFFER_TITLE_MAX_LENGTH);
   const situation = assertOfferField(candidate.situation, 'situation', STUDY_CIRCLE_OFFER_SITUATION_MAX_LENGTH);
-  if (BANNED_SITUATION_PATTERN.test(situation)) throw studyCircleOfferGenerationError('study circle offer situation contains non-scene wording');
+  if (BANNED_SITUATION_PATTERN.test(situation)) throw studyCircleOfferGenerationError('study circle offer situation contains non-scene wording', 'situation に、見えている場面のほかの事柄が書かれていた。主催者と、目の前に見える物や場所だけを書く。');
   const motivation = assertOfferField(candidate.motivation, 'motivation', STUDY_CIRCLE_OFFER_MOTIVATION_MAX_LENGTH);
   return { title, situation, motivation };
+}
+
+// Gates the appeal stage's chat output on its own, so a violation regenerates only the appeal.
+export function validateStudyCircleAppealText(candidate) {
+  return assertOfferField(candidate, 'appeal', STUDY_CIRCLE_OFFER_APPEAL_MAX_LENGTH);
 }
 
 // The 2-stage gate: validates a candidate against the exact { title, situation, motivation,
@@ -329,22 +355,22 @@ export function validateStudyCircleOfferText(candidate) {
 // adopted skeleton so it voices the SAME study circle and carries the full length + heat the
 // bundled form would starve. The order is load-bearing: the skeleton is generated and validated
 // first, then fed into the appeal. Returns the validated { title, situation, motivation,
-// appeal }. The LLM transport (fetchImpl) is injectable per the lmStudioClient convention. Any
+// appeal }. A gate violation regenerates only the stage it happened in, so an adopted skeleton
+// survives appeal retries. The LLM transport (fetchImpl) is injectable per the lmStudioClient convention. Any
 // failure throws with nothing persisted; there is no fallback text.
 export async function generateStudyCircleOfferText({ config, fetchImpl, type, hostDisplayName, persona, memories, world } = {}) {
   if (!config) throw new Error('lmStudioConfig is required for study circle offer generation');
-  const skeleton = validateStudyCircleSkeletonText(await callLmStudioStructuredJson({
-    config,
+  const skeleton = await generateGatedOfferStageWithRetry({
     prompt: buildStudyCircleOfferPrompt({ type, hostDisplayName, memories, persona, world }),
-    fetchImpl,
-    responseFormat: STUDY_CIRCLE_OFFER_RESPONSE_FORMAT,
-    title: '研究会オファー文面生成'
-  }));
-  const appeal = await callLmStudioChat({
-    config,
-    prompt: buildStudyCircleAppealPrompt({ type, persona, memories, kosshi: skeleton }),
-    fetchImpl,
-    title: '研究会オファー当人の語り生成'
+    generate: (prompt) => callLmStudioStructuredJson({ config, prompt, fetchImpl, responseFormat: STUDY_CIRCLE_OFFER_RESPONSE_FORMAT, title: '研究会オファー文面生成' }),
+    validate: validateStudyCircleSkeletonText,
+    generationErrorCode: STUDY_CIRCLE_GENERATION_FAILED_ERROR_CODE
   });
-  return validateStudyCircleOfferText({ ...skeleton, appeal });
+  const appeal = await generateGatedOfferStageWithRetry({
+    prompt: buildStudyCircleAppealPrompt({ type, persona, memories, kosshi: skeleton }),
+    generate: (prompt) => callLmStudioChat({ config, prompt, fetchImpl, title: '研究会オファー当人の語り生成' }),
+    validate: validateStudyCircleAppealText,
+    generationErrorCode: STUDY_CIRCLE_GENERATION_FAILED_ERROR_CODE
+  });
+  return { ...skeleton, appeal };
 }

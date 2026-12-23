@@ -10,6 +10,7 @@ import { appendWeeklyActivityFacts } from '../weeklyActivityFacts.mjs';
 import { buildContinuityPromptContext, mergeWorkRecordsById } from './continuityPromptContext.mjs';
 import { faceExpressionChoicesText, faceExpressionSet } from '../faceExpressions.mjs';
 import { buildDungeonCompanionPromptTailContext, buildDungeonMilestoneSituation } from '../dungeon/dungeonEngine.mjs';
+import { assertNoDungeonExploration } from '../dungeonExploration.mjs';
 import {
   applyUnconsumedRoutingConversationPointerToState,
   buildRoutingOpeningSmalltalkGuidance,
@@ -29,12 +30,14 @@ import {
   parseRoutingDestinationAnswer
 } from '../routingDestinations.mjs';
 import { routingDestinationsForState } from '../routingDestinationSelection.mjs';
+import { rememberAcademyMapConversationStart } from '../routingUnstartedWeek.mjs';
 import {
   buildGraduationGuideSelectionNarration,
   normalizeRoutingGraduationGuideContext,
   parseGraduationGuideSelectionAnswer
 } from '../routingGraduationGuide.mjs';
 import { loadWorldSettings } from '../worldSettings.mjs';
+import { LLM_EMPTY_UTTERANCE_ERROR_CODE } from './lmStudioClient.mjs';
 import { validateConversationRecordUpdates } from './validator.mjs';
 import {
   applyAcceptedStageFlags,
@@ -53,10 +56,11 @@ import {
   judgeEventFlagsAfterConversation,
   judgeEventParticipantOverridesAfterConversation
 } from '../eventFlags.mjs';
-import { loadInventory, applyPlayerMoneyDelta, grantInventoryRewards } from '../economy.mjs';
+import { applyPlayerMoneyDelta, grantInventoryRewards } from '../economy.mjs';
 import { selectRandomLocationSituation } from '../fieldRuntime.mjs';
+import { captureSave } from '../server/conversationTurnExclusion.mjs';
 import { createStorageApi } from '../storage.mjs';
-import { runAtomicFinalizationWithStaging, runOutsideRoutingReadScope } from '../routingFinalizeQueue.mjs';
+import { removePendingFinalizationInState, runOutsideRoutingReadScope, trackFinalization } from '../routingFinalizeQueue.mjs';
 import {
   normalizeDialogueActorFlagsFile,
   normalizeDialogueActorSkillsFile,
@@ -82,7 +86,6 @@ import { CONTINUITY_RECORD_LIMIT, pruneRecordFilesToLimit } from '../continuityR
 const RECALLED_WORK_RECORD_PROMPT_TURNS = 10;
 const STAGE_MOVE_AGREEMENT_RECENT_EXCHANGES = 3;
 const ALLOWED_FACE_EXPRESSIONS = faceExpressionSet;
-const CONVERSATION_EDIT_ITEM_ID = 'eternel_cube';
 const CONVERSATION_ID_PATTERN = /^conv_[A-Za-z0-9_-]+$/;
 
 function storageFor(root) {
@@ -264,6 +267,12 @@ function assertValidConversationId(conversationId) {
   if (!CONVERSATION_ID_PATTERN.test(normalized)) throw invalidConversationIdError(conversationId);
   return normalized;
 }
+
+// What a caller settles in the same commit as a turn or a finalization, after its state is written: `run` reads and writes
+// the save, and `undo` names every file it writes that the turn or the finalization does not. A finalization calls
+// `prepare`, when there is one, after its own answers and before the commit, with the memory it is going to keep (or
+// null): the place for what the settlement asks the model.
+const NO_SETTLEMENT = Object.freeze({ undo: [], run: async () => {} });
 
 function conversationLogPath(conversationId) {
   return `game_data/logs/conversations/${assertValidConversationId(conversationId)}.json`;
@@ -533,7 +542,7 @@ function normalizePendingRecalledWorkRecords(conversation, allWorkRecords) {
   return Array.from(byId.values());
 }
 
-export function pendingRecalledWorkRecordIds(conversation, allWorkRecords) {
+function pendingRecalledWorkRecordIds(conversation, allWorkRecords) {
   return normalizePendingRecalledWorkRecords(conversation, allWorkRecords).map((entry) => entry.id);
 }
 
@@ -804,7 +813,7 @@ function scoreRecordForInput(record, playerInput) {
   return tokens.reduce((score, token) => score + (source.includes(token) ? token.length : 0), 0);
 }
 
-export function selectRelevantWorkRecords(workRecords, playerInput, limit = 3) {
+function selectRelevantWorkRecords(workRecords, playerInput, limit = 3) {
   return workRecords
     .map((record, index) => ({ record, index, score: scoreRecordForInput(record, playerInput) }))
     .filter((item) => item.score > 0)
@@ -818,9 +827,32 @@ async function readConversationIfExists(root, conversationId) {
   return readJsonIfExists(root, conversationLogPath(conversationId));
 }
 
-function resolveActiveConversation({ state, characterId, providedId, conversation }) {
+function conversationConflict(message, errorCode) {
+  const error = new Error(message);
+  error.statusCode = 409;
+  error.errorCode = errorCode;
+  return error;
+}
+
+// Refuses an id a conversation of the save already has: a new conversation never takes the place of a record.
+export async function assertConversationIdIsNew({ storage, conversationId }) {
+  if (await storage.readJsonIfExists(conversationLogPath(conversationId)) === null) return;
+  throw conversationConflict(`the conversation already exists: ${conversationId}`, 'CONVERSATION_ALREADY_EXISTS');
+}
+
+// The conversation a turn that names one goes on from: its record, unfinished and with the actor of the turn.
+function requireContinuedConversation({ conversationId, characterId, conversation }) {
+  const mismatch = (message) => conversationConflict(message, 'ROUTING_TURN_CONTEXT_MISMATCH');
+  if (!conversation) throw mismatch(`the conversation has no record: ${conversationId}`);
+  if (conversation.discarded_after_work_record_id) throw mismatch(`the conversation has already ended: ${conversationId}`);
+  if (conversation.id !== conversationId || conversation.character_id !== characterId) {
+    throw mismatch(`the conversation ${conversationId} is not one with ${characterId}`);
+  }
+  return conversation;
+}
+
+function resolveActiveConversation({ state, characterId, conversation }) {
   if (conversation?.discarded_after_work_record_id) return null;
-  if (providedId) return conversation?.character_id === characterId && conversation.id === providedId ? conversation : null;
   if (conversation?.character_id === characterId && state.current_interaction_character_id === characterId) return conversation;
   return null;
 }
@@ -850,17 +882,6 @@ function conversationActorContextFromActiveConversation(conversation) {
     throw new Error('active conversation is missing conversation_actor_context');
   }
   return normalizeConversationActorContext(conversation.conversation_actor_context);
-}
-
-function assertRoutingHubOpeningConversationId({ existingConversation, routingHubContext }) {
-  if (!existingConversation) return;
-  const conversationRoutingHubContext = normalizeConversationRoutingHubContext(existingConversation);
-  if (conversationRoutingHubContext === undefined) {
-    throw new Error('routingHubContext cannot open over a non-routing conversation');
-  }
-  if (conversationRoutingHubContext.persona_variant !== routingHubContext.persona_variant) {
-    throw new Error('routingHubContext persona_variant must match existing routing conversation');
-  }
 }
 
 function cloneRuntimeState(state) {
@@ -938,7 +959,7 @@ const UNRESOLVED_TEMPLATE_VARIABLE = /\{\{[^}]*\}\}/;
 // The one way an event context reaches a prompt or a conversation record: attach the source work record,
 // interpolate the persona-name token with the speaking profile's display name, and fail fast when an authored
 // field still carries a template variable (an unknown token is an authoring error, not text to show).
-export function resolveEventContextForPrompt({ eventContext, allWorkRecords, displayName }) {
+function resolveEventContextForPrompt({ eventContext, allWorkRecords, displayName }) {
   const resolved = interpolateEventContextPersonaName(
     enrichEventContextWithSourceWorkRecord(eventContext, allWorkRecords),
     displayName
@@ -953,17 +974,36 @@ export function resolveEventContextForPrompt({ eventContext, allWorkRecords, dis
   return resolved;
 }
 
-export async function startInteractionSession({ root, characterId = 'lina' }) {
+// `save` is the save the request was accepted on (captureSave); a caller that starts the session in the step it is
+// accepted in leaves it out. `withinCommit` is what the start writes besides the state (the actor's storage); it runs in
+// the same save section, ahead of the state.
+export async function startInteractionSession({ root, characterId = 'lina', save = captureSave({ root }), withinCommit = null }) {
   if (!root) throw new Error('root is required');
   const actor = resolveDialogueActor(characterId);
-  const state = await readJson(root, 'game_data/runtime_state.json');
-  const nextState = JSON.parse(JSON.stringify(state));
-  nextState.current_screen = 'interaction';
-  nextState.current_interaction_character_id = actor.id;
-  nextState.last_conversation_id = null;
-  nextState.pending_interaction_context = null;
-  await writeJson(root, 'game_data/runtime_state.json', nextState);
-  return { state: nextState };
+  return await save.commit(async () => {
+    if (withinCommit) await withinCommit();
+    const state = await save.storage.readJson('game_data/runtime_state.json');
+    const nextState = JSON.parse(JSON.stringify(state));
+    nextState.current_screen = 'interaction';
+    nextState.current_interaction_character_id = actor.id;
+    nextState.last_conversation_id = null;
+    nextState.pending_interaction_context = null;
+    await save.storage.writeJson('game_data/runtime_state.json', nextState);
+    rememberAcademyMapConversationStart({ root, before: state, after: nextState });
+    return { state: nextState };
+  });
+}
+
+// The first line is written onto the save it was generated for. When the save moved on meanwhile (the week was given
+// back, or another conversation started), nothing is written: the late line must not bring the old week back. A save
+// opened meanwhile is told by the save section itself, however alike the two saves look.
+function assertOpeningStateUnchanged({ latest, state }) {
+  const keys = ['elapsed_weeks', 'last_conversation_id', 'current_interaction_character_id'];
+  if (keys.every((key) => (latest[key] ?? null) === (state[key] ?? null))) return;
+  const error = new Error('the save moved on while the first line was being generated');
+  error.statusCode = 409;
+  error.errorCode = 'CONVERSATION_OPENING_SUPERSEDED';
+  throw error;
 }
 
 function assertRoutingHubActor(actorId, routingHubContext) {
@@ -976,7 +1016,7 @@ function assertRoutingHubActor(actorId, routingHubContext) {
 // the terrace) speaks in the effective routing persona of the save's variant — not the raw game_data/lina profile —
 // even though it no longer carries the routing hub context. The gate is explicit (not an implicit fallback): the
 // actor is the routing persona AND there is no hub context AND the active/pending context is the graduation
-// ending event. A selectable roster partner (loop graduation or a character_### guide selection) fails this
+// ending event. A selectable roster partner (a character_### guide selection) fails this
 // gate and keeps its own disk profile; the routing hub turn is handled by its own hub-context branch above.
 function isGraduationPersonaPhase2({ actorId, routingHubContext, state, activeConversation }) {
   return actorId === ROUTING_PERSONA_CHARACTER_ID
@@ -1045,6 +1085,7 @@ async function loadConversationContext({ root, characterId, state, playerInput =
   return {
     profile: promptProfile,
     actorProfile: profile,
+    actorFlagsFile: flags,
     location,
     world,
     actor,
@@ -1116,7 +1157,7 @@ function injectedConversationRecordScene(dungeonSceneContext) {
 //   a malformed value throws rather than degrading to the field scene.
 function buildPromptScene({ world, state, location, dungeonSceneContext, routingHubContext, routingGraduationGuideContext }) {
   const base = {
-    academy_name: world?.academy_name ?? '星灯魔法学院',
+    academy_name: world?.academy_name ?? '星灯魔法学園',
     world_description: world?.world_description ?? '',
     player_name: world?.player_name ?? '主人公',
     player_parameters: world?.player_parameters
@@ -1146,21 +1187,32 @@ function buildPromptScene({ world, state, location, dungeonSceneContext, routing
   };
 }
 
+// The scene of the dungeon companion's conversation — the one that declares the dungeon source_type — carries the board of
+// the run they explore. Every other scene is the caller's as it is.
 function dungeonSceneContextForPrompt({ dungeonSceneContext, state }) {
-  if (dungeonSceneContext === undefined) return undefined;
-  if (typeof dungeonSceneContext !== 'object' || dungeonSceneContext === null) return dungeonSceneContext;
-  if (Object.prototype.hasOwnProperty.call(dungeonSceneContext, 'prompt_tail_context')) return dungeonSceneContext;
-  if (state?.dungeon_run?.companion) {
-    return {
-      ...dungeonSceneContext,
-      prompt_tail_context: buildDungeonCompanionPromptTailContext(state.dungeon_run)
-    };
-  }
-  return dungeonSceneContext;
+  if (dungeonSceneContext?.source_type !== DUNGEON_SOURCE_TYPE || !state.dungeon_run?.companion) return dungeonSceneContext;
+  return { ...dungeonSceneContext, prompt_tail_context: buildDungeonCompanionPromptTailContext(state.dungeon_run) };
 }
 
+// A student the player already shares history with, met one-on-one on the academy map, opens from that history: the
+// first line's scene carries the stage but no visible situation. Shared history is what the prompt itself shows
+// (memories or work records), never the affinity. Every other opening keeps its situation line, and so does every
+// later turn of the same conversation.
+function opensFromSharedHistory({ context, state, dungeonSceneContext, routingHubContext }) {
+  return dungeonSceneContext === undefined
+    && routingHubContext === undefined
+    && isSelectableCharacterId(context.actor.id)
+    && context.location?.region === 'academy'
+    && (state.pending_interaction_context ?? null) === null
+    && (context.memories.length > 0 || context.selectedWorkRecords.length > 0);
+}
+
+// `save` is the save the opening was accepted on (runExclusiveConversationOpening's callers capture it); a caller that
+// holds the play area (the hub start) leaves it out. The record and the state are written in one save section;
+// `withinCommit` — what a destination writes once its first line is in — runs last in that same section.
 export async function runConversationOpening({
   root,
+  save = captureSave({ root }).forConversationOpening(),
   id,
   characterId = 'lina',
   now = new Date().toISOString(),
@@ -1169,7 +1221,8 @@ export async function runConversationOpening({
   dungeonSceneContext,
   routingHubContext,
   graduationPersonaVariant,
-  onAssistantComplete
+  onAssistantComplete,
+  withinCommit = null
 }) {
   if (!root) throw new Error('root is required');
   const requestedConversationId = id == null ? null : assertValidConversationId(id);
@@ -1177,13 +1230,6 @@ export async function runConversationOpening({
 
   const state = await readJson(root, 'game_data/runtime_state.json');
   const context = await loadConversationContext({ root, characterId, state, routingHubContext: promptRoutingHubContext, graduationPersonaVariant });
-  const requestedExistingConversation = promptRoutingHubContext !== undefined && requestedConversationId
-    ? await readConversationIfExists(root, requestedConversationId)
-    : null;
-  assertRoutingHubOpeningConversationId({
-    existingConversation: requestedExistingConversation,
-    routingHubContext: promptRoutingHubContext
-  });
   if (promptRoutingHubContext === undefined && !requestedConversationId && context.activeConversation?.messages?.length) {
     conversationActorContextFromActiveConversation(context.activeConversation);
     return { conversation: context.activeConversation, state };
@@ -1200,15 +1246,25 @@ export async function runConversationOpening({
     context.actor.id
   );
 
+  const scene = buildPromptScene({
+    world: context.world,
+    state,
+    location: context.location,
+    dungeonSceneContext: promptDungeonSceneContext,
+    routingHubContext: promptRoutingHubContext
+  });
+  const openingScene = opensFromSharedHistory({
+    context,
+    state,
+    dungeonSceneContext: promptDungeonSceneContext,
+    routingHubContext: promptRoutingHubContext
+  })
+    ? { ...scene, visible_situation: '' }
+    : scene;
+
   const prompt = buildCharacterPrompt({
     profile: context.profile,
-    scene: buildPromptScene({
-      world: context.world,
-      state,
-      location: context.location,
-      dungeonSceneContext: promptDungeonSceneContext,
-      routingHubContext: promptRoutingHubContext
-    }),
+    scene: openingScene,
     memories: context.memories,
     skills: context.skillsFile.skills ?? [],
     workRecords: context.selectedWorkRecords,
@@ -1256,15 +1312,22 @@ export async function runConversationOpening({
     prompt,
     messages: [{ role: 'assistant', content: assistantText }]
   };
-  await writeJson(root, conversationLogPath(conversation.id), conversation);
+  return await save.commit(async () => {
+    const nextState = await save.storage.readJson('game_data/runtime_state.json');
+    assertOpeningStateUnchanged({ latest: nextState, state });
+    assertNoDungeonExploration(nextState);
+    await assertConversationIdIsNew({ storage: save.storage, conversationId: conversation.id });
+    await save.storage.writeJson(conversationLogPath(conversation.id), conversation);
 
-  const nextState = JSON.parse(JSON.stringify(state));
-  nextState.last_conversation_id = conversation.id;
-  nextState.current_screen = 'interaction';
-  nextState.current_interaction_character_id = context.actor.id;
-  await writeJson(root, 'game_data/runtime_state.json', nextState);
+    mergeDialogueActorFlagsIntoState({ state: nextState, actor: context.actor, flagsFile: context.actorFlagsFile });
+    nextState.last_conversation_id = conversation.id;
+    nextState.current_screen = 'interaction';
+    nextState.current_interaction_character_id = context.actor.id;
+    await save.storage.writeJson('game_data/runtime_state.json', nextState);
+    if (withinCommit) await withinCommit();
 
-  return { conversation, state: nextState };
+    return { conversation, state: nextState };
+  });
 }
 
 function companionCalloutConflict(message) {
@@ -1370,83 +1433,6 @@ export async function runDungeonCompanionCallout({
   return { conversation: nextConversation, prompt, milestone_situation: milestoneSituation };
 }
 
-export async function editConversationUserMessage({
-  root,
-  characterId = 'lina',
-  messageIndex,
-  content,
-  now = new Date().toISOString(),
-  chatProvider = defaultChatProvider,
-  emotionProvider = defaultEmotionProvider,
-  workRecordRecallProvider = defaultWorkRecordRecallProvider,
-  promptPrewarmProvider = defaultPromptPrewarmProvider,
-  conversationContinuationProvider = defaultConversationContinuationProvider,
-  conversationCutoffProvider = defaultConversationCutoffProvider,
-  stageMoveAgreementProvider = defaultStageMoveAgreementProvider,
-  stageMoveDestinationProvider = defaultStageMoveDestinationProvider,
-  stageMoveCutoffProvider = defaultStageMoveCutoffProvider,
-  stageMoveOpeningProvider = defaultStageMoveOpeningProvider,
-  characterSpeechConstraints = [],
-  onEmotion,
-  onAssistantComplete,
-  onStageMove
-}) {
-  if (!root) throw new Error('root is required');
-  const normalizedIndex = Math.trunc(Number(messageIndex));
-  if (!Number.isInteger(normalizedIndex) || normalizedIndex < 0) throw new Error('messageIndex must be a non-negative integer');
-  const playerInput = String(content ?? '').trim();
-  if (!playerInput) throw new Error('content is required');
-
-  const inventory = await loadInventory({ root });
-  if (!(inventory.items ?? []).some((item) => item.item_id === CONVERSATION_EDIT_ITEM_ID && Number(item.quantity ?? 0) > 0)) {
-    throw new Error('conversation_edit_item_required');
-  }
-
-  const actor = resolveDialogueActor(characterId);
-  const actorId = actor.id;
-  const state = await readJson(root, 'game_data/runtime_state.json');
-  const previousConversation = await readConversationIfExists(root, state.last_conversation_id);
-  const activeConversation = resolveActiveConversation({ state, characterId: actorId, conversation: previousConversation });
-  if (!activeConversation) throw new Error('active conversation not found');
-  const previousMessages = activeConversation.messages ?? [];
-  if (!previousMessages[normalizedIndex] || previousMessages[normalizedIndex].role !== 'user') throw new Error('messageIndex must point to a user message');
-
-  const rewoundConversation = {
-    ...activeConversation,
-    updated_at: now,
-    messages: previousMessages.slice(0, normalizedIndex)
-  };
-  await writeJson(root, conversationLogPath(activeConversation.id), rewoundConversation);
-
-  const result = await runConversationTurn({
-    root,
-    id: activeConversation.id,
-    characterId: actorId,
-    playerInput,
-    now,
-    chatProvider,
-    emotionProvider,
-    workRecordRecallProvider,
-    promptPrewarmProvider,
-    conversationContinuationProvider,
-    conversationCutoffProvider,
-    stageMoveAgreementProvider,
-    stageMoveDestinationProvider,
-    stageMoveCutoffProvider,
-    stageMoveOpeningProvider,
-    postTurnStatePolicy: academyPostTurnStatePolicy,
-    characterSpeechConstraints,
-    onEmotion,
-    onAssistantComplete,
-    onStageMove
-  });
-  return {
-    ...result,
-    edited_message_index: normalizedIndex,
-    rewound_from_message_count: previousMessages.length
-  };
-}
-
 function giftReactionError(message, { statusCode, errorCode }) {
   const error = new Error(message);
   error.statusCode = statusCode;
@@ -1539,7 +1525,13 @@ export async function runConversationGiftReaction({
     playerInput: null
   });
 
-  const reactionText = String(await chatProvider({ prompt, state, profile: promptProfile, playerInput: null }) ?? '').trim();
+  let reactionText;
+  try {
+    reactionText = String(await chatProvider({ prompt, state, profile: promptProfile, playerInput: null }) ?? '').trim();
+  } catch (error) {
+    if (error?.errorCode !== LLM_EMPTY_UTTERANCE_ERROR_CODE) throw error;
+    reactionText = '';
+  }
   if (!reactionText) {
     throw giftReactionError('gift reaction generation produced no text', {
       statusCode: 503,
@@ -1595,7 +1587,8 @@ export async function runConversationTurn({
   onEmotion,
   onAssistantComplete,
   onStageMove,
-  postTurnStatePolicy
+  postTurnStatePolicy,
+  settlement = NO_SETTLEMENT
 }) {
   assertPostTurnStatePolicy(postTurnStatePolicy);
   if (!root) throw new Error('root is required');
@@ -1609,6 +1602,7 @@ export async function runConversationTurn({
   // The utterance every prompt and provider sees (null for an event turn) and the line the record keeps.
   const playerInput = playerEventLine === undefined ? spokenPlayerInput : null;
   const recordedPlayerLine = playerEventLine === undefined ? spokenPlayerInput : playerEventLine;
+  const save = captureSave({ root });
   const requestedConversationId = id == null ? null : assertValidConversationId(id);
   const promptRoutingHubContext = normalizeRoutingHubContext(routingHubContext);
   // The graduation guide (routing week-50) is a hub-only overlay: it presents the top-N characters and judges
@@ -1630,12 +1624,14 @@ export async function runConversationTurn({
     readSkillsFile(root, actorId),
     listJson(root, `${actor.basePath}/memory`),
     listMarkdownRecords(root, `${actor.basePath}/work_records`),
-    readConversationIfExists(root, state.last_conversation_id),
+    readConversationIfExists(root, requestedConversationId ?? state.last_conversation_id),
     loadWorldSettings({ root })
   ]);
   mergeDialogueActorFlagsIntoState({ state, actor, flagsFile: flags });
 
-  const resolvedActiveConversation = resolveActiveConversation({ state, characterId: actorId, providedId: requestedConversationId, conversation: previousConversation });
+  const resolvedActiveConversation = requestedConversationId === null
+    ? resolveActiveConversation({ state, characterId: actorId, conversation: previousConversation })
+    : requireContinuedConversation({ conversationId: requestedConversationId, characterId: actorId, conversation: previousConversation });
   const activeConversation = promptRoutingHubContext === undefined
     ? resolvedActiveConversation
     : resolveRoutingHubActiveConversation({
@@ -1666,7 +1662,7 @@ export async function runConversationTurn({
   // inherit the injected source_type but be written in the field shape (location_id / time_slot), which
   // finalization's stage-descriptor guard then rejects. Fail fast BEFORE any provider call or record write so
   // a route that forgets to inject the scene cannot corrupt the conversation log. A routing hub turn overrides
-  // source_type to the hub type and is exempt; field / event / new_game / loop turns keep a non-injected
+  // source_type to the hub type and is exempt; field / event / new_game turns keep a non-injected
   // source_type and are byte-for-byte unaffected.
   if (
     promptRoutingHubContext === undefined
@@ -1736,6 +1732,10 @@ export async function runConversationTurn({
     { role: 'user', content: recordedPlayerLine },
     { role: 'assistant', content: generatedAssistantText, ...emotion }
   ];
+  // Every utterance that follows the reply within this turn is prompted from these: the history before the turn, then
+  // the player's utterance and the reply once each. provisionalMessages already holds both, so it is never the
+  // history here.
+  const followUpReplyPromptArgs = { ...promptArgs, generatedAssistantText };
   let continueConversation;
   let continuationPrompt = null;
   let continuationModelResponse = null;
@@ -1748,6 +1748,82 @@ export async function runConversationTurn({
   let graduationGuideSelectionJudgment = null;
   let graduationGuideSelection = null;
   let nextMessages;
+  let routingDestinationResult = null;
+  let routingDestinationJudgment = null;
+  // A normal-week hub turn judges the destination first, on the player's utterance and the guide's reply together. A
+  // decided destination (the title included) is the send-off: the conversation closes with the transition reply, and
+  // neither the continuation judgment nor the cutoff reply runs. Only an undecided turn goes on to the continuation
+  // judgment below.
+  if (promptRoutingHubContext !== undefined && promptRoutingGraduationGuideContext === undefined) {
+    assertRoutingDestinationProvider(routingDestinationProvider);
+    // Week-filtered candidate set (single source): an event week offers only the fixed event + the
+    // neutral exit; a non-event week offers the current catalog plus the gated destinations this hub context
+    // has unlocked. The prompt, the provider hint, and the accepted set all read the same filtered list so
+    // they cannot drift — and the unlock (fail-closed) reads from the same stored hub context throughout.
+    const weekRoutingDestinations = routingDestinationsForState(state, promptRoutingHubContext.unlocked_gated_destination_ids ?? []);
+    const routingDestinationPrompt = buildCharacterPrompt({
+      ...promptArgs,
+      currentConversation: provisionalMessages,
+      playerInput: null,
+      turnType: 'routing_destination_selection',
+      destinations: weekRoutingDestinations
+    });
+    const routingDestinationModelResponse = await routingDestinationProvider({
+      prompt: routingDestinationPrompt,
+      state,
+      profile: promptProfile,
+      playerInput,
+      generatedAssistantText,
+      currentConversation: provisionalMessages,
+      destinations: weekRoutingDestinations
+    });
+    const routingDestination = parseRoutingDestinationAnswer(routingDestinationModelResponse, weekRoutingDestinations);
+    routingDestinationJudgment = {
+      prompt: routingDestinationPrompt,
+      model_response: String(routingDestinationModelResponse ?? '').trim(),
+      decided: routingDestination !== null,
+      destination_id: routingDestination?.id ?? null
+    };
+    if (routingDestination) {
+      assertRoutingTransitionProvider(routingTransitionProvider);
+      const routingTransitionPrompt = buildCharacterPrompt({
+        ...followUpReplyPromptArgs,
+        turnType: 'routing_transition_reply',
+        routingDestination
+      });
+      const routingTransitionAssistantText = String(await routingTransitionProvider({
+        prompt: routingTransitionPrompt,
+        state,
+        profile: promptProfile,
+        playerInput,
+        emotion,
+        generatedAssistantText,
+        currentConversation: provisionalMessages,
+        destination: routingDestination
+      }) ?? '').trim();
+      if (!routingTransitionAssistantText) throw new Error('routing transition reply is required');
+      onAssistantComplete?.({ content: routingTransitionAssistantText, emotion });
+      const routingDestinationNarration = buildRoutingDestinationNarration(routingDestination);
+      nextMessages = [
+        ...provisionalMessages,
+        { role: 'assistant', content: routingTransitionAssistantText, ...emotion },
+        { role: 'system', content: routingDestinationNarration }
+      ];
+      routingDestinationJudgment = {
+        ...routingDestinationJudgment,
+        destination_label: routingDestination.label,
+        transition_prompt: routingTransitionPrompt,
+        transition_assistant_text: routingTransitionAssistantText,
+        narration: routingDestinationNarration
+      };
+      routingDestinationResult = {
+        destination_id: routingDestination.id,
+        destination_label: routingDestination.label,
+        transition_assistant_text: routingTransitionAssistantText,
+        narration: routingDestinationNarration
+      };
+    }
+  }
   if (promptRoutingGraduationGuideContext !== undefined) {
     // Graduation guide turn (routing week 50): the partner-selection judgment REPLACES the continuation
     // judgment. The guide conversation continues until the player picks one of the presented characters — it
@@ -1839,10 +1915,8 @@ export async function runConversationTurn({
     if (achieved) {
       assertErrandWrapUpProvider(errandWrapUpProvider);
       wrapUpPrompt = buildCharacterPrompt({
-        ...promptArgs,
-        currentConversation: provisionalMessages,
-        turnType: 'errand_wrap_up_reply',
-        generatedAssistantText
+        ...followUpReplyPromptArgs,
+        turnType: 'errand_wrap_up_reply'
       });
       wrapUpAssistantText = String(await errandWrapUpProvider({
         prompt: wrapUpPrompt,
@@ -1911,10 +1985,8 @@ export async function runConversationTurn({
     if (achieved) {
       assertStudyCircleWrapUpProvider(studyCircleWrapUpProvider);
       wrapUpPrompt = buildCharacterPrompt({
-        ...promptArgs,
-        currentConversation: provisionalMessages,
-        turnType: 'study_circle_wrap_up_reply',
-        generatedAssistantText
+        ...followUpReplyPromptArgs,
+        turnType: 'study_circle_wrap_up_reply'
       });
       wrapUpAssistantText = String(await studyCircleWrapUpProvider({
         prompt: wrapUpPrompt,
@@ -1949,6 +2021,8 @@ export async function runConversationTurn({
       wrap_up_prompt: wrapUpPrompt,
       wrap_up_assistant_text: wrapUpAssistantText
     };
+  } else if (routingDestinationResult) {
+    continueConversation = true;
   } else {
     continuationPrompt = buildCharacterPrompt({
       ...promptArgs,
@@ -1964,9 +2038,8 @@ export async function runConversationTurn({
     });
     continueConversation = parseConversationContinuationChoice(continuationModelResponse);
     cutoffPrompt = continueConversation ? null : buildCharacterPrompt({
-      ...promptArgs,
-      turnType: 'conversation_cutoff_reply',
-      generatedAssistantText
+      ...followUpReplyPromptArgs,
+      turnType: 'conversation_cutoff_reply'
     });
     cutoffAssistantText = continueConversation ? null : await conversationCutoffProvider({
       prompt: cutoffPrompt,
@@ -1986,81 +2059,8 @@ export async function runConversationTurn({
     ];
   }
   let stageMove = null;
-  let routingDestinationResult = null;
-  let routingDestinationJudgment = null;
   let postTurnPromptArgs = promptArgs;
-  if (continueConversation && promptRoutingHubContext !== undefined && promptRoutingGraduationGuideContext === undefined) {
-    assertRoutingDestinationProvider(routingDestinationProvider);
-    // Week-filtered candidate set (single source): an event week offers only the fixed event + the
-    // neutral exit; a non-event week offers the current catalog plus the gated destinations this hub context
-    // has unlocked. The prompt, the provider hint, and the accepted set all read the same filtered list so
-    // they cannot drift — and the unlock (fail-closed) reads from the same stored hub context throughout.
-    const weekRoutingDestinations = routingDestinationsForState(state, promptRoutingHubContext.unlocked_gated_destination_ids ?? []);
-    const routingDestinationPrompt = buildCharacterPrompt({
-      ...promptArgs,
-      currentConversation: provisionalMessages,
-      playerInput: null,
-      turnType: 'routing_destination_selection',
-      destinations: weekRoutingDestinations
-    });
-    const routingDestinationModelResponse = await routingDestinationProvider({
-      prompt: routingDestinationPrompt,
-      state,
-      profile: promptProfile,
-      playerInput,
-      generatedAssistantText,
-      currentConversation: provisionalMessages,
-      destinations: weekRoutingDestinations
-    });
-    const routingDestination = parseRoutingDestinationAnswer(routingDestinationModelResponse, weekRoutingDestinations);
-    routingDestinationJudgment = {
-      prompt: routingDestinationPrompt,
-      model_response: String(routingDestinationModelResponse ?? '').trim(),
-      decided: routingDestination !== null,
-      destination_id: routingDestination?.id ?? null
-    };
-    if (routingDestination) {
-      assertRoutingTransitionProvider(routingTransitionProvider);
-      const routingTransitionPrompt = buildCharacterPrompt({
-        ...promptArgs,
-        currentConversation: provisionalMessages,
-        turnType: 'routing_transition_reply',
-        generatedAssistantText,
-        routingDestination
-      });
-      const routingTransitionAssistantText = String(await routingTransitionProvider({
-        prompt: routingTransitionPrompt,
-        state,
-        profile: promptProfile,
-        playerInput,
-        emotion,
-        generatedAssistantText,
-        currentConversation: provisionalMessages,
-        destination: routingDestination
-      }) ?? '').trim();
-      if (!routingTransitionAssistantText) throw new Error('routing transition reply is required');
-      onAssistantComplete?.({ content: routingTransitionAssistantText, emotion });
-      const routingDestinationNarration = buildRoutingDestinationNarration(routingDestination);
-      nextMessages = [
-        ...provisionalMessages,
-        { role: 'assistant', content: routingTransitionAssistantText, ...emotion },
-        { role: 'system', content: routingDestinationNarration }
-      ];
-      routingDestinationJudgment = {
-        ...routingDestinationJudgment,
-        destination_label: routingDestination.label,
-        transition_prompt: routingTransitionPrompt,
-        transition_assistant_text: routingTransitionAssistantText,
-        narration: routingDestinationNarration
-      };
-      routingDestinationResult = {
-        destination_id: routingDestination.id,
-        destination_label: routingDestination.label,
-        transition_assistant_text: routingTransitionAssistantText,
-        narration: routingDestinationNarration
-      };
-    }
-  } else if (continueConversation && postTurnStatePolicy.stageMoveEnabled && promptRoutingGraduationGuideContext === undefined) {
+  if (continueConversation && postTurnStatePolicy.stageMoveEnabled && promptRoutingHubContext === undefined) {
     const stageMoveRecentConversation = recentStageMoveConversation(provisionalMessages);
     const stageMoveAgreementPrompt = buildCharacterPrompt({
       ...promptArgs,
@@ -2102,10 +2102,8 @@ export async function runConversationTurn({
       const stageMoveDestination = parseStageMoveDestinationAnswer(rawStageMoveDestination, destinations);
       if (stageMoveDestination) {
         const stageMoveCutoffPrompt = buildCharacterPrompt({
-          ...promptArgs,
-          currentConversation: provisionalMessages,
-          turnType: 'stage_move_cutoff_reply',
-          generatedAssistantText
+          ...followUpReplyPromptArgs,
+          turnType: 'stage_move_cutoff_reply'
         });
         const stageMoveCutoffAssistantText = String(await stageMoveCutoffProvider({
           prompt: stageMoveCutoffPrompt,
@@ -2223,7 +2221,7 @@ export async function runConversationTurn({
     ? academyWeekSnapshotOfConversation(activeConversation)
     : academyWeekSnapshotFromState(state, { routingHub: promptRoutingHubContext !== undefined });
   const conversation = {
-    id: activeConversation?.id ?? requestedConversationId ?? assertValidConversationId(makeConversationId(now)),
+    id: activeConversation?.id ?? assertValidConversationId(makeConversationId(now)),
     character_id: actorId,
     character_name: promptRoutingHubContext !== undefined ? promptProfile.display_name : activeConversation?.character_name ?? promptProfile.display_name,
     created_at: activeConversation?.created_at ?? now,
@@ -2253,9 +2251,12 @@ export async function runConversationTurn({
         }),
     conversation_actor_context: conversationActorContext,
     ...(promptRoutingHubContext !== undefined ? { routing_hub: promptRoutingHubContext } : {}),
+    // The gift gate belongs to the conversation, not to one turn: every turn carries it on.
+    ...(Object.hasOwn(activeConversation ?? {}, 'gift_given') ? { gift_given: activeConversation.gift_given } : {}),
     prompt,
     // A graduation guide, errand, or study circle turn records its judgment in place of the
-    // continuation judgment (each replaces it). Every other turn keeps the continuation record byte-for-byte.
+    // continuation judgment (each replaces it). Every other turn keeps the continuation record; a turn that decided a
+    // routing destination never asked, so its prompt and response are null.
     ...(promptRoutingGraduationGuideContext !== undefined
       ? { graduation_guide_judgment: graduationGuideSelectionJudgment }
       : errandJudgmentContext !== undefined
@@ -2289,11 +2290,23 @@ export async function runConversationTurn({
     ...(stageMove ? { stage_move: stageMove } : {}),
     messages: nextMessages
   };
-  await writeJson(root, conversationLogPath(conversation.id), conversation);
-
-  const nextState = postTurnStatePolicy(state, { conversation, actorId, stageMove });
-  if (!nextState || typeof nextState !== 'object') throw new Error('postTurnStatePolicy must return state');
-  await writeJson(root, 'game_data/runtime_state.json', nextState);
+  // The turn lands on the save as it stands after the model has answered: the policy changes only what the turn owns.
+  const nextState = await save.commit(async () => {
+    if (activeConversation === null) {
+      await assertConversationIdIsNew({ storage: save.storage, conversationId: conversation.id });
+    } else if ((await save.storage.readJsonIfExists(conversationLogPath(conversation.id)))?.discarded_after_work_record_id) {
+      // A finalization retry holds no conversation, so this one can have ended while the model was answering.
+      throw conversationConflict(`the conversation has already ended: ${conversation.id}`, 'ROUTING_TURN_CONTEXT_MISMATCH');
+    }
+    const currentState = await save.storage.readJson('game_data/runtime_state.json');
+    mergeDialogueActorFlagsIntoState({ state: currentState, actor, flagsFile: await save.storage.readJson(`${actor.basePath}/flags.json`) });
+    const turnedState = postTurnStatePolicy(currentState, { conversation, actorId, stageMove });
+    if (!turnedState || typeof turnedState !== 'object') throw new Error('postTurnStatePolicy must return state');
+    await save.storage.writeJson(conversationLogPath(conversation.id), conversation);
+    await save.storage.writeJson('game_data/runtime_state.json', turnedState);
+    await settlement.run({ state: turnedState, conversation });
+    return turnedState;
+  }, { undo: ['game_data/runtime_state.json', conversationLogPath(conversation.id), ...settlement.undo] });
 
   const prewarm = prewarmPrompt
     ? await runPromptPrewarm({
@@ -2348,87 +2361,6 @@ async function discardConversationContent({ root, conversation, workRecordId, ac
     prompt_discarded: true,
     messages: []
   });
-}
-
-function mergeConcurrentTrainingState(nextState, latestState) {
-  if (!latestState || typeof latestState !== 'object') return nextState;
-  const latestHasTrainingProgress = latestState.training_actions_used !== undefined || latestState.training_actions_limit !== undefined;
-  if (!latestHasTrainingProgress) return nextState;
-  const trainingScreens = new Set(['training', 'academy-training', 'academy-map']);
-  const merged = {
-    ...nextState,
-    training_actions_used: latestState.training_actions_used,
-    training_actions_limit: latestState.training_actions_limit ?? nextState.training_actions_limit
-  };
-  if (trainingScreens.has(latestState.current_screen) && latestState.current_interaction_character_id == null) {
-    merged.current_screen = latestState.current_screen;
-  }
-  return merged;
-}
-
-function mergeConcurrentProgressionState(nextState, latestState) {
-  if (!latestState || typeof latestState !== 'object') return nextState;
-  const merged = { ...nextState };
-  const latestElapsedWeeks = Number.isFinite(latestState.elapsed_weeks) ? latestState.elapsed_weeks : null;
-  const nextElapsedWeeks = Number.isFinite(nextState.elapsed_weeks) ? nextState.elapsed_weeks : null;
-  if (latestElapsedWeeks !== null || nextElapsedWeeks !== null) {
-    if (latestElapsedWeeks === null) {
-      merged.elapsed_weeks = nextElapsedWeeks;
-    } else if (nextElapsedWeeks === null) {
-      merged.elapsed_weeks = latestElapsedWeeks;
-    } else {
-      merged.elapsed_weeks = Math.max(nextElapsedWeeks, latestElapsedWeeks);
-    }
-  }
-  if (merged.ending_started === undefined && latestState.ending_started !== undefined) {
-    merged.ending_started = latestState.ending_started;
-  }
-  if (merged.ending_completed === undefined && latestState.ending_completed !== undefined) {
-    merged.ending_completed = latestState.ending_completed;
-  }
-  if (latestState.ending_started === true) merged.ending_started = true;
-  if (latestState.ending_completed === true) merged.ending_completed = true;
-  if (
-    latestState.ending_character_id != null
-    && (latestState.ending_started === true || latestState.ending_completed === true || merged.ending_started === true || merged.ending_completed === true)
-  ) {
-    merged.ending_character_id = latestState.ending_character_id;
-  }
-  return merged;
-}
-
-function mergeConcurrentInteractionState(nextState, latestState, finalizedConversationId = null) {
-  if (!latestState || typeof latestState !== 'object') return nextState;
-  if (latestState.current_interaction_character_id == null) return nextState;
-  if (finalizedConversationId && latestState.last_conversation_id === finalizedConversationId) return nextState;
-  const merged = {
-    ...nextState,
-    current_screen: latestState.current_screen ?? nextState.current_screen,
-    current_location_id: latestState.current_location_id ?? nextState.current_location_id,
-    current_location_visible_situation: latestState.current_location_visible_situation ?? nextState.current_location_visible_situation,
-    current_interaction_character_id: latestState.current_interaction_character_id,
-    pending_interaction_context: latestState.pending_interaction_context ?? null,
-    last_conversation_id: latestState.last_conversation_id ?? nextState.last_conversation_id
-  };
-  if (nextState.global_flags || latestState.global_flags) {
-    merged.global_flags = {
-      ...(latestState.global_flags ?? {}),
-      ...(nextState.global_flags ?? {})
-    };
-  }
-  if (nextState.event_flag_sources || latestState.event_flag_sources) {
-    merged.event_flag_sources = {
-      ...(latestState.event_flag_sources ?? {}),
-      ...(nextState.event_flag_sources ?? {})
-    };
-  }
-  if (nextState.event_completion_sources || latestState.event_completion_sources) {
-    merged.event_completion_sources = {
-      ...(latestState.event_completion_sources ?? {}),
-      ...(nextState.event_completion_sources ?? {})
-    };
-  }
-  return merged;
 }
 
 // The explicit finalization policy for a dialogue actor kind: which post-turn provider set runs. Keeping it a
@@ -2495,7 +2427,7 @@ function resolveConversationFinalizationPolicy(actor, conversation) {
 
 // Finalization progress phases (block-boundary vocabulary for the in-turn SSE loading-screen constellation).
 // One drained job emits this closed set in order: memory update → skill-necessity → work-record draft →
-// the grouped field/relation/affinity/MP state effects → the state+work-record commit and atomic promotion.
+// the grouped field/relation/affinity/MP judgments → the commit that applies all of them.
 // The grouping keeps a multi-job drain within the constellation's 13-edge cap; any phase outside the set is a
 // programming error and fail-fasts (no silent drop).
 export const FINALIZATION_PROGRESS_PHASES = Object.freeze(['memory', 'skill', 'work_record', 'state_effects', 'commit']);
@@ -2512,11 +2444,163 @@ export function reportFinalizationProgress(progressReporter, phase, characterId)
   progressReporter({ phase, character_id: characterId });
 }
 
-export async function finalizeConversation({
+// Finalizes a conversation in two steps: the model answers everything first and nothing is written, then one journaled
+// commit applies the answers to the save as it stands at that moment. What the player changed while the model was
+// answering stays, and only what the finalization owns is written: the actor's records and affinity, the flags, the
+// rewards and the money, the reserve line, the logs, the conversation record and this conversation's queued job.
+//
+//   leaveInteraction      the conversation ends with it: the save stands in no conversation afterwards.
+//   keepLastConversation  last_conversation_id stays where it is (the retry of an older conversation).
+//   settlement            what the caller settles in the same commit (NO_SETTLEMENT).
+//
+// A failure leaves the save as it was. The returned state is the applied one, before the settlement and with the job.
+export async function finalizeConversation(args) {
+  return await runOutsideRoutingReadScope(() => trackFinalization(() => finalizeConversationOnSave(args)));
+}
+
+async function finalizeConversationOnSave({
   root,
   conversationId,
   characterId = 'lina',
   now = new Date().toISOString(),
+  leaveInteraction = false,
+  keepLastConversation = false,
+  settlement = NO_SETTLEMENT,
+  progressReporter = null,
+  ...generation
+}) {
+  if (!root) throw new Error('root is required');
+  if (!conversationId) throw new Error('conversationId is required');
+  if (progressReporter != null && typeof progressReporter !== 'function') {
+    throw new Error('progressReporter must be a function when provided');
+  }
+  const normalizedConversationId = assertValidConversationId(conversationId);
+  const actor = resolveDialogueActor(characterId);
+  const save = captureSave({ root });
+  const generated = await generateConversationFinalization({ ...generation, save, conversationId: normalizedConversationId, actor, now, progressReporter });
+  if (settlement.prepare) {
+    const { validator } = await readFinalizationOnSave({ storage: save.storage, conversationId: normalizedConversationId, actor, generated });
+    await settlement.prepare({ acceptedMemory: validator.accepted_memory[0] ?? null });
+  }
+  const result = await save.commit(
+    () => applyConversationFinalization({ save, conversationId: normalizedConversationId, actor, now, generated, leaveInteraction, keepLastConversation, settlement }),
+    {
+      undo: async () => [...await conversationFinalizationFiles({ storage: save.storage, conversationId: normalizedConversationId, actor, generated }), ...settlement.undo],
+      journal: normalizedConversationId
+    }
+  );
+  reportFinalizationProgress(progressReporter, 'commit', result.conversation.character_id);
+  return result;
+}
+
+async function readConversationToFinalize({ storage, conversationId }) {
+  const conversation = await storage.readJson(conversationLogPath(conversationId));
+  if (conversation.discarded_after_work_record_id) throw new Error(`conversation already finalized: ${conversationId}`);
+  return conversation;
+}
+
+// The save's state with the actor's flag file merged in.
+async function readStateWithActorFlags({ storage, actor }) {
+  const state = await storage.readJson('game_data/runtime_state.json');
+  mergeDialogueActorFlagsIntoState({ state, actor, flagsFile: await storage.readJsonIfExists(`${actor.basePath}/flags.json`) });
+  return state;
+}
+
+function validateFinalizedRecords({ state, conversation, workRecordId, memoryUpdate, skillUpdate, workRecordUpdate }) {
+  const academyWeekSnapshot = academyWeekSnapshotOfConversation(conversation);
+  const workRecordDraft = {
+    ...(workRecordUpdate.work_record ?? workRecordUpdate),
+    id: workRecordId,
+    source_conversation_id: conversation.id,
+    work_record_id: workRecordId,
+    academy_week_number: academyWeekSnapshot.academy_week_number,
+    academy_elapsed_weeks_at_start: academyWeekSnapshot.academy_elapsed_weeks_at_start
+  };
+  return validateConversationRecordUpdates({
+    sourceType: 'dialogue',
+    state,
+    memoryRecord: normalizeMemoryRecordForSave({ memoryUpdate, conversation, workRecordId }),
+    skillRecord: skillUpdate.skipped ? null : { ...(skillUpdate.skill_record ?? skillUpdate), visibility: 'character_known', source_conversation_id: conversation.id, work_record_id: workRecordId },
+    workRecordDraft,
+    flagUpdateCandidates: workRecordDraft.flag_update_candidates ?? workRecordUpdate.flag_update_candidates ?? []
+  });
+}
+
+// The field-anchored judgments (stage flags and their rewards, event flags, participant overrides, completions), each
+// judged on what the ones before it accepted. Called twice: while generating, with the model as the providers and a
+// storage that writes nothing, and while applying, with the model's answers as the providers and the save. A flag that
+// is no candidate any more on the save as it stands then is rejected there; one that became a candidate meanwhile was
+// never asked about and stays as it is.
+async function runFieldJudgments({ root, storage, state, conversation, workRecordId, validator, finalizationPolicy, providers, now }) {
+  const stageFlagJudgment = await judgeStageFlagsAfterConversation({
+    root: storage,
+    state,
+    conversation,
+    workRecordId,
+    stageFlagJudgmentProvider: providers.stageFlagJudgmentProvider,
+    now
+  });
+  const stageReward = await grantInventoryRewards({ root, storage, rewards: collectAcceptedStageFlagRewards(stageFlagJudgment) });
+  const { inventory } = stageReward;
+  const stateWithStageFlags = applyAcceptedStageFlags(applyAcceptedFlags(state, validator), stageFlagJudgment);
+  if (!finalizationPolicy.runEventJudgments) {
+    // Explicit hub-conversation skip of the event-flag / participant-override / completion judgments: no LM
+    // call, no event_*_judgments log written, and no event flag / source / completion write to state.
+    const eventSkip = { accepted: [], rejected: [], skipped: true, reason: finalizationPolicy.eventSkipReason };
+    return {
+      stageFlagJudgment,
+      stageReward,
+      eventFlagJudgment: { ...eventSkip },
+      eventParticipantOverrideJudgment: { ...eventSkip },
+      eventCompletionJudgment: { ...eventSkip },
+      state: applyAcceptedEventCompletions(stateWithStageFlags, eventSkip)
+    };
+  }
+  const eventFlagJudgment = await judgeEventFlagsAfterConversation({
+    root: storage,
+    state: stateWithStageFlags,
+    inventory,
+    conversation,
+    workRecordId,
+    eventFlagJudgmentProvider: providers.eventFlagJudgmentProvider,
+    now
+  });
+  const stateAfterStageAndEvent = applyAcceptedEventFlags(stateWithStageFlags, eventFlagJudgment);
+  const eventParticipantOverrideJudgment = await judgeEventParticipantOverridesAfterConversation({
+    root: storage,
+    state: stateAfterStageAndEvent,
+    inventory,
+    conversation,
+    workRecordId,
+    eventParticipantOverrideJudgmentProvider: providers.eventParticipantOverrideJudgmentProvider,
+    now
+  });
+  const stateAfterParticipantOverrides = applyAcceptedEventParticipantOverrides(stateAfterStageAndEvent, eventParticipantOverrideJudgment);
+  const eventCompletionJudgment = await judgeEventCompletionsAfterConversation({
+    root: storage,
+    state: stateAfterParticipantOverrides,
+    conversation,
+    workRecordId,
+    eventCompletionJudgmentProvider: providers.eventCompletionJudgmentProvider,
+    now
+  });
+  return {
+    stageFlagJudgment,
+    stageReward,
+    eventFlagJudgment,
+    eventParticipantOverrideJudgment,
+    eventCompletionJudgment,
+    state: applyAcceptedEventCompletions(stateAfterParticipantOverrides, eventCompletionJudgment)
+  };
+}
+
+// Everything the model decides about the conversation, read off the save without writing to it. Every answer is parsed
+// here, so an invalid one fails before the commit.
+async function generateConversationFinalization({
+  save,
+  conversationId,
+  actor,
+  now,
   memoryUpdateProvider = defaultMemoryUpdateProvider,
   skillNecessityProvider = defaultSkillNecessityProvider,
   skillUpdateProvider = defaultSkillUpdateProvider,
@@ -2530,36 +2614,23 @@ export async function finalizeConversation({
   enemyHostilityProvider = defaultEnemyHostilityProvider,
   affinityDeltaProvider,
   mpReserveProvider,
-  finalStateTransform = null,
   preservePrefixClusterOrder = false,
-  progressReporter = null
+  progressReporter
 }) {
-  if (!root) throw new Error('root is required');
-  if (!conversationId) throw new Error('conversationId is required');
-  if (progressReporter != null && typeof progressReporter !== 'function') {
-    throw new Error('progressReporter must be a function when provided');
-  }
-  const normalizedConversationId = assertValidConversationId(conversationId);
-
-  const state = await readJson(root, 'game_data/runtime_state.json');
-  const conversation = await readJson(root, conversationLogPath(normalizedConversationId));
-  if (conversation.discarded_after_work_record_id) throw new Error(`conversation already finalized: ${normalizedConversationId}`);
-  const actor = resolveDialogueActor(characterId);
-  const actorId = actor.id;
+  const { root } = save;
+  const storage = { ...save.storage, writeJson: async () => {} };
+  const conversation = await readConversationToFinalize({ storage, conversationId });
+  const state = await readStateWithActorFlags({ storage, actor });
   const finalizationPolicy = resolveConversationFinalizationPolicy(actor, conversation);
-  const actorFlagsFile = await readJsonIfExists(root, `${actor.basePath}/flags.json`);
-  mergeDialogueActorFlagsIntoState({ state, actor, flagsFile: actorFlagsFile });
   const workRecordId = `wr_${conversation.id}`;
-  const academyWeekSnapshot = academyWeekSnapshotOfConversation(conversation);
 
   let memoryUpdate;
   let skillNecessity;
   let workRecordUpdate;
   if (preservePrefixClusterOrder) {
-    // Serial common-prefix cluster (routing atomic finalize). Its block boundaries are the only place a
-    // finalization progress reporter fires the memory/skill/work_record phases — emitted here because these
-    // awaits are already serial, so no ordering is introduced for the UI. The non-routing Promise.all branch
-    // below is never serialized for progress: it carries no reporter.
+    // Serial common-prefix cluster. Its block boundaries are the only place a finalization progress reporter fires the
+    // memory/skill/work_record phases — emitted here because these awaits are already serial, so no ordering is
+    // introduced for the UI. The Promise.all branch below is never serialized for progress: it carries no reporter.
     memoryUpdate = await memoryUpdateProvider({ conversation, state, workRecordId, now });
     reportFinalizationProgress(progressReporter, 'memory', conversation.character_id);
     skillNecessity = await skillNecessityProvider({ conversation, state, workRecordId, now });
@@ -2573,459 +2644,284 @@ export async function finalizeConversation({
       workRecordProvider({ conversation, state, workRecordId, now })
     ]);
   }
-  const normalizedSkillNecessity = {
-    necessary: skillNecessity?.necessary === true ? true : skillNecessity?.necessary === false ? false : null,
-    raw_answer: String(skillNecessity?.raw_answer ?? '').trim(),
-    source_conversation_id: conversation.id,
-    work_record_id: workRecordId
-  };
-  const skillUpdate = normalizedSkillNecessity.necessary === true
+  const necessary = skillNecessity?.necessary === true ? true : skillNecessity?.necessary === false ? false : null;
+  const skillUpdate = necessary === true
     ? await skillUpdateProvider({ conversation, state, workRecordId, now })
     : {
       skipped: true,
-      reason: normalizedSkillNecessity.necessary === false ? 'no_decisive_behavior_change' : 'invalid_skill_necessity_answer',
-      raw_answer: normalizedSkillNecessity.raw_answer,
+      reason: necessary === false ? 'no_decisive_behavior_change' : 'invalid_skill_necessity_answer',
+      raw_answer: String(skillNecessity?.raw_answer ?? '').trim(),
       source_conversation_id: conversation.id,
       work_record_id: workRecordId
     };
-  await writeJson(root, `game_data/logs/memory_updates/${conversation.id}.json`, memoryUpdate);
-  await writeJson(root, `game_data/logs/skill_updates/${conversation.id}.json`, skillUpdate);
-  await writeJson(root, `game_data/logs/work_record_updates/${conversation.id}.json`, workRecordUpdate);
 
-  const memoryRecord = normalizeMemoryRecordForSave({ memoryUpdate, conversation, workRecordId });
-  const skillRecord = skillUpdate.skipped ? null : { ...(skillUpdate.skill_record ?? skillUpdate), visibility: 'character_known', source_conversation_id: conversation.id, work_record_id: workRecordId };
-  const workRecordDraft = {
-    ...(workRecordUpdate.work_record ?? workRecordUpdate),
-    id: workRecordId,
-    source_conversation_id: conversation.id,
-    work_record_id: workRecordId,
-    academy_week_number: academyWeekSnapshot.academy_week_number,
-    academy_elapsed_weeks_at_start: academyWeekSnapshot.academy_elapsed_weeks_at_start
-  };
-  const validator = validateConversationRecordUpdates({
-    sourceType: 'dialogue',
-    state,
-    memoryRecord,
-    skillRecord,
-    workRecordDraft,
-    flagUpdateCandidates: workRecordDraft.flag_update_candidates ?? workRecordUpdate.flag_update_candidates ?? []
-  });
-  await writeJson(root, `game_data/logs/validator/${conversation.id}.json`, validator);
-  // Explicit finalization marker, persisted immediately after the validator log. Routing hub entry uses the
-  // pair to classify runtime_state.last_conversation_id when its validator log is absent: no marker means an
-  // opening that was never finalized (a legitimate runtime state → conversation_without_memory), a marker
-  // without its validator log means a finalized conversation whose validator was lost (corrupt → fail-fast).
-  // Writing the marker after the validator makes a crash between the two land on the finalized side
-  // (validator present, marker absent), never on the corrupt side.
-  await writeJson(root, `game_data/logs/finalization/${conversation.id}.json`, {
-    conversation_id: conversation.id,
-    work_record_id: workRecordId,
-    finalized_at: now
-  });
-
-  const acceptedMemory = validator.accepted_memory[0] ?? null;
-  const acceptedSkill = validator.accepted_skills[0] ?? null;
-  if (acceptedMemory) {
-    const memoryActor = resolveDialogueActor(acceptedMemory.character_id);
-    await writeJson(root, `${memoryActor.basePath}/memory/${acceptedMemory.id}.json`, acceptedMemory);
-    await pruneFilesToLimit(root, `${memoryActor.basePath}/memory`, '.json');
-  }
-  if (acceptedSkill) await appendSkillRecord({ root, characterId: acceptedSkill.character_id, skillRecord: acceptedSkill });
-
-  // Field-anchored side effects (stage flags/rewards, event flags/participant overrides/completions, money).
-  // These run for character/creature exactly as before; a homunculus policy skips the whole region — no
-  // judgments, no inventory/state mutations, and no logs — keeping only the accepted work-record flags on
-  // state so finalization writes memory/work-record + affinity only.
-  let stageFlagJudgment;
-  let stageRewardUpdate;
-  let eventFlagJudgment;
-  let eventParticipantOverrideJudgment;
-  let eventCompletionJudgment;
-  let moneyUpdate;
-  let stateAfterParticipantOverrides;
+  let field = null;
+  let money = null;
   if (finalizationPolicy.runFieldJudgments) {
-    stageFlagJudgment = await judgeStageFlagsAfterConversation({
+    field = await runFieldJudgments({
       root,
+      storage,
       state,
       conversation,
       workRecordId,
-      stageFlagJudgmentProvider,
+      validator: validateFinalizedRecords({ state, conversation, workRecordId, memoryUpdate, skillUpdate, workRecordUpdate }),
+      finalizationPolicy,
+      providers: { stageFlagJudgmentProvider, eventFlagJudgmentProvider, eventParticipantOverrideJudgmentProvider, eventCompletionJudgmentProvider },
       now
     });
-    const stateAfterCommittedStageFlags = applyAcceptedStageFlags(state, stageFlagJudgment);
-    if ((stageFlagJudgment.accepted?.length ?? 0) > 0) {
-      await writeJson(root, 'game_data/runtime_state.json', stateAfterCommittedStageFlags);
-    }
-    stageRewardUpdate = await grantInventoryRewards({
-      root,
-      rewards: collectAcceptedStageFlagRewards(stageFlagJudgment)
-    });
-    await writeJson(root, `game_data/logs/stage_reward_updates/${conversation.id}.json`, {
-      conversation_id: conversation.id,
-      work_record_id: workRecordId,
-      granted_rewards: stageRewardUpdate.granted_rewards,
-      before_inventory: stageRewardUpdate.before_inventory,
-      inventory: stageRewardUpdate.inventory,
-      updated_at: now
-    });
-
-    const currentInventory = stageRewardUpdate.inventory;
-    const stateWithStageFlags = applyAcceptedStageFlags(applyAcceptedFlags(state, validator), stageFlagJudgment);
-    if (finalizationPolicy.runEventJudgments) {
-      eventFlagJudgment = await judgeEventFlagsAfterConversation({
-        root,
-        state: stateWithStageFlags,
-        inventory: currentInventory,
-        conversation,
-        workRecordId,
-        eventFlagJudgmentProvider,
-        now
-      });
-      const stateAfterStageAndEvent = applyAcceptedEventFlags(stateWithStageFlags, eventFlagJudgment);
-      eventParticipantOverrideJudgment = await judgeEventParticipantOverridesAfterConversation({
-        root,
-        state: stateAfterStageAndEvent,
-        inventory: currentInventory,
-        conversation,
-        workRecordId,
-        eventParticipantOverrideJudgmentProvider,
-        now
-      });
-      stateAfterParticipantOverrides = applyAcceptedEventParticipantOverrides(stateAfterStageAndEvent, eventParticipantOverrideJudgment);
-      eventCompletionJudgment = await judgeEventCompletionsAfterConversation({
-        root,
-        state: stateAfterParticipantOverrides,
-        conversation,
-        workRecordId,
-        eventCompletionJudgmentProvider,
-        now
-      });
-    } else {
-      // Explicit hub-conversation skip of the event-flag / participant-override / completion judgments: no LM
-      // call, no event_*_judgments log written, and no event flag / source / completion write to state. Stage
-      // flags (empty-candidate at the hub) still applied above, so the money/affinity path continues from the
-      // same stage-applied state a non-event field conversation would.
-      const eventSkip = { skipped: true, reason: finalizationPolicy.eventSkipReason };
-      eventFlagJudgment = { accepted: [], rejected: [], ...eventSkip };
-      eventParticipantOverrideJudgment = { accepted: [], rejected: [], ...eventSkip };
-      eventCompletionJudgment = { accepted: [], rejected: [], ...eventSkip };
-      stateAfterParticipantOverrides = stateWithStageFlags;
-    }
-    const moneyDeltaPrompt = buildMoneyDeltaPrompt({ conversation, workRecordId, currentMoney: currentInventory.money });
-    const rawMoneyDelta = await moneyDeltaProvider({
-      prompt: moneyDeltaPrompt,
-      conversation,
-      state,
-      workRecordId,
-      now,
-      currentMoney: currentInventory.money
-    });
-    const moneyDelta = parseMoneyDeltaAnswer(rawMoneyDelta);
-    const moneyUpdatePath = `game_data/logs/money_updates/${conversation.id}.json`;
-    const appliedMoney = await applyPlayerMoneyDelta({
-      root,
-      conversationId: conversation.id,
-      delta: moneyDelta
-    });
-    const priorMoneyUpdate = appliedMoney.already_applied
-      ? await readJsonIfExists(root, moneyUpdatePath)
-      : null;
-    moneyUpdate = {
-      conversation_id: conversation.id,
-      work_record_id: workRecordId,
-      raw_answer: String(rawMoneyDelta ?? '').trim(),
-      delta: priorMoneyUpdate?.delta ?? appliedMoney.delta,
-      before_money: priorMoneyUpdate?.before_money ?? appliedMoney.before_money,
-      after_money: priorMoneyUpdate?.after_money ?? appliedMoney.after_money,
-      already_applied: appliedMoney.already_applied === true,
-      prompt: moneyDeltaPrompt,
-      updated_at: now
-    };
-    await writeJson(root, moneyUpdatePath, moneyUpdate);
-  } else {
-    const fieldSkip = { skipped: true, reason: finalizationPolicy.fieldSkipReason };
-    stageFlagJudgment = { accepted: [], rejected: [], ...fieldSkip };
-    eventFlagJudgment = { accepted: [], rejected: [], ...fieldSkip };
-    eventParticipantOverrideJudgment = { accepted: [], rejected: [], ...fieldSkip };
-    eventCompletionJudgment = { accepted: [], rejected: [], ...fieldSkip };
-    stageRewardUpdate = { conversation_id: conversation.id, work_record_id: workRecordId, ...fieldSkip, updated_at: now };
-    moneyUpdate = { conversation_id: conversation.id, work_record_id: workRecordId, ...fieldSkip, updated_at: now };
-    stateAfterParticipantOverrides = applyAcceptedFlags(state, validator);
+    const currentMoney = field.stageReward.inventory.money;
+    const prompt = buildMoneyDeltaPrompt({ conversation, workRecordId, currentMoney });
+    const raw = await moneyDeltaProvider({ prompt, conversation, state, workRecordId, now, currentMoney });
+    money = { prompt, raw, delta: parseMoneyDeltaAnswer(raw) };
   }
 
-  let buddyEstablished = false;
-  let enemyEstablished = false;
-  let buddyUpdate;
-  let enemyUpdate;
-  const buddyPolicy = finalizationPolicy.relationship.buddy;
-  const enemyPolicy = finalizationPolicy.relationship.enemy;
-  if (buddyPolicy.mode === 'skip') {
-    buddyUpdate = {
-      conversation_id: conversation.id,
-      work_record_id: workRecordId,
-      character_id: conversation.character_id,
-      character_name: conversation.character_name ?? null,
-      skipped: true,
-      reason: buddyPolicy.reason,
-      updated_at: now
-    };
-  } else {
-    const buddyPrompt = buildBuddyAgreementPrompt({ conversation, workRecordId });
-    const rawBuddyAgreement = await buddyAgreementProvider({
-      prompt: buddyPrompt,
-      conversation,
-      state,
-      workRecordId,
-      now,
-      characterId: conversation.character_id,
-      characterName: conversation.character_name ?? null
-    });
-    buddyEstablished = parseBooleanOnlyAnswer(rawBuddyAgreement);
-    buddyUpdate = {
-      conversation_id: conversation.id,
-      work_record_id: workRecordId,
-      character_id: conversation.character_id,
-      character_name: conversation.character_name ?? null,
-      flag: buddyFlagId(conversation.character_id),
-      established: buddyEstablished,
-      raw_answer: String(rawBuddyAgreement ?? '').trim(),
-      prompt: buddyPrompt,
-      updated_at: now
-    };
-  }
-  if (enemyPolicy.mode === 'skip') {
-    enemyUpdate = {
-      conversation_id: conversation.id,
-      work_record_id: workRecordId,
-      character_id: conversation.character_id,
-      character_name: conversation.character_name ?? null,
-      skipped: true,
-      reason: enemyPolicy.reason,
-      updated_at: now
-    };
-  } else {
-    const enemyPrompt = buildEnemyHostilityPrompt({ conversation, workRecordId });
-    const rawEnemyHostility = await enemyHostilityProvider({
-      prompt: enemyPrompt,
-      conversation,
-      state,
-      workRecordId,
-      now,
-      characterId: conversation.character_id,
-      characterName: conversation.character_name ?? null
-    });
-    enemyEstablished = parseBooleanOnlyAnswer(rawEnemyHostility);
-    enemyUpdate = {
-      conversation_id: conversation.id,
-      work_record_id: workRecordId,
-      character_id: conversation.character_id,
-      character_name: conversation.character_name ?? null,
-      flag: enemyFlagId(conversation.character_id),
-      established: enemyEstablished,
-      raw_answer: String(rawEnemyHostility ?? '').trim(),
-      prompt: enemyPrompt,
-      updated_at: now
-    };
-  }
-  // A relation emits its log artifact per its `writeLog` policy: character and creature write both logs even
-  // when the relation is skipped (a `skipped:true` record), a homunculus writes only the buddy log. A judged
-  // relation always writes.
-  if (buddyPolicy.writeLog) {
-    await writeJson(root, `game_data/logs/buddy_updates/${conversation.id}.json`, buddyUpdate);
-  }
-  if (enemyPolicy.writeLog) {
-    await writeJson(root, `game_data/logs/enemy_updates/${conversation.id}.json`, enemyUpdate);
-  }
-
-  let affinityUpdate;
-  if (finalizationPolicy.affinity.mode === 'skip') {
-    affinityUpdate = {
-      conversation_id: conversation.id,
-      work_record_id: workRecordId,
-      character_id: conversation.character_id,
-      character_name: conversation.character_name ?? null,
-      skipped: true,
-      reason: finalizationPolicy.affinity.reason,
-      updated_at: now
-    };
-  } else if (finalizationPolicy.affinity.mode === 'character') {
-    if (typeof affinityDeltaProvider !== 'function') throw new Error('affinityDeltaProvider is required');
-    const affinityPrompt = buildAffinityDeltaPrompt({ conversation, workRecordId });
-    const rawAffinityDelta = await affinityDeltaProvider({
-      prompt: affinityPrompt,
-      conversation,
-      state,
-      workRecordId,
-      now,
-      characterId: conversation.character_id,
-      characterName: conversation.character_name ?? null
-    });
-    const conversationDelta = parseAffinityDeltaAnswer(rawAffinityDelta);
-    const buddyDelta = buddyEstablished ? BUDDY_AFFINITY_DELTA : 0;
-    const enemyDelta = enemyEstablished ? ENEMY_AFFINITY_DELTA : 0;
-    const affinityUpdatePath = `game_data/logs/affinity_updates/${conversation.id}.json`;
-    const appliedAffinity = await applyCharacterAffinityDelta({
-      root,
-      characterId: conversation.character_id,
-      conversationId: conversation.id,
-      conversationDelta,
-      buddyDelta,
-      enemyDelta
-    });
-    const priorAffinityUpdate = appliedAffinity.already_applied
-      ? await readJsonIfExists(root, affinityUpdatePath)
-      : null;
-    affinityUpdate = {
-      conversation_id: conversation.id,
-      work_record_id: workRecordId,
-      character_id: conversation.character_id,
-      character_name: conversation.character_name ?? null,
-      raw_answer: String(rawAffinityDelta ?? '').trim(),
-      conversation_delta: priorAffinityUpdate?.conversation_delta ?? appliedAffinity.conversation_delta,
-      buddy_delta: priorAffinityUpdate?.buddy_delta ?? appliedAffinity.buddy_delta,
-      enemy_delta: priorAffinityUpdate?.enemy_delta ?? appliedAffinity.enemy_delta,
-      total_delta: priorAffinityUpdate?.total_delta ?? appliedAffinity.total_delta,
-      before_affinity: priorAffinityUpdate?.before_affinity ?? appliedAffinity.before_affinity,
-      after_affinity: priorAffinityUpdate?.after_affinity ?? appliedAffinity.after_affinity,
-      already_applied: appliedAffinity.already_applied === true,
-      prompt: affinityPrompt,
-      updated_at: now
-    };
-  } else if (finalizationPolicy.affinity.mode === 'homunculus') {
-    // Homunculus affinity: the same ±10 conversation-end judgment, applied to the homunculus's own affinity
-    // path (opening at 50) with the same 0..100 clamp. A homunculus can be made a buddy, so buddy establishment
-    // adds the same +10 buddy delta as a character; it can never be an enemy, so there is no enemy delta. This
-    // affinity update IS a homunculus finalization write, so its log is written.
-    if (typeof affinityDeltaProvider !== 'function') throw new Error('affinityDeltaProvider is required');
-    const affinityPrompt = buildAffinityDeltaPrompt({ conversation, workRecordId });
-    const rawAffinityDelta = await affinityDeltaProvider({
-      prompt: affinityPrompt,
-      conversation,
-      state,
-      workRecordId,
-      now,
-      characterId: conversation.character_id,
-      characterName: conversation.character_name ?? null
-    });
-    const conversationDelta = parseAffinityDeltaAnswer(rawAffinityDelta);
-    const buddyDelta = buddyEstablished ? BUDDY_AFFINITY_DELTA : 0;
-    const affinityUpdatePath = `game_data/logs/affinity_updates/${conversation.id}.json`;
-    const appliedAffinity = await applyHomunculusAffinityDelta({
-      root,
-      homunculusId: conversation.character_id,
-      conversationId: conversation.id,
-      conversationDelta,
-      buddyDelta
-    });
-    const priorAffinityUpdate = appliedAffinity.already_applied
-      ? await readJsonIfExists(root, affinityUpdatePath)
-      : null;
-    affinityUpdate = {
-      conversation_id: conversation.id,
-      work_record_id: workRecordId,
-      character_id: conversation.character_id,
-      character_name: conversation.character_name ?? null,
-      raw_answer: String(rawAffinityDelta ?? '').trim(),
-      conversation_delta: priorAffinityUpdate?.conversation_delta ?? appliedAffinity.conversation_delta,
-      buddy_delta: priorAffinityUpdate?.buddy_delta ?? appliedAffinity.buddy_delta,
-      total_delta: priorAffinityUpdate?.total_delta ?? appliedAffinity.total_delta,
-      before_affinity: priorAffinityUpdate?.before_affinity ?? appliedAffinity.before_affinity,
-      after_affinity: priorAffinityUpdate?.after_affinity ?? appliedAffinity.after_affinity,
-      already_applied: appliedAffinity.already_applied === true,
-      prompt: affinityPrompt,
-      updated_at: now
-    };
-  } else {
-    throw new Error(`unsupported finalization affinity mode: ${finalizationPolicy.affinity.mode}`);
-  }
-  await writeJson(root, `game_data/logs/affinity_updates/${conversation.id}.json`, affinityUpdate);
-
-  // MP reserve line: the same conversation-end reflection seam as affinity, but it authors the
-  // companion behavior line the actor wants (0..100 percent, overwritten each conversation). It runs for
-  // any actor that can join a run as a dungeon companion — the selectable roster and active homunculi —
-  // and is skipped for the routing persona and creatures. The parse is strict: a non-integer / out-of-range
-  // answer fails fast, never silently keeping the old line.
-  let mpReserveUpdate;
-  if (finalizationPolicy.mpReserve.mode === 'skip') {
-    mpReserveUpdate = {
-      conversation_id: conversation.id,
-      work_record_id: workRecordId,
-      character_id: conversation.character_id,
-      character_name: conversation.character_name ?? null,
-      skipped: true,
-      reason: finalizationPolicy.mpReserve.reason,
-      updated_at: now
-    };
-  } else if (finalizationPolicy.mpReserve.mode === 'judge') {
-    if (typeof mpReserveProvider !== 'function') throw new Error('mpReserveProvider is required');
-    const beforePercent = mpReservePercentFor(await loadMpReserveSurface({ root }), conversation.character_id);
-    const mpReservePrompt = buildMpReservePrompt({ conversation, workRecordId, currentReservePercent: beforePercent });
-    const rawMpReserve = await mpReserveProvider({
-      prompt: mpReservePrompt,
+  // The judgments about the actor of the conversation: the prompt, the model's answer and what it means, or null where
+  // the policy asks nothing.
+  const judgeActor = async ({ prompt, provider, parse, extra = {} }) => {
+    const raw = await provider({
+      prompt,
       conversation,
       state,
       workRecordId,
       now,
       characterId: conversation.character_id,
       characterName: conversation.character_name ?? null,
-      currentReservePercent: beforePercent
+      ...extra
     });
-    const afterPercent = parseMpReservePercentAnswer(rawMpReserve);
-    await setMpReservePercent({ root, characterId: conversation.character_id, percent: afterPercent });
+    return { prompt, raw, value: parse(raw) };
+  };
+  const buddy = finalizationPolicy.relationship.buddy.mode === 'skip' ? null : await judgeActor({
+    prompt: buildBuddyAgreementPrompt({ conversation, workRecordId }),
+    provider: buddyAgreementProvider,
+    parse: parseBooleanOnlyAnswer
+  });
+  const enemy = finalizationPolicy.relationship.enemy.mode === 'skip' ? null : await judgeActor({
+    prompt: buildEnemyHostilityPrompt({ conversation, workRecordId }),
+    provider: enemyHostilityProvider,
+    parse: parseBooleanOnlyAnswer
+  });
+  let affinity = null;
+  if (finalizationPolicy.affinity.mode !== 'skip') {
+    if (typeof affinityDeltaProvider !== 'function') throw new Error('affinityDeltaProvider is required');
+    affinity = await judgeActor({
+      prompt: buildAffinityDeltaPrompt({ conversation, workRecordId }),
+      provider: affinityDeltaProvider,
+      parse: parseAffinityDeltaAnswer
+    });
+  }
+  // MP reserve line: the companion behavior line the actor wants (0..100 percent, overwritten each conversation), for any
+  // actor that can join a run as a dungeon companion. The parse is strict: a non-integer / out-of-range answer fails
+  // fast, never silently keeping the old line.
+  let mpReserve = null;
+  if (finalizationPolicy.mpReserve.mode === 'judge') {
+    if (typeof mpReserveProvider !== 'function') throw new Error('mpReserveProvider is required');
+    const currentReservePercent = mpReservePercentFor(await loadMpReserveSurface({ storage }), conversation.character_id);
+    mpReserve = await judgeActor({
+      prompt: buildMpReservePrompt({ conversation, workRecordId, currentReservePercent }),
+      provider: mpReserveProvider,
+      parse: parseMpReservePercentAnswer,
+      extra: { currentReservePercent }
+    });
+  }
+  // All field/relation/affinity/MP-reserve judgments are decided by here — one grouped boundary before the commit.
+  reportFinalizationProgress(progressReporter, 'state_effects', conversation.character_id);
+  return { workRecordId, finalizationPolicy, memoryUpdate, skillUpdate, workRecordUpdate, field, money, buddy, enemy, affinity, mpReserve };
+}
+
+const FINALIZATION_LOG_DIRS = Object.freeze([
+  'memory_updates',
+  'skill_updates',
+  'work_record_updates',
+  'validator',
+  'finalization',
+  'stage_flag_judgments',
+  'stage_reward_updates',
+  'event_flag_judgments',
+  'event_participant_override_judgments',
+  'event_completion_judgments',
+  'money_updates',
+  'buddy_updates',
+  'enemy_updates',
+  'affinity_updates',
+  'mp_reserve_updates'
+]);
+
+// The conversation and the state as the save stands, and the generated records that are accepted on them.
+async function readFinalizationOnSave({ storage, conversationId, actor, generated }) {
+  const { workRecordId, memoryUpdate, skillUpdate, workRecordUpdate } = generated;
+  const conversation = await readConversationToFinalize({ storage, conversationId });
+  const state = await readStateWithActorFlags({ storage, actor });
+  return { conversation, state, validator: validateFinalizedRecords({ state, conversation, workRecordId, memoryUpdate, skillUpdate, workRecordUpdate }) };
+}
+
+// Every path applyConversationFinalization writes on the save as it stands, but for the settlement's own.
+async function conversationFinalizationFiles({ storage, conversationId, actor, generated }) {
+  const { state, validator } = await readFinalizationOnSave({ storage, conversationId, actor, generated });
+  const leavesOf = (characterIds, leaf) => [...new Set(characterIds.filter(Boolean))].map((characterId) => `${resolveDialogueActor(characterId).basePath}/${leaf}`);
+  return [
+    'game_data/runtime_state.json',
+    'game_data/player_inventory.json',
+    'game_data/mp_reserve.json',
+    conversationLogPath(conversationId),
+    ...FINALIZATION_LOG_DIRS.map((dir) => `game_data/logs/${dir}/${conversationId}.json`),
+    ...leavesOf(validator.accepted_memory.map((record) => record.character_id), 'memory'),
+    ...leavesOf(validator.accepted_skills.map((record) => record.character_id), 'skills.json'),
+    ...leavesOf([
+      actor.id,
+      state.current_buddy_character_id,
+      ...(Array.isArray(state.current_enemy_character_ids) ? state.current_enemy_character_ids : []),
+      ...validator.accepted_flags.map((candidate) => candidate.character_id)
+    ], 'flags.json'),
+    `${actor.basePath}/work_records`,
+    ...(generated.affinity === null ? [] : [`${actor.basePath}/affinity.json`])
+  ];
+}
+
+// Applies the generated answers to the save as it stands, inside the save section.
+async function applyConversationFinalization({ save, conversationId, actor, now, generated, leaveInteraction, keepLastConversation, settlement }) {
+  const { root, storage } = save;
+  const { workRecordId, finalizationPolicy, memoryUpdate, skillUpdate, workRecordUpdate } = generated;
+  const { conversation, state, validator } = await readFinalizationOnSave({ storage, conversationId, actor, generated });
+  const writeLog = (dir, value) => storage.writeJson(`game_data/logs/${dir}/${conversation.id}.json`, value);
+  const updateHead = { conversation_id: conversation.id, work_record_id: workRecordId };
+  const actorHead = { ...updateHead, character_id: conversation.character_id, character_name: conversation.character_name ?? null };
+
+  await writeLog('memory_updates', memoryUpdate);
+  await writeLog('skill_updates', skillUpdate);
+  await writeLog('work_record_updates', workRecordUpdate);
+  await writeLog('validator', validator);
+  // Explicit finalization marker. Routing hub entry uses the pair to classify runtime_state.last_conversation_id when its
+  // validator log is absent: no marker means an opening that was never finalized (a legitimate runtime state →
+  // conversation_without_memory), a marker without its validator log means a finalized conversation whose validator was
+  // lost (corrupt → fail-fast).
+  await writeLog('finalization', { ...updateHead, finalized_at: now });
+
+  const acceptedMemory = validator.accepted_memory[0] ?? null;
+  const acceptedSkill = validator.accepted_skills[0] ?? null;
+  if (acceptedMemory) {
+    const memoryActor = resolveDialogueActor(acceptedMemory.character_id);
+    await storage.writeJson(`${memoryActor.basePath}/memory/${acceptedMemory.id}.json`, acceptedMemory);
+    await pruneFilesToLimit(root, `${memoryActor.basePath}/memory`, '.json');
+  }
+  if (acceptedSkill) await appendSkillRecord({ root, characterId: acceptedSkill.character_id, skillRecord: acceptedSkill });
+
+  // Field-anchored side effects run for character/creature; a homunculus policy skips the whole region — no judgments,
+  // no inventory/state mutations, and no logs — keeping only the accepted work-record flags on state.
+  let field;
+  let stageRewardUpdate;
+  let moneyUpdate;
+  if (finalizationPolicy.runFieldJudgments) {
+    const answered = (judgment) => async () => judgment.raw_result;
+    field = await runFieldJudgments({
+      root,
+      storage,
+      state,
+      conversation,
+      workRecordId,
+      validator,
+      finalizationPolicy,
+      providers: {
+        stageFlagJudgmentProvider: answered(generated.field.stageFlagJudgment),
+        eventFlagJudgmentProvider: answered(generated.field.eventFlagJudgment),
+        eventParticipantOverrideJudgmentProvider: answered(generated.field.eventParticipantOverrideJudgment),
+        eventCompletionJudgmentProvider: answered(generated.field.eventCompletionJudgment)
+      },
+      now
+    });
+    stageRewardUpdate = field.stageReward;
+    await writeLog('stage_reward_updates', { ...updateHead, ...stageRewardUpdate, updated_at: now });
+    const appliedMoney = await applyPlayerMoneyDelta({ root, storage, conversationId: conversation.id, delta: generated.money.delta });
+    const priorMoneyUpdate = appliedMoney.already_applied
+      ? await storage.readJsonIfExists(`game_data/logs/money_updates/${conversation.id}.json`)
+      : null;
+    moneyUpdate = {
+      ...updateHead,
+      raw_answer: String(generated.money.raw ?? '').trim(),
+      delta: priorMoneyUpdate?.delta ?? appliedMoney.delta,
+      before_money: priorMoneyUpdate?.before_money ?? appliedMoney.before_money,
+      after_money: priorMoneyUpdate?.after_money ?? appliedMoney.after_money,
+      already_applied: appliedMoney.already_applied === true,
+      prompt: generated.money.prompt,
+      updated_at: now
+    };
+    await writeLog('money_updates', moneyUpdate);
+  } else {
+    const fieldSkip = { skipped: true, reason: finalizationPolicy.fieldSkipReason };
+    const judgmentSkip = { accepted: [], rejected: [], ...fieldSkip };
+    field = {
+      stageFlagJudgment: { ...judgmentSkip },
+      eventFlagJudgment: { ...judgmentSkip },
+      eventParticipantOverrideJudgment: { ...judgmentSkip },
+      eventCompletionJudgment: { ...judgmentSkip },
+      state: applyAcceptedEventCompletions(applyAcceptedFlags(state, validator), judgmentSkip)
+    };
+    stageRewardUpdate = { ...updateHead, ...fieldSkip, updated_at: now };
+    moneyUpdate = { ...updateHead, ...fieldSkip, updated_at: now };
+  }
+
+  // A relation emits its log artifact per its `writeLog` policy: character and creature write both logs even
+  // when the relation is skipped (a `skipped:true` record), a homunculus writes only the buddy log. A judged
+  // relation always writes.
+  const relationUpdate = ({ policy, judged, flagId }) => (judged === null
+    ? { ...actorHead, skipped: true, reason: policy.reason, updated_at: now }
+    : {
+      ...actorHead,
+      flag: flagId(conversation.character_id),
+      established: judged.value,
+      raw_answer: String(judged.raw ?? '').trim(),
+      prompt: judged.prompt,
+      updated_at: now
+    });
+  const { buddy: buddyPolicy, enemy: enemyPolicy } = finalizationPolicy.relationship;
+  const buddyEstablished = generated.buddy?.value === true;
+  const enemyEstablished = generated.enemy?.value === true;
+  const buddyUpdate = relationUpdate({ policy: buddyPolicy, judged: generated.buddy, flagId: buddyFlagId });
+  const enemyUpdate = relationUpdate({ policy: enemyPolicy, judged: generated.enemy, flagId: enemyFlagId });
+  if (buddyPolicy.writeLog) await writeLog('buddy_updates', buddyUpdate);
+  if (enemyPolicy.writeLog) await writeLog('enemy_updates', enemyUpdate);
+
+  const affinityUpdate = await applyGeneratedAffinity({ root, storage, conversation, actorHead, finalizationPolicy, judged: generated.affinity, buddyEstablished, enemyEstablished, now });
+  await writeLog('affinity_updates', affinityUpdate);
+
+  let mpReserveUpdate;
+  if (generated.mpReserve === null) {
+    mpReserveUpdate = { ...actorHead, skipped: true, reason: finalizationPolicy.mpReserve.reason, updated_at: now };
+  } else {
+    const beforePercent = mpReservePercentFor(await loadMpReserveSurface({ storage }), conversation.character_id);
+    await setMpReservePercent({ storage, characterId: conversation.character_id, percent: generated.mpReserve.value });
     mpReserveUpdate = {
-      conversation_id: conversation.id,
-      work_record_id: workRecordId,
-      character_id: conversation.character_id,
-      character_name: conversation.character_name ?? null,
-      raw_answer: String(rawMpReserve ?? '').trim(),
+      ...actorHead,
+      raw_answer: String(generated.mpReserve.raw ?? '').trim(),
       before_percent: beforePercent,
-      after_percent: afterPercent,
-      prompt: mpReservePrompt,
+      after_percent: generated.mpReserve.value,
+      prompt: generated.mpReserve.prompt,
       updated_at: now
     };
     // Only an actual judgment writes a log file (matching money / buddy / enemy, which write no log for
     // an actor kind they do not apply to); the skipped record stays in the return object only.
-    await writeJson(root, `game_data/logs/mp_reserve_updates/${conversation.id}.json`, mpReserveUpdate);
-  } else {
-    throw new Error(`unsupported finalization mp reserve mode: ${finalizationPolicy.mpReserve.mode}`);
+    await writeLog('mp_reserve_updates', mpReserveUpdate);
   }
 
-  // All field/relation/affinity/MP-reserve side effects (stage & event flags, money, buddy/enemy, affinity, MP
-  // reserve) are decided and their logs written by here — one grouped state-effects boundary before the state is
-  // assembled and committed.
-  reportFinalizationProgress(progressReporter, 'state_effects', conversation.character_id);
-  const stateAfterEventCompletions = applyAcceptedEventCompletions(stateAfterParticipantOverrides, eventCompletionJudgment);
-  let nextState = stateAfterEventCompletions;
-  if (buddyPolicy.mode === 'judge') {
-    nextState = applyBuddyAgreementToState(nextState, {
-      characterId: conversation.character_id,
-      established: buddyEstablished
-    });
+  let nextState = field.state;
+  if (generated.buddy !== null) {
+    nextState = applyBuddyAgreementToState(nextState, { characterId: conversation.character_id, established: buddyEstablished });
   }
-  if (enemyPolicy.mode === 'judge') {
-    nextState = applyEnemyHostilityToState(nextState, {
-      characterId: conversation.character_id,
-      established: enemyEstablished
-    });
+  if (generated.enemy !== null) {
+    nextState = applyEnemyHostilityToState(nextState, { characterId: conversation.character_id, established: enemyEstablished });
   }
-  nextState.last_conversation_id = conversation.id;
-  nextState.current_screen = 'academy-room';
-  nextState.current_interaction_character_id = null;
-  nextState.pending_interaction_context = null;
-  if (typeof finalStateTransform === 'function') {
-    nextState = finalStateTransform(nextState);
+  // The save may already stand in another conversation (the retry of an older one): that one stays the active one.
+  const standsInAnotherConversation = state.current_interaction_character_id != null && state.last_conversation_id != null;
+  if (!keepLastConversation && !standsInAnotherConversation) nextState.last_conversation_id = conversation.id;
+  if (leaveInteraction) {
+    nextState.current_interaction_character_id = null;
+    nextState.pending_interaction_context = null;
   }
   if (validator.accepted_work_record) {
-    const markdown = renderWorkRecordMarkdown({
-      id: workRecordId,
-      draft: validator.accepted_work_record
-    });
-    await writeText(root, `${actor.basePath}/work_records/${workRecordId}.md`, markdown);
+    await writeText(root, `${actor.basePath}/work_records/${workRecordId}.md`, renderWorkRecordMarkdown({ id: workRecordId, draft: validator.accepted_work_record }));
     await pruneFilesToLimit(root, `${actor.basePath}/work_records`, '.md');
   }
-
   const actorFlagWriteIds = [...new Set([
-    actorId,
+    actor.id,
     state.current_buddy_character_id,
     nextState.current_buddy_character_id,
     ...(Array.isArray(state.current_enemy_character_ids) ? state.current_enemy_character_ids : []),
@@ -3033,18 +2929,9 @@ export async function finalizeConversation({
     ...validator.accepted_flags.map((candidate) => candidate.character_id)
   ].filter(Boolean))];
   await Promise.all(actorFlagWriteIds.map((targetActorId) => writeDialogueActorFlagsFromState({ root, state: nextState, actorId: targetActorId })));
-  const latestState = await readJson(root, 'game_data/runtime_state.json');
-  nextState = mergeConcurrentTrainingState(nextState, latestState);
-  nextState = mergeConcurrentProgressionState(nextState, latestState);
-  nextState = mergeConcurrentInteractionState(nextState, latestState, conversation.id);
-  if (typeof finalStateTransform === 'function') {
-    nextState = finalStateTransform(nextState);
-  }
-  // Unconsumed routing-conversation pointer transform: applied ONCE at the terminal state, after every
-  // concurrent-state merge and the second finalStateTransform, before the sole terminal write. The routing hub
-  // consumes any prior pointer here (clears to null); an eligible finalization (field/errand/study_circle/
-  // dungeon/homunculus) overwrites the single slot with its own identity — never accumulating, never inferred.
-  // event/graduation/new_game and every other source_type keep the pointer untouched.
+  // Unconsumed routing-conversation pointer: the routing hub consumes any prior pointer (clears to null); an eligible
+  // finalization (field/errand/study_circle/dungeon/homunculus) overwrites the single slot with its own identity —
+  // never accumulating, never inferred. event/graduation/new_game and every other source_type keep the pointer untouched.
   if (conversation.source_type === ROUTING_HUB_SOURCE_TYPE) {
     nextState = clearUnconsumedRoutingConversationPointerInState(nextState);
     nextState = applyIntroducedPlayerNameToState(nextState, workRecordUpdate);
@@ -3055,12 +2942,66 @@ export async function finalizeConversation({
       terminalSignalAt: now
     });
   }
-  await writeJson(root, 'game_data/runtime_state.json', nextState);
+  const settledState = removePendingFinalizationInState(nextState, conversation.id);
+  await storage.writeJson('game_data/runtime_state.json', settledState);
   if (validator.accepted_work_record) {
-    await discardConversationContent({ root, conversation, workRecordId, academyWeekSnapshot });
+    await discardConversationContent({ root, conversation, workRecordId, academyWeekSnapshot: academyWeekSnapshotOfConversation(conversation) });
   }
+  await settlement.run({ state: settledState, conversation, moneyUpdate });
 
-  return { conversation, memory_update: memoryUpdate, skill_update: skillUpdate, work_record_update: workRecordUpdate, stage_reward_update: stageRewardUpdate, money_update: moneyUpdate, buddy_update: buddyUpdate, enemy_update: enemyUpdate, affinity_update: affinityUpdate, mp_reserve_update: mpReserveUpdate, validator, stage_flags: stageFlagJudgment, event_flags: eventFlagJudgment, event_participant_overrides: eventParticipantOverrideJudgment, event_completions: eventCompletionJudgment, state: nextState };
+  return {
+    conversation: await storage.readJson(conversationLogPath(conversation.id)),
+    memory_update: memoryUpdate,
+    skill_update: skillUpdate,
+    work_record_update: workRecordUpdate,
+    stage_reward_update: stageRewardUpdate,
+    money_update: moneyUpdate,
+    buddy_update: buddyUpdate,
+    enemy_update: enemyUpdate,
+    affinity_update: affinityUpdate,
+    mp_reserve_update: mpReserveUpdate,
+    validator,
+    stage_flags: field.stageFlagJudgment,
+    event_flags: field.eventFlagJudgment,
+    event_participant_overrides: field.eventParticipantOverrideJudgment,
+    event_completions: field.eventCompletionJudgment,
+    state: nextState,
+    finalization_status: 'completed'
+  };
+}
+
+// The ±10 conversation-end judgment on the actor's own affinity file, plus the buddy / enemy delta. A homunculus can be
+// made a buddy but never an enemy, so it has no enemy delta.
+async function applyGeneratedAffinity({ root, storage, conversation, actorHead, finalizationPolicy, judged, buddyEstablished, enemyEstablished, now }) {
+  const { mode, reason } = finalizationPolicy.affinity;
+  if (mode === 'skip') return { ...actorHead, skipped: true, reason, updated_at: now };
+  const deltas = {
+    conversationId: conversation.id,
+    conversationDelta: judged.value,
+    buddyDelta: buddyEstablished ? BUDDY_AFFINITY_DELTA : 0
+  };
+  let applied;
+  if (mode === 'character') {
+    applied = await applyCharacterAffinityDelta({ root, characterId: conversation.character_id, ...deltas, enemyDelta: enemyEstablished ? ENEMY_AFFINITY_DELTA : 0 });
+  } else if (mode === 'homunculus') {
+    applied = await applyHomunculusAffinityDelta({ storage, homunculusId: conversation.character_id, ...deltas });
+  } else {
+    throw new Error(`unsupported finalization affinity mode: ${mode}`);
+  }
+  const prior = applied.already_applied ? await storage.readJsonIfExists(`game_data/logs/affinity_updates/${conversation.id}.json`) : null;
+  return {
+    ...actorHead,
+    raw_answer: String(judged.raw ?? '').trim(),
+    conversation_delta: prior?.conversation_delta ?? applied.conversation_delta,
+    buddy_delta: prior?.buddy_delta ?? applied.buddy_delta,
+    ...(mode === 'character' ? { enemy_delta: prior?.enemy_delta ?? applied.enemy_delta } : {}),
+    total_delta: prior?.total_delta ?? applied.total_delta,
+    before_affinity: prior?.before_affinity ?? applied.before_affinity,
+    after_affinity: prior?.after_affinity ?? applied.after_affinity,
+    already_applied: applied.already_applied === true,
+    prompt: judged.prompt,
+    updated_at: now
+  };
 }
 
 // A hub conversation's work record states the name the player introduced in it (string) or that there was
@@ -3075,42 +3016,6 @@ function applyIntroducedPlayerNameToState(state, workRecordUpdate) {
     throw new Error('routing hub work record introduced_player_name must be a non-empty string or null');
   }
   return { ...state, [ROUTING_PERSONA_KNOWN_PLAYER_NAME_KEY]: name };
-}
-
-export async function finalizeConversationAtomic({
-  root,
-  conversationId,
-  finalStateTransform = null,
-  progressReporter = null,
-  ...args
-}) {
-  const result = await runOutsideRoutingReadScope(() => runAtomicFinalizationWithStaging({
-    root,
-    conversationId,
-    finalStateTransform,
-    finalizer: ({ root: stagingRoot, finalStateTransform: atomicFinalStateTransform }) => finalizeConversation({
-      ...args,
-      root: stagingRoot,
-      conversationId,
-      progressReporter,
-      finalStateTransform: atomicFinalStateTransform,
-      preservePrefixClusterOrder: true
-    })
-  }));
-  // The commit phase includes the atomic promotion (staging → live mutable root), which runs inside
-  // runAtomicFinalizationWithStaging after the finalizer returns. Only once it resolves is the block "live
-  // committed", so the commit boundary is emitted here, not from inside finalizeConversation on the staging root.
-  // The drained conversation's actor is a required invariant of a successful atomic finalize (the same
-  // conversation the first four phases were attributed to), so it is read from the result and asserted — never
-  // defaulted or substituted from an outer parameter.
-  if (progressReporter != null) {
-    const committedCharacterId = result?.conversation?.character_id;
-    if (!committedCharacterId) {
-      throw new Error('atomic finalization result is missing conversation.character_id for the commit progress phase');
-    }
-    reportFinalizationProgress(progressReporter, 'commit', committedCharacterId);
-  }
-  return result;
 }
 
 export async function getContinuityRecordStatus({ root, characterId = 'lina' }) {

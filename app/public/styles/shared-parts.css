@@ -344,20 +344,6 @@
   width: 100%;
 }
 
-.standee-frame {
-  min-height: 680px;
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  position: sticky;
-  top: 20px;
-  align-self: start;
-  background: var(--surface-standee-frame);
-  overflow: hidden;
-}
-
 .interaction-name-button {
   border: 0;
   background: transparent;
@@ -367,18 +353,6 @@
   text-decoration: underline;
   text-decoration-color: rgb(var(--c-gold) / 0.45);
   text-underline-offset: 4px;
-}
-
-.interaction-location-name-button {
-  color: var(--eyebrow);
-  font-size: var(--fs-popup);
-  line-height: 1.45;
-}
-
-.interaction-character-name-button {
-  font-size: var(--fs-popup);
-  line-height: 1.45;
-  font-weight: 700;
 }
 
 .interaction-name-button:hover,
@@ -461,31 +435,6 @@
   margin: 10px 0 0;
 }
 
-.interaction-character-block {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  border-top: 1px solid rgb(var(--c-gold) / 0.24);
-  padding-top: 14px;
-}
-
-.interaction-character-name {
-  color: var(--accent-gold);
-  font-size: var(--fs-body);
-  font-weight: 700;
-  line-height: 1.45;
-  margin-top: 12px;
-  text-align: center;
-}
-
-.interaction-character-parameters {
-  width: 100%;
-  margin-top: 12px;
-  display: grid;
-  gap: 10px;
-}
-
 .character-parameter-section {
   display: grid;
   gap: 7px;
@@ -533,10 +482,44 @@
   text-align: right;
 }
 
+/* Ability meters — replace the generic OS green bars with a value-coded fill
+   for EVERY parameter meter (character detail panels + player panels). The fill
+   color reflects the value tier (set via low/high/optimum in renderParameterGroup):
+   low = weak/cool, mid = gold, high = strong/warm — readable at a glance. */
 .character-parameter-item meter {
   grid-area: meter;
   width: 100%;
-  height: 7px;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-character-parameter-meter);
+  border: 1px solid var(--border-warm-soft);
+  overflow: hidden;
+}
+
+.character-parameter-item meter::-webkit-meter-bar {
+  background: var(--surface-character-parameter-meter);
+  border-radius: var(--radius-pill);
+  border: none;
+}
+
+/* high tier (value > high, contains optimum) */
+.character-parameter-item meter::-webkit-meter-optimum-value {
+  border-radius: var(--radius-pill);
+  background: var(--meter-strong);
+}
+
+/* mid tier (low < value <= high) */
+.character-parameter-item meter::-webkit-meter-suboptimum-value {
+  border-radius: var(--radius-pill);
+  background: var(--meter-mid);
+}
+
+/* low tier (value <= low) */
+.character-parameter-item meter::-webkit-meter-even-less-good-value {
+  border-radius: var(--radius-pill);
+  background: var(--meter-weak);
 }
 
 .llm-request-list,
@@ -565,33 +548,6 @@
   opacity: 0.68;
 }
 
-.stream-status {
-  color: var(--eyebrow);
-  font-size: var(--fs-xs);
-  letter-spacing: 0.04em;
-  margin: 10px 0 6px;
-}
-
-.chat-panel {
-  display: flex;
-  flex-direction: column;
-  min-height: 680px;
-}
-
-.message-stream {
-  height: 430px;
-  min-height: 430px;
-  max-height: 430px;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 14px;
-  border-radius: 14px;
-  background: var(--dev-bg-stream);
-  border: var(--border-session-status);
-}
-
 .chat-message {
   display: flex;
   align-items: flex-start;
@@ -612,10 +568,6 @@
   border-color: rgb(var(--c-gold) / 0.38);
   font-style: normal;
   max-width: min(760px, 88%);
-}
-
-.compact-row {
-  margin: 8px 0 10px;
 }
 
 .message-face {
@@ -677,21 +629,6 @@
   max-width: min(680px, 78%);
 }
 
-.message-edit-button {
-  display: block;
-  margin: 8px 0 0 auto;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: var(--fs-xs);
-  color: var(--dev-fg-edit-btn);
-  background: var(--dev-bg-edit-btn);
-  border-color: var(--dev-border-player-bubble);
-}
-
-.message-edit-button:hover:not(:disabled) {
-  background: var(--dev-bg-edit-btn-hover);
-}
-
 .message-speaker {
   display: block;
   margin-bottom: 4px;
@@ -701,22 +638,6 @@
 
 .message-bubble p {
   margin: 0;
-}
-
-.chat-composer {
-  display: block;
-  margin-top: 14px;
-  color: var(--accent-gold);
-  font-size: var(--fs-body);
-  font-weight: 700;
-}
-
-#academy-conversation-session-player-input {
-  font-family: inherit;
-  font-size: var(--fs-sm);
-  line-height: 1.7;
-  padding: 12px 14px;
-  resize: none;
 }
 
 /* 処理中通知（#conversation-processing-toast・showProcessingToast が visible を足して 1 秒で外す）: 枠も地も持たず、出ている

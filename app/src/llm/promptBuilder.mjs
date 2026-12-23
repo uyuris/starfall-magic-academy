@@ -173,7 +173,7 @@ function renderCreaturePromptLines(profile) {
     `種別: ${kindLabel}`,
     `棲み処: ${habitat}`,
     profile.hostility ? `敵対性: ${profile.hostility}` : null,
-    '学院所属者としてではなく、山林でまれに会話できる存在として振る舞う。'
+    '学園所属者としてではなく、山林でまれに会話できる存在として振る舞う。'
   ].filter(Boolean);
 }
 
@@ -267,6 +267,10 @@ export function buildCharacterPromptPrefix({ profile, scene, memories = [], skil
   ].filter((line) => line !== null).join('\n');
 }
 
+function followUpBoundaryInstruction(listener) {
+  return `先ほどの発言はすでに${listener}へ届いている。同じ文や仕草を冒頭に繰り返さず、その言葉が終わった直後の新しい一言だけを書く。`;
+}
+
 export function buildCharacterPrompt({ profile, scene, memories = [], skills = [], workRecords = [], currentConversation = [], eventContext = null, characterSpeechConstraints = [], conversationActorContext = null, openingGuidanceContext = null, playerInput, openingTurn = false, turnType = null, candidateWorkRecordIds = [], generatedAssistantText = '', destinations = [], routingDestination = null, graduationGuideCandidates = [], errandCondition = null, studyCircleCondition = null, giftItemName = null, giftItemDescription = null }) {
   const isOpeningTurn = openingTurn || turnType === 'opening';
   const openingGuidanceText = renderOpeningGuidanceContext(openingGuidanceContext);
@@ -287,7 +291,10 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
     : destinations.map((destination) => `${destination.location_name}: ${destination.location_id}`).join('\n');
   const routingDestinationTable = destinations.length === 0
     ? '- なし'
-    : destinations.map((destination) => `${destination.label}: ${destination.id} - ${destination.description}`).join('\n');
+    : destinations.map((destination) => {
+      const facilityText = destination.facility ? `この活動を行う学園内の場所は${destination.facility}。` : '';
+      return `${destination.label}: ${destination.id} - ${facilityText}${destination.description}`;
+    }).join('\n');
   const selectedRoutingDestinationText = routingDestination
     ? `${routingDestination.label}: ${routingDestination.description}`
     : '';
@@ -307,9 +314,9 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
       '出力はtrueもしくはfalseの1語だけとする。発話、地の文、括弧書きの振る舞い、理由、補足、ラベル、JSON、Markdownコードブロックは一切出力しない。'
     ].join('\n');
   } else if (turnType === 'conversation_cutoff_reply') {
-    finalInstruction = `${profile.display_name}として、この会話を切り上げる。現在の場面に自然に続く、会話を終了させるための発言だけを書く。発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いなどには丸括弧をつける。`;
+    finalInstruction = `${profile.display_name}として、この会話を切り上げる。現在の場面に自然に続く、会話を終了させるための発言だけを書く。${followUpBoundaryInstruction('主人公')}発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いなどには丸括弧をつける。`;
   } else if (turnType === 'lounge_departure_reply') {
-    finalInstruction = `${profile.display_name}として、この談話の場から自分だけが退出する。他の参加者はこの場に残り、談話そのものは続く。残る相手に短く別れを告げ、自分がこの場を離れる形の発話だけを書く。通常発話の後ろに続く発言として自然にする。談話全体を終わらせる呼びかけや、全員を巻き込んで解散する提案はしない。発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いなどには丸括弧をつける。`;
+    finalInstruction = `${profile.display_name}として、この談話の場から自分だけが退出する。他の参加者はこの場に残り、談話そのものは続く。残る相手に短く別れを告げ、自分がこの場を離れる形の発話だけを書く。${followUpBoundaryInstruction('参加者')}談話全体を終わらせる呼びかけや、全員を巻き込んで解散する提案はしない。発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いなどには丸括弧をつける。`;
   } else if (turnType === 'gift_reaction') {
     const itemName = String(giftItemName ?? '').trim();
     if (!itemName) throw new Error('giftItemName is required for gift_reaction');
@@ -329,7 +336,7 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
       'true もしくは false 以外は返さない。JSON、Markdownコードブロック、理由、補足、ラベルは出力しない。'
     ].join('\n');
   } else if (turnType === 'errand_wrap_up_reply') {
-    finalInstruction = `${profile.display_name}として、依頼の達成条件が満たされたので、この依頼のやり取りを締めくくる。達成を受けて自然に会話を切り上げ、労いや礼を短く述べる発言だけを書く。通常返信の後ろに続く発言として自然にする。発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いなどには丸括弧をつける。`;
+    finalInstruction = `${profile.display_name}として、依頼の達成条件が満たされたので、この依頼のやり取りを締めくくる。達成を受けて自然に会話を切り上げ、労いや礼を短く述べる発言だけを書く。${followUpBoundaryInstruction('主人公')}発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いなどには丸括弧をつける。`;
   } else if (turnType === 'study_circle_achievement_judgment') {
     const conditionText = String(studyCircleCondition ?? '').trim();
     if (!conditionText) throw new Error('studyCircleCondition is required for study_circle_achievement_judgment');
@@ -340,7 +347,7 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
       'true もしくは false 以外は返さない。JSON、Markdownコードブロック、理由、補足、ラベルは出力しない。'
     ].join('\n');
   } else if (turnType === 'study_circle_wrap_up_reply') {
-    finalInstruction = `${profile.display_name}として、研究会の達成条件が満たされたので、この研究会のやり取りを締めくくる。達成を受けて自然に会話を切り上げ、労いや礼を短く述べる発言だけを書く。通常返信の後ろに続く発言として自然にする。発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いなどには丸括弧をつける。`;
+    finalInstruction = `${profile.display_name}として、研究会の達成条件が満たされたので、この研究会のやり取りを締めくくる。達成を受けて自然に会話を切り上げ、労いや礼を短く述べる発言だけを書く。${followUpBoundaryInstruction('主人公')}発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いなどには丸括弧をつける。`;
   } else if (turnType === 'stage_move_agreement_judgment') {
     finalInstruction = `${profile.display_name}として、直近の会話だけを根拠に、主人公と${profile.display_name}の間でこの会話セッション中に別の場所へ一緒に移動する場所移動の合意が形成されたかを判定する。成立していればtrue、成立していなければfalseだけを返す。冗談、曖昧な提案、将来いつか行く話、今いる場所に留まる流れならfalse。`;
   } else if (turnType === 'stage_move_destination_selection') {
@@ -357,6 +364,8 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
       'ここまでの案内人の部屋での会話内容を踏まえて、主人公が次に向かう行き先を判定して。',
       '返答は対応表にあるdestination_idを1つだけ返す。',
       'destination_idを返してよいのは、直近のやり取りで主人公がその行き先へ行くことに合意・同意した場合、または主人公自身がその行き先を選ぶ・行くと明示した場合だけ。',
+      '主人公が自分の向かう先を告げて出発しようとしているなら、行き先はその時点で決まっている。それに対する案内人の返事が引き止めや質問や説明であっても、主人公が告げた行き先を選ぶ。行き先を告げたうえでの別れの挨拶は、そこへ出かけるための挨拶であり、区切りをつける意図とは扱わない。',
+      '学園マップにある場所の一覧には、個別の活動の行き先と同じ施設が別の呼び名で載っている。ただし、学園マップで施設を訪ねてできるのは、人に会って話すこと、学園や山林を巡ること、採取、購買での売り買いだけで、施設での活動はできない。そのため、場所の名が一覧にあることは、学園マップを選ぶ理由にならない。施設でできることを聞いてそこへ行くと決めた主人公は、その活動をするつもりである。それと同じ種類の活動の行き先が学園マップのほかにあれば、施設の呼び名や説明の細部が違っていても、その行き先を選ぶ。学園マップを選ぶのは、人に会って話す、学園や山林を巡る、採取する、購買で売り買いするつもりのときと、学園マップにしか無い場所へ行くときである。向かう先が学園の外にあり、どの行き先にも当たらないときは none を返す。',
       '案内人がその行き先を提案・推薦・示唆しただけで、主人公がまだ受け入れていない状態は none を返す。主人公が迷っている、返事を保留している、聞き返している場合も none を返す。',
       '行き先がまだ決まらない、候補が複数あって一意でない、行き先が対応表にない、冗談や曖昧な相談に留まる場合は none を返す。',
       'JSON、Markdownコードブロック、理由、補足、ラベルは出力しない。',
@@ -365,7 +374,7 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
     ].join('\n');
   } else if (turnType === 'graduation_guide_selection') {
     finalInstruction = [
-      'ここまでの卒業ガイド会話内容を踏まえて、主人公が学院生活の締めくくりを誰と過ごすと選んだかを判定して。',
+      'ここまでの卒業ガイド会話内容を踏まえて、主人公が学園生活の締めくくりを誰と過ごすと選んだかを判定して。',
       '返答は対応表にあるcharacter_idを1つだけ返す。',
       'character_idを返してよいのは、直近のやり取りで主人公がその相手と締めくくると選ぶ・その相手がいいと明示した場合だけ。',
       '案内人がその相手を挙げた・勧めただけで主人公がまだ選んでいない状態、主人公が迷っている・保留している・複数を候補にしている・対応表にない相手を挙げた場合は none を返す。',
@@ -374,9 +383,9 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
       graduationGuideCandidateTable
     ].join('\n');
   } else if (turnType === 'stage_move_cutoff_reply') {
-    finalInstruction = `${profile.display_name}として、今いる場所での会話を短く区切り、移動して場面を移すための発言だけを書く。通常返信の後ろに続く発言として自然にする。発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いなどには丸括弧をつける。`;
+    finalInstruction = `${profile.display_name}として、今いる場所での会話を短く区切り、移動して場面を移すための発言だけを書く。${followUpBoundaryInstruction('主人公')}発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いなどには丸括弧をつける。`;
   } else if (turnType === 'routing_transition_reply') {
-    finalInstruction = `${profile.display_name}として、行き先が確定した主人公を送り出す。確定した行き先: ${selectedRoutingDestinationText}。本段では画面遷移・週進行・コンテンツ起動は行わず、行き先への遷移を説明する見送り発話だけを書く。通常返信の後ろに続く発言として自然にする。発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いなどには丸括弧をつける。`;
+    finalInstruction = `${profile.display_name}として、行き先が確定した主人公を送り出す。確定した行き先: ${selectedRoutingDestinationText}。本段では画面遷移・週進行・コンテンツ起動は行わず、行き先への遷移を説明する見送り発話だけを書く。先ほどの発言はもう主人公に届いていて、ここで書くのはその言葉が終わった後、主人公が出発していく時点の発言である。発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いなどには丸括弧をつける。`;
   } else if (turnType === 'work_record_recall') {
     finalInstruction = `${profile.display_name}として、現在の会話の流れから、より詳細化したい"この場で参照する記憶"があれば、それと対応するwork_record_idを次の形式で指定する。出力形式: {"work_record_ids":[${candidateIdsJsonExample}]}。指定できるwork_record_idは候補に含まれるIDだけ。候補work_record_id: ${candidateIdsText}。詳細化したい"この場で参照する記憶"がなければ空配列を返す。`;
   } else if (turnType === 'prefix_prewarm') {
@@ -386,7 +395,7 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
     if (!guideCandidateNames) throw new Error('graduationGuideCandidates is required for graduation_guide_reply');
     finalInstruction = [
       `${profile.display_name}として、あなた自身の話し方の口調を保ったまま返答を書く。`,
-      'いまは学院生活を締めくくる卒業の局面であり、次の行き先を決める通常の週ではない。鍛錬・ダンジョン・依頼・調合・研究会・闘技会・錬成室・学院マップといった通常の行き先へは案内しない。',
+      'いまは学園生活を締めくくる卒業の局面であり、次の行き先を決める通常の週ではない。鍛錬・ダンジョン・依頼・調合・研究会・闘技会・錬成室・学園マップといった通常の行き先へは案内しない。',
       `代わりに、卒業の締めくくりを誰と過ごすかを主人公に問いかける。締めくくりの相手の候補（${guideCandidateNames}、そして案内人自身の${profile.display_name}）を、この発話の中で名前を挙げて示し、「誰と最後の時を過ごしたいか」を主人公に尋ねて選択を促す。`,
       '主人公がまだ迷っていても急かさず、通常の行き先の話には戻さない。発話は一度に3〜5文程度にする。発言内容に鉤括弧はつけない。振る舞いや仕草には丸括弧をつける。'
     ].join('\n');

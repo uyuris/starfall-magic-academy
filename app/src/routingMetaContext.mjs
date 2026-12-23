@@ -1,11 +1,11 @@
-import { GRADUATION_ENDING_WEEK, validateRoutingPreEntryVisit } from './graduationEnding.mjs';
+import { GRADUATION_ENDING_WEEK, resolveAcademyWeekNumber, validateRoutingPreEntryVisit } from './graduationEnding.mjs';
 import { normalizeRoutingGraduationGuideContext } from './routingGraduationGuide.mjs';
 import {
   abilityParameterDefinitions,
   magicParameterDefinitions,
   renderParameterScaleForPrompt
 } from './parameters.mjs';
-import { PLAY_MODES, validateRoutingPersonaVariant } from './playMode.mjs';
+import { validateRoutingPersonaVariant } from './playMode.mjs';
 import { routingPersonaDisplayName } from './routingPersona.mjs';
 import {
   GATED_ROUTING_DESTINATION_IDS,
@@ -77,8 +77,8 @@ export function guideGraduationSceneContext() {
   };
 }
 // The closed set of finalized conversation source_types that write the top-level unconsumed_routing_conversation
-// pointer. field 1:1 + lounge + errand + study_circle + dungeon + homunculus finalizations set the pointer at
-// their atomic promotion; hub (routing_hub), event, graduation, new_game, loop opening and every other
+// pointer. field 1:1 + lounge + errand + study_circle + dungeon + homunculus finalizations set the pointer in
+// the save.commit that applies them; hub (routing_hub), event, graduation, new_game and every other
 // source_type NEVER touch the pointer. The set is the fail-fast judgment basis for both set and clear: a helper
 // call for a source_type outside this set throws instead of silently degrading.
 export const ELIGIBLE_HUB_POINTER_SOURCE_TYPES = Object.freeze(new Set([
@@ -93,8 +93,9 @@ export const ELIGIBLE_HUB_POINTER_SOURCE_TYPES = Object.freeze(new Set([
 // single-actor source_type (field/errand/study_circle/dungeon/homunculus). 'lounge' covers the three-participant
 // group finalization.
 export const UNCONSUMED_ROUTING_CONVERSATION_KINDS = Object.freeze(['1_to_1', 'lounge']);
-// The state key for the top-level unconsumed_routing_conversation pointer. Set by an eligible finalizer's
-// atomic promotion and cleared by the hub finalizer's atomic promotion; kept null in fresh state and canonical seed.
+// The state key for the top-level unconsumed_routing_conversation pointer. Set in the save.commit
+// that applies an eligible finalization and cleared in the one that applies a hub finalization; kept null in fresh
+// state and canonical seed.
 export const UNCONSUMED_ROUTING_CONVERSATION_STATE_KEY = 'unconsumed_routing_conversation';
 const CONVERSATION_ID_PATTERN = /^conv_[A-Za-z0-9_-]+$/;
 const RECENT_CONVERSATION_CONTEXT_KINDS = Object.freeze([
@@ -206,10 +207,10 @@ export function validateUnconsumedRoutingConversationPointer(value) {
   };
 }
 
-// The pure state transform that writes the pointer inside an atomic finalization promotion. For an eligible
+// The pure state transform that writes the pointer in the save.commit that applies a finalization. For an eligible
 // source_type it derives the closed pointer shape from the finalized conversation, deterministically overwriting
 // any prior unconsumed value (single slot, never queued). For the routing hub source_type it writes explicit null,
-// consuming any prior pointer. Every other source_type (event / graduation / new_game / loop opening / ...) is
+// consuming any prior pointer. Every other source_type (event / graduation / new_game / ...) is
 // rejected — the transform never silently degrades to a no-op, because the eligible set IS the fail-fast basis
 // for both set and clear.
 export function applyUnconsumedRoutingConversationPointerToState({ state, conversation, participants = null, terminalSignalAt }) {
@@ -297,17 +298,6 @@ export function assertUnconsumedRoutingConversationPointerPresent(state) {
 export function readUnconsumedRoutingConversationPointer(state) {
   assertUnconsumedRoutingConversationPointerPresent(state);
   return validateUnconsumedRoutingConversationPointer(state[UNCONSUMED_ROUTING_CONVERSATION_STATE_KEY]);
-}
-
-function assertRuntimeState(state) {
-  if (!state || typeof state !== 'object' || Array.isArray(state)) {
-    throw new Error('routing meta state must be an object');
-  }
-  const elapsedWeeks = Number(state.elapsed_weeks);
-  if (!Number.isInteger(elapsedWeeks) || elapsedWeeks < 0) {
-    throw new Error('routing meta state.elapsed_weeks must be a non-negative integer');
-  }
-  return elapsedWeeks;
 }
 
 function renderParameterMeaning(definition) {
@@ -1072,7 +1062,7 @@ export function buildRoutingOpeningSmalltalkGuidance(routingHubContext) {
 }
 
 // The graduation guide framing (routing week-50 卒業ガイド). When present it replaces the "行き先を決める"
-// framing with a top-priority "誰と学院生活を締めくくるかを決める" directive: Lumi names the top-N
+// framing with a top-priority "誰と学園生活を締めくくるかを決める" directive: Lumi names the top-N
 // deeply-involved characters, presents herself (案内人自身) as an always-available choice, and draws out the
 // player's choice without forcing it, while explicitly refusing to route to any normal destination. Absent =
 // a normal hub turn, so non-guide turns render nothing extra and stay byte-equivalent. personaName is the
@@ -1084,7 +1074,7 @@ function renderRoutingGraduationGuideContext(normalizedGuideContext, personaName
     throw new Error('routing graduation guide framing requires the persona name');
   }
   return [
-    '- 卒業ガイド【最優先・今週で唯一の目的】: 今は第50週、学院生活を締めくくる卒業の局面。もう次の行き先を決める週ではない。鍛錬・ダンジョン・依頼・調合・研究会・闘技会・錬成室・学院マップといった通常の行き先へは一切案内しない。誰と最後の時を過ごして学院生活を締めくくるかだけを、主人公と決める。',
+    '- 卒業ガイド【最優先・今週で唯一の目的】: 今は第50週、学園生活を締めくくる卒業の局面。もう次の行き先を決める週ではない。鍛錬・ダンジョン・依頼・調合・研究会・闘技会・錬成室・学園マップといった通常の行き先へは一切案内しない。誰と最後の時を過ごして学園生活を締めくくるかだけを、主人公と決める。',
     '  - 締めくくりの相手候補（この名前を会話の中で必ず挙げる）:',
     ...normalizedGuideContext.candidates.map((candidate) => `    - ${candidate.display_name}`),
     `    - ${personaName}（案内人自身。主人公が望めば案内人と締めくくることもできる）`,
@@ -1092,9 +1082,17 @@ function renderRoutingGraduationGuideContext(normalizedGuideContext, personaName
   ];
 }
 
+// The academy map facilities whose activity is a destination of its own, from the destinations offered this week. The
+// guide and the destination judgment share this rule, so the way there she tells never disagrees with the send-off.
+function renderFacilityActivityLine(destinations) {
+  const facilities = destinations.filter((destination) => destination.facility);
+  if (facilities.length === 0) return [];
+  const pairs = facilities.map((destination) => `${destination.facility}は${destination.label}`).join('、');
+  return [`  - 施設での活動: ${pairs}の活動の場所。その活動は学園マップを通らず行き先に直接決まる。そこに居る人と1対1で会って話すなら学園マップ。`];
+}
+
 export function buildRoutingMetaContext({ state, routingHubContext, routingGraduationGuideContext } = {}) {
-  const elapsedWeeks = assertRuntimeState(state);
-  const weekNumber = elapsedWeeks + 1;
+  const weekNumber = resolveAcademyWeekNumber(state, { context: 'pre_action' });
   const normalizedRoutingHubContext = normalizeRoutingHubContext(routingHubContext);
   const normalizedGuideContext = normalizeRoutingGraduationGuideContext(routingGraduationGuideContext);
   // The unlocked gated destinations (fail-closed: absent hub context or absent field offers none) drive the
@@ -1144,7 +1142,7 @@ export function buildRoutingMetaContext({ state, routingHubContext, routingGradu
     '- 行き先の仕組み:',
     `  - 鍛錬: ${trainingDefinitions.length}種の鍛錬から選び、週あたり${TRAINING_ACTION_LIMIT}行動で一週間の鍛錬を進める。`,
     `  - ダンジョン: 最大${MAX_FLOORS}層の探索と戦闘を行い、終了時に確定した獲得分だけを持ち帰る。`,
-    '  - 依頼: 学院内外の小さな依頼を1件引き受け、依頼主との会話を経て、終了時に固定の所持金報酬を受け取る。',
+    '  - 依頼: 学園内外の小さな依頼を1件引き受け、依頼主との会話を経て、終了時に固定の所持金報酬を受け取る。',
     ...(alchemyContext ? [
       `  - 調合: 常設の全${alchemyContext.recipe_count}種のレシピブックから、素材と所持金を支払えるものを滞在中に何度でも調合し、贈り物・仲間強化薬・自分用強化薬・ダンジョン消耗品・換金品のいずれかのアイテムを得る。`
     ] : []),
@@ -1158,19 +1156,19 @@ export function buildRoutingMetaContext({ state, routingHubContext, routingGradu
       '  - 錬成室: 重い素材と大金を注いで自分だけのホムンクルスを錬成する。同時に持てるのは3体まで。生まれた子は錬成室に住み、会いに行って言葉を交わせる。',
       '  - ホムンクルスの入手: 錬成室での錬成のほか、競売場で生き物の品を落札して迎えることもできる。落札した生き物も錬成室に住み、錬成した子と合わせて同時に持てるのは3体まで。'
     ] : []),
-    '  - 学院マップ: この部屋には地図を開く手段が無い。この部屋での会話で行き先が学院マップに決まると地図が開き、週が1つ進む。地図で人と会話を始めずにこの部屋へ戻ると、進んだ週は戻る。',
+    ...renderFacilityActivityLine(normalizedDestinations),
+    '  - 学園マップ: この部屋には地図を開く手段が無い。この部屋での会話で行き先が学園マップに決まると地図が開き、週が1つ進む。地図で人と会話を始めずにこの部屋へ戻ると、進んだ週は戻る。',
     // Until the 錬成室 is unlocked its existence and threshold stay hidden (the gate is fail-closed), so the guide
     // carries only the world/knowledge-state fact that no such facility is open and she does not know the details.
     ...(atelierUnlocked ? [] : [
-      '- 現在利用できる学院施設は提示されている行き先一覧がすべてであり、ホムンクルスの製法やそのための特別な施設については現段階では開かれておらず案内人も詳細を知らない。'
+      '- 現在利用できる学園施設は提示されている行き先一覧がすべてであり、ホムンクルスの製法やそのための特別な施設については現段階では開かれておらず案内人も詳細を知らない。'
     ])
   ];
 
   return [
     '案内人の部屋での会話の前提:',
-    `- モード: ${PLAY_MODES.join('/')}。loop は現行の固定サイクルをそのまま回し、routing はこの会話ハブで次の行き先を決める。`,
-    `- 週進行: 現在は第${weekNumber}週。routing では行き先が確定した時点で即1週進む（各行き先の説明で週を進めないと明記されたものを除く）。`,
-    `- 卒業: ${GRADUATION_ENDING_WEEK}週で卒業エンディングが発火する。現在の経過週は${elapsedWeeks}週。`,
+    `- 週進行: 現在は第${weekNumber}週。行き先が確定した時点で即1週進む（各行き先の説明で週を進めないと明記されたものを除く）。`,
+    `- 卒業: 第${GRADUATION_ENDING_WEEK}週に卒業を迎える。`,
     ...worldLawLines,
     ...renderRoutingGraduationGuideContext(normalizedGuideContext, personaName),
     ...(normalizedGuideContext === undefined ? destinationCatalogLines : []),

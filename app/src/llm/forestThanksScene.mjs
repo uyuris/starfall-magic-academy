@@ -38,8 +38,8 @@ export function buildForestThanksSceneMaterial({ creature, memoryText, itemName 
 
 export function buildForestThanksScenePrompt(material) {
   return [
-    'あなたは、魔法学院で過ごす主人公のもとに届いた小さな贈り物の情景を、地の文で 1 文だけ書く。',
-    '学院の裏の山林に棲むものが、以前に言葉を交わした主人公へ、お礼の品をそっと置いていった。贈り主は姿を見せていない。',
+    'あなたは、魔法学園で過ごす主人公のもとに届いた小さな贈り物の情景を、地の文で 1 文だけ書く。',
+    '学園の裏の山林に棲むものが、以前に言葉を交わした主人公へ、お礼の品をそっと置いていった。贈り主は姿を見せていない。',
     '',
     '贈り主:',
     `- 名前: ${material.display_name}`,

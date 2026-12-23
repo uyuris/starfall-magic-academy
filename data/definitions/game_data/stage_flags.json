@@ -7,14 +7,8 @@
       "motif_key": "sealed_ritual_room_silver_box_identity",
       "motif_family": "sealed_ritual_room::銀箱の正体::時戻りの箱",
       "condition": "封印儀式室で銀色の箱を見つける",
-      "question": "封印儀式室で銀色の箱を見つける",
       "homage_note": "時戻りの箱",
-      "reward_on_inventory_open": {
-        "item_id": "eternel_cube",
-        "quantity": 1,
-        "name": "エテーネルキューブ",
-        "description": "過去の世界に戻れる箱なんだキュ。同時に僕の家でもあるんだキュ。"
-      }
+      "question": "封印儀式室で銀色の箱を見つける"
     },
     {
       "id": "stage.forbidden_archive.teatime_inside_done",
@@ -179,10 +173,10 @@
       "label": "紙舟の行き先",
       "location_id": "courtyard_fountain",
       "motif_key": "courtyard_fountain_paper_boat_route",
-      "motif_family": "courtyard_fountain::紙舟の行き先::『千と千尋』の流れの余韻を学院風に",
+      "motif_family": "courtyard_fountain::紙舟の行き先::『千と千尋』の流れの余韻を学園風に",
       "condition": "紙舟を噴水に流す。",
       "question": "紙舟を噴水に流したか",
-      "homage_note": "『千と千尋』の流れの余韻を学院風に",
+      "homage_note": "『千と千尋』の流れの余韻を学園風に",
       "reward_on_inventory_open": {
         "item_id": "paper_boat_route",
         "quantity": 1,
@@ -3364,22 +3358,22 @@
       "location_id": "crystal_cave_below_school",
       "motif_key": "crystal_cave_below_school_dragon_blood_found",
       "motif_family": "crystal_cave_below_school::龍の血の痕跡::神代のパナケイア素材",
-      "condition": "学院地下の水晶洞で、遥か昔に使われた龍の血の僅かな残りを見つける。",
-      "question": "学院地下の水晶洞で龍の血を見つけたか",
-      "homage_note": "神代のパナケイアに必要な素材が、学院地下の水晶洞に古く残されている。",
+      "condition": "学園地下の水晶洞で、遥か昔に使われた龍の血の僅かな残りを見つける。",
+      "question": "学園地下の水晶洞で龍の血を見つけたか",
+      "homage_note": "神代のパナケイアに必要な素材が、学園地下の水晶洞に古く残されている。",
       "reward_on_inventory_open": {
         "item_id": "dragon_blood",
         "quantity": 1,
         "name": "龍の血",
-        "description": "学院地下の水晶洞で見つけた、遥か昔に使われた龍の血の僅かな残り。神代のパナケイアを調合できるかもしれない。"
+        "description": "学園地下の水晶洞で見つけた、遥か昔に使われた龍の血の僅かな残り。神代のパナケイアを調合できるかもしれない。"
       }
     },
     {
       "id": "stage.crystal_cave_below_school.crystal_cave_below_school_blue_glass_token",
-      "label": "学院地下の水晶洞の反射池・青硝子トークン",
+      "label": "学園地下の水晶洞の反射池・青硝子トークン",
       "location_id": "crystal_cave_below_school",
       "motif_key": "crystal_cave_below_school_crystal_cave_below_school_blue_glass_token",
-      "motif_family": "crystal_cave_below_school::学院地下の水晶洞の反射池・青硝子トークン::硝子の靴を小道具化",
+      "motif_family": "crystal_cave_below_school::学園地下の水晶洞の反射池・青硝子トークン::硝子の靴を小道具化",
       "condition": "水晶洞で青い硝子片の持ち主と意味を会話で定める。",
       "question": "水晶洞で青い硝子片の持ち主と意味を会話で定めたか",
       "homage_note": "硝子の靴を小道具化",
@@ -3392,10 +3386,10 @@
     },
     {
       "id": "stage.crystal_cave_below_school.crystal_cave_below_school_whispering_label",
-      "label": "学院地下の水晶洞の鉱脈・囁くラベル",
+      "label": "学園地下の水晶洞の鉱脈・囁くラベル",
       "location_id": "crystal_cave_below_school",
       "motif_key": "crystal_cave_below_school_crystal_cave_below_school_whispering_label",
-      "motif_family": "crystal_cave_below_school::学院地下の水晶洞の鉱脈・囁くラベル::名前当ての昔話",
+      "motif_family": "crystal_cave_below_school::学園地下の水晶洞の鉱脈・囁くラベル::名前当ての昔話",
       "condition": "水晶洞で囁きの内容を名前として確定する。",
       "question": "水晶洞で囁きの内容を名前として確定したか",
       "homage_note": "名前当ての昔話",
@@ -3408,10 +3402,10 @@
     },
     {
       "id": "stage.crystal_cave_below_school.crystal_cave_below_school_folded_map_corner",
-      "label": "学院地下の水晶洞の結晶粉・折れ地図角",
+      "label": "学園地下の水晶洞の結晶粉・折れ地図角",
       "location_id": "crystal_cave_below_school",
       "motif_key": "crystal_cave_below_school_crystal_cave_below_school_folded_map_corner",
-      "motif_family": "crystal_cave_below_school::学院地下の水晶洞の結晶粉・折れ地図角::宝島系地図モチーフ",
+      "motif_family": "crystal_cave_below_school::学園地下の水晶洞の結晶粉・折れ地図角::宝島系地図モチーフ",
       "condition": "水晶洞で結晶粉の形や目印を欠けた地図の曲がり角と照らし合わせて次の道筋を決める。",
       "question": "水晶洞で結晶粉の形や目印を欠けた地図の曲がり角と照らし合わせて次の道筋を決めたか",
       "homage_note": "宝島系地図モチーフ",
@@ -3424,10 +3418,10 @@
     },
     {
       "id": "stage.crystal_cave_below_school.crystal_cave_below_school_copper_scale_weight",
-      "label": "学院地下の水晶洞の透明橋・銅秤の分銅",
+      "label": "学園地下の水晶洞の透明橋・銅秤の分銅",
       "location_id": "crystal_cave_below_school",
       "motif_key": "crystal_cave_below_school_crystal_cave_below_school_copper_scale_weight",
-      "motif_family": "crystal_cave_below_school::学院地下の水晶洞の透明橋・銅秤の分銅::正義の天秤の変奏",
+      "motif_family": "crystal_cave_below_school::学園地下の水晶洞の透明橋・銅秤の分銅::正義の天秤の変奏",
       "condition": "水晶洞で釣り合いの基準を会話で決める。",
       "question": "水晶洞で釣り合いの基準を会話で決めたか",
       "homage_note": "正義の天秤の変奏",
@@ -3440,10 +3434,10 @@
     },
     {
       "id": "stage.crystal_cave_below_school.crystal_cave_below_school_black_thread_knot",
-      "label": "学院地下の水晶洞の洞窟滴・黒糸の結び目",
+      "label": "学園地下の水晶洞の洞窟滴・黒糸の結び目",
       "location_id": "crystal_cave_below_school",
       "motif_key": "crystal_cave_below_school_crystal_cave_below_school_black_thread_knot",
-      "motif_family": "crystal_cave_below_school::学院地下の水晶洞の洞窟滴・黒糸の結び目::アリアドネの糸を黒糸に変奏",
+      "motif_family": "crystal_cave_below_school::学園地下の水晶洞の洞窟滴・黒糸の結び目::アリアドネの糸を黒糸に変奏",
       "condition": "水晶洞で迷わないための結び先を会話で定める。",
       "question": "水晶洞で迷わないための結び先を会話で定めたか",
       "homage_note": "アリアドネの糸を黒糸に変奏",
@@ -3456,10 +3450,10 @@
     },
     {
       "id": "stage.crystal_cave_below_school.crystal_cave_below_school_ivory_button_clue",
-      "label": "学院地下の水晶洞の共鳴石・象牙釦の手がかり",
+      "label": "学園地下の水晶洞の共鳴石・象牙釦の手がかり",
       "location_id": "crystal_cave_below_school",
       "motif_key": "crystal_cave_below_school_crystal_cave_below_school_ivory_button_clue",
-      "motif_family": "crystal_cave_below_school::学院地下の水晶洞の共鳴石・象牙釦の手がかり::ホームズ風の小物推理",
+      "motif_family": "crystal_cave_below_school::学園地下の水晶洞の共鳴石・象牙釦の手がかり::ホームズ風の小物推理",
       "condition": "水晶洞で小さな痕跡と人物のつながりを説明できるようにする。",
       "question": "水晶洞で小さな痕跡と人物のつながりを説明できるようにしたか",
       "homage_note": "ホームズ風の小物推理",
@@ -3472,10 +3466,10 @@
     },
     {
       "id": "stage.crystal_cave_below_school.crystal_cave_below_school_tin_bird_message",
-      "label": "学院地下の水晶洞の鉱夫札・ブリキ鳥の伝言",
+      "label": "学園地下の水晶洞の鉱夫札・ブリキ鳥の伝言",
       "location_id": "crystal_cave_below_school",
       "motif_key": "crystal_cave_below_school_crystal_cave_below_school_tin_bird_message",
-      "motif_family": "crystal_cave_below_school::学院地下の水晶洞の鉱夫札・ブリキ鳥の伝言::オズのブリキ人形への間接オマージュ",
+      "motif_family": "crystal_cave_below_school::学園地下の水晶洞の鉱夫札・ブリキ鳥の伝言::オズのブリキ人形への間接オマージュ",
       "condition": "水晶洞でブリキ鳥の伝言を読み解く。",
       "question": "水晶洞でブリキ鳥の伝言を読み解いたか",
       "homage_note": "オズのブリキ人形への間接オマージュ",
@@ -3488,10 +3482,10 @@
     },
     {
       "id": "stage.crystal_cave_below_school.crystal_cave_below_school_saffron_stamp_mark",
-      "label": "学院地下の水晶洞の光脈布・サフラン印の照合",
+      "label": "学園地下の水晶洞の光脈布・サフラン印の照合",
       "location_id": "crystal_cave_below_school",
       "motif_key": "crystal_cave_below_school_crystal_cave_below_school_saffron_stamp_mark",
-      "motif_family": "crystal_cave_below_school::学院地下の水晶洞の光脈布・サフラン印の照合::探偵ものの照合",
+      "motif_family": "crystal_cave_below_school::学園地下の水晶洞の光脈布・サフラン印の照合::探偵ものの照合",
       "condition": "水晶洞で光脈布のサフラン色の印を別の証言や印影と照合する。",
       "question": "水晶洞で光脈布のサフラン色の印を別の証言や印影と照合したか",
       "homage_note": "探偵ものの照合",
@@ -3504,10 +3498,10 @@
     },
     {
       "id": "stage.crystal_cave_below_school.crystal_cave_below_school_quiet_mask_request",
-      "label": "学院地下の水晶洞の静脈洞・無言仮面の依頼",
+      "label": "学園地下の水晶洞の静脈洞・無言仮面の依頼",
       "location_id": "crystal_cave_below_school",
       "motif_key": "crystal_cave_below_school_crystal_cave_below_school_quiet_mask_request",
-      "motif_family": "crystal_cave_below_school::学院地下の水晶洞の静脈洞・無言仮面の依頼::仮面舞踏会の変奏",
+      "motif_family": "crystal_cave_below_school::学園地下の水晶洞の静脈洞・無言仮面の依頼::仮面舞踏会の変奏",
       "condition": "水晶洞で無言の依頼を引き受けることになる。",
       "question": "水晶洞で無言の依頼を引き受けることになったか",
       "homage_note": "仮面舞踏会の変奏",
@@ -4032,18 +4026,18 @@
     },
     {
       "id": "stage.student_council_room.student_council_room_whispering_label",
-      "label": "生徒会室の学院旗・囁くラベル",
+      "label": "生徒会室の学園旗・囁くラベル",
       "location_id": "student_council_room",
       "motif_key": "student_council_room_student_council_room_whispering_label",
-      "motif_family": "student_council_room::生徒会室の学院旗・囁くラベル::名前当ての昔話",
+      "motif_family": "student_council_room::生徒会室の学園旗・囁くラベル::名前当ての昔話",
       "condition": "生徒会室で囁きの内容を名前として確定する。",
       "question": "生徒会室で囁きの内容を名前として確定したか",
       "homage_note": "名前当ての昔話",
       "reward_on_inventory_open": {
         "item_id": "student_council_room_whispering_label",
         "quantity": 1,
-        "name": "学院旗の囁きラベル",
-        "description": "会話で囁きの内容を名前として確定したため、それを書き留めた「学院旗の囁きラベル」が鞄に入った。"
+        "name": "学園旗の囁きラベル",
+        "description": "会話で囁きの内容を名前として確定したため、それを書き留めた「学園旗の囁きラベル」が鞄に入った。"
       }
     },
     {
@@ -4790,7 +4784,7 @@
       "motif_family": "janitor_room_old_cabinet::自動掃除ゴーレムのアクセストークン::管理棚のトークン",
       "condition": "アクセストークンを入手する。",
       "question": "主人公と会話相手が、アクセストークンを入手したか",
-      "homage_note": "学院設備の管理権限を示すアクセストークン。",
+      "homage_note": "学園設備の管理権限を示すアクセストークン。",
       "reward_on_inventory_open": {
         "item_id": "cleaning_golem_access_token",
         "quantity": 1,

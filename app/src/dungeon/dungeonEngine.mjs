@@ -795,7 +795,7 @@ function planConsumable(run, item, action) {
 // atomically consumes exactly one via the economy consume (the ownership gate — not owning it is a
 // turn-non-consuming `no_item`, not a thrown error), then resolves the effect. player_inventory and the
 // dungeon_run live in separate files, so this consume never clobbers the run state saved at action end.
-async function playerUseConsumable({ root, run, action }) {
+async function playerUseConsumable({ root, storage, run, action }) {
   const itemId = action.item_id;
   if (typeof itemId !== 'string' || !itemId) return { acted: false, error: 'invalid_consumable' };
   const definitions = await loadDungeonConsumableDefinitions(root);
@@ -804,7 +804,7 @@ async function playerUseConsumable({ root, run, action }) {
   const plan = planConsumable(run, item, action);
   if (plan.error) return { acted: false, error: plan.error };
   try {
-    await consumeInventoryItems({ root, itemCosts: [{ item_id: itemId, quantity: 1 }], moneyCost: 0, rewards: [] });
+    await consumeInventoryItems({ root, storage, itemCosts: [{ item_id: itemId, quantity: 1 }], moneyCost: 0, rewards: [] });
   } catch (error) {
     if (error?.message === 'insufficient_item_quantity') return { acted: false, error: 'no_item' };
     throw error;
@@ -860,7 +860,7 @@ function dungeonItemDefinition(kind) {
   return definition;
 }
 
-function buildView(run, { availability = null, materialDisplayNames, consumables, routing } = {}) {
+function buildView(run, { availability = null, materialDisplayNames, consumables } = {}) {
   if (!(materialDisplayNames instanceof Map)) {
     throw new Error('buildView requires a materialDisplayNames Map to attach material buffer display names');
   }
@@ -889,7 +889,7 @@ function buildView(run, { availability = null, materialDisplayNames, consumables
     active: run.status === 'active' && !run.pending_finalize,
     pending_finalize: run.pending_finalize ?? null,
     // For a held run, the result surface the run-ending action returned (heldRunEndResult). Null for normal play views.
-    held_result: run.pending_finalize ? heldRunEndResult(run, materialDisplayNames, routing) : null,
+    held_result: run.pending_finalize ? heldRunEndResult(run, materialDisplayNames) : null,
     run_id: run.run_id,
     floor: run.floor,
     max_floors: run.max_floors,
@@ -1124,21 +1124,22 @@ export function buildDungeonMilestoneSituation(run, key) {
 // Reads the runtime state for its stored run. A save written by code that let the living companion share the hero's
 // tile opens with the companion stood on companionStandTile — the tile landing picks — and that position is saved at
 // once, so every later open finds the companion on the same tile. A run without that overlap is returned untouched.
-async function loadStoredRunState(root) {
-  const state = await loadRuntimeState(root);
+// Because of that write, a request reads the run inside its save section too.
+export async function loadStoredRunState(rootOrStorage) {
+  const state = await loadRuntimeState(rootOrStorage);
   const run = state.dungeon_run;
   const companion = run?.companion;
   if (!companion || companion.down || companion.x !== run.player.x || companion.y !== run.player.y) return state;
   const tile = companionStandTile(run);
   companion.x = tile.x;
   companion.y = tile.y;
-  await saveRuntimeState(root, state);
+  await saveRuntimeState(rootOrStorage, state);
   return state;
 }
 
-export async function loadDungeonRun({ root } = {}) {
+export async function loadDungeonRun({ root, storage = createStorageApi({ root }) } = {}) {
   if (!root) throw new Error('root is required');
-  const state = await loadStoredRunState(root);
+  const state = await loadStoredRunState(storage);
   return state.dungeon_run ?? null;
 }
 
@@ -1149,12 +1150,12 @@ async function loadMaterialDisplayNames(root) {
   return dungeonMaterialDisplayNames(await loadDungeonMaterialDefinitions({ root }));
 }
 
-export async function getDungeonView({ root, routing } = {}) {
-  const run = await loadDungeonRun({ root });
+export async function getDungeonView({ root, storage = createStorageApi({ root }) } = {}) {
+  const run = await loadDungeonRun({ root, storage });
   if (!run) return { active: false, run: null };
   const materialDisplayNames = await loadMaterialDisplayNames(root);
   const consumables = await loadRunConsumables(root);
-  return buildView(run, { materialDisplayNames, consumables, routing });
+  return buildView(run, { materialDisplayNames, consumables });
 }
 
 // Builds a fresh run object WITHOUT persisting it. Reads the player's parameters
@@ -1239,11 +1240,11 @@ export async function prepareDungeonRun({ root, seed, companion = null, startFlo
 
 // Persists a prepared run, marking the dungeon active. Re-reads the latest state
 // so any writes made while a companion opening streamed are preserved.
-export async function commitEnteredRun({ root, run } = {}) {
+export async function commitEnteredRun({ root, storage = createStorageApi({ root }), run } = {}) {
   if (!root) throw new Error('root is required');
   if (!run) throw new Error('run is required');
-  const latestState = await loadRuntimeState(root);
-  await saveRuntimeState(root, { ...latestState, current_screen: 'academy-dungeon', dungeon_run: run });
+  const latestState = await loadRuntimeState(storage);
+  await saveRuntimeState(storage, { ...latestState, current_screen: 'academy-dungeon', dungeon_run: run });
   const materialDisplayNames = await loadMaterialDisplayNames(root);
   const consumables = await loadRunConsumables(root);
   return buildView(run, { materialDisplayNames, consumables });
@@ -1316,16 +1317,12 @@ const MOVE_VECTORS = {
 // Resolves one player action plus the ensuing companion and enemy turns.
 // Returns either an ongoing view ({ active: true, ... }) or an ended result. Every ongoing view carries
 // `milestone_callout`: the milestone this action fired ({ key }) or null.
-//
-// finalizeCompanion (optional): an async callback the caller supplies to finalize
-// the companion conversation when a run ends. It runs BEFORE any banking/clearing
-// so that a failure leaves the run fully intact (fail-fast + state consistency).
-export async function dungeonAction({ root, action, postDungeonScreen, routing = false, now = new Date().toISOString() } = {}) {
+export async function dungeonAction({ root, storage = createStorageApi({ root }), action, postDungeonScreen, now = new Date().toISOString() } = {}) {
   if (!root) throw new Error('root is required');
   if (!action || typeof action.type !== 'string') throw new Error('action.type is required');
   if (action.type === 'cast' || action.type === 'pierce_spell') assertSpellTargetUid(action.target_uid);
   const resolvedPostDungeonScreen = assertPostDungeonScreen(postDungeonScreen);
-  const state = await loadStoredRunState(root);
+  const state = await loadStoredRunState(storage);
   const run = state.dungeon_run;
   if (!run || run.status !== 'active') {
     const error = new Error('no active dungeon run');
@@ -1354,13 +1351,13 @@ export async function dungeonAction({ root, action, postDungeonScreen, routing =
     if (!onStairs(run) && !onEntrance(run)) {
       return { ...buildView(run, { materialDisplayNames, consumables }), action_error: 'retreat_not_here', milestone_callout: null };
     }
-    return routeRunEnd({ root, state, run, outcome: 'retreated', postDungeonScreen: resolvedPostDungeonScreen, routing, now });
+    return routeRunEnd({ root, storage, state, run, outcome: 'retreated', postDungeonScreen: resolvedPostDungeonScreen, now });
   }
   if (action.type === 'descend') {
     if (!onStairs(run)) return { ...buildView(run, { materialDisplayNames, consumables }), action_error: 'not_on_stairs', milestone_callout: null };
     if (run.floor >= run.max_floors) {
       accrueRunClear(run.pending_gains);
-      return routeRunEnd({ root, state, run, outcome: 'cleared', postDungeonScreen: resolvedPostDungeonScreen, routing, now });
+      return routeRunEnd({ root, storage, state, run, outcome: 'cleared', postDungeonScreen: resolvedPostDungeonScreen, now });
     }
     accrueFloorClear(run.pending_gains, run.floor);
     loadFloor(run, run.floor + 1);
@@ -1368,7 +1365,7 @@ export async function dungeonAction({ root, action, postDungeonScreen, routing =
     run.turn += 1;
     pushLog(run, `${run.floor}階へ降りた。`);
     const milestoneCallout = fireMilestoneCallout(run, new Set());
-    await saveRuntimeState(root, { ...state, dungeon_run: { ...run, turn_events: [] } });
+    await saveRuntimeState(storage, { ...state, dungeon_run: { ...run, turn_events: [] } });
     return { ...buildView(run, { materialDisplayNames, consumables }), milestone_callout: milestoneCallout };
   }
 
@@ -1390,7 +1387,7 @@ export async function dungeonAction({ root, action, postDungeonScreen, routing =
   } else if (action.type === 'use_item') {
     result = playerUseItem(run, action.item_kind);
   } else if (action.type === 'use_consumable') {
-    result = await playerUseConsumable({ root, run, action });
+    result = await playerUseConsumable({ root, storage, run, action });
     // A successful use spent one item; refresh the snapshot so the returned view shows the new count.
     if (result.acted) consumables = await loadRunConsumables(root);
   } else if (action.type === 'wait') {
@@ -1418,20 +1415,20 @@ export async function dungeonAction({ root, action, postDungeonScreen, routing =
   // stays recorded even when the same turn ends in a wipe or a later finalize fails: first the worn pieces'
   // milestone (the equipment surface), then the floor-5 unlock (runtime_state).
   if (bossFellThisAction(run, bossUidsAliveBefore)) {
-    await recordEquipmentMilestones({ root, records: bossDefeatMilestoneRecords(run, state.elapsed_weeks) });
+    await recordEquipmentMilestones({ storage, records: bossDefeatMilestoneRecords(run, state.elapsed_weeks) });
     if (run.floor === FLOOR5_BOSS_FLOOR && !floor5BossDefeated(state)) {
       state[FLOOR5_BOSS_DEFEATED_KEY] = true;
-      await saveRuntimeState(root, { ...state, dungeon_run: { ...run, turn_events: [] } });
+      await saveRuntimeState(storage, { ...state, dungeon_run: { ...run, turn_events: [] } });
     }
   }
 
   if (run.player.hp <= 0) {
     pushLog(run, '力尽きた。道中の経験は失われた。');
-    return routeRunEnd({ root, state, run, outcome: 'dead', postDungeonScreen: resolvedPostDungeonScreen, routing, now });
+    return routeRunEnd({ root, storage, state, run, outcome: 'dead', postDungeonScreen: resolvedPostDungeonScreen, now });
   }
 
   const milestoneCallout = fireMilestoneCallout(run, bossUidsAliveBefore);
-  await saveRuntimeState(root, { ...state, dungeon_run: { ...run, turn_events: [] } });
+  await saveRuntimeState(storage, { ...state, dungeon_run: { ...run, turn_events: [] } });
   return { ...buildView(run, { materialDisplayNames, consumables }), milestone_callout: milestoneCallout };
 }
 
@@ -1444,11 +1441,11 @@ function assertPostDungeonScreen(screen) {
   return screen;
 }
 
-function routeRunEnd({ root, state, run, outcome, postDungeonScreen, routing = false, now = new Date().toISOString() }) {
+function routeRunEnd({ root, storage, state, run, outcome, postDungeonScreen, now = new Date().toISOString() }) {
   // A companion run defers its commit to dungeonFinalizeRun; the routing content
-  // record is written by commitRunEnd, so beginRunEnd needs no routing/now.
-  if (run.companion?.conversation_id) return beginRunEnd({ root, state, run, outcome, postDungeonScreen, routing });
-  return commitRunEnd({ root, state, run, outcome, finalizeCompanion: null, postDungeonScreen, routing, now });
+  // record is written by commitRunEnd, so beginRunEnd needs no now.
+  if (run.companion?.conversation_id) return beginRunEnd({ root, storage, state, run, outcome, postDungeonScreen });
+  return commitRunEnd({ root, storage, state, run, outcome, postDungeonScreen, now });
 }
 
 // Step 1 of a companion run end: record the outcome and persist the run as
@@ -1471,10 +1468,9 @@ function materialResultItems(buffer, displayNames) {
 // The result surface of a run held awaiting its deferred finalize: what the finalize will bank. The run-ending
 // action returns it (beginRunEnd) and the held run's view carries it (buildView), so a run resumed after a close or a
 // failed finalize shows the same result the run-ending action did. keepsake_pending foresees, from the run seed and
-// depth alone, that the finalize's keepsake roll hits (a kept routing run only); the finalize's result says what it
+// depth alone, that the finalize's keepsake roll hits (a kept run only); the finalize's result says what it
 // handed out.
-function heldRunEndResult(run, displayNames, routing) {
-  if (typeof routing !== 'boolean') throw new Error(`a held run end result requires a boolean routing, got ${JSON.stringify(routing)}`);
+function heldRunEndResult(run, displayNames) {
   const outcome = run.pending_finalize.outcome;
   return {
     ended: true,
@@ -1484,8 +1480,9 @@ function heldRunEndResult(run, displayNames, routing) {
     run_id: run.run_id,
     floor_reached: run.floor,
     max_floors: run.max_floors,
-    // Exactly what the deferred finalize will bank — same per-run cap AND the 0-100 clamp (bankPendingGains), not the
-    // unclamped HUD summary — so the result surface never shows a gain larger than what is actually applied.
+    // What the deferred finalize will bank — same per-run cap AND the 0-100 clamp (bankPendingGains), not the unclamped
+    // HUD summary. It is judged on the values the run was entered with; the finalize judges on the values of its moment,
+    // so a value raised close to 100 since entry is raised by less.
     applied_gains: outcome === 'dead' ? { magic: {}, abilities: {} } : bankPendingGains(run.parameters, run.pending_gains).applied,
     // The materials the deferred finalize will keep (踏破/撤退) or discard (敗北).
     // Same buffer the finalize reads, so the result screen shows what actually lands.
@@ -1493,19 +1490,19 @@ function heldRunEndResult(run, displayNames, routing) {
     // The boss-chest equipment the deferred finalize will confirm into player_equipment (踏破/撤退)
     // or discard (敗北) — same greed ladder as materials.
     equipment: { items: equipmentBufferItems(readEquipmentBuffer(run)), retained: outcome !== 'dead' },
-    keepsake_pending: routing && outcome !== 'dead' && dungeonKeepsakeRollHits({ runSeed: run.seed, floorReached: run.floor }),
+    keepsake_pending: outcome !== 'dead' && dungeonKeepsakeRollHits({ runSeed: run.seed, floorReached: run.floor }),
     companion: run.companion ? { character_id: run.companion.character_id, name: run.companion.name, conversation_id: run.companion.conversation_id } : null
   };
 }
 
-async function beginRunEnd({ root, state, run, outcome, postDungeonScreen, routing }) {
+async function beginRunEnd({ root, storage, state, run, outcome, postDungeonScreen }) {
   const resolvedPostDungeonScreen = assertPostDungeonScreen(postDungeonScreen);
   const displayNames = dungeonMaterialDisplayNames(await loadDungeonMaterialDefinitions({ root }));
   run.pending_finalize = { outcome };
   const events = [...(run.turn_events ?? [])];
-  await saveRuntimeState(root, { ...state, dungeon_run: { ...run, turn_events: [] } });
+  await saveRuntimeState(storage, { ...state, dungeon_run: { ...run, turn_events: [] } });
   return {
-    ...heldRunEndResult(run, displayNames, routing),
+    ...heldRunEndResult(run, displayNames),
     log: [...run.log],
     // The run-ending turn's combat (e.g. the fatal blow) so the frontend can play it before
     // the result screen. Empty for non-combat ends (retreat / cleared-by-descend).
@@ -1514,48 +1511,39 @@ async function beginRunEnd({ root, state, run, outcome, postDungeonScreen, routi
   };
 }
 
-// Commits a run end: finalize (if any) FIRST, then bank pending gains (retreat/
-// clear) or discard them (death), then clear the run from runtime state. A finalize
-// failure throws BEFORE any bank/clear, so the run stays intact — a failed finalize
-// never leaves a half-confirmed result.
-async function commitRunEnd({ root, state, run, outcome, finalizeCompanion = null, postDungeonScreen, routing = false, now = new Date().toISOString() }) {
+// Commits a run end: bank pending gains (retreat/clear) or discard them (death), then
+// clear the run from runtime state. It only reads and writes files: the caller runs it in
+// one save section that puts every file back when a write fails, so a run end is never
+// half-confirmed. The gains go onto the player's values of this moment, not the ones the
+// run was entered with: an elixir drunk since then keeps its effect.
+async function commitRunEnd({ root, storage, state, run, outcome, postDungeonScreen, now = new Date().toISOString() }) {
   const resolvedPostDungeonScreen = assertPostDungeonScreen(postDungeonScreen);
-  if (finalizeCompanion && run.companion?.conversation_id) {
-    await finalizeCompanion({ conversationId: run.companion.conversation_id, characterId: run.companion.character_id });
-  }
-
   run.status = outcome;
   delete run.pending_finalize;
+  let world = await loadWorldSettings({ root });
   const banked = outcome === 'dead'
-    ? { parameters: normalizeParameters(run.parameters), applied: { magic: {}, abilities: {} }, total_applied: 0 }
-    : bankPendingGains(run.parameters, run.pending_gains);
-
-  let world = null;
-  if (outcome !== 'dead' && banked.total_applied > 0) {
-    world = await updatePlayerParameters({ root, playerParameters: banked.parameters });
-  } else {
-    world = await loadWorldSettings({ root });
-  }
+    ? { applied: { magic: {}, abilities: {} }, total_applied: 0 }
+    : bankPendingGains(world.player_parameters, run.pending_gains);
+  if (banked.total_applied > 0) world = await updatePlayerParameters({ root, playerParameters: banked.parameters });
 
   // Kept run ends (踏破/撤退) merge this run's material buffer into player_inventory;
   // death discards the whole buffer. Either way, previously-owned items are never
-  // reduced. The merge runs BEFORE the state clear, so a failure leaves the run intact
-  // (fail-fast, like the companion finalize above).
+  // reduced. The merge runs BEFORE the state clear, so a failure leaves the run intact.
   const materialBuffer = readMaterialBuffer(run);
   const displayNames = dungeonMaterialDisplayNames(await loadDungeonMaterialDefinitions({ root }));
   const materialsResult = { items: materialResultItems(materialBuffer, displayNames), retained: outcome !== 'dead' };
   if (materialsResult.retained && materialsResult.items.length > 0) {
-    await depositDungeonMaterials({ root, materials: materialBuffer });
+    await depositDungeonMaterials({ root, storage, materials: materialBuffer });
   }
-  // 星の揺り籠 rare drop: a kept ROUTING run may additionally yield a ほのかに温かい卵 (deterministic per run
-  // seed, off the combat stream). Loop mode never rolls it, so loop dungeon runs stay byte-identical.
-  if (routing && materialsResult.retained && rollDungeonWarmEgg(run.seed)) {
-    await grantInventoryRewards({ root, rewards: [{ item_id: STAR_CRADLE_DUNGEON_EGG_ITEM, quantity: 1 }] });
+  // 星の揺り籠 rare drop: a kept run may additionally yield a ほのかに温かい卵 (deterministic per run
+  // seed, off the combat stream).
+  if (materialsResult.retained && rollDungeonWarmEgg(run.seed)) {
+    await grantInventoryRewards({ root, storage, rewards: [{ item_id: STAR_CRADLE_DUNGEON_EGG_ITEM, quantity: 1 }] });
   }
-  // Keepsake rare drop: a kept ROUTING run that reached the keepsake depth may yield one 学院生ゆかりの品
+  // Keepsake rare drop: a kept run that reached the keepsake depth may yield one 学園生ゆかりの品
   // (deterministic per run seed, its own stream). The depth gate and the pick live in keepsakeDungeonDrop. The run
   // result carries the granted keepsake's { item_id, name, icon }, or null on every run that handed none out.
-  const keepsakeResult = routing && materialsResult.retained
+  const keepsakeResult = materialsResult.retained
     ? (await awardDungeonKeepsake({ root, runSeed: run.seed, floorReached: run.floor })).keepsake
     : null;
 
@@ -1566,7 +1554,7 @@ async function commitRunEnd({ root, state, run, outcome, finalizeCompanion = nul
   const equipmentResult = { items: equipmentBufferItems(equipmentBuffer), retained: outcome !== 'dead' };
   if (equipmentResult.retained) {
     for (const instance of equipmentBuffer) {
-      await addEquipmentInstance({ root, instance });
+      await addEquipmentInstance({ storage, instance });
     }
   }
   // The routing content result records only the display identity (no base/bonus effects — those are combat
@@ -1577,18 +1565,14 @@ async function commitRunEnd({ root, state, run, outcome, finalizeCompanion = nul
     items: equipmentResult.items.map(({ base_effects, bonus_effects, ...display }) => display)
   };
 
-  // Re-read so any runtime_state changes finalize made (work records, flags,
-  // relationship) are preserved when we clear the run.
-  const latestState = await loadRuntimeState(root);
-  const nextState = { ...latestState, current_screen: resolvedPostDungeonScreen, dungeon_run: null };
-  // Loop mode is a pure spread here (byte-identical to pre-feature): it adds no
-  // routing-only fields and removes none. Only routing writes the dungeon record.
-  if (routing) {
-    // Bind the routing content result into the same write that clears the run and
-    // sets the post-dungeon screen — no separate write to go inconsistent on a crash.
-    // Loop mode never sets this, keeping loop runtime_state byte-identical.
-    nextState[ROUTING_CONTENT_RESULT_STATE_KEY] = buildDungeonContentResult({
-      week: requireRoutingContentWeek(latestState),
+  // The routing content result lands in the same write that clears the run and
+  // sets the post-dungeon screen — no separate write to go inconsistent on a crash.
+  const nextState = {
+    ...state,
+    current_screen: resolvedPostDungeonScreen,
+    dungeon_run: null,
+    [ROUTING_CONTENT_RESULT_STATE_KEY]: buildDungeonContentResult({
+      week: requireRoutingContentWeek(state),
       now,
       outcome,
       floorReached: run.floor,
@@ -1599,9 +1583,9 @@ async function commitRunEnd({ root, state, run, outcome, finalizeCompanion = nul
       defeats: run.defeats,
       materials: materialsResult,
       equipment: equipmentContentResult
-    });
-  }
-  await saveRuntimeState(root, nextState);
+    })
+  };
+  await saveRuntimeState(storage, nextState);
 
   return {
     ended: true,
@@ -1625,19 +1609,33 @@ async function commitRunEnd({ root, state, run, outcome, finalizeCompanion = nul
   };
 }
 
-// Step 2 of a companion run end (the deferred finalize). Loads the finalizing run
-// and runs finalize -> bank -> clear. Fail-fast: a run not awaiting finalize is a
-// 409; a finalize failure throws and leaves the run intact, so the UI can surface
-// it and the run can retry its finalize.
-export async function dungeonFinalizeRun({ root, finalizeCompanion = null, postDungeonScreen, routing = false, now = new Date().toISOString() } = {}) {
-  if (!root) throw new Error('root is required');
-  const resolvedPostDungeonScreen = assertPostDungeonScreen(postDungeonScreen);
-  const state = await loadStoredRunState(root);
+// The state holding the run that awaits its deferred finalize. Fail-fast: a run not awaiting finalize is a 409.
+async function loadStateAwaitingFinalize(storage) {
+  const state = await loadStoredRunState(storage);
   const run = state.dungeon_run;
   if (!run || !run.pending_finalize) {
     const error = new Error('no dungeon run awaiting finalize');
     error.statusCode = 409;
     throw error;
   }
-  return commitRunEnd({ root, state, run, outcome: run.pending_finalize.outcome, finalizeCompanion, postDungeonScreen: resolvedPostDungeonScreen, routing, now });
+  return state;
+}
+
+// The companion conversation the deferred finalize still has to finalize ({ conversationId, characterId }), or null when
+// an earlier finalize of this run already did and failed on the bank: sent again, it only has the bank left.
+export async function dungeonConversationAwaitingFinalize({ storage } = {}) {
+  if (!storage) throw new Error('storage is required');
+  const { companion } = (await loadStateAwaitingFinalize(storage)).dungeon_run;
+  const conversation = await storage.readJson(`game_data/logs/conversations/${companion.conversation_id}.json`);
+  if (conversation.discarded_after_work_record_id) return null;
+  return { conversationId: companion.conversation_id, characterId: companion.character_id };
+}
+
+// Step 2 of a companion run end, after its conversation is finalized: bank -> clear, on the run and the state as they
+// stand then. A failure leaves the run awaiting finalize, so the UI can surface it and the finalize can be sent again.
+export async function dungeonFinalizeRun({ root, storage = createStorageApi({ root }), postDungeonScreen, now = new Date().toISOString() } = {}) {
+  if (!root) throw new Error('root is required');
+  const state = await loadStateAwaitingFinalize(storage);
+  const run = state.dungeon_run;
+  return commitRunEnd({ root, storage, state, run, outcome: run.pending_finalize.outcome, postDungeonScreen, now });
 }

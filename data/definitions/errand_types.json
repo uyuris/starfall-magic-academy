@@ -1104,7 +1104,7 @@
     {
       "id": "campus_14",
       "category": "campus",
-      "name": "学院新聞のネタ相談・取材練習（主人公が取材相手）",
+      "name": "学園新聞のネタ相談・取材練習（主人公が取材相手）",
       "reward_band": "medium",
       "condition_text": "取材の練習が実際に行われ、依頼主が記事にできそうだと確認した。"
     },
@@ -1209,7 +1209,7 @@
     {
       "id": "campus_29",
       "category": "campus",
-      "name": "学院七不思議の検証計画会議",
+      "name": "学園七不思議の検証計画会議",
       "reward_band": "medium",
       "condition_text": "どの不思議をどう検証するかの計画が固まり、依頼主が実行を決めた。"
     },
@@ -1258,7 +1258,7 @@
     {
       "id": "quirk_01",
       "category": "quirk",
-      "name": "夜の学院見回りの同伴",
+      "name": "夜の学園見回りの同伴",
       "reward_band": "large",
       "condition_text": "見回りの行程を回り終えた（または異常の有無を確認し終えた）ことが確認され、依頼主が礼を口にした。"
     },

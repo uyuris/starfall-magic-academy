@@ -1,7 +1,11 @@
 import { promises as fs } from 'node:fs';
-import path from 'node:path';
-
-import { attachLmStudioTransportDiagnostics, normalizeLmStudioConfig, normalizeLmStudioThinkingEffort } from '../llm/lmStudioClient.mjs';
+import {
+  LmStudioConfigBrokenError,
+  attachLmStudioTransportDiagnostics,
+  loadLmStudioConfig,
+  normalizeLmStudioConfig,
+  normalizeLmStudioThinkingEffort
+} from '../llm/lmStudioClient.mjs';
 import { GEMINI_DEFAULT_MODEL, listGeminiModels } from '../llm/geminiClient.mjs';
 import {
   geminiConfigRequiredError,
@@ -12,6 +16,7 @@ import {
   validateGeminiApiKey,
   writeGeminiApiKey
 } from '../llm/geminiKeyStore.mjs';
+import { runInSettingsFileQueue, writeSettingsFile } from './settingsFileStore.mjs';
 
 function statusError(message, statusCode, { errorCode = null } = {}) {
   const error = new Error(message);
@@ -48,8 +53,8 @@ function maskErrorForResponse(error, apiKey) {
   return masked;
 }
 
-export function lmStudioConfigRequiredError(message = 'LM Studioの設定が必要です。設定画面で接続先とモデルを保存してください。') {
-  return statusError(message, 503, { errorCode: 'LMSTUDIO_CONFIG_REQUIRED' });
+export function lmStudioConfigRequiredError() {
+  return statusError('LM Studioの設定が必要です。設定画面で接続先とモデルを保存してください。', 503, { errorCode: 'LMSTUDIO_CONFIG_REQUIRED' });
 }
 
 // The model-list transport failure names its target and cause so the caller can tell a refused port, an
@@ -68,14 +73,14 @@ function resolveContextGeminiKeyPath(context) {
 
 function normalizeLmStudioSettingsShape(config = {}, { hasGeminiKey = false } = {}) {
   const baseUrl = String(config.base_url ?? '').trim();
-  let parsedUrl = null;
+  // A base_url whose host cannot be decoded is shown like one that is not a URL: with the default host and port.
+  let host = '127.0.0.1';
+  let port = 1234;
   try {
-    parsedUrl = baseUrl ? new URL(baseUrl) : null;
-  } catch {
-    parsedUrl = null;
-  }
-  const host = parsedUrl?.hostname ? decodeURIComponent(parsedUrl.hostname) : '127.0.0.1';
-  const port = parsedUrl?.port ? Number(parsedUrl.port) : 1234;
+    const parsedUrl = new URL(baseUrl);
+    if (parsedUrl.hostname) host = decodeURIComponent(parsedUrl.hostname);
+    if (parsedUrl.port) port = Number(parsedUrl.port);
+  } catch {}
   const model = String(config.chat_model ?? config.reflection_model ?? '').trim();
   const geminiModel = String(config.gemini_model ?? GEMINI_DEFAULT_MODEL).trim() || GEMINI_DEFAULT_MODEL;
   return {
@@ -100,22 +105,6 @@ function hasOwnProperty(object, key) {
   return Object.prototype.hasOwnProperty.call(object, key);
 }
 
-async function readJsonBodySafe(req, readBody) {
-  let body;
-  try {
-    body = await readBody(req);
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      throw statusError('リクエストJSONの形式が不正です。', 400);
-    }
-    throw error;
-  }
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    throw statusError('リクエストJSONはオブジェクトで指定してください。', 400);
-  }
-  return body;
-}
-
 function validateLmStudioThinkingEffortUpdate(body = {}) {
   if (!hasOwnProperty(body, 'thinking_effort')) return undefined;
   if (body.thinking_effort === null) return null;
@@ -125,11 +114,17 @@ function validateLmStudioThinkingEffortUpdate(body = {}) {
   throw statusError('thinking_effort must be null, low, medium, or high', 400);
 }
 
+function trimmedText(value, field) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') throw statusError(`${field} must be a string`, 400);
+  return value.trim();
+}
+
 // The endpoint is exactly the host and port the caller typed: base_url is built from them alone.
 function validateLmStudioEndpoint(body = {}) {
-  const port = Number(body.port);
+  const port = typeof body.port === 'string' ? Number(body.port) : body.port;
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw statusError('port must be an integer between 1 and 65535', 400);
-  const host = String(body.host ?? '').trim();
+  const host = trimmedText(body.host, 'host');
   if (!host) throw statusError('host is required', 400);
   return {
     host,
@@ -140,7 +135,7 @@ function validateLmStudioEndpoint(body = {}) {
 
 function validateLmStudioSettingsUpdate(body = {}) {
   const endpoint = validateLmStudioEndpoint(body);
-  const model = String(body.model ?? '').trim();
+  const model = trimmedText(body.model, 'model');
   if (!model) throw statusError('model is required', 400);
   const thinkingEffort = validateLmStudioThinkingEffortUpdate(body);
   return {
@@ -198,15 +193,28 @@ export async function ensureLmStudioConfigLoaded(context, { allowMissing = false
   }
   let loadedConfig;
   try {
-    loadedConfig = JSON.parse(await fs.readFile(context.lmStudioConfigPath, 'utf8'));
+    loadedConfig = await loadLmStudioConfig(context.lmStudioConfigPath);
   } catch (error) {
     if (allowMissing && error?.code === 'ENOENT') return null;
     if (error?.code === 'ENOENT') throw lmStudioConfigRequiredError();
-    if (error instanceof SyntaxError) throw lmStudioConfigRequiredError('LM Studioの設定ファイルが壊れています。設定画面で接続先とモデルを保存し直してください。');
     throw error;
   }
-  context.lmStudioConfig = normalizeLmStudioConfig(loadedConfig);
+  // A save that finished while this read was in flight already holds the newer config; the bytes read here must not
+  // replace it.
+  if (!context.lmStudioConfig) context.lmStudioConfig = loadedConfig;
   return context.lmStudioConfig;
+}
+
+// What a save builds on, and what the Gemini model list reads its current model from: the current config, or an empty
+// one when there is none to carry over — the file is missing or broken. Everything that runs on the config uses
+// ensureLmStudioConfigLoaded instead, which refuses a broken file.
+async function loadLmStudioConfigToBuildOn(context) {
+  try {
+    return (await ensureLmStudioConfigLoaded(context, { allowMissing: true })) ?? {};
+  } catch (error) {
+    if (error instanceof LmStudioConfigBrokenError) return {};
+    throw error;
+  }
 }
 
 export async function ensureLmStudioConversationConfig(context) {
@@ -235,22 +243,95 @@ export async function ensureLmStudioConversationConfig(context) {
   throw new Error(`Unsupported LLM provider: ${JSON.stringify(config?.provider)}`);
 }
 
-async function persistLmStudioConfig(context, nextConfig) {
+// Refuses a config path that a rename cannot replace, so that the key file is not written ahead of a replacement that
+// is bound to fail.
+async function assertConfigFileReplaceable(configPath) {
+  let stats;
+  try {
+    stats = await fs.lstat(configPath);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return;
+    throw error;
+  }
+  if (stats.isDirectory()) throw new Error(`EISDIR: illegal operation on a directory, replace '${configPath}'`);
+}
+
+// The in-memory config follows the file: it changes only after the file has been replaced, so a failed save leaves
+// both at the previous value.
+async function persistLmStudioConfig(context, nextConfig, { beforeReplace } = {}) {
   const persisted = { ...nextConfig };
   delete persisted.gemini_api_key;
   delete persisted.gemini_api_key_path;
+  await writeSettingsFile(context.lmStudioConfigPath, persisted, { beforeReplace });
   const existingConfig = context.lmStudioConfig;
   if (existingConfig && typeof existingConfig === 'object') {
     for (const key of Object.keys(existingConfig)) delete existingConfig[key];
     Object.assign(existingConfig, persisted);
-    context.lmStudioConfig = existingConfig;
   } else {
-    context.lmStudioConfig = { ...persisted };
+    context.lmStudioConfig = persisted;
   }
-  if (!context.lmStudioConfigPath) throw new Error('LM Studio config path is not configured');
-  await fs.mkdir(path.dirname(context.lmStudioConfigPath), { recursive: true });
-  await fs.writeFile(context.lmStudioConfigPath, `${JSON.stringify(context.lmStudioConfig, null, 2)}\n`, 'utf8');
-  return context.lmStudioConfig;
+}
+
+// Applies one PATCH body to the current config and returns the response shape. It runs inside the config file's
+// queue, so the current config it reads, the key file and the config file all belong to this one save. Everything that
+// can refuse the save, building the response included, comes before the first write.
+async function saveLmStudioSettings(context, body) {
+  const currentConfig = await loadLmStudioConfigToBuildOn(context);
+  const targetProvider = hasOwnProperty(body, 'provider')
+    ? body.provider
+    : (currentConfig.provider ?? 'lmstudio');
+  if (targetProvider !== 'lmstudio' && targetProvider !== 'gemini') {
+    throw statusError('provider must be lmstudio or gemini', 400);
+  }
+  const geminiApiKeyPath = resolveContextGeminiKeyPath(context);
+  if (targetProvider === 'gemini') {
+    const rawGeminiModel = hasOwnProperty(body, 'gemini_model')
+      ? body.gemini_model
+      : (currentConfig.gemini_model ?? GEMINI_DEFAULT_MODEL);
+    if (typeof rawGeminiModel !== 'string' || !rawGeminiModel.trim()) {
+      throw statusError('gemini_model is required', 400);
+    }
+    const geminiModel = rawGeminiModel.trim();
+    const hasRawKey = hasOwnProperty(body, 'gemini_api_key')
+      && body.gemini_api_key !== undefined
+      && body.gemini_api_key !== null
+      && body.gemini_api_key !== '';
+    let beforeReplace;
+    if (hasRawKey) {
+      const apiKey = validateGeminiApiKey(body.gemini_api_key);
+      beforeReplace = async () => {
+        await assertConfigFileReplaceable(context.lmStudioConfigPath);
+        await writeGeminiApiKey(geminiApiKeyPath, apiKey);
+      };
+    } else if (!(await hasGeminiApiKey(geminiApiKeyPath))) {
+      throw statusError('Gemini APIキーが未保存です。APIキーを入力してください。', 400);
+    }
+    const nextConfig = normalizeLmStudioConfig({
+      ...currentConfig,
+      provider: 'gemini',
+      gemini_model: geminiModel
+    });
+    const response = normalizeLmStudioSettingsShape(nextConfig, { hasGeminiKey: true });
+    await persistLmStudioConfig(context, nextConfig, { beforeReplace });
+    return response;
+  }
+
+  const update = validateLmStudioSettingsUpdate(body);
+  const nextConfig = normalizeLmStudioConfig({
+    ...currentConfig,
+    provider: 'lmstudio',
+    base_url: update.baseUrl,
+    chat_model: update.model,
+    reflection_model: update.model,
+    gemini_model: currentConfig.gemini_model ?? GEMINI_DEFAULT_MODEL,
+    thinking_effort: update.thinkingEffort === undefined
+      ? normalizeLmStudioThinkingEffort(currentConfig.thinking_effort)
+      : update.thinkingEffort
+  });
+  const hasGeminiKey = await hasGeminiApiKey(geminiApiKeyPath);
+  const response = normalizeLmStudioSettingsShape(nextConfig, { hasGeminiKey });
+  await persistLmStudioConfig(context, nextConfig);
+  return response;
 }
 
 export function canHandleLmStudioSettingsRoute(method, pathname) {
@@ -272,62 +353,13 @@ export async function handleLmStudioSettingsApi({ req, res, url, context, sendJs
   }
 
   if (req.method === 'PATCH' && url.pathname === '/api/settings/lmstudio') {
-    const currentConfig = (await ensureLmStudioConfigLoaded(context, { allowMissing: true })) ?? {};
+    // A config file that cannot be read is answered by the outer handler, ahead of anything about the request body.
+    await loadLmStudioConfigToBuildOn(context);
     let body = null;
     try {
-      body = await readJsonBodySafe(req, readBody);
-      const targetProvider = hasOwnProperty(body, 'provider')
-        ? body.provider
-        : (currentConfig.provider ?? 'lmstudio');
-      if (targetProvider !== 'lmstudio' && targetProvider !== 'gemini') {
-        throw statusError('provider must be lmstudio or gemini', 400);
-      }
-      const geminiApiKeyPath = resolveContextGeminiKeyPath(context);
-      if (targetProvider === 'gemini') {
-        const rawGeminiModel = hasOwnProperty(body, 'gemini_model')
-          ? body.gemini_model
-          : (currentConfig.gemini_model ?? GEMINI_DEFAULT_MODEL);
-        if (typeof rawGeminiModel !== 'string' || !rawGeminiModel.trim()) {
-          throw statusError('gemini_model is required', 400);
-        }
-        const geminiModel = rawGeminiModel.trim();
-        const hasRawKey = hasOwnProperty(body, 'gemini_api_key')
-          && body.gemini_api_key !== undefined
-          && body.gemini_api_key !== null
-          && body.gemini_api_key !== '';
-        if (hasRawKey) {
-          await writeGeminiApiKey(geminiApiKeyPath, body.gemini_api_key);
-        } else {
-          const exists = await hasGeminiApiKey(geminiApiKeyPath);
-          if (!exists) {
-            throw statusError('Gemini APIキーが未保存です。APIキーを入力してください。', 400);
-          }
-        }
-        const nextConfig = normalizeLmStudioConfig({
-          ...currentConfig,
-          provider: 'gemini',
-          gemini_model: geminiModel
-        });
-        await persistLmStudioConfig(context, nextConfig);
-        sendJson(res, normalizeLmStudioSettingsShape(context.lmStudioConfig, { hasGeminiKey: true }));
-        return true;
-      }
-
-      const update = validateLmStudioSettingsUpdate(body);
-      const nextConfig = normalizeLmStudioConfig({
-        ...currentConfig,
-        provider: 'lmstudio',
-        base_url: update.baseUrl,
-        chat_model: update.model,
-        reflection_model: update.model,
-        gemini_model: currentConfig.gemini_model ?? GEMINI_DEFAULT_MODEL,
-        thinking_effort: update.thinkingEffort === undefined
-          ? normalizeLmStudioThinkingEffort(currentConfig.thinking_effort)
-          : update.thinkingEffort
-      });
-      await persistLmStudioConfig(context, nextConfig);
-      const hasGeminiKey = await hasGeminiApiKey(geminiApiKeyPath);
-      sendJson(res, normalizeLmStudioSettingsShape(context.lmStudioConfig, { hasGeminiKey }));
+      body = await readBody(req);
+      const saved = await runInSettingsFileQueue(context.lmStudioConfigPath, () => saveLmStudioSettings(context, body));
+      sendJson(res, saved);
     } catch (error) {
       // Validation rejects carry an explicit 400; an fs-origin persist failure (EACCES etc.) has no
       // statusCode and surfaces as a 500 server failure, consistent with the outer createServer catch —
@@ -355,7 +387,7 @@ export async function handleLmStudioSettingsApi({ req, res, url, context, sendJs
     let body = null;
     let resolvedApiKey = '';
     try {
-      body = await readJsonBodySafe(req, readBody);
+      body = await readBody(req);
       const geminiApiKeyPath = resolveContextGeminiKeyPath(context);
       const hasInlineKey = hasOwnProperty(body, 'api_key')
         && body.api_key !== undefined
@@ -377,7 +409,7 @@ export async function handleLmStudioSettingsApi({ req, res, url, context, sendJs
         apiKey: resolvedApiKey,
         fetchImpl: context.geminiFetchImpl
       });
-      const currentConfig = (await ensureLmStudioConfigLoaded(context, { allowMissing: true })) ?? {};
+      const currentConfig = await loadLmStudioConfigToBuildOn(context);
       const hasGeminiKey = await hasGeminiApiKey(geminiApiKeyPath);
       sendJson(res, {
         models,

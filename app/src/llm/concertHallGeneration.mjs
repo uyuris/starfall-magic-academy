@@ -170,7 +170,7 @@ function requireAxes(axes) {
 
 // ---------- the wish (free text and / or an entrusted memory) ----------
 
-const INSPIRATION_KIND_LABELS = Object.freeze({ bookmark: '会話の栞', memory: '学院生との記憶' });
+const INSPIRATION_KIND_LABELS = Object.freeze({ bookmark: '会話の栞', memory: '学園生との記憶' });
 
 // The S1 / S2 / S4 wish inputs: `freeText` a string (trimmed; empty only when an inspiration is
 // entrusted) and `inspiration` null or a valid resolved inspiration. Both empty throws.
@@ -237,7 +237,7 @@ function candidateLine(entry) {
 }
 
 function performerHeader(performer, doing) {
-  return `あなたは学院の奏楽堂に常駐する楽師「${performer.name}」で、${doing}`;
+  return `あなたは学園の奏楽堂に常駐する楽師「${performer.name}」で、${doing}`;
 }
 
 function voiceRule(performer) {

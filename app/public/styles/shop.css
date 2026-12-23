@@ -27,7 +27,7 @@
   object-fit: contain;
 }
 
-/* 学院マップに戻る: 右上の角の戻る（昼の標準アイコン・daySigils.css の .day-sigil-button）を、ほかの画面の角の戻ると同じ 30px で。
+/* 学園マップに戻る: 右上の角の戻る（昼の標準アイコン・daySigils.css の .day-sigil-button）を、ほかの画面の角の戻ると同じ 30px で。
    色の役は深夜の購買の棚の色から写し、棚の画面のボタンの既定（shelf.css の .shelf-screen button）が消す字の色と
    余白を部品のものに戻す。 */
 .shop-screen .shelf-cluster .day-sigil-button {

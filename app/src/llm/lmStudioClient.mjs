@@ -4,6 +4,7 @@ import { conversationFinalizationStageFields, ROUTING_HUB_SOURCE_TYPE } from '..
 import { readRoutingPersonaKnownPlayerName } from '../routingPersona.mjs';
 import { recordLlmRequest } from './llmRequestLog.mjs';
 import { runWithLmRequestSlot } from './llmConcurrency.mjs';
+import { runOutsideSaveReads } from '../saveReadScope.mjs';
 import { GEMINI_DEFAULT_MODEL, postGeminiGeneration } from './geminiClient.mjs';
 import { geminiConfigRequiredError, maskApiKeyInText, readGeminiApiKey } from './geminiKeyStore.mjs';
 
@@ -18,6 +19,7 @@ function timeoutSignal(timeoutMs) {
 }
 
 const LMSTUDIO_CONFIG_REQUIRED_MESSAGE = 'LM Studioの設定が必要です。設定画面で接続先とモデルを保存してください。';
+const LMSTUDIO_CONFIG_BROKEN_MESSAGE = 'LM Studioの設定ファイルが壊れています。設定画面で接続先とモデルを保存し直してください。';
 const LMSTUDIO_CONNECTION_UNAVAILABLE_MESSAGE = 'LM Studioの接続が確認できません。LM Studioを起動し、設定画面で接続先とモデルを確認してください。';
 const allowedThinkingEfforts = new Set(['low', 'medium', 'high']);
 const allowedProviders = new Set(['lmstudio', 'gemini']);
@@ -264,7 +266,8 @@ const stageFlagJudgmentResponseFormat = {
 // issue-and-read runs inside the process-wide LM request slot (`llmConcurrency.mjs`), so the conversation
 // main line, prompt prewarm, and the independent bundles all share the one concurrency ceiling.
 // Config validation happens before taking the slot; the request timeout starts only once the slot is held, so
-// time spent waiting for a slot never counts against the request itself.
+// time spent waiting for a slot never counts against the request itself. The wait for the slot and the request run
+// outside the caller's save reads, so a load or a deletion never waits for a model.
 async function postChatCompletion({ config, model, messages, stream = false, responseFormat, fetchImpl = fetch, onDelta, title = 'LM Studio request', kind = 'unknown' }) {
   if (!config || typeof config !== 'object') {
     throw new Error('config is required');
@@ -273,7 +276,7 @@ async function postChatCompletion({ config, model, messages, stream = false, res
   if (provider === 'gemini') {
     const geminiModel = String(config.gemini_model ?? '').trim();
     if (!geminiModel) throw geminiConfigRequiredError();
-    return await runWithLmRequestSlot(async () => {
+    return await runOutsideSaveReads(() => runWithLmRequestSlot(async () => {
       const apiKey = await readGeminiApiKey(config.gemini_api_key_path);
       const prompt = messages.map((message) => message.content ?? '').join('\n\n');
       const text = await postGeminiGeneration({
@@ -292,13 +295,13 @@ async function postChatCompletion({ config, model, messages, stream = false, res
         output: maskApiKeyInText(text, apiKey)
       });
       return text;
-    });
+    }));
   }
   const baseUrl = trimSlash(config.base_url);
   if (!baseUrl) throw lmStudioConfigRequiredError();
   const modelId = String(model ?? '').trim();
   if (!modelId) throw lmStudioConfigRequiredError();
-  return await runWithLmRequestSlot(() => issueChatCompletion({ config, baseUrl, modelId, messages, stream, responseFormat, fetchImpl, onDelta, title, kind }));
+  return await runOutsideSaveReads(() => runWithLmRequestSlot(() => issueChatCompletion({ config, baseUrl, modelId, messages, stream, responseFormat, fetchImpl, onDelta, title, kind })));
 }
 
 async function issueChatCompletion({ config, baseUrl, modelId, messages, stream, responseFormat, fetchImpl, onDelta, title, kind }) {
@@ -331,7 +334,7 @@ async function issueChatCompletion({ config, baseUrl, modelId, messages, stream,
     if (stream) {
       let streamedText;
       try {
-        streamedText = await readSseText(response, onDelta);
+        streamedText = await readSseText(response, onDelta, { target: baseUrl });
       } catch (error) {
         if (isLmStudioTransportError(error)) throw lmStudioConnectionUnavailableError(error, { target: baseUrl });
         throw error;
@@ -348,13 +351,24 @@ async function issueChatCompletion({ config, baseUrl, modelId, messages, stream,
   }
 }
 
-async function readSseText(response, onDelta) {
+// Closing is not finishing: the text counts only once the stream has carried a `finish_reason` or `[DONE]`. A stream that
+// closes without either, or carries an `error`, fails the same way as a connection lost midway.
+async function readSseText(response, onDelta, { target }) {
   const decoder = new TextDecoder();
   let buffer = '';
   let text = '';
+  let finished = false;
   const applyPayload = (payload) => {
-    if (!payload || payload === '[DONE]') return;
+    if (!payload) return;
+    if (payload === '[DONE]') {
+      finished = true;
+      return;
+    }
     const event = JSON.parse(payload);
+    if (event.error) {
+      throw lmStudioConnectionUnavailableError(new Error(`LM Studio stream reported an error: ${JSON.stringify(event.error)}`), { target });
+    }
+    if (event.choices?.[0]?.finish_reason) finished = true;
     const delta = event.choices?.[0]?.delta?.content ?? '';
     if (!delta) return;
     text += delta;
@@ -378,6 +392,9 @@ async function readSseText(response, onDelta) {
       if (!trimmed.startsWith('data:')) continue;
       applyPayload(trimmed.slice(5).trim());
     }
+  }
+  if (!finished) {
+    throw lmStudioConnectionUnavailableError(new Error('LM Studio stream closed before it finished'), { target });
   }
   return text;
 }
@@ -409,8 +426,49 @@ export function normalizeLmStudioConfig(config = {}) {
   };
 }
 
+// The config file was read but does not hold a usable config: it is not JSON, or normalizeLmStudioConfig refuses it.
+// Saving the settings again replaces the file. `reason` names which of the two it is; the underlying error is not
+// carried, because its message can quote the file, and the file can hold an API key.
+export class LmStudioConfigBrokenError extends Error {
+  constructor(reason) {
+    super(LMSTUDIO_CONFIG_BROKEN_MESSAGE);
+    this.name = 'LmStudioConfigBrokenError';
+    this.code = 'LMSTUDIO_CONFIG_REQUIRED';
+    this.errorCode = 'LMSTUDIO_CONFIG_REQUIRED';
+    this.statusCode = 503;
+    this.reason = reason;
+  }
+}
+
+// The one place that tells a broken file (LmStudioConfigBrokenError) from a file that is missing or cannot be read
+// (the fs error, rethrown as is).
 export async function loadLmStudioConfig(path) {
-  return normalizeLmStudioConfig(JSON.parse(await fs.readFile(path, 'utf8')));
+  const text = await fs.readFile(path, 'utf8');
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new LmStudioConfigBrokenError('not valid JSON');
+  }
+  try {
+    return normalizeLmStudioConfig(parsed);
+  } catch {
+    throw new LmStudioConfigBrokenError('not a valid connection config');
+  }
+}
+
+// The config a runtime starts with. A missing or broken file starts it without one: `config` is null,
+// `unavailableReason` is the line to log, and the file is left as it is. A file that cannot be read stops the start.
+export async function loadStartupLmStudioConfig(path) {
+  try {
+    return { config: await loadLmStudioConfig(path), unavailableReason: null };
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { config: null, unavailableReason: `LM Studio config not found at ${path}` };
+    if (error instanceof LmStudioConfigBrokenError) {
+      return { config: null, unavailableReason: `LM Studio config at ${path} is broken (${error.reason}) and was left unchanged` };
+    }
+    throw error;
+  }
 }
 
 export async function callLmStudioChat({ config, prompt, fetchImpl, onDelta, title = 'キャラクター会話' }) {
@@ -425,6 +483,52 @@ export async function callLmStudioChat({ config, prompt, fetchImpl, onDelta, tit
     title,
     kind: 'chat'
   });
+}
+
+// ----- utterances (lines a character speaks in a conversation) -----
+
+export const LLM_EMPTY_UTTERANCE_ERROR_CODE = 'LLM_EMPTY_UTTERANCE';
+const LLM_EMPTY_UTTERANCE_MESSAGE = '相手の返事が空で届きました。もう一度お試しください。';
+
+// A thinking block runs to its closing tag, or to the end of the text when it was never closed. A closing tag with no
+// opening one ends a block the model's template had already opened, so everything before it is thinking too.
+const THINKING_BLOCK = /<(think|thinking|thought|reasoning)(?:\s[^<>]*)?>[\s\S]*?(?:<\/\1\s*>|$)/giu;
+const THINKING_CHANNEL = /<\|channel>\s*thought\b[\s\S]*?(?:<channel\|>|$)/giu;
+const THINKING_LEAD = /^[\s\S]*(?:<\/(?:think|thinking|thought|reasoning)\s*>|<channel\|>)/iu;
+const INTERNAL_TAG = /<[/|]?[a-z][^<>]*>/giu;
+const INVISIBLE_CHARACTER = /[\s\u200B-\u200D\u2060]/gu;
+
+// Whether the text holds anything to show once thinking blocks and internal tags are set aside. 「……」 and a line of
+// gestures in parentheses do.
+function hasVisibleUtterance(text) {
+  return String(text ?? '')
+    .replace(THINKING_BLOCK, '')
+    .replace(THINKING_CHANNEL, '')
+    .replace(THINKING_LEAD, '')
+    .replace(INTERNAL_TAG, '')
+    .replace(INVISIBLE_CHARACTER, '') !== '';
+}
+
+function emptyUtteranceError() {
+  const error = new Error(LLM_EMPTY_UTTERANCE_MESSAGE);
+  error.code = LLM_EMPTY_UTTERANCE_ERROR_CODE;
+  error.errorCode = LLM_EMPTY_UTTERANCE_ERROR_CODE;
+  error.statusCode = 503;
+  return error;
+}
+
+// The one generation every spoken conversation line goes through. An utterance with nothing to show is a retryable
+// failure raised before the caller sees the line, so it is never announced as complete or recorded.
+async function callLmStudioUtterance(request) {
+  let text;
+  try {
+    text = await callLmStudioChat(request);
+  } catch (error) {
+    if (error?.emptyOutput === true) throw emptyUtteranceError();
+    throw error;
+  }
+  if (!hasVisibleUtterance(text)) throw emptyUtteranceError();
+  return text;
 }
 
 export async function callLmStudioStructuredJson({ config, prompt, fetchImpl, responseFormat, title = '構造化LLMリクエスト' }) {
@@ -749,7 +853,7 @@ function parseSkillNecessityAnswer(text) {
 export function createLmStudioProviders({ config, fetchImpl, onChatDelta } = {}) {
   if (!config) throw new Error('config is required');
   return {
-    chatProvider: ({ prompt }) => callLmStudioChat({ config, prompt, fetchImpl, onDelta: onChatDelta, title: 'キャラクター会話生成' }),
+    chatProvider: ({ prompt }) => callLmStudioUtterance({ config, prompt, fetchImpl, onDelta: onChatDelta, title: 'キャラクター会話生成' }),
     emotionProvider: ({ profile, currentConversation, playerInput, prompt }) => callLmStudioStructuredJson({
       config,
       prompt: prompt ?? buildEmotionChoicePrompt({ profile, currentConversation, playerInput }),
@@ -770,7 +874,7 @@ export function createLmStudioProviders({ config, fetchImpl, onChatDelta } = {})
       fetchImpl,
       title: '会話終了判定'
     }),
-    conversationCutoffProvider: ({ prompt }) => callLmStudioChat({
+    conversationCutoffProvider: ({ prompt }) => callLmStudioUtterance({
       config,
       prompt,
       fetchImpl,
@@ -782,7 +886,7 @@ export function createLmStudioProviders({ config, fetchImpl, onChatDelta } = {})
       fetchImpl,
       title: '依頼達成判定'
     }),
-    errandWrapUpProvider: ({ prompt }) => callLmStudioChat({
+    errandWrapUpProvider: ({ prompt }) => callLmStudioUtterance({
       config,
       prompt,
       fetchImpl,
@@ -794,7 +898,7 @@ export function createLmStudioProviders({ config, fetchImpl, onChatDelta } = {})
       fetchImpl,
       title: '研究会達成判定'
     }),
-    studyCircleWrapUpProvider: ({ prompt }) => callLmStudioChat({
+    studyCircleWrapUpProvider: ({ prompt }) => callLmStudioUtterance({
       config,
       prompt,
       fetchImpl,
@@ -812,13 +916,13 @@ export function createLmStudioProviders({ config, fetchImpl, onChatDelta } = {})
       fetchImpl,
       title: '会話中移動先選択'
     }),
-    stageMoveCutoffProvider: ({ prompt }) => callLmStudioChat({
+    stageMoveCutoffProvider: ({ prompt }) => callLmStudioUtterance({
       config,
       prompt,
       fetchImpl,
       title: '舞台移動カットオフ発言生成'
     }),
-    stageMoveOpeningProvider: ({ prompt }) => callLmStudioChat({
+    stageMoveOpeningProvider: ({ prompt }) => callLmStudioUtterance({
       config,
       prompt,
       fetchImpl,
@@ -830,7 +934,7 @@ export function createLmStudioProviders({ config, fetchImpl, onChatDelta } = {})
       fetchImpl,
       title: 'ルーティング行き先判定'
     }),
-    routingTransitionProvider: ({ prompt }) => callLmStudioChat({
+    routingTransitionProvider: ({ prompt }) => callLmStudioUtterance({
       config,
       prompt,
       fetchImpl,

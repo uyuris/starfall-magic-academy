@@ -1,18 +1,24 @@
-import { prepareDungeonRun, commitEnteredRun, dungeonRunView, dungeonAction, dungeonFinalizeRun, getDungeonView, loadDungeonRun, loadFloor6EntryUnlocked, assertDungeonStartFloorAllowed } from '../dungeon/dungeonEngine.mjs';
+import { prepareDungeonRun, commitEnteredRun, dungeonRunView, dungeonAction, dungeonConversationAwaitingFinalize, dungeonFinalizeRun, getDungeonView, loadDungeonRun, loadStoredRunState, loadFloor6EntryUnlocked, assertDungeonStartFloorAllowed } from '../dungeon/dungeonEngine.mjs';
 import { evaluateDungeonLlmAvailability } from '../dungeon/dungeonAvailability.mjs';
 import { loadRunConsumables } from '../dungeon/combatConsumables.mjs';
 import { isLlmBusy } from '../llm/llmActivity.mjs';
-import { companionPostTurnStatePolicy, runDungeonCompanionCallout } from '../llm/conversationPipeline.mjs';
+import { assertConversationIdIsNew, companionPostTurnStatePolicy, runDungeonCompanionCallout } from '../llm/conversationPipeline.mjs';
+import { storageJudgingRuntimeState } from '../dungeonExploration.mjs';
+import { latestAppliedRoutingWeekProgression } from '../graduationEnding.mjs';
+import { isInFlightArenaTournament } from '../saveLoad.mjs';
 import { DUNGEON_SOURCE_TYPE } from '../routingMetaContext.mjs';
 import { selectCompanion, companionDescriptor, dungeonEnterCompanionEvent } from '../dungeon/dungeonCompanion.mjs';
 import { listSelectableCharacters, ensureSelectableCharacterStorage } from '../characterCatalog.mjs';
 import { isHomunculusIdFormat } from '../companionRoster.mjs';
 import { resolveActiveHomunculusActor } from '../buddyResolution.mjs';
 import { createStorageApi } from '../storage.mjs';
-import { isRoutingActivePlayMode, resolvePostContentScreen } from '../playMode.mjs';
+import { assertRoutingPlayMode, ROUTING_HUB_SCREEN } from '../playMode.mjs';
 import { streamConversationTurnSse, serializeStreamError } from './conversationStreamingApi.mjs';
-import { runExclusiveConversationWork } from './conversationTurnExclusion.mjs';
+import { assertNoConversationOpening, captureSave, runExclusiveConversationOpening, runExclusiveConversationWork } from './conversationTurnExclusion.mjs';
+import { assertConversationPosition, conversationAheadError, requestedConversationPosition } from './conversationLifecycleApi.mjs';
+import { requestInputError } from './httpHelpers.mjs';
 import { ensureLmStudioConversationConfig } from './lmStudioSettingsApi.mjs';
+import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
 
 const ROUTES = new Set([
   'GET /api/dungeon/state',
@@ -25,6 +31,52 @@ const ROUTES = new Set([
   'POST /api/dungeon/companion/callout',
   'POST /api/dungeon/companion/talk/stream'
 ]);
+
+// Every file an action or a finalize writes: a used consumable, a fallen boss's milestone, and what a run end banks.
+const RUN_FILES = [
+  'game_data/runtime/player_parameters.json',
+  'game_data/player_inventory.json',
+  'game_data/player_equipment.json',
+  'game_data/runtime_state.json'
+];
+
+const ACTION_TYPES = ['move', 'cast', 'heal_spell', 'pierce_spell', 'evasion_spell', 'use_item', 'use_consumable', 'wait', 'descend', 'retreat'];
+const MOVE_DIRECTIONS = ['up', 'down', 'left', 'right'];
+
+// The part of an action the request alone decides. What depends on the run (its target, its mana, its item) is the
+// engine's action_error.
+function requiredDungeonAction(body) {
+  const action = body.action;
+  if (!ACTION_TYPES.includes(action?.type)) {
+    throw requestInputError(`dungeon action.type must be one of ${ACTION_TYPES.join('/')}: ${JSON.stringify(action?.type)}`, 'invalid_action_type');
+  }
+  if (action.type === 'move' && !MOVE_DIRECTIONS.includes(action.direction)) {
+    throw requestInputError(`dungeon action.direction must be one of ${MOVE_DIRECTIONS.join('/')}: ${JSON.stringify(action.direction)}`, 'invalid_direction');
+  }
+  return action;
+}
+
+function assertEnterOptions(body) {
+  if (body.seed !== undefined && !Number.isSafeInteger(body.seed)) {
+    throw requestInputError(`seed must be an integer: ${JSON.stringify(body.seed)}`, 'invalid_seed');
+  }
+  if (body.with_companion !== undefined && typeof body.with_companion !== 'boolean') {
+    throw requestInputError(`with_companion must be a boolean: ${JSON.stringify(body.with_companion)}`, 'invalid_with_companion');
+  }
+}
+
+// Whether the save stands before the dungeon: this week's departure is the dungeon's and no arena tournament is being
+// fought. The departure is the last progression record, so that record alone is read.
+function standsBeforeDungeon(state) {
+  const departure = latestAppliedRoutingWeekProgression({ routing_week_progressions: (state.routing_week_progressions ?? []).slice(-1) });
+  return departure?.destination_id === 'dungeon' && departure.elapsed_weeks === state.elapsed_weeks && !isInFlightArenaTournament(state);
+}
+
+function assertPlayerInput(body) {
+  if (typeof body.player_input !== 'string' || !body.player_input.trim()) {
+    throw requestInputError('player_input must be a non-empty string', 'player_input_required');
+  }
+}
 
 export function canHandleDungeonApiRoute(method, pathname) {
   return ROUTES.has(`${method} ${pathname}`);
@@ -86,11 +138,6 @@ async function currentAvailability(context) {
   });
 }
 
-function resolvePostDungeonScreen(activePlayMode) {
-  if (!activePlayMode || typeof activePlayMode !== 'object') throw new Error('activePlayMode is required');
-  return resolvePostContentScreen({ mode: activePlayMode.mode, loopScreen: 'academy-room' });
-}
-
 export async function handleDungeonApi({
   req,
   res,
@@ -106,9 +153,9 @@ export async function handleDungeonApi({
   runConversationFinalization,
   activePlayMode
 }) {
+  assertRoutingPlayMode(activePlayMode, 'the dungeon');
   const root = context.activeRoot ?? context.root;
-  const postDungeonScreen = resolvePostDungeonScreen(activePlayMode);
-  const routing = isRoutingActivePlayMode(activePlayMode);
+  const save = captureSave({ root });
 
   // The entrance reads this: the companion-mode decision plus whether this save may start on floor 6.
   if (req.method === 'GET' && url.pathname === '/api/dungeon/availability') {
@@ -122,126 +169,182 @@ export async function handleDungeonApi({
   }
 
   if (req.method === 'GET' && url.pathname === '/api/dungeon/state') {
-    return sendJson(res, await getDungeonView({ root, routing }));
+    const view = await save.commit(() => getDungeonView({ root, storage: save.storage }));
+    // Only this read, made when the screen returns to the board, carries the companion's talk so far; the action and
+    // talk responses do not.
+    return sendJson(res, view.run_id ? { ...view, companion_talk: await loadCompanionTalk(root, view.companion) } : view);
   }
 
   if (req.method === 'POST' && url.pathname === '/api/dungeon/enter') {
+    const openingSave = save.forConversationOpening();
     const body = await readBody(req);
-    // start_floor is checked before the stream opens, so a bad value (400 invalid_start_floor) or a floor-6 start the
+    // The request is checked before the stream opens, so a bad value (400 invalid_start_floor) or a floor-6 start the
     // save has not unlocked (403 floor6_entry_locked) is a plain HTTP error and no run or companion opening begins.
+    assertEnterOptions(body);
+    const requestedProvider = assertRecognizedRoutingProvider(body.provider);
     const startFloor = await assertDungeonStartFloorAllowed({ root, startFloor: body.start_floor });
-    openSse(res);
-    try {
-      sendSseEvent(res, 'status', { phase: 'entering' });
-      const existing = await loadDungeonRun({ root });
-      if (existing && existing.status === 'active') {
-        // Fail fast (as an SSE error) without rolling a companion / opening a chat.
-        sendSseEvent(res, 'error', { error: 'a dungeon run is already active', error_code: 'active' });
-      } else {
-        const runSeed = body.seed === undefined ? randomSeed() : Number(body.seed);
-        const availability = await currentAvailability(context);
-        const wantCompanion = body.with_companion !== false;
-        let selected = null;
-        let conversationId = null;
-        let companionFaceUrl = null;
-        if (availability.available && wantCompanion) {
-          const storage = createStorageApi({ root });
-          const state = await storage.readJson('game_data/runtime_state.json');
-          const buddyId = state.current_buddy_character_id ?? null;
-          if (buddyId && isHomunculusIdFormat(buddyId)) {
-            // The buddy is a homunculus: it IS the companion (fixed, no roll). Resolve its active actor
-            // (display name + face + C-12 normalized parameters); a non-active buddy id throws — surfaced as
-            // an SSE error, never a silent drop to a random selectable companion.
-            const actor = await resolveActiveHomunculusActor({ storage, homunculusId: buddyId });
-            selected = { character_id: actor.homunculus_id, display_name: actor.display_name, parameters: actor.parameters };
-            companionFaceUrl = actor.face_url;
-            conversationId = companionConversationId(runSeed);
-          } else {
-            const characters = await listSelectableCharacters({ root, authoringRoot: context.root });
-            selected = selectCompanion({ characters, currentBuddyCharacterId: buddyId, seed: runSeed });
-            if (selected) conversationId = companionConversationId(runSeed);
-          }
-        }
-        // faceUrl is threaded only for a homunculus companion; a selectable companion keeps the exact
-        // prior descriptor (no face_url), so the persisted run.companion stays byte-identical.
-        const companion = selected ? companionDescriptor(selected, conversationId, { faceUrl: companionFaceUrl }) : null;
-        // Build the run WITHOUT persisting it yet, so the board can render the moment
-        // the opening starts streaming; if the opening fails, no run is committed.
-        const run = await prepareDungeonRun({ root, seed: runSeed, companion, startFloor });
-        const enterView = await dungeonRunView(run, { availability, root });
-        sendSseEvent(res, 'dungeon_enter', {
-          view: enterView,
-          availability,
-          // Identity + (for a homunculus) the face_url + C-12 parameters marker fields, so the frontend can
-          // render the companion detail popup from the enter event alone; the same projection the run view
-          // uses (dungeonEnterCompanionEvent), byte-identical to before for a selectable companion.
-          companion: dungeonEnterCompanionEvent(run.companion)
-        });
-        if (selected) {
-          // Mirror the interaction flow: ensure a selectable companion's mutable storage exists. A
-          // homunculus companion's actor directory was already seeded at synthesis, so it is skipped here.
-          if (!isHomunculusIdFormat(selected.character_id)) {
-            await ensureSelectableCharacterStorage({ root, authoringRoot: context.root, characterId: selected.character_id });
-          }
-          const providers = await resolveRuntimeProviders({
-            requestedProvider: body.provider,
-            context,
-            onChatDelta: (delta) => sendSseEvent(res, 'assistant_delta', { delta })
-          });
-          // The opening is a real LLM call, streamed token by token. A failure throws
-          // (surfaced as an SSE error) and the run is NOT committed — never a silent
-          // drop to solo. The encounter scene frames the floor the run starts on.
-          const opening = await runConversationOpening({
-            root,
-            id: conversationId,
-            characterId: selected.character_id,
-            now: new Date().toISOString(),
-            dungeonSceneContext: dungeonEncounterSceneContext(run.floor),
-            onAssistantComplete: ({ content }) => sendSseEvent(res, 'assistant_complete', { content }),
-            ...providers
-          });
-          await commitEnteredRun({ root, run });
-          sendSseEvent(res, 'result', { conversation: opening.conversation });
-        } else {
-          // Solo / LLM unavailable: no opening to stream — commit and finish.
-          await commitEnteredRun({ root, run });
-          sendSseEvent(res, 'result', { conversation: null });
-        }
+    const runSeed = body.seed ?? randomSeed();
+    return await runExclusiveConversationOpening({ save: openingSave, name: 'dungeon-enter', conversationId: companionConversationId(runSeed) }, async ({ opened }) => {
+      const entryState = await openingSave.commit(() => loadStoredRunState(openingSave.storage));
+      const existing = entryState.dungeon_run ?? null;
+      if (existing?.status !== 'active' && !standsBeforeDungeon(entryState)) {
+        const error = new Error('the save does not stand before the dungeon this week');
+        error.statusCode = 409;
+        error.errorCode = 'DUNGEON_ENTRY_NOT_THIS_WEEK';
+        throw error;
       }
-    } catch (error) {
-      sendSseEvent(res, 'error', serializeStreamError(error));
-    } finally {
-      res.end();
-    }
-    return true;
+      // The save may move on while the first line is generated, so the section that saves the run judges the state it reads
+      // again, before it writes anything.
+      const entrySave = {
+        ...openingSave,
+        storage: storageJudgingRuntimeState(openingSave.storage, (state) => {
+          if (!standsBeforeDungeon(state)) throw openingSave.supersededError('the save moved on while the dungeon was being entered');
+        })
+      };
+      // A run entered with a companion writes the conversation its seed names. The board of an active run is answered below.
+      if (existing?.status !== 'active' && body.with_companion !== false) {
+        await assertConversationIdIsNew({ storage: openingSave.storage, conversationId: companionConversationId(runSeed) });
+      }
+      openSse(res);
+      try {
+        sendSseEvent(res, 'status', { phase: 'entering' });
+        if (existing && existing.status === 'active') {
+          // Fail fast (as an SSE error) without rolling a companion / opening a chat.
+          sendSseEvent(res, 'error', { error: 'a dungeon run is already active', error_code: 'active' });
+        } else {
+          const availability = await currentAvailability(context);
+          const wantCompanion = body.with_companion !== false;
+          let selected = null;
+          let conversationId = null;
+          let companionFaceUrl = null;
+          if (availability.available && wantCompanion) {
+            const { storage } = openingSave;
+            const state = await storage.readJson('game_data/runtime_state.json');
+            const buddyId = state.current_buddy_character_id ?? null;
+            if (buddyId && isHomunculusIdFormat(buddyId)) {
+              // The buddy is a homunculus: it IS the companion (fixed, no roll). Resolve its active actor
+              // (display name + face + C-12 normalized parameters); a non-active buddy id throws — surfaced as
+              // an SSE error, never a silent drop to a random selectable companion.
+              const actor = await resolveActiveHomunculusActor({ storage, homunculusId: buddyId });
+              selected = { character_id: actor.homunculus_id, display_name: actor.display_name, parameters: actor.parameters };
+              companionFaceUrl = actor.face_url;
+              conversationId = companionConversationId(runSeed);
+            } else {
+              const characters = await listSelectableCharacters({ root, authoringRoot: context.root });
+              selected = selectCompanion({ characters, currentBuddyCharacterId: buddyId, seed: runSeed });
+              if (selected) conversationId = companionConversationId(runSeed);
+            }
+          }
+          // faceUrl is threaded only for a homunculus companion; a selectable companion keeps the exact
+          // prior descriptor (no face_url), so the persisted run.companion stays byte-identical.
+          const companion = selected ? companionDescriptor(selected, conversationId, { faceUrl: companionFaceUrl }) : null;
+          // Build the run WITHOUT persisting it yet, so the board can render the moment
+          // the opening starts streaming; if the opening fails, no run is committed.
+          const prepareRun = async () => {
+            const run = await prepareDungeonRun({ root, seed: runSeed, companion, startFloor });
+            const enterView = await dungeonRunView(run, { availability, root });
+            sendSseEvent(res, 'dungeon_enter', {
+              view: enterView,
+              availability,
+              // Identity + (for a homunculus) the face_url + C-12 parameters marker fields, so the frontend can
+              // render the companion detail popup from the enter event alone; the same projection the run view
+              // uses (dungeonEnterCompanionEvent), byte-identical to before for a selectable companion.
+              companion: dungeonEnterCompanionEvent(run.companion)
+            });
+            return run;
+          };
+          if (selected) {
+            const run = await prepareRun();
+            // Mirror the interaction flow: ensure a selectable companion's mutable storage exists. A
+            // homunculus companion's actor directory was already seeded at synthesis, so it is skipped here.
+            if (!isHomunculusIdFormat(selected.character_id)) {
+              await openingSave.commit(() => ensureSelectableCharacterStorage({ root, authoringRoot: context.root, characterId: selected.character_id }));
+            }
+            const providers = await resolveRuntimeProviders({
+              requestedProvider,
+              context,
+              onChatDelta: (delta) => sendSseEvent(res, 'assistant_delta', { delta })
+            });
+            // The opening is a real LLM call, streamed token by token. A failure throws
+            // (surfaced as an SSE error) and the run is NOT committed — never a silent
+            // drop to solo. The encounter scene frames the floor the run starts on.
+            const opening = await runConversationOpening({
+              root,
+              save: entrySave,
+              id: conversationId,
+              characterId: selected.character_id,
+              now: new Date().toISOString(),
+              dungeonSceneContext: dungeonEncounterSceneContext(run.floor),
+              onAssistantComplete: ({ content }) => sendSseEvent(res, 'assistant_complete', { content }),
+              withinCommit: () => commitEnteredRun({ root, storage: openingSave.storage, run }),
+              ...providers
+            });
+            opened();
+            sendSseEvent(res, 'result', { conversation: opening.conversation });
+          } else {
+            // Solo / LLM unavailable: no opening to stream — the run is built from the save and written onto it in one
+            // save section.
+            await entrySave.commit(async () => commitEnteredRun({ root, storage: entrySave.storage, run: await prepareRun() }));
+            sendSseEvent(res, 'result', { conversation: null });
+          }
+        }
+      } catch (error) {
+        sendSseEvent(res, 'error', serializeStreamError(error));
+      } finally {
+        res.end();
+      }
+      return true;
+    });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/dungeon/action') {
-    const body = await readBody(req);
+    const action = requiredDungeonAction(await readBody(req));
     // A companion run end returns a preview and defers its finalize; a solo run end
     // commits synchronously. The deferred finalize lands via /api/dungeon/finalize.
-    const result = await dungeonAction({ root, action: body.action, postDungeonScreen, routing });
+    const result = await save.commit(() => dungeonAction({ root, storage: save.storage, action, postDungeonScreen: ROUTING_HUB_SCREEN }), { undo: RUN_FILES });
     return sendJson(res, result);
   }
 
   if (req.method === 'POST' && url.pathname === '/api/dungeon/finalize') {
-    const body = await readBody(req);
+    const requestedProvider = assertRecognizedRoutingProvider((await readBody(req)).provider);
     // Deferred companion finalize -> bank -> clear for a run held by a prior ended
     // action. runConversationFinalization wraps the work in beginLlmActivity, so the
-    // busy gate rejects new LLM requests while this runs. The engine finalizes BEFORE
-    // banking/clearing, so a finalize failure throws (500) and leaves the run intact.
-    const finalizeCompanion = ({ conversationId, characterId }) =>
-      resolveRuntimeProviders({ requestedProvider: body.provider, context })
-        .then((providers) => runConversationFinalization({ root, conversationId, characterId, providers }));
-    const result = await dungeonFinalizeRun({ root, finalizeCompanion, postDungeonScreen, routing });
-    return sendJson(res, result);
+    // busy gate rejects new LLM requests while this runs. The bank is settled in the commit that applies the
+    // conversation's finalization, on the save as it stands after the model has answered, so a failure on either
+    // side leaves the run awaiting its finalize. A run whose conversation is already finalized is banked alone.
+    const finalizeRun = async () => {
+      const now = new Date().toISOString();
+      const bank = () => dungeonFinalizeRun({ root, storage: save.storage, postDungeonScreen: ROUTING_HUB_SCREEN, now });
+      const awaiting = await save.commit(() => dungeonConversationAwaitingFinalize({ storage: save.storage }));
+      if (!awaiting) return sendJson(res, await save.commit(bank, { undo: RUN_FILES }));
+      const providers = await resolveRuntimeProviders({ requestedProvider, context });
+      let banked = null;
+      await runConversationFinalization({
+        root,
+        ...awaiting,
+        providers,
+        leaveInteraction: true,
+        settlement: { undo: RUN_FILES, run: async () => { banked = await bank(); } }
+      });
+      return sendJson(res, banked);
+    };
+    // The whole run end — finalization, rewards, clearing the run — holds the companion conversation. Without a
+    // companion there is no run awaiting this route, and the engine refuses it.
+    const conversationId = (await loadStoredRun(save))?.companion?.conversation_id;
+    return conversationId
+      ? await runExclusiveConversationWork({ root, conversationId }, finalizeRun)
+      : await finalizeRun();
   }
 
   if (req.method === 'POST' && url.pathname === '/api/dungeon/companion/talk') {
     const body = await readBody(req);
-    const run = await loadCompanionRun(root);
+    assertPlayerInput(body);
+    const expectedMessageCount = requestedConversationPosition(body);
+    const requestedProvider = assertRecognizedRoutingProvider(body.provider);
+    const run = await loadCompanionRun(save);
     return await runExclusiveConversationWork({ root, conversationId: run.companion.conversation_id }, async () => {
-      const providers = await resolveRuntimeProviders({ requestedProvider: body.provider, context });
+      await assertCompanionTurnContinues({ save, companion: run.companion, expectedMessageCount });
+      const providers = await resolveRuntimeProviders({ requestedProvider, context });
       const result = await runConversationTurn({
         root,
         id: run.companion.conversation_id,
@@ -261,9 +364,10 @@ export async function handleDungeonApi({
   // never interleaves with one (a held conversation answers 409).
   if (req.method === 'POST' && url.pathname === '/api/dungeon/companion/callout') {
     const body = await readBody(req);
-    const run = await loadCompanionRun(root);
+    const requestedProvider = assertRecognizedRoutingProvider(body.provider);
+    const run = await loadCompanionRun(save);
     return await runExclusiveConversationWork({ root, conversationId: run.companion.conversation_id }, async () => {
-      const providers = await resolveRuntimeProviders({ requestedProvider: body.provider, context });
+      const providers = await resolveRuntimeProviders({ requestedProvider, context });
       const result = await runDungeonCompanionCallout({
         root,
         id: run.companion.conversation_id,
@@ -279,9 +383,13 @@ export async function handleDungeonApi({
 
   if (req.method === 'POST' && url.pathname === '/api/dungeon/companion/talk/stream') {
     const body = await readBody(req);
+    assertPlayerInput(body);
+    const expectedMessageCount = requestedConversationPosition(body);
+    assertRecognizedRoutingProvider(body.provider);
     // The companion conversation is resolved before the stream opens: the turn holds it from acceptance.
-    const run = await loadCompanionRun(root);
+    const run = await loadCompanionRun(save);
     return await runExclusiveConversationWork({ root, conversationId: run.companion.conversation_id }, async () => {
+      await assertCompanionTurnContinues({ save, companion: run.companion, expectedMessageCount });
       openSse(res);
       await streamConversationTurnSse({
         res,
@@ -303,13 +411,62 @@ export async function handleDungeonApi({
   return sendJson(res, { error: 'not found' }, 404);
 }
 
-async function loadCompanionRun(root) {
-  const run = await loadDungeonRun({ root });
+// The utterances the talk column shows, from the run companion's conversation record in record order: the player's lines
+// and the companion's lines (with their expression), never a system record. [] for a run without a companion. A record
+// that is missing or is not this companion's dungeon conversation throws, so it never passes for an empty column.
+async function loadCompanionTalk(root, companion) {
+  if (!companion) return [];
+  const conversation = await createStorageApi({ root }).readJsonIfExists(`game_data/logs/conversations/${companion.conversation_id}.json`);
+  if (
+    !conversation
+    || conversation.character_id !== companion.character_id
+    || conversation.source_type !== DUNGEON_SOURCE_TYPE
+    || !Array.isArray(conversation.messages)
+  ) {
+    throw new Error(`dungeon companion conversation ${companion.conversation_id} is missing or is not this companion's dungeon conversation`);
+  }
+  return conversation.messages
+    .filter((message) => message.role === 'user' || message.role === 'assistant')
+    .map(({ role, content, expression, face_emotion_variant_id }) => ({ role, content, expression, face_emotion_variant_id }));
+}
+
+// The run on the save the request was accepted on. Reading it may set the companion's place right (dungeonEngine.mjs
+// loadStoredRunState), so it is a save section of its own.
+async function loadStoredRun(save) {
+  return await save.commit(() => loadDungeonRun({ root: save.root, storage: save.storage }));
+}
+
+async function loadCompanionRun(save) {
+  const run = await loadStoredRun(save);
   if (!run?.companion?.conversation_id) {
-    const error = new Error('no_companion');
-    error.errorCode = 'no_companion';
-    error.statusCode = 409;
-    throw error;
+    // The companion is on the way in: the run is saved once its first line is.
+    assertNoConversationOpening({ root: save.root });
+    throw noCompanionError('no_companion');
   }
   return run;
+}
+
+function noCompanionError(message) {
+  const error = new Error(message);
+  error.errorCode = 'no_companion';
+  error.statusCode = 409;
+  return error;
+}
+
+// Refuses a talk whose companion conversation is not there to go on with: no record, another actor's, or not a
+// dungeon conversation. One that has ended, or a talk sent from another position than the record's, is refused as every
+// turn is.
+async function assertCompanionTurnContinues({ save, companion, expectedMessageCount }) {
+  const conversation = await save.storage.readJsonIfExists(`game_data/logs/conversations/${companion.conversation_id}.json`);
+  if (
+    conversation?.character_id === companion.character_id
+    && conversation.source_type === DUNGEON_SOURCE_TYPE
+  ) {
+    if (conversation.discarded_after_work_record_id) {
+      throw conversationAheadError(`the conversation has already ended: ${companion.conversation_id}`);
+    }
+    assertConversationPosition({ conversation, expectedMessageCount });
+    return;
+  }
+  throw noCompanionError(`dungeon companion conversation ${companion.conversation_id} is not in progress`);
 }

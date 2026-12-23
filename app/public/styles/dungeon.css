@@ -4,7 +4,7 @@
    盤が画面の主役で、縁は黒曜の地へ溶ける。右の細い柱は枠で区切らず、余白と文字の濃さだけで上（階と札）・中（会話と
    出来事の記録）・下（魔法と持ち物）を分ける。色は黒曜と琥珀。The screen owns a self-contained --dungeon-* token scope:
    the ONLY literal colors live in this one block (test-by-token), so the shared --routing-* / --cd-* / --alchemy-* /
-   --training-* / 学院 token layers stay byte-equal. A color that the rules need at several alphas is held as its channels
+   --training-* / 学園 token layers stay byte-equal. A color that the rules need at several alphas is held as its channels
    (`--dungeon-<name>-rgb`) and read as rgb(var(--dungeon-<name>-rgb) / <alpha>). The layout lengths the board computes
    (--dn-cell / --dn-gap / --dn-cols …) are not colors and live on the nodes that own them. */
 .dungeon-screen {

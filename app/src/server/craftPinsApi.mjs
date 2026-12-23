@@ -2,7 +2,8 @@
 //   GET    /api/craft-pins                     → 200 summary（buildCraftPinsSummary）
 //   POST   /api/craft-pins  { kind, recipe_id } → 201 summary（不正な body は 400・重複／上限は 409）
 //   DELETE /api/craft-pins/:kind/:recipe_id    → 200 summary（付いていない印は 404・path の percent-encoding が壊れていれば 400）
-import { addCraftPin, buildCraftPinsSummary, removeCraftPin } from '../craftPins.mjs';
+import { CRAFT_PINS_PATH, addCraftPin, buildCraftPinsSummary, removeCraftPin } from '../craftPins.mjs';
+import { captureSave } from './conversationTurnExclusion.mjs';
 
 const COLLECTION_PATH = '/api/craft-pins';
 const ITEM_PATH_PATTERN = /^\/api\/craft-pins\/([^/]+)\/([^/]+)$/;
@@ -31,18 +32,23 @@ export async function handleCraftPinsApi({ req, res, url, context, sendJson, rea
   if (!canHandleCraftPinsRoute(req.method, url.pathname)) return false;
   if (!context.activeRoot) throw noActiveSlotError();
   const root = context.activeRoot;
+  const save = captureSave({ root });
+  const { storage } = save;
+  // The pin and the summary answered for it are one save section: the summary is of the save the pin went to.
+  const change = (work) => save.commit(async () => {
+    await work();
+    return await buildCraftPinsSummary({ storage });
+  }, { undo: [CRAFT_PINS_PATH] });
 
   if (req.method === 'GET') {
-    return sendJson(res, await buildCraftPinsSummary({ root }));
+    return sendJson(res, await buildCraftPinsSummary({ storage }));
   }
   if (req.method === 'POST') {
-    const { kind, recipeId } = pinFromBody(await readBody(req));
-    await addCraftPin({ root, kind, recipeId });
-    return sendJson(res, await buildCraftPinsSummary({ root }), 201);
+    const { kind, recipeId } = pinFromBody(await readBody(req, { notObjectErrorCode: 'INVALID_CRAFT_PIN_REQUEST' }));
+    return sendJson(res, await change(() => addCraftPin({ storage, kind, recipeId })), 201);
   }
   const { kind, recipeId } = pinFromPath(url.pathname);
-  await removeCraftPin({ root, kind, recipeId });
-  return sendJson(res, await buildCraftPinsSummary({ root }));
+  return sendJson(res, await change(() => removeCraftPin({ storage, kind, recipeId })));
 }
 
 function pinFromBody(body) {

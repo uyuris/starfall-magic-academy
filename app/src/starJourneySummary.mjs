@@ -1,16 +1,15 @@
 // 足跡の広間『星の歩み』: 卒業済みセーブスロットの50週間の記録を読み取り専用で集める。
 // 対象は ending_completed === true のスロットだけで、そのスロットのファイルも active slot も一切書かない。
-// 各保存面（meta・runtime_state・栞・自作譜・一点物・錬成室・収蔵本・学院生ごとの好感度と記憶の保存先）と
+// 各保存面（meta・runtime_state・栞・自作譜・一点物・錬成室・収蔵本・学園生ごとの好感度と記憶の保存先）と
 // 出来事・舞台の定義は1回だけ読み、LLM も外部ツールも起動しない。
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { createStorageApi } from './storage.mjs';
-import { assertValidSlotId, normalizeSlotActivePlayModeForRead, readSlotMeta, resolveSlotProjectRoot } from './playSession.mjs';
+import { assertValidSlotId, createSlotStorageApi, normalizeSlotActivePlayModeForRead, readSlotMeta, resolveSlotProjectRoot } from './playSession.mjs';
 import { assertUnconsumedRoutingConversationPointerPresent } from './routingMetaContext.mjs';
 import { readFootprintSummary } from './llm/footprintSummary.mjs';
 import { isSelectableCharacterId, publicCanonicalFaceUrl, selectableCharacterDisplaySummary } from './characterCatalog.mjs';
 import { CHARACTER_AFFINITY_INITIAL_VALUE } from './affinityConstants.mjs';
-import { characterAffinityPath, normalizeCharacterAffinityFile } from './affinitySchema.mjs';
+import { characterAffinityPath, finalizedConversationIds, normalizeCharacterAffinityFile } from './affinitySchema.mjs';
 import { homunculusAffinityPath, normalizeHomunculusAffinityFile } from './homunculusAffinity.mjs';
 import { isHomunculusIdFormat } from './companionRoster.mjs';
 import { ROUTING_PERSONA_CHARACTER_ID, routingPersonaDisplayName } from './routingPersona.mjs';
@@ -30,10 +29,9 @@ export const STAR_JOURNEY_REQUIRES_GRADUATION_ERROR_CODE = 'STAR_JOURNEY_REQUIRE
 const RUNTIME_STATE_PATH = 'game_data/runtime_state.json';
 const LOCATIONS_PATH = 'game_data/locations.json';
 const EVENT_FLAG_ID_PREFIX = 'event.';
-// The events every run passes through (the opening greeting of either play mode and the graduation itself) are not
+// The events every run passes through (the opening greeting and the graduation itself) are not
 // part of what the run made, so the 出来事 page never lists them.
 const EVERY_RUN_EVENT_FLAG_IDS = new Set([
-  'event.opening_mentor_intro.ready',
   'event.routing_opening_intro.ready',
   'event.graduation_ending.ready'
 ]);
@@ -73,7 +71,7 @@ async function openGraduatedSlot({ root, slotId }) {
   }, normalizedSlotId);
   assertUnconsumedRoutingConversationPointerPresent(state);
   readFootprintSummary(state);
-  const storage = createStorageApi({ root: slotRoot });
+  const storage = createSlotStorageApi({ root, slotId: normalizedSlotId });
   const concertHallPieces = await loadConcertHallPieces({ storage });
   if (state.ending_completed !== true) {
     throw starJourneyError(
@@ -82,7 +80,7 @@ async function openGraduatedSlot({ root, slotId }) {
       STAR_JOURNEY_REQUIRES_GRADUATION_ERROR_CODE
     );
   }
-  return { slotId: normalizedSlotId, slotRoot, storage, meta, state, playMode, concertHallPieces };
+  return { slotId: normalizedSlotId, storage, meta, state, playMode, concertHallPieces };
 }
 
 async function hasCharacterMemoryFiles(storage, characterId) {
@@ -114,7 +112,7 @@ async function readStudentBondFacts(storage) {
       character_id: characterId,
       affinity: affinityFile.affinity,
       has_memory: await hasCharacterMemoryFiles(storage, characterId),
-      has_conversation_history: affinityFile.applied_affinity_conversation_ids.length > 0
+      has_conversation_history: finalizedConversationIds(affinityFile).length > 0
     });
   }
   return facts;
@@ -215,11 +213,11 @@ function isNotableStudent(fact) {
 
 // Display summaries ({ display_name, face_url }) for the selectable students the summary names, one
 // profile read each.
-async function readStudentDisplays({ slotRoot, authoringRoot, characterIds }) {
+async function readStudentDisplays({ storage, characterIds }) {
   const displays = new Map();
   for (const characterId of characterIds) {
     if (displays.has(characterId)) continue;
-    displays.set(characterId, await selectableCharacterDisplaySummary({ root: slotRoot, authoringRoot, characterId }));
+    displays.set(characterId, await selectableCharacterDisplaySummary({ storage, characterId }));
   }
   return displays;
 }
@@ -327,9 +325,9 @@ function equipmentView(instance, equippedBy) {
   };
 }
 
-async function concertPieceViews({ slotRoot, concertHallPieces }) {
+async function concertPieceViews({ root, concertHallPieces }) {
   if (concertHallPieces.entries.length === 0) return [];
-  const catalog = await loadConcertHallCatalog({ root: slotRoot });
+  const catalog = await loadConcertHallCatalog({ root });
   return concertHallPieces.entries.map((entry) => ({
     entry_id: entry.entry_id,
     title: entry.title,
@@ -346,14 +344,14 @@ async function concertPieceViews({ slotRoot, concertHallPieces }) {
 // event carries memory_line (readEventMemoryLines).
 export async function buildStarJourneySummary({ root, slotId }) {
   const opened = await openGraduatedSlot({ root, slotId });
-  const { slotRoot, storage, meta, state, playMode, concertHallPieces } = opened;
+  const { storage, meta, state, playMode, concertHallPieces } = opened;
 
-  const bookmarks = await loadQuoteBookmarks({ root: slotRoot });
+  const bookmarks = await loadQuoteBookmarks({ storage });
   const equipment = await loadEquipmentSurface({ storage });
   const homunculi = await loadHomunculiSurface({ storage });
   const library = await loadLibraryCollection({ storage });
   const completedEvents = readCompletedEvents({
-    definitions: await loadEventFlags({ root: slotRoot }),
+    definitions: await loadEventFlags({ root: storage }),
     state,
     locationNames: await readLocationNames(storage)
   });
@@ -378,7 +376,7 @@ export async function buildStarJourneySummary({ root, slotId }) {
     ...notableFacts.map((fact) => fact.character_id),
     ...completedEvents.map((event) => event.character_id)
   ].filter((id) => id !== null && isSelectableCharacterId(id));
-  const displays = await readStudentDisplays({ slotRoot, authoringRoot: root, characterIds: namedStudentIds });
+  const displays = await readStudentDisplays({ storage, characterIds: namedStudentIds });
 
   const equippedBy = buildEquippedBy({ equipmentSlots, displays, homunculi });
   const buddy = buildBuddy({ buddyId, displays, studentAffinity, homunculi, homunculusAffinity, bookmarks });
@@ -403,7 +401,7 @@ export async function buildStarJourneySummary({ root, slotId }) {
           .sort((left, right) => right.affinity - left.affinity || left.character_id.localeCompare(right.character_id))
       },
       bookmarks: [...bookmarks].reverse(),
-      concert_pieces: await concertPieceViews({ slotRoot, concertHallPieces }),
+      concert_pieces: await concertPieceViews({ root, concertHallPieces }),
       equipment: equipment.instances.map((instance) => equipmentView(instance, equippedBy)),
       homunculi: {
         active: homunculi.active.map((entry) => ({

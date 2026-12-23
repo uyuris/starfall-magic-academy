@@ -1,17 +1,13 @@
 import http from 'node:http';
 import path from 'node:path';
 import { finished } from 'node:stream/promises';
-import { buildCharacterPrompt } from './llm/promptBuilder.mjs';
-import { editConversationUserMessage, finalizeConversation, finalizeConversationAtomic, getContinuityRecordStatus, pendingRecalledWorkRecordIds, resetContinuityRecords, runConversationOpening, runConversationTurn, selectRelevantWorkRecords, startInteractionSession } from './llm/conversationPipeline.mjs';
+import { finalizeConversation, runConversationOpening, runConversationTurn, startInteractionSession } from './llm/conversationPipeline.mjs';
 import { resolveCharacterSpeechConstraints } from './llm/characterSpeechConstraints.mjs';
-import { createLmStudioProviders, createLoungeFinalizationProviders, loadLmStudioConfig, resolveActiveLlmModel } from './llm/lmStudioClient.mjs';
+import { createLmStudioProviders, createLoungeFinalizationProviders, loadStartupLmStudioConfig, resolveActiveLlmModel } from './llm/lmStudioClient.mjs';
 import { resolveGeminiApiKeyPath } from './llm/geminiKeyStore.mjs';
-import { listSelectableCharacters, ensureSelectableCharacterStorage, updateCharacterProfileText } from './characterCatalog.mjs';
-import { loadWorldSettings } from './worldSettings.mjs';
-import { canHandleSaveLoadApiRoute, handleSaveLoadApi, isSaveSlotLoadRoute } from './server/saveLoadApi.mjs';
+import { canHandleSaveLoadApiRoute, handleSaveLoadApi, isSaveSlotLoadRoute, requireExactSlotId } from './server/saveLoadApi.mjs';
 import { canHandleLmStudioSettingsRoute, handleLmStudioSettingsApi, ensureLmStudioConversationConfig, errorResponsePayload } from './server/lmStudioSettingsApi.mjs';
-import { canHandlePlayModeSettingsRoute, handlePlayModeSettingsApi, readPlayModeSettings } from './server/playModeSettingsApi.mjs';
-import { canHandleRoutingHubRoute, handleRoutingHubApi } from './server/routingHubApi.mjs';
+import { canHandleRoutingHubRoute, handleRoutingHubApi, isRoutingHubStartRoute } from './server/routingHubApi.mjs';
 import { canHandleForestThanksApiRoute, handleForestThanksApi } from './server/forestThanksApi.mjs';
 import { canHandleErrandApiRoute, handleErrandApi } from './server/errandApi.mjs';
 import { canHandleAlchemyApiRoute, handleAlchemyApi } from './server/alchemyApi.mjs';
@@ -40,19 +36,22 @@ import { canHandleCraftPinsRoute, handleCraftPinsApi } from './server/craftPinsA
 import { beginLlmActivity } from './llm/llmActivity.mjs';
 import { canHandleInteractionContinuityApiRoute, handleInteractionContinuityApi, isInteractionStartRoute } from './server/interactionContinuityApi.mjs';
 import { canHandleAssetCompositeApiRoute, handleAssetCompositeApi } from './server/assetCompositeApi.mjs';
-import { canHandleConversationLifecycleApiRoute, handleConversationLifecycleApi, isConversationOpeningRoute } from './server/conversationLifecycleApi.mjs';
+import { canHandleConversationLifecycleApiRoute, finalizeQueuedConversation, handleConversationLifecycleApi, isConversationOpeningRoute } from './server/conversationLifecycleApi.mjs';
 import { canHandleConversationGiftApiRoute, handleConversationGiftApi } from './server/conversationGiftApi.mjs';
 import { canHandleGiftShowcaseApiRoute, handleGiftShowcaseApi } from './server/giftShowcaseApi.mjs';
 import { canHandleConversationStreamingApiRoute, handleConversationStreamingApi, isConversationOpeningStreamRoute } from './server/conversationStreamingApi.mjs';
-import { sendJson, openSse, sendSseEvent, readBody } from './server/httpHelpers.mjs';
+import { sendJson, openSse, parseRequestUrl, sendSseEvent, readBody } from './server/httpHelpers.mjs';
 import { serveStatic } from './server/staticServing.mjs';
 import { refuseRequestHost, refuseRequestOriginOrBody, requestOriginPolicy } from './server/requestOrigin.mjs';
 import { markGraduationEndingComplete, isGraduationEndingContext } from './graduationEnding.mjs';
 import { defaultRuntimePaths } from './runtimePaths.mjs';
+import { ROUTING_PLAY_MODE } from './playMode.mjs';
 import { createStorageApi } from './storage.mjs';
-import { assertValidSlotId, readActiveSlot, readValidActiveSlotId, resolveValidActivePlayRoot } from './playSession.mjs';
-import { isDegradedSlotError, readSaveSlotActivePlayMode } from './saveLoad.mjs';
-import { recoverPromotingFinalizations, runRoutingReadScopeIfActive, runRoutingReadScopeRequired, waitForRoutingFinalizationsIdle } from './routingFinalizeQueue.mjs';
+import { captureSave, runBesideOpenSave, runRequestSaveReads } from './server/conversationTurnExclusion.mjs';
+import { leaveSaveReads, runOutsideSaveReads } from './saveReadScope.mjs';
+import { assertValidSlotId, readActiveSlot, readValidActiveSlotId, resolvePlayRoot, resolveValidActivePlayRoot } from './playSession.mjs';
+import { isDegradedSlotError, readSaveSlotActivePlayMode, removeDeletedSlots } from './saveLoad.mjs';
+import { restoreInterruptedCommits, runRoutingReadScopeIfActive, runRoutingReadScopeRequired, waitForRoutingFinalizationsIdle } from './routingFinalizeQueue.mjs';
 import { holdServerLockForProcess, ServerLockHeldError } from './serverLock.mjs';
 
 const projectRoot = defaultRuntimePaths.projectRoot;
@@ -72,10 +71,6 @@ function storageFor(root, options = {}) {
 
 async function readJson(root, relativePath, options = {}) {
   return storageFor(root, options).readJson(relativePath);
-}
-
-async function writeJson(root, relativePath, value) {
-  await storageFor(root).writeJson(relativePath, value);
 }
 
 async function readJsonIfExists(root, relativePath, options = {}) {
@@ -147,26 +142,26 @@ async function resolveRuntimeProviders({ requestedProvider, context, onChatDelta
   return { ...createLmStudioProviders({ config, onChatDelta }), characterSpeechConstraints };
 }
 
-async function runConversationFinalization({ root, conversationId, characterId, providers, finalStateTransform = null, useAtomicFinalize = false, progressReporter = null }) {
+// `options` are finalizeConversation's own (what the conversation leaves behind, its settlement, the progress reporter).
+async function runConversationFinalization({ root, conversationId, characterId, providers, ...options }) {
   // Mark the single LM Studio instance busy for the whole finalization so the
   // dungeon's two-mode availability check can see that background LLM work is
   // in flight (additive; does not change finalization behavior).
   const endActivity = beginLlmActivity();
   const startedAt = new Date().toISOString();
-  const finalize = useAtomicFinalize ? finalizeConversationAtomic : finalizeConversation;
+  const save = captureSave({ root });
   try {
-    return await finalize({
+    return await finalizeConversation({
       root,
       conversationId,
       characterId,
       now: startedAt,
       skillNecessityProvider: providers.skillNecessityProvider ?? providers.skillNecessityJudgmentProvider,
-      finalStateTransform,
-      progressReporter,
+      ...options,
       ...providers
     });
   } catch (error) {
-    await writeJson(root, `game_data/logs/finalization_errors/${conversationId}.json`, {
+    await save.storage.writeJson(`game_data/logs/finalization_errors/${conversationId}.json`, {
       conversation_id: conversationId,
       character_id: characterId,
       started_at: startedAt,
@@ -180,12 +175,17 @@ async function runConversationFinalization({ root, conversationId, characterId, 
   }
 }
 
-async function updateAuthoringAndActiveRoot({ context, updater }) {
-  const canonicalResult = await updater(context.root);
-  if (context.activeRoot && path.resolve(context.activeRoot) !== path.resolve(context.root)) {
-    await updater(context.activeRoot);
+// The startup restore of the active slot. A slot that is not loadable stays closed (no active root), with its reason on
+// the server log and in the slot listing; the title, the listing and the deletion go on answering. What a deletion cut
+// short by a stop left behind is removed first.
+async function restoreActiveRoot(context) {
+  await removeDeletedSlots({ root: context.root });
+  try {
+    context.activeRoot = await resolveValidActivePlayRoot(context.root);
+  } catch (error) {
+    if (!isDegradedSlotError(error)) throw error;
+    console.error(`active save not restored: ${error.message}`);
   }
-  return canonicalResult;
 }
 
 async function ensureActiveRootRestored(context) {
@@ -195,17 +195,37 @@ async function ensureActiveRootRestored(context) {
   }
 }
 
+// The routes that do not read the open save under the request's save reads: the ones that change which saves there are
+// (they wait for every reader), the note of a slot (it runs under the slot lock those hold), the settings (no save), and
+// the authoring edits (saved in the project whether or not the save is still open, then reflected in a save section).
+function leavesSaveReads(req, url) {
+  const { method } = req;
+  const { pathname } = url;
+  return isNewGameRoute(method, pathname)
+    || (method !== 'GET' && (canHandleSaveLoadApiRoute(method, pathname) || canHandleAuthoringApiRoute(method, pathname)))
+    || canHandleLmStudioSettingsRoute(method, pathname)
+    || canHandleConversationPopupSettingsRoute(method, pathname)
+    || canHandleAudioSettingsRoute(method, pathname)
+    || canHandleDeleteFlagsRoute(method, pathname);
+}
+
+// The body arrives at the sender's pace, so no save is kept open to it.
+async function readBodyOutsideSaveReads(req, options) {
+  return await runOutsideSaveReads(() => readBody(req, options));
+}
+
 async function routeApi(req, res, url, context, { routingRequest = false, readBodyOverride = readBody, activePlayMode = null } = {}) {
   await ensureActiveRootRestored(context);
+  if (leavesSaveReads(req, url)) leaveSaveReads();
   const storageOptions = { requireRoutingReadScope: routingRequest };
   const readJsonForRequest = (root, relativePath) => readJson(root, relativePath, storageOptions);
   const readJsonIfExistsForRequest = (root, relativePath) => readJsonIfExists(root, relativePath, storageOptions);
   const runConversationFinalizationForRequest = (args) => runConversationFinalization({
     ...args,
-    useAtomicFinalize: routingRequest
+    preservePrefixClusterOrder: routingRequest
   });
   const recoverRoutingFinalizationsForRequest = routingRequest
-    ? ({ slotId }) => recoverPromotingFinalizations({ root: context.root, slotId })
+    ? ({ slotId }) => restoreInterruptedCommits({ root: context.root, slotId })
     : null;
   if (canHandleSaveLoadApiRoute(req.method, url.pathname)) {
     await handleSaveLoadApi({
@@ -223,10 +243,6 @@ async function routeApi(req, res, url, context, { routingRequest = false, readBo
     await handleLmStudioSettingsApi({ req, res, url, context, sendJson, readBody: readBodyOverride });
     return;
   }
-  if (canHandlePlayModeSettingsRoute(req.method, url.pathname)) {
-    await handlePlayModeSettingsApi({ req, res, url, context, sendJson, readBody: readBodyOverride });
-    return;
-  }
   if (canHandleRoutingHubRoute(req.method, url.pathname)) {
     await handleRoutingHubApi({
       req,
@@ -237,8 +253,16 @@ async function routeApi(req, res, url, context, { routingRequest = false, readBo
       readBody: readBodyOverride,
       resolveRuntimeProviders,
       runConversationOpening,
-      runConversationFinalization: runConversationFinalizationForRequest,
-      activePlayMode
+      // The hub start drains the queue an interrupted exit left, and settles each conversation as the exit does.
+      runConversationFinalization: ({ root, ...args }) => finalizeQueuedConversation({
+        ...args,
+        save: captureSave({ root }),
+        context,
+        now: new Date().toISOString(),
+        runConversationFinalization: runConversationFinalizationForRequest
+      }),
+      activePlayMode,
+      runOnActiveSave: (work) => runOnActiveSave(context, work)
     });
     return;
   }
@@ -517,7 +541,6 @@ async function routeApi(req, res, url, context, { routingRequest = false, readBo
       resolveRuntimeProviders,
       readJson: readJsonForRequest,
       readJsonIfExists: readJsonIfExistsForRequest,
-      writeJson,
       runConversationOpening,
       runConversationTurn,
       runConversationFinalization: runConversationFinalizationForRequest,
@@ -536,11 +559,9 @@ async function routeApi(req, res, url, context, { routingRequest = false, readBo
       readBody: readBodyOverride,
       readJson: readJsonForRequest,
       readJsonIfExists: readJsonIfExistsForRequest,
-      writeJson,
       resolveRuntimeProviders,
       runConversationOpening,
       runConversationTurn,
-      editConversationUserMessage,
       runConversationFinalization: runConversationFinalizationForRequest,
       markGraduationEndingComplete,
       isGraduationEndingContext,
@@ -569,100 +590,108 @@ function isFirstRoutingStartRoute(req, url) {
   return isNewGameRoute(req.method, url.pathname);
 }
 
-async function recoverRoutingEntryIfActive(root) {
+async function undoInterruptedCommitsIfActive(context) {
   try {
-    await recoverPromotingFinalizations({ root });
+    await runBesideOpenSave({ playRoot: resolvePlayRoot(context.root) }, () => restoreInterruptedCommits({ root: context.activeRoot ?? context.root }));
   } catch (error) {
     if (/active slot is required/.test(error?.message ?? '')) return;
     throw error;
   }
 }
 
-async function hasActiveRoutingScopeTarget(context) {
-  if (context.activeRoot) return true;
+// The slot a new game starts beside, or null when no save is active. It need not be loadable.
+async function readActiveSlotIdForNewGame(context) {
   const active = await readActiveSlot(context.root);
   const slotId = String(active?.slot_id ?? '').trim();
-  if (!slotId) return false;
-  assertValidSlotId(slotId);
-  return true;
+  return slotId ? assertValidSlotId(slotId) : null;
 }
 
-// The per-request routing read-scope decision for the active slot. Returns the resolved active play mode, or
-// null when there is no active slot, or the incompatible marker when the active slot is degraded (one of the
-// closed compatibility errors). A degraded active slot has no valid routing scope — it is unloadable — so it
-// resolves to the incompatible marker rather than throwing, which would 400 the whole request before the
-// degraded-aware handler (GET /api/slots, DELETE) could produce its 200 listing. Any non-degraded throw
-// propagates (fail-fast preserved).
-const INCOMPATIBLE_ACTIVE_SLOT = Object.freeze({ mode: null, incompatible: true });
+// The active play mode of a request no loadable save is active for: no active slot, or a degraded one (one of the closed
+// compatibility errors). It has no routing read scope, so the routes that need no save (the title, the slot listing,
+// the slot deletion) answer, and the routes that play the game refuse it (assertRoutingPlayMode).
+const NO_LOADABLE_ACTIVE_SAVE = Object.freeze({ mode: null });
 
-async function readActiveSlotPlayMode(context) {
-  const slotId = await readValidActiveSlotId(context.root);
-  if (!slotId) return null;
-  try {
-    return await readSaveSlotActivePlayMode({ root: context.root, slotId });
-  } catch (error) {
-    if (isDegradedSlotError(error)) return INCOMPATIBLE_ACTIVE_SLOT;
-    throw error;
-  }
-}
-
-async function resolveRequestActivePlayMode(req, url, context) {
+async function resolveRequestActivePlayMode(req, url, context, loadBody) {
   if (isSlotLoadRoute(req, url)) {
-    const body = await readBody(req);
-    const slotId = assertValidSlotId(body.slot_id);
+    const slotId = requireExactSlotId(loadBody.slot_id);
     return {
       activePlayMode: await readSaveSlotActivePlayMode({ root: context.root, slotId }),
-      readBodyOverride: async () => body,
+      readBodyOverride: async () => loadBody,
       targetSlotId: slotId
     };
   }
   if (isFirstRoutingStartRoute(req, url)) {
-    // A new game is always routing (the play-mode sidecar is no longer consulted for the new-game mode); the
-    // handler assigns the random persona variant. Only the mode gates the request read-scope here.
+    // The handler assigns the new game's random persona variant. Only the mode gates the request read-scope here.
     return {
-      activePlayMode: { mode: 'routing' },
-      readBodyOverride: readBody,
-      targetSlotId: null
+      activePlayMode: { mode: ROUTING_PLAY_MODE },
+      readBodyOverride: readBodyOutsideSaveReads,
+      targetSlotId: await readActiveSlotIdForNewGame(context)
     };
   }
-  const activeSlotPlayMode = await readActiveSlotPlayMode(context);
-  // A degraded active slot resolves the request on the non-routing read scope (its incompatible marker is
-  // not routing), so the degraded-aware save-load handler runs. Only a genuinely absent active slot (null)
-  // consults the sidecar default; a present-but-degraded active slot never falls through to the sidecar.
-  return {
-    activePlayMode: activeSlotPlayMode ?? await readPlayModeSettings(context.playModeSettingsPath),
-    readBodyOverride: readBody,
-    targetSlotId: null
-  };
+  const { activePlayMode, slotId } = await resolveActiveSavePlayMode(context);
+  return { activePlayMode, readBodyOverride: readBodyOutsideSaveReads, targetSlotId: slotId };
+}
+
+// The per-request read of the active slot and its play mode. The request's read scope is bound to the slot returned here,
+// without looking the active slot up again; `slotId` is null when no loadable save is active. A slot that is deleted
+// while this reads it (valid at the first look, `invalid_slot` at the next) is no loadable save either. Any other throw
+// propagates.
+async function resolveActiveSavePlayMode(context) {
+  const slotId = await readValidActiveSlotId(context.root);
+  if (!slotId) return { activePlayMode: NO_LOADABLE_ACTIVE_SAVE, slotId: null };
+  try {
+    return { activePlayMode: await readSaveSlotActivePlayMode({ root: context.root, slotId }), slotId };
+  } catch (error) {
+    if (isDegradedSlotError(error) || error?.errorCode === 'invalid_slot') return { activePlayMode: NO_LOADABLE_ACTIVE_SAVE, slotId: null };
+    throw error;
+  }
+}
+
+// Runs `work` on the save that is active when this is called: reads its play mode and, when it is loadable, puts
+// back what an interrupted commit left and binds the routing read scope to it. A hub start calls this after its wait.
+async function runOnActiveSave(context, work) {
+  const { activePlayMode, slotId } = await resolveActiveSavePlayMode(context);
+  if (activePlayMode.mode !== ROUTING_PLAY_MODE) return await work(activePlayMode);
+  const root = context.activeRoot ?? context.root;
+  await undoInterruptedCommitsIfActive(context);
+  return await runRoutingReadScopeIfActive({ root, slotId }, () => work(activePlayMode));
 }
 
 async function routeApiWithReadScope(req, res, url, context) {
-  if (canHandlePlayModeSettingsRoute(req.method, url.pathname)) {
-    await routeApi(req, res, url, context);
+  await ensureActiveRootRestored(context);
+  if (isRoutingHubStartRoute(req.method, url.pathname)) {
+    // Nothing about the active save is read here: the start resolves it through runOnActiveSave after its wait.
+    await routeApi(req, res, url, context, { routingRequest: true });
     return;
   }
-  await ensureActiveRootRestored(context);
+  // A load names its slot in the body: it is read before the save reads begin, and a save opened meanwhile refuses nothing.
+  const loadBody = isSlotLoadRoute(req, url) ? await readBody(req) : null;
+  await runRequestSaveReads({ root: context.root }, () => routeApiReadingSave(req, res, url, context, loadBody));
+}
+
+// From the look at which save is open to the end of the handler, the request reads one save.
+async function routeApiReadingSave(req, res, url, context, loadBody) {
   const {
     activePlayMode,
     readBodyOverride,
     targetSlotId
-  } = await resolveRequestActivePlayMode(req, url, context);
-  if (activePlayMode.mode !== 'routing') {
+  } = await resolveRequestActivePlayMode(req, url, context, loadBody);
+  if (activePlayMode.mode !== ROUTING_PLAY_MODE) {
     await routeApi(req, res, url, context, { routingRequest: false, readBodyOverride, activePlayMode });
     return;
   }
   if (canHandleRoutingHubRoute(req.method, url.pathname) || canHandleForestThanksApiRoute(req.method, url.pathname)) {
-    await recoverRoutingEntryIfActive(context.activeRoot ?? context.root);
+    await undoInterruptedCommitsIfActive(context);
     await runRoutingReadScopeIfActive(
-      { root: context.activeRoot ?? context.root },
+      { root: context.activeRoot ?? context.root, slotId: targetSlotId },
       () => routeApi(req, res, url, context, { routingRequest: true, readBodyOverride, activePlayMode })
     );
     return;
   }
   if (isRoutingHubEntryRoute(req, url)) {
-    await recoverRoutingEntryIfActive(context.activeRoot ?? context.root);
+    await undoInterruptedCommitsIfActive(context);
   }
-  const routeWithRoutingScope = ({ root = context.activeRoot ?? context.root, slotId = null, readBodyOverride: scopedReadBody = readBodyOverride } = {}) => runRoutingReadScopeIfActive(
+  const routeWithRoutingScope = ({ root = context.activeRoot ?? context.root, slotId = targetSlotId, readBodyOverride: scopedReadBody = readBodyOverride } = {}) => runRoutingReadScopeIfActive(
     { root, slotId },
     () => routeApi(req, res, url, context, { routingRequest: true, readBodyOverride: scopedReadBody, activePlayMode })
   );
@@ -673,11 +702,8 @@ async function routeApiWithReadScope(req, res, url, context) {
     }));
     return;
   }
-  if (await hasActiveRoutingScopeTarget(context)) {
-    await runRoutingReadScopeRequired(() => routeWithRoutingScope());
-    return;
-  }
-  if (isFirstRoutingStartRoute(req, url)) {
+  if (targetSlotId === null) {
+    // Only a new game gets here without a slot: no save is active, so there is none to read under a scope.
     await routeWithRoutingScope();
     return;
   }
@@ -703,15 +729,12 @@ export function createServer(options = {}) {
     lmStudioConfigPath: resolvedLmStudioConfigPath,
     geminiApiKeyPath: resolvedGeminiApiKeyPath,
     geminiFetchImpl: options.geminiFetchImpl ?? fetch,
-    playModeSettingsPath: path.resolve(options.playModeSettingsPath ?? process.env.MAGIC_ACADEMY_PLAY_MODE_SETTINGS ?? path.join(path.dirname(resolvedLmStudioConfigPath), 'play-mode.json')),
     conversationPopupSettingsPath: path.resolve(options.conversationPopupSettingsPath ?? process.env.MAGIC_ACADEMY_CONV_POPUP_SETTINGS ?? path.join(path.dirname(resolvedLmStudioConfigPath), 'conversation-popup.json')),
     audioSettingsPath: path.resolve(options.audioSettingsPath ?? process.env.MAGIC_ACADEMY_AUDIO_SETTINGS ?? path.join(path.dirname(resolvedLmStudioConfigPath), 'audio.json')),
     activeRootRestorePromise: null
   };
   if (!context.activeRoot) {
-    context.activeRootRestorePromise = resolveValidActivePlayRoot(context.root).then((activeRoot) => {
-      context.activeRoot = activeRoot;
-    });
+    context.activeRootRestorePromise = restoreActiveRoot(context);
   }
   const lifecycle = { stopping: false, inFlight: new Set() };
   const server = http.createServer(async (req, res) => {
@@ -735,7 +758,7 @@ async function handleRequest(req, res, context, server) {
     const policy = requestOriginPolicy(server);
     const hostRefusal = refuseRequestHost(req.headers, policy);
     if (hostRefusal) return sendJson(res, hostRefusal.body, hostRefusal.status);
-    const url = new URL(req.url, `http://${req.headers.host}`);
+    const url = parseRequestUrl(req);
     const refusal = refuseRequestOriginOrBody({ method: req.method, headers: req.headers, pathname: url.pathname }, policy);
     if (refusal) return sendJson(res, refusal.body, refusal.status);
     if (url.pathname.startsWith('/api/')) await routeApiWithReadScope(req, res, url, context);
@@ -792,22 +815,13 @@ export function shutdownServerOnSignals(server) {
   process.on('SIGINT', onSignal);
 }
 
-async function loadStartupLmStudioConfig(configPath) {
-  try {
-    return await loadLmStudioConfig(configPath);
-  } catch (error) {
-    if (error?.code === 'ENOENT') return null;
-    throw error;
-  }
-}
-
 export async function startServer(options = {}) {
   const host = options.host ?? defaultHost;
   const port = Number(options.port ?? defaultPort);
   const configPath = path.resolve(options.lmStudioConfigPath ?? process.env.MAGIC_ACADEMY_LMSTUDIO_CONFIG ?? defaultLmStudioConfigPath);
-  const lmStudioConfig = options.lmStudioConfig === undefined
+  const { config: lmStudioConfig, unavailableReason } = options.lmStudioConfig === undefined
     ? await loadStartupLmStudioConfig(configPath)
-    : options.lmStudioConfig;
+    : { config: options.lmStudioConfig, unavailableReason: `LM Studio config not found at ${configPath}` };
   const server = createServer({
     ...options,
     lmStudioConfig,
@@ -838,7 +852,7 @@ export async function startServer(options = {}) {
   if (options.silent !== true) {
     console.log(`STARFALL MAGIC ACADEMY runtime listening on http://${startedHost}:${startedPort}`);
     if (!lmStudioConfig) {
-      console.log(`LM Studio config not found at ${configPath}; browser shell and settings surface are available, but conversation features will require saving LM Studio settings first.`);
+      console.log(`${unavailableReason}; browser shell and settings surface are available, but conversation features will require saving LM Studio settings first.`);
     }
   }
   return { server, host: startedHost, port: startedPort, url: `http://${startedHost}:${startedPort}`, lmStudioConfigPath: configPath, lmStudioConfig };

@@ -61,7 +61,7 @@
   animation: place-veil-rise-over 1.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* 絵を夜に留めた待機（data-veil-rise="held"・学院マップで出来事を確認するあいだ）: 暗がりと星々だけで待ち、留めが解けたところで浮かび上がる。 */
+/* 絵を夜に留めた待機（data-veil-rise="held"・学園マップで出来事を確認するあいだ）: 暗がりと星々だけで待ち、留めが解けたところで浮かび上がる。 */
 #place-veil[data-veil-from="night"][data-veil-rise="held"] .place-veil-art {
   animation: none;
   opacity: 0;

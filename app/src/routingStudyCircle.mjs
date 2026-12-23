@@ -20,6 +20,7 @@ const STUDY_CIRCLE_THEME_IDS = Object.freeze(trainingDefinitions.map((training) 
 
 export const STUDY_CIRCLE_WEEKLY_OFFER_COUNT = 3;
 export const ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY = 'routing_active_study_circle';
+export const ROUTING_STUDY_CIRCLE_INTERRUPTED_WEEK_STATE_KEY = 'routing_study_circle_interrupted_week';
 export const ROUTING_WEEKLY_STUDY_CIRCLE_OFFERS_STATE_KEY = 'routing_weekly_study_circle_offers';
 
 const STUDY_CIRCLE_TYPES_FILENAME = 'study_circle_types.json';
@@ -563,6 +564,24 @@ export function readActiveRoutingStudyCircle(state) {
   requiredObject(state, 'runtime state is required to read active routing study circle');
   if (!Object.prototype.hasOwnProperty.call(state, ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY)) return null;
   return validateActiveRoutingStudyCircle(state[ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY]);
+}
+
+// The week whose study circle conversation a slot load broke off, or null. It keeps that week told as used once the
+// active study circle is gone.
+export function readStudyCircleInterruptedWeek(state) {
+  requiredObject(state, 'runtime state is required to read the study circle interrupted week');
+  const week = state[ROUTING_STUDY_CIRCLE_INTERRUPTED_WEEK_STATE_KEY];
+  return week === undefined ? null : assertElapsedWeeks(week);
+}
+
+// The state with this week's active study circle broken off unachieved: the active study circle is gone (no reward, no
+// content result) and its week is recorded as interrupted. A state without an active study circle of this week comes
+// back as it is.
+export function withActiveStudyCircleInterrupted(state) {
+  const active = readActiveRoutingStudyCircle(state);
+  if (active?.week !== state.elapsed_weeks) return state;
+  const { [ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY]: _interrupted, ...rest } = state;
+  return { ...rest, [ROUTING_STUDY_CIRCLE_INTERRUPTED_WEEK_STATE_KEY]: active.week };
 }
 
 // source_type marks this as a study circle record so the conversation record stamps the study circle 舞台

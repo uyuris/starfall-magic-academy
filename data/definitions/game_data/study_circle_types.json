@@ -344,7 +344,7 @@
       "id": "shortcast_limit",
       "theme_id": "elemental_sparring",
       "name": "詠唱短縮の危なげ検証",
-      "scene_brief": "短縮詠唱がどこまで安全かを段階を刻んで検証する。",
+      "scene_brief": "詠唱を一段ずつ短くしながら、主人公がどこまで安全かを見立てる検証。",
       "condition_text": "主人公が短縮の限度についての見立てを述べ、主催者と安全線を引いた。",
       "reward_band": "medium"
     },
@@ -400,7 +400,7 @@
       "id": "listener_seventy",
       "theme_id": "salon_practice",
       "name": "聞き役七割の稽古",
-      "scene_brief": "相手に七割話させる聞き回しの練習。",
+      "scene_brief": "主人公が聞き役に回り、主催者に七割話させる聞き回しの練習。",
       "condition_text": "主人公が聞き役に回って主催者から話を引き出し、効果的だった鍵の質問を自分で挙げた。",
       "reward_band": "medium"
     },
@@ -456,7 +456,7 @@
       "id": "patient_roleplay",
       "theme_id": "healing_practice",
       "name": "痛がる患者役の問診稽古",
-      "scene_brief": "患者役相手に、痛みの核心を聞き出す問診を練習する。",
+      "scene_brief": "主催者が患者役になり、主人公が痛みの核心を聞き出す問診の練習。",
       "condition_text": "主人公が問診で痛みの核心を聞き出し、主催者が問診の運びを講評した。",
       "reward_band": "medium"
     },
@@ -480,7 +480,7 @@
       "id": "shadow_two_roles",
       "theme_id": "shadow_control",
       "name": "影絵の一人二役",
-      "scene_brief": "影で二役を演じ分ける稽古。",
+      "scene_brief": "主人公が影だけで二役を演じ分け、主催者が見分けの付き具合を見る稽古。",
       "condition_text": "主人公が影の演じ分けを一度やり切り、見分けが付いたか主催者に確認した。",
       "reward_band": "small"
     },
@@ -496,7 +496,7 @@
       "id": "one_lamp_hide",
       "theme_id": "shadow_control",
       "name": "灯り一つの隠れんぼ",
-      "scene_brief": "光源一つの部屋で影に紛れる位置取りを学ぶ。",
+      "scene_brief": "光源一つの部屋で、主人公が影に紛れる位置を選び、主催者が見つけられるかを確認する。",
       "condition_text": "主人公が見つからない位置取りを一度成立させ、選んだ理由を明かした。",
       "reward_band": "medium"
     },
@@ -584,7 +584,7 @@
       "id": "three_heats_cooking",
       "theme_id": "flame_focus",
       "name": "火加減三段の茶と軽食",
-      "scene_brief": "学んだ火加減の使い分けを茶と軽食で実践する息抜き会。",
+      "scene_brief": "学んだ火加減を使い分けて主人公が茶か軽食を一品作って主催者が味わう息抜き会。",
       "condition_text": "主人公が火加減を使い分けて一品を仕上げ、主催者の講評を受けた。",
       "reward_band": "small"
     },
@@ -616,7 +616,7 @@
       "id": "settling_water",
       "theme_id": "water_meditation",
       "name": "濁り水の澄み待ち",
-      "scene_brief": "かき混ぜた水が澄むまで何もせず待つ、「待つ」ことそのものの稽古。",
+      "scene_brief": "かき混ぜた水が澄むまで二人で何もせずに待ってから、主人公が待つ間の心持ちを言葉にする稽古。",
       "condition_text": "主人公が澄むまで待ち切り、待っている間の心持ちを言葉にした。",
       "reward_band": "small"
     },
@@ -632,7 +632,7 @@
       "id": "tears_talk",
       "theme_id": "water_meditation",
       "name": "水鏡の前の打ち明け話",
-      "scene_brief": "水鏡の前で、最近心が揺れたことを静かに話す会。",
+      "scene_brief": "水鏡の前で、主人公が最近心が揺れたことを静かに話して主催者が聞く会。",
       "condition_text": "主人公が自分の心の揺れを一つ打ち明け、主催者が受け止めた。",
       "reward_band": "medium"
     },
@@ -840,7 +840,7 @@
       "id": "parts_sketching",
       "theme_id": "artifact_appraisal",
       "name": "部品バラしの写生会",
-      "scene_brief": "機械部品を分解しながら構造を写生する。",
+      "scene_brief": "機械部品を分解しながら主人公が構造を写生し、図から部品の役割を説明する。",
       "condition_text": "主人公が一部品の役割を図から説明し、主催者が認めた。",
       "reward_band": "small"
     },
@@ -880,7 +880,7 @@
       "id": "torn_barrier_mending",
       "theme_id": "barrier_weaving",
       "name": "破れ結界の繕い物",
-      "scene_brief": "破れた結界の網目を、元の織りに合わせて繕う。",
+      "scene_brief": "主人公が破れた結界の網目から破れの原因を特定し、元の織りに合わせて繕う。",
       "condition_text": "主人公が破れの原因を織り目から一つ特定し、繕いの一針を入れた。",
       "reward_band": "medium"
     },
@@ -920,7 +920,7 @@
       "id": "charm_paper_tour",
       "theme_id": "barrier_weaving",
       "name": "護符紙の漉き入れ見学記",
-      "scene_brief": "護符紙がどう漉かれるかを工程を追って学ぶ。",
+      "scene_brief": "護符紙が漉かれる工程を一緒に辿りながら、主人公が勘所を見つける。",
       "condition_text": "主人公が工程の勘所を一つ挙げ、主催者が補って理解が揃った。",
       "reward_band": "small"
     },
@@ -944,7 +944,7 @@
       "id": "broom_swap_ride",
       "theme_id": "broom_flight",
       "name": "箒の癖の乗り替え体験",
-      "scene_brief": "互いの箒を交換して癖の違いを体感する。",
+      "scene_brief": "互いの箒を交換して乗ってみて、主人公が相手の箒の癖を言い当てる。",
       "condition_text": "主人公が相手の箒の癖を一つ言い当て、主催者が頷いた。",
       "reward_band": "small"
     },
@@ -976,7 +976,7 @@
       "id": "grounded_day_talk",
       "theme_id": "broom_flight",
       "name": "風待ちの過ごし方談義",
-      "scene_brief": "飛べない風の日に何を積むかを語り合う会。",
+      "scene_brief": "飛べない風の日に何を積むか、主人公が練習の案を出して語り合う会。",
       "condition_text": "主人公が風待ち日の練習案を一つ出し、主催者と次の風待ち日の予定を決めた。",
       "reward_band": "small"
     },
@@ -1032,7 +1032,7 @@
       "id": "match_making_talk",
       "theme_id": "familiar_bonding",
       "name": "使い魔と主の相性談義",
-      "scene_brief": "どんな主にどんな子が合うのか、厩舎の実例で語り合う。",
+      "scene_brief": "どんな主にどんな子が合うのか、主人公が厩舎の実例を挙げて持論を述べて主催者が聞く。",
       "condition_text": "主人公が相性の持論を実例つきで述べ、主催者が受け止めた。",
       "reward_band": "medium"
     },
@@ -1072,7 +1072,7 @@
       "id": "mirror_writing_fix",
       "theme_id": "rune_calligraphy",
       "name": "左右反転文字の矯正",
-      "scene_brief": "鏡写しに書いてしまう癖を直す反復。",
+      "scene_brief": "主人公が、左右を反転して書いてしまう癖を反復で直す。",
       "condition_text": "主人公が反転せずに一連を書き切るか、反転が出る瞬間の癖を自分で言い当てた。",
       "reward_band": "small"
     },
@@ -1144,7 +1144,7 @@
       "id": "staying_unafraid",
       "theme_id": "spirit_listening",
       "name": "怖くならないための座談",
-      "scene_brief": "聞こえすぎる日の心の守り方を語り合う。",
+      "scene_brief": "聞こえすぎる日の心の守り方を、主人公が自分のやり方から語って主催者と話し合う。",
       "condition_text": "主人公が自分なりの心の守り方を一つ話し、主催者が受け止めた。",
       "reward_band": "small"
     }

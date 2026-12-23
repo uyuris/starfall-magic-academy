@@ -135,7 +135,7 @@
   text-shadow: 0 0 8px var(--routing-gold-glow), var(--shelf-ellipse-shadow);
 }
 
-/* 持ち物ドロワー（学院マップ・昼会話） */
+/* 持ち物ドロワー（学園マップ・昼会話） */
 .craft-pin-ledger-meta {
   display: flex;
   flex-wrap: wrap;

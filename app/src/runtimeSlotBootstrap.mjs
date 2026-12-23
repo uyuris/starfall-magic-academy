@@ -26,8 +26,8 @@ export async function writeRuntimePathsManifest({ root, sourceRoot, mutableRoot 
   await fs.writeFile(path.join(root, runtimePathsManifestFilename), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 }
 
-export async function ensureCharacterMutableSurface({ root, characterId, flags, skills } = {}) {
-  const runtimeStorage = createStorageApi({ root });
+export async function ensureCharacterMutableSurface({ root, storage = createStorageApi({ root }), characterId, flags, skills } = {}) {
+  const runtimeStorage = storage;
   const normalizedCharacterId = String(characterId ?? '').trim();
   if (!normalizedCharacterId) throw new Error('characterId is required');
   const base = path.join(runtimeStorage.paths.mutableRoot, 'characters', normalizedCharacterId);

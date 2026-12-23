@@ -3,6 +3,7 @@
 //   POST   /api/quote-bookmarks      → 201 { bookmark, bookmarks }（同じ一言の栞が既にあれば書かずに 200 で同じ形）
 //   DELETE /api/quote-bookmarks/:id  → 200 { deleted_id, bookmarks }（無い id は 404・id の percent-encoding が壊れていれば 400）
 import { deleteQuoteBookmark, loadQuoteBookmarks, saveQuoteBookmark } from '../quoteBookmarks.mjs';
+import { captureSave } from './conversationTurnExclusion.mjs';
 
 const COLLECTION_PATH = '/api/quote-bookmarks';
 const ITEM_PATH_PATTERN = /^\/api\/quote-bookmarks\/([^/]+)$/;
@@ -23,15 +24,16 @@ export async function handleQuoteBookmarksApi({ req, res, url, context, sendJson
   if (!canHandleQuoteBookmarksRoute(req.method, url.pathname)) return false;
   if (!context.activeRoot) throw noActiveSlotError();
   const root = context.activeRoot;
+  const save = captureSave({ root });
 
   if (req.method === 'GET') {
     return sendJson(res, { bookmarks: await loadQuoteBookmarks({ root }) });
   }
   if (req.method === 'POST') {
-    const { bookmark, bookmarks, created } = await saveQuoteBookmark({ root, entry: await readBody(req) });
+    const { bookmark, bookmarks, created } = await saveQuoteBookmark({ save, entry: await readBody(req, { notObjectErrorCode: 'INVALID_QUOTE_BOOKMARK' }) });
     return sendJson(res, { bookmark, bookmarks }, created ? 201 : 200);
   }
-  return sendJson(res, await deleteQuoteBookmark({ root, id: bookmarkIdFromPath(url.pathname) }));
+  return sendJson(res, await deleteQuoteBookmark({ save, id: bookmarkIdFromPath(url.pathname) }));
 }
 
 function bookmarkIdFromPath(pathname) {

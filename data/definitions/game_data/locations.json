@@ -526,7 +526,7 @@
   },
   {
     "id": "crystal_cave_below_school",
-    "display_name": "学院地下の水晶洞",
+    "display_name": "学園地下の水晶洞",
     "screen": "field",
     "region": "academy",
     "background_manifest_id": "crystal_cave_below_school",

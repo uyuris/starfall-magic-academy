@@ -16,8 +16,7 @@
 
 import { promises as fs } from 'node:fs';
 
-import { createStorageApi } from './storage.mjs';
-import { assertValidSlotId, isValidSlot, readValidActiveSlotId, resolveSlotProjectRoot } from './playSession.mjs';
+import { assertValidSlotId, createSlotStorageApi, isValidSlot, readValidActiveSlotId } from './playSession.mjs';
 
 const RUNTIME_STATE_PATH = 'game_data/runtime_state.json';
 const INVENTORY_PATH = 'game_data/player_inventory.json';
@@ -112,8 +111,7 @@ export async function removeWeekEventSaveData({ root, slotId = null, apply = fal
   }
   if (!(await isValidSlot(root, resolvedSlotId))) throw new Error(`unknown slot: ${resolvedSlotId}`);
 
-  const slotProjectRoot = resolveSlotProjectRoot(root, resolvedSlotId);
-  const storage = createStorageApi({ root: slotProjectRoot });
+  const storage = createSlotStorageApi({ root, slotId: resolvedSlotId });
 
   // ---- Plan phase: read and validate everything before any write. Every fail-fast (non-object runtime_state,
   // non-array idempotency ledger) fires here, so the apply phase never leaves a save partially cleaned. ----

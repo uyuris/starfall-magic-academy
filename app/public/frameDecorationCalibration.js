@@ -65,7 +65,7 @@ export const FRAME_DECORATION_CALIBRATION_TARGETS = Object.freeze([
     varX: '--cd-chat-corner-br-dx',
     varY: '--cd-chat-corner-br-dy'
   }),
-  // 学院マップ額装の四隅（tl/tr/bl/br の4箇所）。conversation-day が tl/br の2箇所だけ持つのと違い、
+  // 学園マップ額装の四隅（tl/tr/bl/br の4箇所）。conversation-day が tl/br の2箇所だけ持つのと違い、
   // マップ額装は四隅すべてに隅飾りを置く。オフセットは #academy-map-screen 実宣言の --am-corner-*（初期 0px・
   // var() fallback なし）を各 .academy-map-corner-* が consume し、host はその consuming 要素自身（pseudo-element
   // でない実要素なので inline で直接上書きできる）。anchor はマップ canvas の各隅。
@@ -262,7 +262,7 @@ export function formatCalibrationOffsetsCss(entries) {
 // enumerated at build time from the rendered pin nodes, so the registry stays a small declaration instead of
 // duplicating every locationId. The consuming tool maps `coordinatesName` to the real truth-source object.
 //
-// The academy map screen (#academy-map-stage-layer) hosts more than one map region (学院 / 山林) on the same
+// The academy map screen (#academy-map-stage-layer) hosts more than one map region (学園 / 山林) on the same
 // DOM, switched at runtime. A pin group therefore also names the `region` it belongs to; the consuming tool
 // activates that region (`?calibrate=academy-map&region=<region>`) so exactly one region's pins are calibrated
 // at a time, over the matching background. Structural validation of `region` (non-empty string) lives here;
@@ -273,7 +273,7 @@ export const MAP_PIN_CALIBRATION_TARGETS = Object.freeze([
   Object.freeze({
     kind: MAP_PIN_CALIBRATION_KIND,
     id: 'academy-map-stage-pins',
-    label: '学院マップ ピン',
+    label: '学園マップ ピン',
     screen: 'academy-map',
     region: 'academy',
     containerSelector: '#academy-map-stage-layer',

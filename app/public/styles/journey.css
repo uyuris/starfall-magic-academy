@@ -142,11 +142,6 @@
   pointer-events: none;
 }
 
-/* 製品が起動を終えて門（タイトル）を出すまでは、門の選択肢を押しても製品の起動に上書きされるので受けない。 */
-.journey[data-journey-ready='false'] .journey-gate {
-  pointer-events: none;
-}
-
 .journey-scene.is-shown {
   opacity: 1;
   visibility: visible;
@@ -254,15 +249,24 @@ body:has(#journey[data-from='gate'][data-scene='room']) #settings-screen {
   font-size: var(--fs-body);
 }
 
-.journey-gate-status {
+/* 状態の行: 門は選択肢の下、広間は足跡の並ぶ床の手前。 */
+.journey-gate-status,
+.journey-hall-status {
   position: absolute;
   left: 50%;
-  top: 82%;
   margin: 0;
   transform: translateX(-50%);
   color: var(--meta-silver-dim);
   font-size: var(--fs-sm);
   letter-spacing: 0.08em;
+}
+
+.journey-gate-status {
+  top: 82%;
+}
+
+.journey-hall-status {
+  bottom: 40px;
 }
 
 /* 広間（セーブを選ぶ） */

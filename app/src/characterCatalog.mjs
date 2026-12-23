@@ -1,13 +1,15 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createStorageApi } from './storage.mjs';
-import { ensureCharacterMutableSurface, writeRuntimePathsManifest } from './runtimeSlotBootstrap.mjs';
-import { runtimePathsManifestFilename } from './runtimePaths.mjs';
+import { runRoutingReadBatch } from './routingFinalizeQueue.mjs';
+import { ensureCharacterMutableSurface } from './runtimeSlotBootstrap.mjs';
 import { normalizeParameters } from './parameters.mjs';
 import { faceExpressions } from './faceExpressions.mjs';
-import { characterAffinityPath, normalizeCharacterAffinityFile } from './affinityState.mjs';
+import { characterAffinityPath, finalizedConversationIds, normalizeCharacterAffinityFile } from './affinityState.mjs';
 
 const characterCount = 172;
+// How many characters a whole-roster read works on at once.
+const rosterReadConcurrency = 8;
 const visualRebuildVersion = 'visual-set-mbti-diverse-prompt-review-2026-05-07-v3';
 
 const parameterAttitudeTypes = [
@@ -16,6 +18,25 @@ const parameterAttitudeTypes = [
   'equal_average_respect_1_2',
   'equal_1_2_respect_1_5'
 ];
+
+// What play never changes is read once per process and held by the path it came from: the authored profiles, and the
+// standee filenames their visual set manifests resolve to. updateCharacterProfileText, the one writer of an authored
+// profile, drops the character it wrote; a file edited in the repository is picked up by a restart. Play-changed
+// values are never held.
+const heldAuthoredProfiles = new Map();
+const heldSceneStandeeFilenames = new Map();
+
+// The read is held from its start, so simultaneous readers share it, and dropped when it fails.
+async function readHeld(held, key, read) {
+  if (!held.has(key)) held.set(key, read());
+  const reading = held.get(key);
+  try {
+    return await reading;
+  } catch (error) {
+    if (held.get(key) === reading) held.delete(key);
+    throw error;
+  }
+}
 
 function pad(index) {
   return String(index).padStart(3, '0');
@@ -30,7 +51,7 @@ function visualSetIdForIndex(index) {
 }
 
 function characterIndexFromId(characterId) {
-  const match = /^character_(\d{3})$/.exec(String(characterId ?? '').trim());
+  const match = typeof characterId === 'string' ? /^character_(\d{3})$/.exec(characterId) : null;
   if (!match) throw new Error(`unknown selectable character: ${characterId}`);
   const index = Number.parseInt(match[1], 10);
   if (!Number.isInteger(index) || index < 1 || index > characterCount) throw new Error(`unknown selectable character: ${characterId}`);
@@ -60,8 +81,15 @@ export function publicCanonicalSceneStandeeUrl(visualSetId, filename) {
 }
 
 export async function sceneStandeeFilenameFromManifest({ root, visualSetId }) {
-  const storage = createStorageApi({ root });
-  const visualSetRoot = path.join(storage.paths.canonicalAssetsRoot, 'character_visual_sets', visualSetId);
+  return await heldSceneStandeeFilename({ canonicalAssetsRoot: createStorageApi({ root }).paths.canonicalAssetsRoot, visualSetId });
+}
+
+async function heldSceneStandeeFilename({ canonicalAssetsRoot, visualSetId }) {
+  const visualSetRoot = path.join(canonicalAssetsRoot, 'character_visual_sets', visualSetId);
+  return await readHeld(heldSceneStandeeFilenames, visualSetRoot, () => readSceneStandeeFilename({ visualSetRoot, visualSetId }));
+}
+
+async function readSceneStandeeFilename({ visualSetRoot, visualSetId }) {
   const manifestPath = path.join(visualSetRoot, 'manifest.json');
   let manifest;
   try {
@@ -160,27 +188,74 @@ function normalizedSelectableCharacterProfile({ existingProfile, index }) {
   };
 }
 
-async function loadSelectableCharacterProfile({ root, authoringRoot = root, index }) {
-  const characterId = characterIdForIndex(index);
-  const runtimeStorage = createStorageApi({ root });
-  const authoringStorage = path.resolve(authoringRoot) === path.resolve(root)
+function authoredProfileKey(storage, characterId) {
+  return path.join(storage.paths.characterContentRoot, characterId, 'profile.json');
+}
+
+// The character's profile in this storage — the held authored profile with the slot's parameters read fresh over it —
+// or null when it has no authored profile.
+async function readProfileOverHeldAuthored(storage, characterId) {
+  try {
+    return await storage.readCharacterProfile(characterId, async () => structuredClone(
+      await readHeld(heldAuthoredProfiles, authoredProfileKey(storage, characterId), () => storage.readAuthoredCharacterProfile(characterId))
+    ));
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+// Opens the storages of a play root and its authoring root once, and returns the profile reader over them. A caller that
+// holds the storage of a save slot passes it instead: it already resolves both sides.
+function selectableCharacterProfileReader({ root, authoringRoot = root, storage = null }) {
+  const runtimeStorage = storage ?? createStorageApi({ root });
+  const authoringStorage = storage !== null || path.resolve(authoringRoot) === path.resolve(root)
     ? runtimeStorage
     : createStorageApi({ root: authoringRoot });
-  const existingProfile = await runtimeStorage.readJsonIfExists(`game_data/characters/${characterId}/profile.json`)
-    ?? await authoringStorage.readJsonIfExists(`game_data/characters/${characterId}/profile.json`);
-  return normalizedSelectableCharacterProfile({ existingProfile, index });
+  const loadProfile = async (index) => {
+    const characterId = characterIdForIndex(index);
+    const existingProfile = await readProfileOverHeldAuthored(runtimeStorage, characterId)
+      ?? await readProfileOverHeldAuthored(authoringStorage, characterId);
+    try {
+      return normalizedSelectableCharacterProfile({ existingProfile, index });
+    } catch (error) {
+      // A profile that does not pass is not held, so the next read sees its correction.
+      for (const storage of [runtimeStorage, authoringStorage]) heldAuthoredProfiles.delete(authoredProfileKey(storage, characterId));
+      throw error;
+    }
+  };
+  return { runtimeStorage, loadProfile };
+}
+
+async function loadSelectableCharacterProfile({ root, authoringRoot = root, storage = null, index }) {
+  return await selectableCharacterProfileReader({ root, authoringRoot, storage }).loadProfile(index);
+}
+
+// Runs `read(index)` for every character, rosterReadConcurrency at a time, and returns the results in index order. The
+// first failure stops the characters not yet started; the one thrown is that of the lowest index, as it would be one
+// by one.
+async function readEachCharacter(read) {
+  const results = new Array(characterCount);
+  let nextIndex = 1;
+  let failure = null;
+  const work = async () => {
+    while (!failure && nextIndex <= characterCount) {
+      const index = nextIndex;
+      nextIndex += 1;
+      try {
+        results[index - 1] = await read(index);
+      } catch (error) {
+        if (!failure || index < failure.index) failure = { index, error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: rosterReadConcurrency }, work));
+  if (failure) throw failure.error;
+  return results;
 }
 
 async function ensureCharacterStorage({ root, authoringRoot = root, index }) {
   const characterId = characterIdForIndex(index);
-  if (path.resolve(root) !== path.resolve(authoringRoot)) {
-    const manifestPath = path.join(root, runtimePathsManifestFilename);
-    const hasRuntimeManifest = await fs.access(manifestPath).then(() => true).catch(() => false);
-    if (!hasRuntimeManifest) {
-      await fs.mkdir(path.join(root, 'game_data'), { recursive: true });
-      await writeRuntimePathsManifest({ root, sourceRoot: authoringRoot, mutableRoot: path.join(root, 'game_data') });
-    }
-  }
   const runtimeStorage = createStorageApi({ root });
   const authoringStorage = path.resolve(authoringRoot) === path.resolve(root)
     ? runtimeStorage
@@ -237,7 +312,7 @@ function characterSummary({ profile, currentBuddyCharacterId, currentEnemyCharac
     is_enemy: enemyFlags.length > 0,
     enemy_flags: enemyFlags,
     affinity: affinityState.affinity,
-    has_conversation_history: affinityState.applied_affinity_conversation_ids.length > 0,
+    has_conversation_history: finalizedConversationIds(affinityState).length > 0,
     available_expressions: Array.isArray(profile.available_expressions) ? profile.available_expressions : faceExpressions,
     asset_pack: 'assets_v5',
     source_image_url: publicCanonicalFaceUrl(visualSetId, 'neutral'),
@@ -248,32 +323,31 @@ function characterSummary({ profile, currentBuddyCharacterId, currentEnemyCharac
 }
 
 export async function listSelectableCharacters({ root, authoringRoot = root } = {}) {
-  const runtimeStorage = createStorageApi({ root });
-  const state = await runtimeStorage.readJsonIfExists('game_data/runtime_state.json');
-  const currentBuddyCharacterId = currentBuddyCharacterIdFromState(state);
-  const currentEnemyCharacterIds = currentEnemyCharacterIdsFromState(state);
-  const characters = [];
-  for (let index = 1; index <= characterCount; index += 1) {
-    const visualSetId = visualSetIdForIndex(index);
-    const profile = await loadSelectableCharacterProfile({ root, authoringRoot, index });
-    const sceneStandeeFilename = await sceneStandeeFilenameFromManifest({ root, visualSetId });
-    const rawAffinity = await runtimeStorage.readJsonIfExists(characterAffinityPath(profile.character_id));
-    const affinityState = normalizeCharacterAffinityFile(rawAffinity, profile.character_id);
-    characters.push(characterSummary({ profile, currentBuddyCharacterId, currentEnemyCharacterIds, index, sceneStandeeFilename, affinityState }));
-  }
-  return characters;
+  const { runtimeStorage, loadProfile } = selectableCharacterProfileReader({ root, authoringRoot });
+  const { canonicalAssetsRoot } = runtimeStorage.paths;
+  return await runRoutingReadBatch(async () => {
+    const state = await runtimeStorage.readJsonIfExists('game_data/runtime_state.json');
+    const currentBuddyCharacterId = currentBuddyCharacterIdFromState(state);
+    const currentEnemyCharacterIds = currentEnemyCharacterIdsFromState(state);
+    return await readEachCharacter(async (index) => {
+      const profile = await loadProfile(index);
+      const sceneStandeeFilename = await heldSceneStandeeFilename({ canonicalAssetsRoot, visualSetId: visualSetIdForIndex(index) });
+      const rawAffinity = await runtimeStorage.readJsonIfExists(characterAffinityPath(profile.character_id));
+      const affinityState = normalizeCharacterAffinityFile(rawAffinity, profile.character_id);
+      return characterSummary({ profile, currentBuddyCharacterId, currentEnemyCharacterIds, index, sceneStandeeFilename, affinityState });
+    });
+  });
 }
 
 // Lightweight { id, display_name } list of the whole selectable roster, without
 // the visual-set/standee resolution that listSelectableCharacters does. Used by
 // the Starfall Festival start descriptor to offer companion choices.
 export async function listSelectableCharacterChoices({ root, authoringRoot = root } = {}) {
-  const choices = [];
-  for (let index = 1; index <= characterCount; index += 1) {
-    const profile = await loadSelectableCharacterProfile({ root, authoringRoot, index });
-    choices.push({ id: profile.character_id, display_name: profile.display_name });
-  }
-  return choices;
+  const { loadProfile } = selectableCharacterProfileReader({ root, authoringRoot });
+  return await runRoutingReadBatch(() => readEachCharacter(async (index) => {
+    const profile = await loadProfile(index);
+    return { id: profile.character_id, display_name: profile.display_name };
+  }));
 }
 
 // { id, display_name } for one selectable character. Fail-fast on any id that is
@@ -303,9 +377,9 @@ export async function selectableCharacterPromptProfile({ root, authoringRoot = r
 // standee/parameter resolution. Fail-fast on any id that is not character_001..character_127. Used by the
 // current-buddy display contract so a selectable buddy resolves the same display fields a homunculus buddy
 // does.
-export async function selectableCharacterDisplaySummary({ root, authoringRoot = root, characterId }) {
+export async function selectableCharacterDisplaySummary({ root, authoringRoot = root, storage = null, characterId }) {
   const index = characterIndexFromId(characterId);
-  const profile = await loadSelectableCharacterProfile({ root, authoringRoot, index });
+  const profile = await loadSelectableCharacterProfile({ root, authoringRoot, storage, index });
   const visualSetId = profile.visual_set_id ?? visualSetIdForIndex(index);
   return {
     character_id: profile.character_id,
@@ -349,6 +423,7 @@ export async function updateCharacterProfileText({ root, characterId, promptDesc
     parameters: normalizedCharacterParameters(characterId, profile.parameters)
   };
   await storage.writeAuthoredCharacterProfile(characterId, nextProfile);
+  heldAuthoredProfiles.delete(authoredProfileKey(storage, characterId));
   return nextProfile;
 }
 
@@ -366,68 +441,31 @@ function clampParameterValue(value) {
 // over the authored profile, so repeated boosts accumulate; each targeted parameter must already exist
 // (fail-fast, no silent slot creation) and the result is clamped to [0,100]. Only the slot parameters file is
 // written, so the authored persona fields stay the authored ones and listSelectableCharacters reflects the
-// change on the next roster read. Returns the per-effect before/after report and a rollback closure so an
-// atomic caller can undo the write on failure. A non-selectable character id (lina / persona / creature /
-// homunculus) fails fast via characterIndexFromId.
-export async function applyCharacterParameterEffects({ root, authoringRoot = root, characterId, parameterEffects }) {
+// change on the next roster read. Returns the per-effect before/after report. A non-selectable character id
+// (lina / persona / creature / homunculus) fails fast via characterIndexFromId.
+export async function applyCharacterParameterEffects({ root, characterId, parameterEffects }) {
   if (!root) throw new Error('root is required');
   characterIndexFromId(characterId);
   if (!Array.isArray(parameterEffects) || parameterEffects.length === 0) {
     throw new Error('parameterEffects must be a non-empty array');
   }
-  const runtimeStorage = createStorageApi({ root });
-  const authoringStorage = path.resolve(authoringRoot) === path.resolve(root)
-    ? runtimeStorage
-    : createStorageApi({ root: authoringRoot });
-  const profileRelativePath = `game_data/characters/${characterId}/profile.json`;
-  const parametersRelativePath = `game_data/characters/${characterId}/parameters.json`;
-  const priorSlotParameters = await runtimeStorage.readJsonIfExists(parametersRelativePath);
-  const priorProfile = await runtimeStorage.readJsonIfExists(profileRelativePath)
-    ?? await authoringStorage.readJsonIfExists(profileRelativePath);
-  if (!priorProfile) throw new Error(`missing selectable character profile: ${characterId}`);
+  const storage = createStorageApi({ root });
+  const profile = await storage.readJsonIfExists(`game_data/characters/${characterId}/profile.json`);
+  if (!profile) throw new Error(`missing selectable character profile: ${characterId}`);
 
-  const nextParameters = normalizedCharacterParameters(characterId, priorProfile.parameters);
-  const priorSlots = new Map(); // `${group}.${key}` → { group, key, slot } as it stood before the first effect on it
+  const nextParameters = normalizedCharacterParameters(characterId, profile.parameters);
   const effects = parameterEffects.map((effect) => {
     const slot = nextParameters?.[effect.group]?.[effect.key];
     if (!slot || typeof slot !== 'object') {
       throw new Error(`character parameter is missing: ${effect.group}.${effect.key}`);
     }
     if (!Number.isInteger(effect.amount)) throw new Error(`parameter effect amount must be an integer: ${effect.group}.${effect.key}`);
-    const slotId = `${effect.group}.${effect.key}`;
-    if (!priorSlots.has(slotId)) priorSlots.set(slotId, { group: effect.group, key: effect.key, slot });
     const before = clampParameterValue(slot.value);
     const after = clampParameterValue(before + effect.amount);
     nextParameters[effect.group][effect.key] = { ...slot, value: after };
     return { group: effect.group, key: effect.key, label: slot.label, amount: effect.amount, before, after };
   });
 
-  const written = { character_id: characterId, parameters: nextParameters };
-  const writtenJson = JSON.stringify(written);
-  await runtimeStorage.writeJson(parametersRelativePath, written);
-  return {
-    character_id: characterId,
-    parameters: nextParameters,
-    effects,
-    // Undoes only this write, re-reading the slot parameters first. When the slot was still reading the authored
-    // parameters, the file is this write's alone: it is removed while it is exactly as written. Otherwise each
-    // targeted parameter is put back to its prior slot while it still holds this write's value, leaving every
-    // other parameter as the fresh read holds it. Anything else means another write moved it: nothing is written
-    // and it throws. The authored profile is never written.
-    rollback: async () => {
-      const latest = await runtimeStorage.readJsonIfExists(parametersRelativePath);
-      if (priorSlotParameters === null) {
-        if (JSON.stringify(latest) !== writtenJson) throw new Error(`slot parameters of ${characterId} changed before their rollback`);
-        await fs.rm(runtimeStorage.resolveWritePath(parametersRelativePath));
-        return;
-      }
-      const targets = [...priorSlots.values()];
-      if (latest === null || targets.some(({ group, key }) => latest.parameters?.[group]?.[key]?.value !== nextParameters[group][key].value)) {
-        throw new Error(`slot parameters of ${characterId} changed before their rollback`);
-      }
-      const parameters = { ...latest.parameters };
-      for (const { group, key, slot } of targets) parameters[group] = { ...parameters[group], [key]: slot };
-      await runtimeStorage.writeJson(parametersRelativePath, { ...latest, parameters });
-    }
-  };
+  await storage.writeJson(`game_data/characters/${characterId}/parameters.json`, { character_id: characterId, parameters: nextParameters });
+  return { character_id: characterId, parameters: nextParameters, effects };
 }

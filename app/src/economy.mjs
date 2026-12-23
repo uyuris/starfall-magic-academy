@@ -423,7 +423,7 @@ function normalizeWeeklyMaterialSlots(rawSlots) {
 async function loadShopDefinitions({ root }) {
   const catalog = await readJson(root, catalogPath);
   return {
-    shop_name: catalog.shop_name ?? '学院購買部',
+    shop_name: catalog.shop_name ?? '学園購買部',
     items: (catalog.items ?? []).map((item) => {
       if (dungeonMaterialItemIds.has(item.item_id)) throw new Error(`shop_item_shadows_dungeon_material: ${item.item_id}`);
       return {
@@ -539,7 +539,7 @@ export async function resetGatheringStocks({ root }) {
   return decorateGathering(week, stock);
 }
 
-// Authored keepsake items (学院生ゆかりの品): rare finds from a deep dungeon run that open an event with one
+// Authored keepsake items (学園生ゆかりの品): rare finds from a deep dungeon run that open an event with one
 // academy student while held. Strict: every entry has exactly item_id / name / description / icon / unsellable:true,
 // icon is a non-empty string (the item's picture, carried onto the decorated inventory), ids are unique, and a
 // missing file fails fast like the other authored catalogs read from the definitions root.
@@ -625,12 +625,18 @@ export async function loadInventory({ root }) {
   return decorateInventory(normalizeInventory(rawInventory), catalog, extraItems);
 }
 
-export async function grantInventoryRewards({ root, rewards = [] }) {
+// ----- inventory writes -----
+//
+// The inventory, the gathering stock and the runtime state are read, judged and written whole, so a request runs one of
+// these inside the save section of the save it was accepted on (server/conversationTurnExclusion.mjs captureSave).
+// `storage` is that save; without it, it is the save `root` has open. The definitions always come from `root`.
+
+export async function grantInventoryRewards({ root, storage = createStorageApi({ root }), rewards = [] }) {
   const normalizedRewards = rewards
     .map((reward) => normalizeRewardGrant(reward))
     .filter(Boolean);
   const [rawInventory, catalog, definitions] = await Promise.all([
-    readJsonIfExists(root, inventoryPath, fallbackInventory),
+    readJsonIfExists(storage, inventoryPath, fallbackInventory),
     loadShopDefinitions({ root }),
     loadStageFlags({ root })
   ]);
@@ -638,7 +644,7 @@ export async function grantInventoryRewards({ root, rewards = [] }) {
   const inventory = normalizeInventory(rawInventory);
   const nextInventory = applyRewardGrants(inventory, normalizedRewards);
   const changed = JSON.stringify(nextInventory) !== JSON.stringify(inventory);
-  if (changed) await writeJson(root, inventoryPath, nextInventory);
+  if (changed) await writeJson(storage, inventoryPath, nextInventory);
   return {
     granted_rewards: normalizedRewards,
     before_inventory: decorateInventory(inventory, catalog, stageRewardItems),
@@ -650,7 +656,7 @@ export async function grantInventoryRewards({ root, rewards = [] }) {
 // on a kept run end (踏破/撤退). Only additive: owned items are never reduced. A
 // buffer id outside the 24-material catalog fails fast rather than being accepted
 // as an unknown item.
-export async function depositDungeonMaterials({ root, materials }) {
+export async function depositDungeonMaterials({ root, storage = createStorageApi({ root }), materials }) {
   if (!root) throw new Error('root is required');
   if (!materials || typeof materials !== 'object' || Array.isArray(materials)) {
     throw new Error('materials must be an object of item_id -> count');
@@ -660,14 +666,14 @@ export async function depositDungeonMaterials({ root, materials }) {
     quantity: positiveInteger(quantity, 'material_quantity')
   })));
   const [rawInventory, dungeonMaterials] = await Promise.all([
-    readJsonIfExists(root, inventoryPath, fallbackInventory),
+    readJsonIfExists(storage, inventoryPath, fallbackInventory),
     loadDungeonMaterialDefinitions({ root })
   ]);
   assertKnownInventoryItems(dungeonMaterials, grants);
   const inventory = normalizeInventory(rawInventory);
   const nextInventory = applyRewardGrants(inventory, grants);
   const changed = JSON.stringify(nextInventory) !== JSON.stringify(inventory);
-  if (changed) await writeJson(root, inventoryPath, nextInventory);
+  if (changed) await writeJson(storage, inventoryPath, nextInventory);
   return {
     deposited_materials: grants,
     before_inventory: decorateInventory(inventory, { items: [] }, dungeonMaterials),
@@ -691,11 +697,11 @@ export async function grantAllDungeonMaterials({ root }) {
   return { grant_each: DEBUG_DUNGEON_MATERIAL_GRANT_EACH, ...result };
 }
 
-export async function buyShopItem({ root, itemId, quantity }) {
+export async function buyShopItem({ root, storage = createStorageApi({ root }), itemId, quantity }) {
   const amount = normalizeQuantity(quantity);
   const [catalog, rawInventory, extraItems] = await Promise.all([
     loadShopShelf({ root }),
-    readJsonIfExists(root, inventoryPath, fallbackInventory),
+    readJsonIfExists(storage, inventoryPath, fallbackInventory),
     loadFullExtraItemDefinitions({ root })
   ]);
   const inventory = normalizeInventory(rawInventory);
@@ -703,7 +709,7 @@ export async function buyShopItem({ root, itemId, quantity }) {
   const total = item.buy_price * amount;
   if (inventory.money < total) throw new Error('insufficient_money');
   const next = setItemQuantity({ ...inventory, money: inventory.money - total }, itemId, itemQuantity(inventory, itemId) + amount);
-  await writeJson(root, inventoryPath, next);
+  await writeJson(storage, inventoryPath, next);
   return { item, quantity: amount, inventory: decorateInventory(next, catalog, extraItems) };
 }
 
@@ -714,30 +720,31 @@ export async function buyShopItem({ root, itemId, quantity }) {
 // runtime_state and puts back only the purchased-week key (every other field stays as the fresh read holds it). A
 // purchased-week key no longer holding this week's stamp means another write took it over: nothing is written and
 // the rollback throws.
-export async function buyWeeklyShopBargain({ root }) {
+export async function buyWeeklyShopBargain({ root, storage = createStorageApi({ root }) }) {
   const [definitions, dungeonMaterials, state] = await Promise.all([
     loadShopDefinitions({ root }),
     loadDungeonMaterialDefinitions({ root }),
-    readJson(root, runtimeStatePath)
+    readJson(storage, runtimeStatePath)
   ]);
   const bargain = await loadWeeklyBargain({ root, definitions, dungeonMaterials, state });
   if (bargain.sold_out) throw new Error('weekly_bargain_sold_out');
   const nextState = { ...state, [weeklyBargainPurchasedWeekKey]: bargain.week };
   const result = await consumeInventoryItems({
     root,
+    storage,
     itemCosts: [],
     moneyCost: bargain.buy_price,
     rewards: [{ item_id: bargain.item_id, quantity: 1 }],
-    beforeWrite: async () => { await writeJson(root, runtimeStatePath, nextState); },
+    beforeWrite: async () => { await writeJson(storage, runtimeStatePath, nextState); },
     rollbackBeforeWrite: async () => {
-      const latest = await readJson(root, runtimeStatePath);
+      const latest = await readJson(storage, runtimeStatePath);
       if (latest[weeklyBargainPurchasedWeekKey] !== bargain.week) {
         throw new Error(`runtime_state ${weeklyBargainPurchasedWeekKey} changed before its rollback`);
       }
       const restored = { ...latest };
       if (Object.hasOwn(state, weeklyBargainPurchasedWeekKey)) restored[weeklyBargainPurchasedWeekKey] = state[weeklyBargainPurchasedWeekKey];
       else delete restored[weeklyBargainPurchasedWeekKey];
-      await writeJson(root, runtimeStatePath, restored);
+      await writeJson(storage, runtimeStatePath, restored);
     }
   });
   return {
@@ -747,11 +754,11 @@ export async function buyWeeklyShopBargain({ root }) {
   };
 }
 
-export async function sellShopItem({ root, itemId, quantity }) {
+export async function sellShopItem({ root, storage = createStorageApi({ root }), itemId, quantity }) {
   const amount = normalizeQuantity(quantity);
   const [catalog, rawInventory, sellableExtraItems] = await Promise.all([
     loadShopDefinitions({ root }),
-    readJsonIfExists(root, inventoryPath, fallbackInventory),
+    readJsonIfExists(storage, inventoryPath, fallbackInventory),
     loadFullExtraItemDefinitions({ root })
   ]);
   const inventory = normalizeInventory(rawInventory);
@@ -759,7 +766,7 @@ export async function sellShopItem({ root, itemId, quantity }) {
   const owned = itemQuantity(inventory, itemId);
   if (owned < amount) throw new Error('insufficient_item_quantity');
   const next = setItemQuantity({ ...inventory, money: inventory.money + (item.sell_price * amount) }, itemId, owned - amount);
-  await writeJson(root, inventoryPath, next);
+  await writeJson(storage, inventoryPath, next);
   return { item, quantity: amount, inventory: decorateInventory(next, catalog, sellableExtraItems) };
 }
 
@@ -771,7 +778,7 @@ export async function sellShopItem({ root, itemId, quantity }) {
 // craft uses this to bundle material spend + surface append; equipment sale uses moneyReward
 // to bundle the sale credit + surface removal. moneyReward defaults to 0, so a pure consume
 // caller is unaffected.
-export async function consumeInventoryItems({ root, itemCosts, moneyCost, moneyReward = 0, rewards, beforeWrite = null, rollbackBeforeWrite = null }) {
+export async function consumeInventoryItems({ root, storage = createStorageApi({ root }), itemCosts, moneyCost, moneyReward = 0, rewards, beforeWrite = null, rollbackBeforeWrite = null }) {
   if (!root) throw new Error('root is required');
   if (beforeWrite !== null && typeof beforeWrite !== 'function') throw new Error('beforeWrite must be a function');
   if (rollbackBeforeWrite !== null && typeof rollbackBeforeWrite !== 'function') throw new Error('rollbackBeforeWrite must be a function');
@@ -781,7 +788,7 @@ export async function consumeInventoryItems({ root, itemCosts, moneyCost, moneyR
   const reward = nonNegativeInteger(moneyReward, 'money_reward');
   const [catalog, rawInventory, extraItems] = await Promise.all([
     loadShopDefinitions({ root }),
-    readJsonIfExists(root, inventoryPath, fallbackInventory),
+    readJsonIfExists(storage, inventoryPath, fallbackInventory),
     loadFullExtraItemDefinitions({ root })
   ]);
   const itemDefinitions = sellableItemDefinitions(catalog, extraItems);
@@ -811,7 +818,7 @@ export async function consumeInventoryItems({ root, itemCosts, moneyCost, moneyR
     });
   }
   try {
-    if (changed) await writeJson(root, inventoryPath, nextInventory);
+    if (changed) await writeJson(storage, inventoryPath, nextInventory);
   } catch (error) {
     if (rollbackBeforeWrite) {
       try {
@@ -832,15 +839,15 @@ export async function consumeInventoryItems({ root, itemCosts, moneyCost, moneyR
   };
 }
 
-export async function collectGatheringPoint({ root, pointId }) {
+export async function collectGatheringPoint({ root, storage = createStorageApi({ root }), pointId }) {
   const normalizedPointId = requiredString(pointId, 'gathering_point_id');
   const { definitions, week } = await loadGatheringWeek({ root });
   const point = week.points.find((candidate) => candidate.point_id === normalizedPointId);
   if (!point) throw new Error('unknown_gathering_point');
 
   const [rawStock, rawInventory, catalog, extraItems] = await Promise.all([
-    readJsonIfExists(root, gatheringStockPath, null),
-    readJsonIfExists(root, inventoryPath, fallbackInventory),
+    readJsonIfExists(storage, gatheringStockPath, null),
+    readJsonIfExists(storage, inventoryPath, fallbackInventory),
     loadShopDefinitions({ root }),
     loadFullExtraItemDefinitions({ root })
   ]);
@@ -862,8 +869,8 @@ export async function collectGatheringPoint({ root, pointId }) {
     itemQuantity(inventory, point.material.item_id) + point.material.quantity
   );
 
-  await writeJson(root, gatheringStockPath, nextStock);
-  await writeJson(root, inventoryPath, nextInventory);
+  await writeJson(storage, gatheringStockPath, nextStock);
+  await writeJson(storage, inventoryPath, nextInventory);
   return {
     point: decorateGatheringPoint(point, nextStock, week.materialById),
     gathered_item: structuredClone(point.material),
@@ -889,13 +896,13 @@ function applySelfBoostEffects(world, parameterEffects, useCount) {
   return { nextParameters, effects };
 }
 
-export async function useInventoryItem({ root, itemId, quantity }) {
+export async function useInventoryItem({ root, storage = createStorageApi({ root }), itemId, quantity }) {
   // 使用個数は buy/sell と同じ normalizeQuantity 契約（正の整数のみ・不正は quantity_must_be_positive_integer で
   // fail-fast）。「全部使う」は所持数を quantity として渡すだけで、専用フラグや silent fallback を持たない。
   const useCount = normalizeQuantity(quantity);
   const [catalog, rawInventory, world, extraItems, selfBoostDefinitions] = await Promise.all([
     loadShopDefinitions({ root }),
-    readJsonIfExists(root, inventoryPath, fallbackInventory),
+    readJsonIfExists(storage, inventoryPath, fallbackInventory),
     loadWorldSettings({ root }),
     loadFullExtraItemDefinitions({ root }),
     loadSelfBoostDefinitions({ root })
@@ -918,7 +925,7 @@ export async function useInventoryItem({ root, itemId, quantity }) {
     nextParameters[group][key] = { ...nextParameters[group][key], value: after };
     const nextWorld = await updatePlayerParameters({ root, playerParameters: nextParameters });
     const nextInventory = setItemQuantity(inventory, itemId, owned - useCount);
-    await writeJson(root, inventoryPath, nextInventory);
+    await writeJson(storage, inventoryPath, nextInventory);
     return {
       item: shopItem,
       effect: { group, key, label: world.player_parameters[group][key].label, amount, before, after, used_quantity: useCount },
@@ -936,7 +943,7 @@ export async function useInventoryItem({ root, itemId, quantity }) {
     const { nextParameters, effects } = applySelfBoostEffects(world, selfBoostItem.parameter_effects, useCount);
     const nextWorld = await updatePlayerParameters({ root, playerParameters: nextParameters });
     const nextInventory = setItemQuantity(inventory, itemId, owned - useCount);
-    await writeJson(root, inventoryPath, nextInventory);
+    await writeJson(storage, inventoryPath, nextInventory);
     return {
       item: selfBoostItem,
       effects,
@@ -953,10 +960,10 @@ export async function useInventoryItem({ root, itemId, quantity }) {
   throw new Error(known ? 'item_is_not_usable' : 'unknown_inventory_item');
 }
 
-export async function applyPlayerMoneyDelta({ root, conversationId = null, delta }) {
+export async function applyPlayerMoneyDelta({ root, storage = createStorageApi({ root }), conversationId = null, delta }) {
   const [catalog, rawInventory] = await Promise.all([
     loadShopDefinitions({ root }),
-    readJsonIfExists(root, inventoryPath, fallbackInventory)
+    readJsonIfExists(storage, inventoryPath, fallbackInventory)
   ]);
   const inventory = normalizeInventory(rawInventory);
   const amount = Number.isFinite(Number(delta)) ? Math.trunc(Number(delta)) : 0;
@@ -978,7 +985,7 @@ export async function applyPlayerMoneyDelta({ root, conversationId = null, delta
     money: Math.max(0, inventory.money + amount),
     applied_money_delta_conversation_ids: nextAppliedIds
   };
-  await writeJson(root, inventoryPath, next);
+  await writeJson(storage, inventoryPath, next);
   return {
     before_money: inventory.money,
     delta: amount,

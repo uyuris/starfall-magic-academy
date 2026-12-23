@@ -1,7 +1,7 @@
 /* ── フィールド画面（#field-screen）＝形而上の月夜（メタ層） ───────────────────────────────────────────
    タイトル/ロード/セーブ選択/設定/デバッグ/ワールドと同族の meta-moonlight 層。フィールドはデバッグ用サーフェス
    なので topbar（タブ）は残したまま、画面全体が深夜銀の地になり、その上に移動・キャラ/クリーチャー選択の各パネル
-   が直接載る（背景の上に大ウィンドウを置く shell 外殻＝旧 .field-card app-card は無い・全画面直接）。#field-screen
+   が直接載る（背景の上に大ウィンドウを置く shell 外殻は無い・全画面直接）。#field-screen
    スコープの CSS は var(--meta-*) のみ消費（literal 色 pin なし・test-by-token）。--meta-* は共有トークンブロックで
    宣言済み。recolor は #field-screen スコープに限定し、共有 .interaction-* / .character-* / コントロール base（会話
    画面・会話相手選択と共有）には波及しない。 */
@@ -31,7 +31,7 @@
     linear-gradient(180deg, var(--meta-night-2), var(--meta-night-0) 68%);
 }
 
-/* The former shell wrapper (旧 .field-card app-card) is gone; .field-card is now a bare two-column grid on the
+/* .field-card is a bare two-column grid on the
    night ground that owns the screen's scroll. */
 #field-screen .field-card {
   min-height: 0;
@@ -63,7 +63,7 @@
 }
 
 /* 深夜銀パネル: the movement panel and the character / creature selection panels are deep-night silver panels that
-   sit directly on the night ground (no shell / app-card wrapper). */
+   sit directly on the night ground (no shell wrapper). */
 .field-route-panel,
 .character-select-panel {
   margin-top: 0;

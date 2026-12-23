@@ -139,10 +139,12 @@
 .dn-floor-mark.is-shown { opacity: 1; translate: 0 -10px; }
 
 
-/* 盤の上の声。 */
+/* 盤の上の声。親（.dn-voices）は幅 0 なので、幅は字の長さ（max-content）から取り、上限を超える文は文節の切れ目で、切れ目の無い
+   記号の連なりは途中で折って枠の中に収める。 */
 .dn-voice {
   position: absolute;
   margin: 0;
+  width: max-content;
   max-width: 240px;
   padding: 6px 10px;
   border-radius: 10px;
@@ -151,12 +153,13 @@
   color: var(--dungeon-ink-strong);
   font-size: var(--fs-sm);
   line-height: 1.45;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: auto-phrase;
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.dn-voice-face { display: none; width: 22px; height: 22px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px rgb(var(--dungeon-ally-rgb) / 0.8); }
+.dn-voice-face { display: none; flex: none; width: 22px; height: 22px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px rgb(var(--dungeon-ally-rgb) / 0.8); }
 .dn-voice.is-afar .dn-voice-face { display: block; }
 /* 一言の尾: 話している人の駒の側を指す（同行者がビューポートの外なら、その向きを指す）。 */
 .dn-voice::after {
@@ -468,6 +471,7 @@
   background: none;
   font-size: var(--fs-sm);
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 .dn-journal .message-speaker { display: none; }
 .dn-journal .character-message .message-bubble { color: var(--dungeon-ink-strong); }

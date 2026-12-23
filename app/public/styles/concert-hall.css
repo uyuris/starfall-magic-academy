@@ -66,7 +66,7 @@ body:has(#academy-concert-hall-screen.active) .layout {
   display: none;
 }
 
-/* 奏楽堂の標準アイコン（出る・もう一度・奏でてもらう・演奏を始める・止める・思い出を外す・学院の調べ）は昼の印
+/* 奏楽堂の標準アイコン（出る・もう一度・奏でてもらう・演奏を始める・止める・思い出を外す・学園BGM）は昼の印
    （daySigils.css の .day-sigil-button）で、色の役を奏楽堂の色から写す: 線は奏楽堂の字、光は琥珀、地の影は会場のいちばん深い暗がり。 */
 #academy-concert-hall-screen .day-sigil-button {
   --day-sigil-ink: var(--concert-hall-ink);
@@ -345,7 +345,7 @@ body:has(#academy-concert-hall-screen.active) .layout {
   border-image: var(--venue-ellipse);
 }
 
-/* 学院の調べの鐘のアイコン（昼の印 bell）: 外している行は控えめに沈み、今の学院の調べの行は鐘の線が琥珀に光って暈をまとう
+/* 学園BGMの鐘のアイコン（昼の印 bell）: 外している行は控えめに沈み、今の学園BGMの行は鐘の線が琥珀に光って暈をまとう
    （昼の印は単色の線画なので、強調は線の色で示す）。 */
 #academy-concert-hall-screen .academy-concert-hall-shelf-bgm-button {
   opacity: 0.6;

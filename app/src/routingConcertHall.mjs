@@ -12,7 +12,7 @@
 // result, the inventory names, the last ≤3 read books of the 収蔵庫, the current buddy and the elapsed
 // weeks — and nothing new is recorded for them: buildConcertHallCandidates reads and never writes.
 //
-// The 由来 candidates (会話の栞 from quoteBookmarks, 学院生との記憶 from each selectable student's
+// The 由来 candidates (会話の栞 from quoteBookmarks, 学園生との記憶 from each selectable student's
 // characters/<id>/memory/*.json) are listed on arrival and one is resolved on compose into the canonical
 // inspiration shape (concertHallPieces.validateConcertHallInspiration). Both paths only read: a bookmark
 // or memory entrusted to the performer is never consumed or rewritten.
@@ -385,14 +385,14 @@ export async function readConcertHallComposeVisit({ storage } = {}) {
   return { screen: state.current_screen ?? null, week: requireRoutingContentWeek(state) };
 }
 
-// Commits one composed piece: re-read the save and require the visit the piece was asked in (`visit` from
+// Commits one composed piece in one section of `save` (the save the request was accepted on, captureSave): re-read the save and require the visit the piece was asked in (`visit` from
 // readConcertHallComposeVisit) to still be the current one — same screen, same week — before anything is written
 // (409 CONCERT_HALL_COMPOSE_VISIT_CHANGED otherwise, nothing written); then ① append it to 収蔵 (the permanent
 // surface, written first), ② fold its identity into the routing content-result slot of that same freshly read save
 // (append within the same concert-hall week, else a fresh record). `inspiration` (null or the resolved 由来) is stored
 // on the entry as is. When the append throws, the content result is not written. Returns { entry, content_result, week }.
-export async function commitConcertHallPiece({ storage, visit, catalog, piece, inspiration, now } = {}) {
-  if (!storage) throw new Error('concert hall commit requires storage');
+export async function commitConcertHallPiece({ save, visit, catalog, piece, inspiration, now } = {}) {
+  if (!save) throw new Error('concert hall commit requires the save');
   if (!visit || typeof visit !== 'object' || !Number.isInteger(visit.week)) {
     throw new Error('concert hall commit requires the compose visit (readConcertHallComposeVisit)');
   }
@@ -402,41 +402,44 @@ export async function commitConcertHallPiece({ storage, visit, catalog, piece, i
   if (inspiration === undefined) throw new Error('concert hall commit requires inspiration (null for none)');
   const checkedCatalog = requireCatalog(catalog);
   const recordedAt = requireNonEmptyString(now, 'commit now');
-  const state = await storage.readJson(RUNTIME_STATE_PATH);
-  const week = requireRoutingContentWeek(state);
-  const screen = state.current_screen ?? null;
-  if (screen !== visit.screen || week !== visit.week) {
-    throw statusError(
-      `concert hall compose visit ended before the piece was kept: asked on ${JSON.stringify(visit.screen)} week ${visit.week}, now ${JSON.stringify(screen)} week ${week}`,
-      409,
-      'CONCERT_HALL_COMPOSE_VISIT_CHANGED'
-    );
-  }
+  const { storage } = save;
+  return await save.commit(async () => {
+    const state = await storage.readJson(RUNTIME_STATE_PATH);
+    const week = requireRoutingContentWeek(state);
+    const screen = state.current_screen ?? null;
+    if (screen !== visit.screen || week !== visit.week) {
+      throw statusError(
+        `concert hall compose visit ended before the piece was kept: asked on ${JSON.stringify(visit.screen)} week ${visit.week}, now ${JSON.stringify(screen)} week ${week}`,
+        409,
+        'CONCERT_HALL_COMPOSE_VISIT_CHANGED'
+      );
+    }
 
-  const surface = await loadConcertHallPieces({ storage });
-  const entry = {
-    entry_id: makeConcertHallEntryId({ now: recordedAt, seq: surface.entries.length }),
-    title: piece.score.title,
-    direction_id: piece.direction.direction_id,
-    subject_id: piece.direction.subject_id,
-    motif_category_id: piece.direction.motif_category_id,
-    materials: [...piece.materials.materials],
-    narration: {
-      materials: piece.narration.materials,
-      direction: piece.narration.direction,
-      guidance: [...piece.narration.guidance],
-      skeleton: [...piece.narration.skeleton]
-    },
-    score: piece.score,
-    composed_week: week,
-    inspiration
-  };
-  await appendConcertHallPiece({ storage, entry });
+    const surface = await loadConcertHallPieces({ storage });
+    const entry = {
+      entry_id: makeConcertHallEntryId({ now: recordedAt, seq: surface.entries.length }),
+      title: piece.score.title,
+      direction_id: piece.direction.direction_id,
+      subject_id: piece.direction.subject_id,
+      motif_category_id: piece.direction.motif_category_id,
+      materials: [...piece.materials.materials],
+      narration: {
+        materials: piece.narration.materials,
+        direction: piece.narration.direction,
+        guidance: [...piece.narration.guidance],
+        skeleton: [...piece.narration.skeleton]
+      },
+      score: piece.score,
+      composed_week: week,
+      inspiration
+    };
+    await appendConcertHallPiece({ storage, entry });
 
-  const identity = { entry_id: entry.entry_id, title: entry.title, direction_label: concertHallDirectionLabel(checkedCatalog, entry.direction_id) };
-  const existing = readRoutingContentResult(state);
-  const record = mergeConcertHallContentResult({ existing, week, now: recordedAt, piece: identity });
-  await storage.writeJson(RUNTIME_STATE_PATH, { ...state, [ROUTING_CONTENT_RESULT_STATE_KEY]: record });
+    const identity = { entry_id: entry.entry_id, title: entry.title, direction_label: concertHallDirectionLabel(checkedCatalog, entry.direction_id) };
+    const existing = readRoutingContentResult(state);
+    const record = mergeConcertHallContentResult({ existing, week, now: recordedAt, piece: identity });
+    await storage.writeJson(RUNTIME_STATE_PATH, { ...state, [ROUTING_CONTENT_RESULT_STATE_KEY]: record });
 
-  return { entry, content_result: record, week };
+    return { entry, content_result: record, week };
+  });
 }

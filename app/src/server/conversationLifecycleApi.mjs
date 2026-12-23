@@ -1,8 +1,17 @@
-import { academyPostTurnStatePolicy, companionPostTurnStatePolicy } from '../llm/conversationPipeline.mjs';
-import { resolvePostContentScreen } from '../playMode.mjs';
+import { academyPostTurnStatePolicy, assertConversationIdIsNew, companionPostTurnStatePolicy } from '../llm/conversationPipeline.mjs';
+import { assertRoutingPlayMode, ROUTING_HUB_SCREEN } from '../playMode.mjs';
+import { assertNoDungeonExploration } from '../dungeonExploration.mjs';
 import { resetGatheringStocks } from '../economy.mjs';
 import { prepareAcademyStageSituationsForState, prepareSanrinCreaturePlacementsForState } from '../fieldRuntime.mjs';
-import { guideGraduationSceneContext, normalizeRoutingHubContext } from '../routingMetaContext.mjs';
+import {
+  DUNGEON_SOURCE_TYPE,
+  ERRAND_SOURCE_TYPE,
+  HOMUNCULUS_SOURCE_TYPE,
+  ROUTING_HUB_SOURCE_TYPE,
+  STUDY_CIRCLE_SOURCE_TYPE,
+  guideGraduationSceneContext,
+  normalizeRoutingHubContext
+} from '../routingMetaContext.mjs';
 import { ROUTING_PERSONA_CHARACTER_ID } from '../routingPersona.mjs';
 import { isGraduationEndingContext as isGraduationEndingContextForState } from '../graduationEnding.mjs';
 import { resolveAcademyConversationLandingScreen } from './conversationPopupSettingsApi.mjs';
@@ -22,7 +31,8 @@ import {
   ROUTING_CONTENT_RESULT_STATE_KEY,
   buildErrandContentResult,
   buildHomunculusContentResult,
-  buildStudyCircleRoutingContentResult
+  buildStudyCircleRoutingContentResult,
+  readRoutingContentResult
 } from '../routingContentResult.mjs';
 import {
   ROUTING_ATELIER_ACTIVE_CONVERSATION_STATE_KEY,
@@ -34,34 +44,44 @@ import {
   buildRoutingWeekProgressionKey,
   findRoutingWeekProgression,
   findRoutingWeekProgressionByConversation,
+  graduationPartnerStoragePaths,
   isGuideGraduationInFlight,
+  isInFlightGraduationPhase2,
   isRoutingWeekProgressionRecordApplied,
   readRoutingGraduationGuide,
   startGraduationEndingConversationForCharacter,
   startGuideGraduationConversation,
   startNextAcademyWeek
 } from '../graduationEnding.mjs';
-import { selectableCharacterChoice } from '../characterCatalog.mjs';
+import { isSelectableCharacterId, selectableCharacterChoice } from '../characterCatalog.mjs';
+import { isHomunculusIdFormat } from '../companionRoster.mjs';
+import { isCreatureId } from '../creatureCatalog.mjs';
+import { loadHomunculiSurface } from '../homunculusSurface.mjs';
 import {
   assertNoFailedPendingFinalizations,
   drainAllPendingFinalizations,
-  enqueuePendingFinalization,
   enqueuePendingFinalizationInState,
+  isWrappedUpRoutingHubConversation,
   removePendingFinalizationInState,
+  requeuePendingFinalizationInState,
   retryPendingFinalizationForCharacter,
   runOutsideRoutingReadScope,
+  runRoutingReadBatch,
   runRoutingReadScopeIfActive
 } from '../routingFinalizeQueue.mjs';
-import { isRoutingTitleDispatch, resolveRoutingDestinationDispatch, resolveRoutingHubDispatch } from '../routingDispatch.mjs';
+import { isRoutingTitleDispatch, ROUTING_TITLE_DESTINATION_ID, resolveRoutingDestinationDispatch, resolveRoutingHubDispatch } from '../routingDispatch.mjs';
 import { ensureLmStudioConversationConfig } from './lmStudioSettingsApi.mjs';
 import {
   buildFootprintSummaryMaterial,
   generateFootprintSummary,
   mockFootprintSummary,
+  readFootprintSummary,
   withFootprintSummary,
   withoutFootprintSummary
 } from '../llm/footprintSummary.mjs';
-import { runExclusiveConversationWork } from './conversationTurnExclusion.mjs';
+import { assertNoConversationOpening, captureSave, runExclusiveConversationOpening, runExclusiveConversationWork } from './conversationTurnExclusion.mjs';
+import { requestInputError } from './httpHelpers.mjs';
+import { openAcademyMapConversation } from '../routingUnstartedWeek.mjs';
 import { readGraduationRoad } from '../graduationRoad.mjs';
 
 const CONVERSATION_LIFECYCLE_ROUTES = new Set([
@@ -69,19 +89,134 @@ const CONVERSATION_LIFECYCLE_ROUTES = new Set([
   'POST /api/conversation',
   'POST /api/conversation/finalize/retry',
   'POST /api/conversation/end',
+  'GET /api/conversation/state',
   'GET /api/graduation/road'
 ]);
 
 const CONVERSATION_ID_PATTERN = /^conv_[A-Za-z0-9_-]+$/;
 
-function assertValidConversationIdForApi(value, fieldName = 'id') {
-  if (value == null || value === '') return null;
-  const normalized = String(value).trim();
-  if (CONVERSATION_ID_PATTERN.test(normalized)) return normalized;
-  const error = new Error(`invalid ${fieldName}: ${value}`);
-  error.code = 'INVALID_CONVERSATION_ID';
-  error.errorCode = 'invalid_conversation_id';
-  error.statusCode = 400;
+const CONVERSATION_PROVIDERS = ['lmstudio', 'mock'];
+
+function isConversationId(value) {
+  return typeof value === 'string' && CONVERSATION_ID_PATTERN.test(value);
+}
+
+// The conversation a request names, or null when it names none.
+function requestedConversationId(value, fieldName) {
+  if (value === undefined || value === null) return null;
+  if (isConversationId(value)) return value;
+  throw requestInputError(`invalid ${fieldName}: ${JSON.stringify(value)}`, 'invalid_conversation_id');
+}
+
+// A conversation id the save holds, or null. One that is malformed is a broken save, not a wrong request.
+function savedConversationId(value, fieldName) {
+  if (value === undefined || value === null || value === '') return null;
+  if (isConversationId(value)) return value;
+  throw new Error(`the save holds an invalid ${fieldName}: ${JSON.stringify(value)}`);
+}
+
+function unknownActorError(characterId) {
+  return requestInputError(`unknown dialogue actor: ${JSON.stringify(characterId)}`, 'invalid_character_id');
+}
+
+// Refuses a character_id that names nobody the save knows. A homunculus that has left still has its conversations, but
+// none is opened with it (`departed`).
+async function assertKnownActor({ root, characterId, departed = true }) {
+  if (isHomunculusIdFormat(characterId)) {
+    const { active, nameplates } = await loadHomunculiSurface({ root });
+    const known = departed ? [...active, ...nameplates] : active;
+    if (!known.some((entry) => entry.homunculus_id === characterId)) throw unknownActorError(characterId);
+    return;
+  }
+  if (typeof characterId !== 'string' || characterId !== characterId.trim()) throw unknownActorError(characterId);
+  if (characterId === ROUTING_PERSONA_CHARACTER_ID || isSelectableCharacterId(characterId)) return;
+  if (!isCreatureId(characterId) || !await hasMetCreature({ root, creatureId: characterId })) throw unknownActorError(characterId);
+}
+
+// The first meeting with a creature writes its flags and skills together: a save that holds neither has not met it. One
+// that has lost either of them has met it, and the loss is not the request's.
+async function hasMetCreature({ root, creatureId }) {
+  const { storage } = captureSave({ root });
+  return await storage.readJsonIfExists(`game_data/creatures/${creatureId}/flags.json`) !== null
+    || await storage.readJsonIfExists(`game_data/creatures/${creatureId}/skills.json`) !== null;
+}
+
+function assertConversationProvider(provider) {
+  if (provider === undefined || provider === null || CONVERSATION_PROVIDERS.includes(provider)) return;
+  throw requestInputError(`unsupported provider: ${JSON.stringify(provider)}`, 'UNSUPPORTED_PROVIDER');
+}
+
+// What an opening asks for, checked before it holds, generates or writes anything.
+export async function requestedOpening({ root, body }) {
+  const conversationId = requestedConversationId(body.id, 'id');
+  const characterId = body.character_id ?? ROUTING_PERSONA_CHARACTER_ID;
+  assertConversationProvider(body.provider);
+  await assertKnownActor({ root, characterId, departed: false });
+  return { conversationId, characterId };
+}
+
+// What the save refuses an opening for, checked before the stream opens or anything is generated or written.
+export async function assertOpeningAllowed({ save, conversationId }) {
+  assertNoDungeonExploration(await save.storage.readJson('game_data/runtime_state.json'));
+  if (conversationId !== null) await assertConversationIdIsNew({ storage: save.storage, conversationId });
+}
+
+function requiredConversationId(value, fieldName) {
+  const conversationId = requestedConversationId(value, fieldName);
+  if (conversationId === null) throw requestInputError(`${fieldName} is required`, 'invalid_conversation_id');
+  return conversationId;
+}
+
+// The position of a conversation: how many of its messages the player or the partner said. The system lines of the record
+// are not counted, so it is the length of the history a screen shows.
+function conversationPosition(conversation) {
+  return conversation.messages.filter(({ role }) => role === 'user' || role === 'assistant').length;
+}
+
+// The position a turn goes on from, as its sender knows it.
+export function requestedConversationPosition(body) {
+  const position = body.expected_message_count;
+  if (Number.isSafeInteger(position) && position >= 0) return position;
+  throw requestInputError(`expected_message_count must be a non-negative integer: ${JSON.stringify(position)}`, 'invalid_expected_message_count');
+}
+
+export function conversationAheadError(message) {
+  const error = new Error(message);
+  error.statusCode = 409;
+  error.errorCode = 'CONVERSATION_AHEAD';
+  return error;
+}
+
+// Refuses a turn sent from another position than the record's: one the record has gone past was saved already, or was sent
+// by a screen that missed a turn.
+export function assertConversationPosition({ conversation, expectedMessageCount }) {
+  const position = conversationPosition(conversation);
+  if (position === expectedMessageCount) return;
+  const message = `the conversation ${conversation.id} holds ${position} messages, the turn expects ${expectedMessageCount}`;
+  throw position > expectedMessageCount ? conversationAheadError(message) : routingTurnContextMismatch(message);
+}
+
+// Checks what a turn asks for before it holds, generates or writes anything.
+export async function requestedTurn({ root, body }) {
+  const conversationId = requiredConversationId(body.id, 'id');
+  const expectedMessageCount = requestedConversationPosition(body);
+  if (typeof body.player_input !== 'string' || !body.player_input.trim()) {
+    throw requestInputError('player_input must be a non-empty string', 'player_input_required');
+  }
+  assertConversationProvider(body.provider);
+  if (requestIncludesCharacterId(body)) await assertKnownActor({ root, characterId: body.character_id });
+  return { conversationId, expectedMessageCount, characterId: body.character_id ?? 'lina' };
+}
+
+// The conversation an end holds: the one it names, else the one the save stands on. While a conversation is being opened
+// the save stands on none, and the request is refused as the opening's.
+function heldConversationId({ root, state, namedConversationId }) {
+  const conversationId = namedConversationId ?? savedConversationId(state.last_conversation_id, 'last_conversation_id');
+  if (conversationId !== null) return conversationId;
+  assertNoConversationOpening({ root });
+  const error = new Error('the request names no conversation and the save stands on none');
+  error.statusCode = 409;
+  error.errorCode = 'NO_ACTIVE_CONVERSATION';
   throw error;
 }
 
@@ -89,26 +224,13 @@ export function canHandleConversationLifecycleApiRoute(method, pathname) {
   return CONVERSATION_LIFECYCLE_ROUTES.has(`${method} ${pathname}`);
 }
 
+// The opening of a conversation with one person is one generation, streamed or not.
+export function academyOpeningName(characterId) {
+  return `conversation-opening:${characterId}`;
+}
+
 export function isConversationOpeningRoute(method, pathname) {
   return method === 'POST' && pathname === '/api/conversation/opening';
-}
-
-function assertActivePlayMode(activePlayMode) {
-  if (!activePlayMode || typeof activePlayMode !== 'object' || Array.isArray(activePlayMode)) {
-    throw new Error('activePlayMode is required');
-  }
-  if (activePlayMode.mode !== 'loop' && activePlayMode.mode !== 'routing') {
-    throw new Error(`activePlayMode.mode must be loop or routing: ${activePlayMode.mode}`);
-  }
-  return activePlayMode;
-}
-
-// The routing persona variant the 案内人's graduation conversation speaks in (its turns, and the opening that restores it
-// on a load): the save's effective variant, supplied only in routing mode. Loop mode passes undefined, so the pipeline
-// keeps the disk-profile behavior and only the guide graduation (gated in the pipeline: the persona actor + the
-// graduation ending context, no hub context) consumes it.
-export function graduationPersonaVariantForActivePlayMode(activePlayMode) {
-  return activePlayMode?.mode === 'routing' ? activePlayMode.routing_persona_variant : undefined;
 }
 
 function routingTurnContextMismatch(message) {
@@ -122,9 +244,9 @@ function routingTurnContextMismatch(message) {
 // terrace) takes the terrace scene as its injected 舞台 every turn, and the companion post-turn policy with it, so the
 // terrace never moves the stage. Returns that scene context, or null for every other turn. While the 案内人's graduation
 // is in flight, a turn naming another actor or conversation is a context mismatch (fail-fast).
-export function guideGraduationSceneContextForTurn({ activePlayMode, state, conversationId, characterId }) {
-  if (activePlayMode?.mode !== 'routing' || !isGuideGraduationInFlight(state)) return null;
-  if (characterId !== ROUTING_PERSONA_CHARACTER_ID || (conversationId && conversationId !== state.last_conversation_id)) {
+function guideGraduationSceneContextForTurn({ state, conversationId, characterId }) {
+  if (!isGuideGraduationInFlight(state)) return null;
+  if (characterId !== ROUTING_PERSONA_CHARACTER_ID || conversationId !== state.last_conversation_id) {
     throw routingTurnContextMismatch('a turn during the guide graduation must continue the guide graduation conversation');
   }
   return guideGraduationSceneContext();
@@ -153,9 +275,8 @@ function requestIncludesCharacterId(body) {
   return Object.prototype.hasOwnProperty.call(body ?? {}, 'character_id') && body.character_id != null;
 }
 
-function expectsActiveRoutingHubTurn({ playMode, state, activeConversationId }) {
-  return playMode.mode === 'routing'
-    && Boolean(activeConversationId)
+function expectsActiveRoutingHubTurn({ state, activeConversationId }) {
+  return Boolean(activeConversationId)
     && state.current_screen === 'interaction'
     && state.current_interaction_character_id === ROUTING_PERSONA_CHARACTER_ID
     // The 案内人's graduation conversation is the guide conversation gone on past the selection, on the same actor id
@@ -191,74 +312,84 @@ async function readConversationForRoutingTurn({ root, conversationId, readJsonIf
   }
 }
 
+function isAchievedContentConversation(conversation) {
+  return conversation.errand_achievement_judgment?.achieved === true || conversation.study_circle_achievement_judgment?.achieved === true;
+}
+
+// The routing content a turn belongs to: the active errand, study circle or atelier conversation, or the guide graduation's
+// scene. Each is null when the turn is not its own; a turn that names another conversation or actor while an errand, a study
+// circle or the guide graduation is in progress is refused with the code of that content.
+function routingContentOfTurn({ state, conversationId, characterId }) {
+  const content = {
+    activeErrand: matchingActiveErrandForConversation({ state, conversationId, characterId }),
+    activeStudyCircle: matchingActiveStudyCircleForConversation({ state, conversationId, characterId }),
+    activeAtelierConversation: matchingActiveAtelierConversation({ state, conversationId, characterId }),
+    guideGraduationScene: guideGraduationSceneContextForTurn({ state, conversationId, characterId })
+  };
+  if (content.activeErrand && content.activeStudyCircle) {
+    throw routingStudyCircleContextMismatch('routing errand and study circle are both active');
+  }
+  return content;
+}
+
+// What a turn (requestedTurn) goes on with, or its refusal, from the state and the record of the conversation it names. A
+// turn goes on only with the conversation the save stands on, with the actor of its record and from the record's position.
+// A conversation that has ended, or that has gone past the turn, answers CONVERSATION_AHEAD.
 export async function resolveConversationTurnRequest({
   root,
-  body,
-  activePlayMode,
+  turn,
   readJson,
   readJsonIfExists
 }) {
-  const conversationId = assertValidConversationIdForApi(body.id, 'id');
-  const characterId = body.character_id ?? 'lina';
+  const { conversationId, expectedMessageCount, characterId } = turn;
   const state = await readJson(root, 'game_data/runtime_state.json');
-  const activeConversationId = assertValidConversationIdForApi(state.last_conversation_id, 'last_conversation_id');
-  const candidateConversationId = conversationId ?? activeConversationId;
-  if (!candidateConversationId) return { conversationId, characterId, routingHubContext: undefined };
+  const activeConversationId = savedConversationId(state.last_conversation_id, 'last_conversation_id');
+  assertNoDungeonExploration(state);
 
-  const playMode = assertActivePlayMode(activePlayMode);
-  const expectsActiveHub = expectsActiveRoutingHubTurn({ playMode, state, activeConversationId });
-  if (expectsActiveHub && conversationId && conversationId !== activeConversationId) {
-    throw routingTurnContextMismatch('explicit conversation id does not match the active routing hub conversation');
-  }
-
-  const candidateConversation = await readConversationForRoutingTurn({
+  const conversation = await readConversationForRoutingTurn({
     root,
-    conversationId: candidateConversationId,
+    conversationId,
     readJsonIfExists,
-    requiredLabel: expectsActiveHub && candidateConversationId === activeConversationId ? 'active routing hub' : null
+    requiredLabel: conversationId === activeConversationId && expectsActiveRoutingHubTurn({ state, activeConversationId }) ? 'active routing hub' : null
   });
-  const routingHubContext = normalizeConversationRoutingHubContext(candidateConversation);
-  if (routingHubContext === undefined) {
-    return { conversationId, characterId, routingHubContext: undefined };
+  if (conversation?.discarded_after_work_record_id && conversation.character_id === characterId) {
+    throw conversationAheadError(`the conversation has already ended: ${conversationId}`);
   }
-
-  if (playMode.mode !== 'routing') {
-    throw routingTurnContextMismatch('routing hub conversation turn requires routing play mode');
+  const content = routingContentOfTurn({ state, conversationId, characterId });
+  if (!conversation) throw requestInputError(`unknown conversation: ${conversationId}`, 'invalid_conversation_id');
+  if (conversationId !== activeConversationId) {
+    throw routingTurnContextMismatch(`the turn names a conversation the save does not stand on: ${conversationId}`);
   }
-  if (candidateConversation.id !== activeConversationId) {
-    throw routingTurnContextMismatch('routing hub conversation id must match the active conversation');
+  if (conversation.character_id !== characterId) {
+    throw routingTurnContextMismatch(`the conversation ${conversationId} is not one with ${characterId}`);
   }
-  if (candidateConversation.character_id !== ROUTING_PERSONA_CHARACTER_ID) {
+  // The end of the graduation conversation marks the save, not the record.
+  if (state.ending_completed === true && isGraduationEndingContextForState(state, conversation)) {
+    throw conversationAheadError(`the graduation conversation has already ended: ${conversationId}`);
+  }
+  assertConversationPosition({ conversation, expectedMessageCount });
+  // The turn that achieves an errand or a study circle is its last one: only its end is left, and another turn would judge
+  // the achievement anew.
+  if (isAchievedContentConversation(conversation)) {
+    throw routingTurnContextMismatch(`the conversation has already been achieved: ${conversationId}`);
+  }
+  const routingHubContext = normalizeConversationRoutingHubContext(conversation);
+  if (routingHubContext !== undefined && characterId !== ROUTING_PERSONA_CHARACTER_ID) {
     throw routingTurnContextMismatch(`routing hub conversation actor must be ${ROUTING_PERSONA_CHARACTER_ID}`);
   }
-  if (state.current_interaction_character_id !== candidateConversation.character_id) {
+  if (routingHubContext !== undefined && state.current_interaction_character_id !== characterId) {
     throw routingTurnContextMismatch('active routing hub actor mismatch');
   }
-  if (conversationId && requestIncludesCharacterId(body) && String(body.character_id).trim() !== candidateConversation.character_id) {
-    throw routingTurnContextMismatch('explicit routing conversation actor mismatch');
-  }
-  return {
-    conversationId: candidateConversation.id,
-    characterId: candidateConversation.character_id,
-    routingHubContext
-  };
+  return { state, conversationId, characterId, routingHubContext, ...content };
 }
 
 function transitionForScreen(screen, { graduationEnding = false } = {}) {
   if (graduationEnding) return { next_screen: 'title', loading_copy_key: 'graduation-ending-complete' };
-  if (screen === 'academy-room') return { next_screen: screen, loading_copy_key: 'academy-room' };
   return { next_screen: screen };
 }
 
-function transitionForWeekProgression(result) {
-  if (result?.route === 'graduation-ending') {
-    return { next_screen: result.state.current_screen, loading_copy_key: 'graduation-ending-start' };
-  }
-  return transitionForScreen(result.state.current_screen);
-}
-
 function routingWeekProgressionForDispatch({ conversation, routingDispatch }) {
-  const conversationId = assertValidConversationIdForApi(conversation?.id, 'conversation_id');
+  const conversationId = savedConversationId(conversation?.id, 'conversation id');
   const destinationId = String(routingDispatch?.destination_id ?? '').trim();
   const idempotencyKey = buildRoutingWeekProgressionKey({ conversationId, destinationId });
   return {
@@ -293,11 +424,17 @@ export async function resolveRoutingGraduationGuideContext({ root, authoringRoot
   });
 }
 
-function routingModeRequiredError() {
-  const error = new Error('routing finalization drain requires routing mode');
+// A departure enqueues its hub conversation and records its week progression in one write, so a hub conversation that is
+// enqueued or already finalized without a progression is a departure whose week was given back. Sending that same
+// departure again must not spend the week again: the next departure belongs to the next hub conversation.
+function assertDepartureNotReturned({ state, conversation, routingDispatch }) {
+  if (isRoutingTitleDispatch(routingDispatch)) return;
+  if (findRoutingWeekProgression(state, routingWeekProgressionForDispatch({ conversation, routingDispatch }).idempotency_key) !== null) return;
+  if (!conversation.discarded_after_work_record_id && findPendingFinalization(state, conversation.id) === null) return;
+  const error = new Error(`the week of this departure was given back: ${conversation.id}`);
   error.statusCode = 409;
-  error.errorCode = 'ROUTING_MODE_REQUIRED';
-  return error;
+  error.errorCode = 'ROUTING_DEPARTURE_RETURNED';
+  throw error;
 }
 
 function routingActiveRootRequiredError() {
@@ -307,18 +444,15 @@ function routingActiveRootRequiredError() {
   return error;
 }
 
-// Routing conversation-lifecycle endpoints (opening/turn/edit/finalize-retry/end) all operate on the
+// Routing conversation-lifecycle endpoints (opening/turn/finalize-retry/end) all operate on the
 // active play slot's runtime_state and pending-finalization queue. The active slot root must be resolved
-// (context.activeRoot); routing mode never legitimately targets the parent authoring root. Fail fast
+// (context.activeRoot); a conversation never legitimately targets the parent authoring root. Fail fast
 // instead of silently falling back to context.root, which would read the parent baseline runtime_state
-// and report a slot-queue endpoint as a false "idle". Loop mode has no slot queue here and keeps the
-// parent-root resolution.
+// and report a slot-queue endpoint as a false "idle".
 export function resolveConversationLifecycleRoot(context, activePlayMode) {
-  if (activePlayMode?.mode === 'routing') {
-    if (!context.activeRoot) throw routingActiveRootRequiredError();
-    return context.activeRoot;
-  }
-  return context.activeRoot ?? context.root;
+  assertRoutingPlayMode(activePlayMode, 'the conversation');
+  if (!context.activeRoot) throw routingActiveRootRequiredError();
+  return context.activeRoot;
 }
 
 function conversationEndWrapUpError(message, { statusCode = 400 } = {}) {
@@ -334,14 +468,54 @@ function normalizeConversationEndWrapUp(body) {
   throw conversationEndWrapUpError(`unknown conversation end wrap_up: ${body.wrap_up}`);
 }
 
-function resolveExplicitConversationEndWrapUpDispatch({ wrapUp, routingMode, conversation, characterId }) {
+// Whether the conversation is the save's last one and a hub conversation whose finalization is over (its record keeps no
+// hub context any more).
+function isFinalizedActiveHubConversation({ state, conversation, characterId }) {
+  return Boolean(conversation?.discarded_after_work_record_id)
+    && conversation.source_type === ROUTING_HUB_SOURCE_TYPE
+    && conversation.character_id === characterId
+    && conversation.id === state.last_conversation_id;
+}
+
+// The exit a finalized hub conversation left through, read from what the save keeps once the record has dropped its decided
+// destination: the week progression of a departure, or the title screen of a wrap-up. null when it left through neither.
+function resolveFinalizedHubDispatch({ state, conversation, characterId }) {
+  if (!isFinalizedActiveHubConversation({ state, conversation, characterId })) return null;
+  const progression = findRoutingWeekProgressionByConversation(state, conversation.id);
+  if (isRoutingWeekProgressionRecordApplied(progression)) return resolveRoutingDestinationDispatch(progression.destination_id);
+  return state.current_screen === 'title' ? resolveRoutingDestinationDispatch(ROUTING_TITLE_DESTINATION_ID) : null;
+}
+
+// Whether the guide conversation is over because the player chose an academy person: their graduation is in flight, and the
+// guide conversation, finalized in the commit that started it, sent the player nowhere.
+function handedOverToGraduation({ state, conversation }) {
+  return Boolean(conversation.discarded_after_work_record_id)
+    && conversation.source_type === ROUTING_HUB_SOURCE_TYPE
+    && isInFlightGraduationPhase2(state)
+    && !isGuideGraduationInFlight(state)
+    && findRoutingWeekProgressionByConversation(state, conversation.id) === null;
+}
+
+function graduationHandOver(state) {
+  return {
+    transition: transitionForScreen(resolveAcademyConversationLandingScreen()),
+    graduation_ending: { character_id: state.ending_character_id }
+  };
+}
+
+function resolveExplicitConversationEndWrapUpDispatch({ wrapUp, state, conversation, characterId }) {
   if (!wrapUp) return null;
-  if (!routingMode) throw conversationEndWrapUpError('conversation end wrap_up requires routing mode');
+  if (isFinalizedActiveHubConversation({ state, conversation, characterId })) {
+    if (findRoutingWeekProgressionByConversation(state, conversation.id)) {
+      throw conversationEndWrapUpError('conversation end wrap_up cannot override a decided routing destination', { statusCode: 409 });
+    }
+    return resolveRoutingDestinationDispatch(wrapUp);
+  }
   const routingHubContext = normalizeConversationRoutingHubContext(conversation);
   if (!conversation || conversation.character_id !== characterId || routingHubContext === undefined) {
     throw conversationEndWrapUpError('conversation end wrap_up requires a routing hub conversation');
   }
-  if (conversation.routing_destination_judgment?.decided === true) {
+  if (conversation.routing_destination_judgment?.decided === true && !isWrappedUpRoutingHubConversation(conversation)) {
     throw conversationEndWrapUpError('conversation end wrap_up cannot override a decided routing destination', { statusCode: 409 });
   }
   return resolveRoutingDestinationDispatch(wrapUp);
@@ -371,80 +545,228 @@ function matchingActiveStudyCircleForConversation({ state, conversationId, chara
   return activeStudyCircle;
 }
 
-// The errand reward is conditional on achievement: the band reward is paid only when the errand was
-// achieved (its condition met, auto-ended within a turn). An unachieved manual exit pays exactly 0 —
-// the money path is still driven (delta 0) rather than skipped, so the money_update record carries the
-// explicit reason (delta 0) instead of silently vanishing.
-function errandPaidReward(activeErrand, errandAchieved) {
-  return errandAchieved ? activeErrand.reward_money : 0;
-}
-
-// The routing content whose conversation pays a fixed reward through the finalization money delta (the
-// economy's conversation-id-idempotent applyPlayerMoneyDelta): an errand pays its band reward, a study circle
-// its activity grant (活動助成金) — each only when achieved, exactly 0 otherwise. Null when neither is active.
-function routingContentRewardPayment({ activeErrand, errandAchieved, activeStudyCircle, studyCircleAchieved }) {
-  if (activeErrand) {
-    return {
-      label: 'routing errand',
-      conversationId: activeErrand.conversation_id,
-      paidReward: errandPaidReward(activeErrand, errandAchieved)
-    };
-  }
-  if (activeStudyCircle) {
-    return {
-      label: 'routing study circle',
-      conversationId: activeStudyCircle.conversation_id,
-      paidReward: studyCirclePaidRewardMoney(activeStudyCircle, studyCircleAchieved)
-    };
-  }
-  return null;
-}
-
-function providersForRoutingRewardFinalization(providers, payment, job) {
-  if (!payment || job.conversation_id !== payment.conversationId) return providers;
+// The routing content that ends with this conversation: the active errand, study circle or atelier conversation it was
+// opened for, with what it pays. Each is null when the conversation is not its own. An errand or a study circle was
+// achieved when the last turn on the record judged it so — the turn that ends it by itself; every other end is
+// unachieved. The paid reward goes through the finalization's money delta (idempotent per conversation id): the
+// record's reward when achieved, exactly 0 otherwise, so the money update always carries the reason. An errand or a
+// study circle whose active record is gone was broken off (a load does that) and pays 0 too.
+function routingContentOfConversation({ state, conversation }) {
+  const ownedBy = (active) => (active?.conversation_id === conversation.id ? active : null);
+  const activeErrand = ownedBy(readActiveRoutingErrand(state));
+  const activeStudyCircle = ownedBy(readActiveRoutingStudyCircle(state));
+  const errandAchieved = conversation.errand_achievement_judgment?.achieved === true;
+  const studyCircleAchieved = conversation.study_circle_achievement_judgment?.achieved === true;
+  const paysReward = conversation.source_type === ERRAND_SOURCE_TYPE || conversation.source_type === STUDY_CIRCLE_SOURCE_TYPE;
   return {
-    ...providers,
-    moneyDeltaProvider: async () => String(payment.paidReward)
+    activeErrand,
+    activeStudyCircle,
+    activeAtelierConversation: matchingActiveAtelierConversation({ state, conversationId: conversation.id, characterId: conversation.character_id }),
+    achieved: activeErrand ? errandAchieved : activeStudyCircle ? studyCircleAchieved : false,
+    paidReward: activeErrand
+      ? (errandAchieved ? activeErrand.reward_money : 0)
+      : activeStudyCircle ? studyCirclePaidRewardMoney(activeStudyCircle, studyCircleAchieved) : paysReward ? 0 : null
   };
 }
 
-async function routingRewardMoneyUpdateForResponse({ root, readJsonIfExists, drainResult, payment }) {
-  const drainedEntry = (drainResult?.drained ?? [])
-    .find((entry) => entry?.job?.conversation_id === payment.conversationId);
-  const moneyUpdate = drainedEntry?.finalization?.money_update
-    ?? await readJsonIfExists(root, `game_data/logs/money_updates/${payment.conversationId}.json`);
-  if (!moneyUpdate) throw new Error(`${payment.label} finalization money update is missing`);
-  if (moneyUpdate.conversation_id !== payment.conversationId) {
-    throw new Error(`${payment.label} finalization money update conversation mismatch`);
+// What the response says of a finished errand or study circle, from its content result record and its money update.
+function contentCompletion({ record, money }) {
+  const { achieved, reward_money, ...detail } = record.detail;
+  if (record.kind === 'errand') {
+    const { errand_id, title, client_character_id, client_display_name } = detail;
+    return { errand_result: { errand_id, title, achieved, reward_money, client_character_id, client_display_name, record, money } };
   }
-  if (moneyUpdate.delta !== payment.paidReward) {
-    throw new Error(`${payment.label} finalization money update reward mismatch`);
-  }
-  return moneyUpdate;
+  const { theme_id, theme_name, host_character_id, host_display_name } = detail;
+  const { week: _week, recorded_at: _recordedAt, ...contentResult } = record;
+  return { study_circle_result: { theme_id, theme_name, host_character_id, host_display_name, achieved, reward_money, record, content_result: contentResult, money } };
 }
 
-// 足跡のまとめ（title wrap-up の drain の後に LM 1 本）。まとめの 1 本（LM 呼び出しと出力の gate）だけが
+// The screen a conversation opened for a routing content, or on the academy map, returns to.
+function contentScreenOf(conversation) {
+  return conversation.source_type === HOMUNCULUS_SOURCE_TYPE ? 'academy-atelier' : ROUTING_HUB_SCREEN;
+}
+
+// The completion of an errand or a study circle that is already finalized, as its first end answered it: the save's content
+// result, when it is the one of this conversation (a week holds one content), and the conversation's money update. {} for
+// every other conversation, and for one that was broken off and left no result.
+async function savedContentCompletion({ save, state, conversation }) {
+  if (conversation.source_type !== ERRAND_SOURCE_TYPE && conversation.source_type !== STUDY_CIRCLE_SOURCE_TYPE) return {};
+  const record = readRoutingContentResult(state);
+  if (record?.kind !== conversation.source_type || record.week !== conversation.academy_elapsed_weeks_at_start) return {};
+  const partnerId = record.kind === 'errand' ? record.detail.client_character_id : record.detail.host_character_id;
+  if (partnerId !== conversation.character_id) return {};
+  return contentCompletion({ record, money: await save.storage.readJson(`game_data/logs/money_updates/${conversation.id}.json`) });
+}
+
+// Finishes the routing content of a conversation on the state its finalization wrote: the study circle's parameters, the
+// content result for the hub, and the cleared active record. Returns the response's result of the content, or {} for a
+// conversation that was opened for none.
+async function settleRoutingContent({ save, now, state, conversation, moneyUpdate }) {
+  const content = routingContentOfConversation({ state, conversation });
+  const { activeErrand, activeStudyCircle, activeAtelierConversation, achieved, paidReward } = content;
+  const writeState = async ({ clearedKey, record, extra = {} }) => {
+    const { [clearedKey]: _cleared, ...rest } = state;
+    await save.storage.writeJson('game_data/runtime_state.json', { ...rest, [ROUTING_CONTENT_RESULT_STATE_KEY]: record, ...extra });
+  };
+  if (paidReward !== null && moneyUpdate.delta !== paidReward) {
+    throw new Error(`routing content reward mismatch: ${conversation.id} pays ${paidReward}, the finalization applied ${moneyUpdate.delta}`);
+  }
+  if (activeErrand) {
+    const record = buildErrandContentResult({
+      week: activeErrand.week,
+      now,
+      errandId: activeErrand.errand_id,
+      title: activeErrand.title,
+      achieved,
+      rewardMoney: paidReward,
+      clientCharacterId: activeErrand.client_character_id,
+      clientDisplayName: activeErrand.client_display_name
+    });
+    await writeState({ clearedKey: ROUTING_ACTIVE_ERRAND_STATE_KEY, record });
+    return contentCompletion({ record, money: moneyUpdate });
+  }
+  if (activeStudyCircle) {
+    const contentResult = await applyStudyCircleCompletion({ root: save.root, activeStudyCircle, achieved, now });
+    const record = buildStudyCircleRoutingContentResult({ week: activeStudyCircle.week, now, contentResult });
+    await writeState({ clearedKey: ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY, record });
+    return contentCompletion({ record, money: moneyUpdate });
+  }
+  if (activeAtelierConversation) {
+    // The atelier conversation completed: spend this visit's one conversation (spent_week = the marker week). No reward,
+    // no dispatch — the player returns to the atelier stay screen.
+    const record = buildHomunculusContentResult({
+      week: activeAtelierConversation.week,
+      now,
+      action: 'conversation',
+      homunculusId: activeAtelierConversation.homunculus_id,
+      displayName: activeAtelierConversation.display_name,
+      faceId: activeAtelierConversation.face_id
+    });
+    await writeState({
+      clearedKey: ROUTING_ATELIER_ACTIVE_CONVERSATION_STATE_KEY,
+      record,
+      extra: { [ROUTING_ATELIER_CONVERSATION_SPENT_WEEK_STATE_KEY]: activeAtelierConversation.week }
+    });
+    return {
+      homunculus_conversation_result: {
+        homunculus_id: activeAtelierConversation.homunculus_id,
+        display_name: activeAtelierConversation.display_name,
+        face_id: activeAtelierConversation.face_id,
+        record
+      }
+    };
+  }
+  return {};
+}
+
+// Finalizes one queued conversation and, in the commit that applies it, finishes the routing content it was opened for and
+// writes the footprint summary of a wrapped-up hub conversation — so an end, an end sent again, a retry and the recovery
+// at a hub start all settle it once and the same. What the response says of them is put on `settledResults` by conversation
+// id. `settleJob` ({ undo, run }) is what the caller adds to that commit.
+export async function finalizeQueuedConversation({
+  save,
+  context,
+  requestedProvider,
+  conversationId,
+  characterId,
+  providers,
+  runConversationFinalization,
+  now,
+  settledResults = new Map(),
+  settleJob = null,
+  ...options
+}) {
+  const state = await save.storage.readJson('game_data/runtime_state.json');
+  const conversation = await save.storage.readJson(`game_data/logs/conversations/${conversationId}.json`);
+  const { paidReward } = routingContentOfConversation({ state, conversation });
+  const wrapsUp = isWrappedUpRoutingHubConversation(conversation);
+  let footprint = null;
+  const finalization = await runConversationFinalization({
+    root: save.root,
+    conversationId,
+    characterId,
+    providers: paidReward === null ? providers : { ...providers, moneyDeltaProvider: async () => String(paidReward) },
+    ...options,
+    settlement: {
+      undo: ['game_data/runtime/player_parameters.json', ...(settleJob?.undo ?? [])],
+      prepare: async ({ acceptedMemory }) => {
+        if (wrapsUp) footprint = await generateFootprint({ root: save.root, context, requestedProvider, state, hubConversation: conversation, hubMemory: acceptedMemory });
+      },
+      run: async (finalized) => {
+        const contentResult = await settleRoutingContent({ save, now, ...finalized });
+        if (wrapsUp) await save.storage.writeJson('game_data/runtime_state.json', withFootprint(finalized.state, footprint));
+        settledResults.set(conversationId, wrapsUp ? { footprint_summary: footprint } : contentResult);
+        await settleJob?.run(finalized);
+      }
+    }
+  });
+  if (footprint?.fault) throw footprint.fault;
+  return finalization;
+}
+
+// The finalizeJob of every drain and retry here. The providers are resolved once, when there is a job.
+function pendingJobFinalizer({ context, body, resolveRuntimeProviders, ...options }) {
+  let providers = null;
+  return async (job) => {
+    providers ??= await resolveRuntimeProviders({ requestedProvider: body.provider, context });
+    return await finalizeQueuedConversation({
+      ...options,
+      context,
+      requestedProvider: body.provider,
+      conversationId: job.conversation_id,
+      characterId: job.character_id,
+      providers
+    });
+  };
+}
+
+// The state the exit leaves behind: its screen, with nobody being talked to.
+function exitedState(state, screen) {
+  return { ...state, current_screen: screen, current_interaction_character_id: null, pending_interaction_context: null };
+}
+
+// Writes `change` of the state as it stands, in one save section, and returns what was written.
+async function commitState(save, change) {
+  return await save.commit(async () => {
+    const nextState = await change(await save.storage.readJson('game_data/runtime_state.json'));
+    await save.storage.writeJson('game_data/runtime_state.json', nextState);
+    return nextState;
+  });
+}
+
+// 足跡のまとめ（title wrap-up の後処理の回答の後に LM 1 本）。まとめの 1 本（LM 呼び出しと出力の gate）だけが
 // 落ちたときは、その足跡のまとめを消して wrap-up は成功で返す（札は日時だけになる）。材料組みと LM 設定の
-// 失敗は wrap-up ごと throw する。drain そのものの失敗はここへ来る前に throw している。
+// 失敗は `fault` に持ち、後処理の保存が済んだ後に throw する（会話の成果は残る）。
 // provider=mock のときは mock のまとめ（LM も LM 設定も使わない）。
-async function applyFootprintSummary({ root, context, requestedProvider, state, hubConversation }) {
-  const material = await buildFootprintSummaryMaterial({ root, authoringRoot: context.root, state, hubConversation });
-  const config = requestedProvider === 'mock' ? null : await ensureLmStudioConversationConfig(context);
+async function generateFootprint({ root, context, requestedProvider, state, hubConversation, hubMemory }) {
+  let material;
+  let config;
+  try {
+    material = await buildFootprintSummaryMaterial({ root, authoringRoot: context.root, state, hubConversation, hubMemoryText: hubMemory?.text.trim() || null });
+    config = requestedProvider === 'mock' ? null : await ensureLmStudioConversationConfig(context);
+  } catch (error) {
+    return { status: 'failed', fault: error };
+  }
   try {
     const text = requestedProvider === 'mock'
       ? mockFootprintSummary(material)
       : await generateFootprintSummary({ config, material });
-    const writtenAt = new Date().toISOString();
-    return {
-      state: withFootprintSummary(state, { text, writtenAt }),
-      footprintSummary: { status: 'written', text, written_at: writtenAt }
-    };
+    return { status: 'written', text, written_at: new Date().toISOString() };
   } catch (error) {
-    return {
-      state: withoutFootprintSummary(state),
-      footprintSummary: { status: 'failed', error: error.message }
-    };
+    return { status: 'failed', error: error.message };
   }
+}
+
+// The footprint summary a wrap-up that is already finalized left on the save, as the wrap-up answers it.
+function writtenFootprint(state) {
+  const footprint = readFootprintSummary(state);
+  return footprint ? { status: 'written', ...footprint } : { status: 'failed', error: 'no footprint summary was written' };
+}
+
+function withFootprint(state, footprint) {
+  return footprint.status === 'written'
+    ? withFootprintSummary(state, { text: footprint.text, writtenAt: footprint.written_at })
+    : withoutFootprintSummary(state);
 }
 
 function drainResponsePayload(result, extra = {}) {
@@ -471,36 +793,25 @@ async function buildConversationEndPayload({
   resolveRuntimeProviders,
   readJson,
   readJsonIfExists,
-  writeJson,
   runConversationFinalization,
   markGraduationEndingComplete,
   isGraduationEndingContext,
-  activePlayMode,
-  errandAchieved,
-  studyCircleAchieved,
   progressReporter = null
 }) {
-  if (typeof errandAchieved !== 'boolean') throw new Error('buildConversationEndPayload requires a boolean errandAchieved');
-  if (typeof studyCircleAchieved !== 'boolean') throw new Error('buildConversationEndPayload requires a boolean studyCircleAchieved');
-  const playMode = assertActivePlayMode(activePlayMode);
+  const save = captureSave({ root });
   const explicitWrapUp = normalizeConversationEndWrapUp(body);
-  const routingMode = playMode.mode === 'routing';
-  if (explicitWrapUp && !routingMode) throw conversationEndWrapUpError('conversation end wrap_up requires routing mode');
-  const providers = routingMode ? null : await resolveRuntimeProviders({ requestedProvider: body.provider, context });
   const state = await readJson(root, 'game_data/runtime_state.json');
   const characterId = body.character_id ?? state.current_interaction_character_id ?? 'lina';
-  const explicitConversationId = assertValidConversationIdForApi(body.conversation_id, 'conversation_id');
-  const activeConversationId = assertValidConversationIdForApi(state.last_conversation_id, 'last_conversation_id');
+  const explicitConversationId = requestedConversationId(body.conversation_id, 'conversation_id');
+  const activeConversationId = savedConversationId(state.last_conversation_id, 'last_conversation_id');
   const conversationId = explicitConversationId ?? activeConversationId;
-  const activeErrand = routingMode ? readActiveRoutingErrand(state) : null;
-  const activeStudyCircle = routingMode ? readActiveRoutingStudyCircle(state) : null;
+  const activeErrand = readActiveRoutingErrand(state);
+  const activeStudyCircle = readActiveRoutingStudyCircle(state);
   // The atelier conversation (錬成室のうちの子) matched to THIS conversation. Unlike errand/study it never
   // dispatches or progresses the week (the week was progressed at the hub dispatch that landed on the
   // atelier); ending it writes the `conversation_completed` content result, spends the visit's one
   // conversation, and returns to the atelier stay screen. Non-interfering with other conversations.
-  const activeAtelierConversation = routingMode
-    ? matchingActiveAtelierConversation({ state, conversationId, characterId })
-    : null;
+  const activeAtelierConversation = matchingActiveAtelierConversation({ state, conversationId, characterId });
   if (activeErrand && activeStudyCircle) {
     throw routingStudyCircleContextMismatch('routing errand and study circle are both active');
   }
@@ -517,6 +828,9 @@ async function buildConversationEndPayload({
     matchingActiveStudyCircleForConversation({ state, conversationId, characterId });
   }
   const conversation = conversationId ? await readJsonIfExists(root, `game_data/logs/conversations/${conversationId}.json`) : null;
+  // The end of a finished conversation sent again ends nothing, so an exploration refuses only the others.
+  const isFinishedEndSentAgain = explicitConversationId !== null && Boolean(conversation?.discarded_after_work_record_id);
+  if (!isFinishedEndSentAgain) assertNoDungeonExploration(state);
   // Multi-window protection (I4): an exit naming a non-live routing hub conversation (one that no longer
   // matches state.last_conversation_id because another window opened a newer hub session) must be refused
   // with 409 before writing runtime_state, so an old window's 「今日はここまで」 cannot clobber the live
@@ -527,37 +841,57 @@ async function buildConversationEndPayload({
     && !Array.isArray(conversation.routing_hub)
     && conversation.character_id === ROUTING_PERSONA_CHARACTER_ID
   );
-  if (routingMode && explicitConversationId && explicitConversationId !== activeConversationId) {
-    if (isRoutingHubConversation || expectsActiveRoutingHubTurn({ playMode, state, activeConversationId })) {
+  if (explicitConversationId && explicitConversationId !== activeConversationId) {
+    if (isRoutingHubConversation || expectsActiveRoutingHubTurn({ state, activeConversationId })) {
       throw routingTurnContextMismatch('routing hub conversation id must match the active conversation');
     }
+    // An unfinished conversation the save no longer stands on is not this exit's to finish. The active errand, study circle
+    // or atelier conversation is the save's own to end, wherever last_conversation_id points.
+    const endsActiveContent = activeErrand || activeStudyCircle || activeAtelierConversation;
+    if (conversation && !conversation.discarded_after_work_record_id && !endsActiveContent) {
+      throw routingTurnContextMismatch(`the end names a conversation the save does not stand on: ${explicitConversationId}`);
+    }
   }
-  const routingWeekProgressionForConversation = routingMode && conversation
+  const routingWeekProgressionForConversation = conversation
     ? findRoutingWeekProgressionByConversation(state, conversation.id)
     : null;
   // Graduation guide active: the ending of a guide (hub) conversation stays in the guide (kept alive below); it is
   // never a destination dispatch nor a title wrap-up (the run cannot leave graduation once the guide begins, and
   // the guide conversation has no decided routing destination). Resolve no dispatch here, and reject an explicit
   // wrap-up so the guide cannot be side-stepped into an exit.
-  const activeGuideForEnd = routingMode ? readRoutingGraduationGuide(state) : null;
+  const activeGuideForEnd = readRoutingGraduationGuide(state);
   if (activeGuideForEnd && explicitWrapUp) {
     throw conversationEndWrapUpError('conversation end wrap_up is not allowed during the graduation guide', { statusCode: 409 });
   }
   const explicitWrapUpDispatch = activeGuideForEnd ? null : resolveExplicitConversationEndWrapUpDispatch({
     wrapUp: explicitWrapUp,
-    routingMode,
+    state,
     conversation,
     characterId
   });
-  const routingDispatch = !activeGuideForEnd && routingMode && conversation?.character_id === characterId
-    ? explicitWrapUpDispatch ?? resolveRoutingHubDispatch(conversation)
+  const routingDispatch = !activeGuideForEnd && conversation?.character_id === characterId
+    ? explicitWrapUpDispatch
+      ?? resolveRoutingHubDispatch(conversation)
+      ?? (explicitConversationId ? resolveFinalizedHubDispatch({ state, conversation, characterId }) : null)
     : null;
+  if (body.graduation_ending === true && !isGraduationEndingContext(null, conversation)) {
+    throw routingTurnContextMismatch(`the conversation this end ends as the graduation is not one: ${conversationId}`);
+  }
+  // An end that names the guide conversation which has handed over to an academy person's graduation ends nothing: it
+  // answers the way to that graduation, and the save stays as it is.
+  if (explicitConversationId !== null && conversation && !routingDispatch && handedOverToGraduation({ state, conversation })) {
+    return { finalization_status: 'drained', conversation, character_id: characterId, state, ...graduationHandOver(state) };
+  }
   const graduationEnding = routingDispatch ? false : isGraduationEndingContext(state, conversation);
+  // An atelier conversation returns to the atelier, also when its end is sent again after a retry has finished it. An end
+  // that names no conversation only leaves the hub, whatever conversation came last.
+  const endsAtelierConversation = activeAtelierConversation !== null
+    || (explicitConversationId !== null && conversation?.source_type === HOMUNCULUS_SOURCE_TYPE && Boolean(conversation.discarded_after_work_record_id));
   const fallbackScreen = graduationEnding
     ? 'title'
-    : activeAtelierConversation
+    : endsAtelierConversation
       ? 'academy-atelier'
-      : routingDispatch?.next_screen ?? resolvePostContentScreen({ mode: playMode.mode, loopScreen: 'academy-room' });
+      : routingDispatch?.next_screen ?? ROUTING_HUB_SCREEN;
   const transition = transitionForScreen(fallbackScreen, { graduationEnding });
   if (activeErrand && !conversation) {
     throw routingErrandContextMismatch('active routing errand conversation file is missing');
@@ -572,11 +906,10 @@ async function buildConversationEndPayload({
     throw routingStudyCircleContextMismatch('active routing study circle conversation actor mismatch');
   }
   if (!conversationId || !conversation || conversation.character_id !== characterId) {
-    const nextState = { ...state, current_screen: fallbackScreen, current_interaction_character_id: null, pending_interaction_context: null };
-    await writeJson(root, 'game_data/runtime_state.json', nextState);
+    const nextState = await commitState(save, (current) => exitedState(current, fallbackScreen));
     return { skipped: true, reason: 'no_active_conversation', character_id: characterId, state: nextState, transition };
   }
-  if (conversation.discarded_after_work_record_id && !routingDispatch && !activeErrand && !activeStudyCircle) {
+  if (conversation.discarded_after_work_record_id && !routingDispatch) {
     const appliedRoutingWeekProgression = isRoutingWeekProgressionRecordApplied(routingWeekProgressionForConversation)
       ? routingWeekProgressionForConversation
       : null;
@@ -586,7 +919,7 @@ async function buildConversationEndPayload({
         conversation,
         character_id: characterId,
         state,
-        transition: transitionForWeekProgression({ route: appliedRoutingWeekProgression.route, state }),
+        transition: transitionForScreen(state.current_screen),
         week_progression: {
           route: appliedRoutingWeekProgression.route,
           ...appliedRoutingWeekProgression,
@@ -594,338 +927,34 @@ async function buildConversationEndPayload({
         }
       };
     }
-    const nextState = { ...state, current_screen: fallbackScreen, current_interaction_character_id: null, pending_interaction_context: null };
-    await writeJson(root, 'game_data/runtime_state.json', nextState);
-    return { skipped: true, reason: 'already_finalized', conversation, state: nextState, transition };
-  }
-  if (routingMode && !graduationEnding) {
-    return await runOutsideRoutingReadScope(async () => {
-      // Graduation guide phase active: this exit stays in the guide conversation. A manual end ("今日はここまで")
-      // during the guide is neither a title wrap-up nor a destination dispatch — the run cannot leave graduation
-      // once week 50 is reached — so it keeps the hub conversation alive and reports the guide phase unchanged.
-      // The player leaves the guide only by choosing a partner (judged per-turn), which starts phase 2.
-      const activeGuide = readRoutingGraduationGuide(state);
-      if (activeGuide) {
-        return {
-          finalization_status: 'idle',
-          conversation,
-          character_id: characterId,
-          state,
-          transition: { next_screen: state.current_screen },
-          graduation_guide: { phase: 'guide', candidate_character_ids: activeGuide.candidate_character_ids }
-        };
-      }
-      // A hub exit (wrap-up or send-off) refuses on a failed job before it writes anything — the week commit, this
-      // conversation's enqueue, the cleared interaction — so the same exit passes once the retry clears the job.
-      if (routingDispatch) assertNoFailedPendingFinalizations(state);
-      const nextState = {
-        ...state,
-        current_screen: fallbackScreen,
-        current_interaction_character_id: null,
-        pending_interaction_context: null
-      };
-      const now = new Date().toISOString();
-      let queuedState = nextState;
-      let pendingFinalization = null;
-      let weekResult = null;
-      let gathering = null;
-      if (routingDispatch && isRoutingTitleDispatch(routingDispatch)) {
-        // Wrap-up ('区切りをつける'): a neutral exit to the title screen that does NOT progress the
-        // week. Enqueue this hub conversation's finalization (once) and fully drain the whole
-        // pending-finalization queue before confirming the title screen — the same full-drain
-        // mechanism the graduation dispatch uses, minus the week increment, sanrin redraw, and
-        // graduation firing. A finalized hub conversation on a dispatch retry is the idempotency
-        // signal: skip the re-enqueue but still drain the (now empty or newly filled) queue.
-        if (!conversation.discarded_after_work_record_id) {
-          queuedState = enqueuePendingFinalizationInState(nextState, {
-            conversation_id: conversationId,
-            character_id: characterId,
-            enqueued_at: now
-          });
-        }
-        await writeJson(root, 'game_data/runtime_state.json', queuedState);
-        pendingFinalization = findPendingFinalization(queuedState, conversationId);
-        let finalizationProviders = null;
-        const drainResult = await drainAllPendingFinalizations({
-          root,
-          finalizeJob: async (job) => {
-            finalizationProviders ??= await resolveRuntimeProviders({ requestedProvider: body.provider, context });
-            return await runConversationFinalization({
-              root,
-              conversationId: job.conversation_id,
-              characterId: job.character_id,
-              providers: finalizationProviders,
-              progressReporter
-            });
-          }
-        });
-        // The footprint summary is written after the drain (it reads the hub conversation's own memory the
-        // drain just wrote) and lands in the same final write as the title screen.
-        const summarized = await applyFootprintSummary({
-          root,
-          context,
-          requestedProvider: body.provider,
-          state: drainResult.state,
-          hubConversation: conversation
-        });
-        // Re-confirm the title screen + interaction cleanup as the authoritative final state after the
-        // drain: a drained finalization can rewrite current_screen / interaction context, so the wrap-up
-        // owns the last write. A failed/blocked job leaves drainAllPendingFinalizations throwing, so we
-        // never reach here half-drained (fail-fast, retryable).
-        const titleState = {
-          ...summarized.state,
-          current_screen: fallbackScreen,
-          current_interaction_character_id: null,
-          pending_interaction_context: null
-        };
-        await writeJson(root, 'game_data/runtime_state.json', titleState);
-        return {
-          finalization_status: 'drained',
-          conversation,
-          character_id: characterId,
-          state: titleState,
-          transition,
-          routing_dispatch: routingDispatch,
-          footprint_summary: summarized.footprintSummary
-        };
-      }
-      if (routingDispatch) {
-        const routingWeekProgression = routingWeekProgressionForDispatch({ conversation, routingDispatch });
-        const existingWeekProgression = findRoutingWeekProgression(state, routingWeekProgression.idempotency_key);
-        const alreadyApplied = isRoutingWeekProgressionRecordApplied(existingWeekProgression);
-        if (!alreadyApplied && conversation.discarded_after_work_record_id) {
-          throw new Error(`finalized routing dispatch is missing week progression: ${conversation.id}`);
-        }
-        // Routing never dispatches into graduation: the graduation week runs as the guide (created at hub start),
-        // which gates off destination selection, so a decided-destination dispatch only ever advances a normal
-        // week. startNextAcademyWeek fail-fasts if a routing progression would reach the graduation week.
-        const currentFinalizationJob = {
-          conversation_id: conversationId,
-          character_id: characterId,
-          enqueued_at: now
-        };
-        if (!alreadyApplied) {
-          queuedState = nextState;
-        } else {
-          queuedState = state;
-        }
-        pendingFinalization = findPendingFinalization(queuedState, conversationId);
-        const prepareRoutingWeekState = !alreadyApplied
-          ? async (weekState) => {
-              // This hub conversation's finalization is enqueued into the same week-commit write, so the week
-              // advance and the queued exit finalization land atomically.
-              let preparedState = enqueuePendingFinalizationInState({
-                ...weekState,
-                current_interaction_character_id: null,
-                pending_interaction_context: null
-              }, currentFinalizationJob);
-              preparedState = (await prepareSanrinCreaturePlacementsForState({ root, state: preparedState, force: true })).state;
-              // Academy-map arrival owns the stage-description reroll: on the one dispatch that lands on the
-              // academy map, reselect every academy stage's visible situation in this same week-commit write
-              // (never a separate write / partial apply) so the map and the conversation context present new
-              // descriptions on every arrival. Other destinations do not touch academy_stage_situations.
-              if (routingDispatch.next_screen === 'academy-map') {
-                const locations = await readJson(root, 'game_data/locations.json');
-                preparedState = prepareAcademyStageSituationsForState({ state: preparedState, locations }).state;
-              }
-              return preparedState;
-            }
-          : null;
-        weekResult = await startNextAcademyWeek({
-          root,
-          authoringRoot: context.root,
-          nextScreen: routingDispatch.next_screen,
-          now,
-          prepareWeekState: prepareRoutingWeekState,
-          routingWeekProgression
-        });
-        if (!pendingFinalization) {
-          pendingFinalization = findPendingFinalization(weekResult.state, conversationId);
-        }
-        if (weekResult.routing_week_progression?.status === 'applied') {
-          gathering = await resetGatheringStocks({ root });
-        }
-      } else {
-        await writeJson(root, 'game_data/runtime_state.json', nextState);
-        if (conversation.discarded_after_work_record_id) {
-          queuedState = nextState;
-        } else {
-          queuedState = await enqueuePendingFinalization({
-            root,
-            job: {
-              conversation_id: conversationId,
-              character_id: characterId,
-              enqueued_at: now
-            }
-          });
-        }
-        pendingFinalization = findPendingFinalization(queuedState, conversationId);
-      }
-      // drain-on-exit: every routing exit fully drains the pending-finalization queue before it
-      // transitions — the same full-drain the wrap-up ('title') exit uses. The dispatch branch enqueued this
-      // hub conversation's finalization into the week state (persisted by startNextAcademyWeek); the
-      // content-return branch enqueued it above. Drain the whole queue now so it is empty at the transition
-      // and no post-processing runs after the exit (this removes the need for entry pre-drains and background
-      // idle drains). A failed/blocked job leaves drainAllPendingFinalizations throwing (fail-fast,
-      // retryable), so a half-drained exit never transitions. Routing never graduates here (the graduation
-      // week runs as the guide), so there is no graduation drain to skip.
-      let drainProviders = null;
-      const rewardPayment = routingContentRewardPayment({ activeErrand, errandAchieved, activeStudyCircle, studyCircleAchieved });
-      const drainResult = await drainAllPendingFinalizations({
-        root,
-        finalizeJob: async (job) => {
-          drainProviders ??= await resolveRuntimeProviders({ requestedProvider: body.provider, context });
-          const providersForJob = providersForRoutingRewardFinalization(drainProviders, rewardPayment, job);
-          return await runConversationFinalization({
-            root,
-            conversationId: job.conversation_id,
-            characterId: job.character_id,
-            providers: providersForJob,
-            progressReporter
-          });
-        }
-      });
-      // Re-assert the exit's screen + interaction cleanup as the authoritative last write after the
-      // drain (a drained finalization can rewrite current_screen / interaction context). fallbackScreen
-      // is the dispatch destination for a hub dispatch and the resolved hub-return screen otherwise.
-      let responseState = {
-        ...drainResult.state,
-        current_screen: fallbackScreen,
-        current_interaction_character_id: null,
-        pending_interaction_context: null
-      };
-      const responseTransition = weekResult ? transitionForWeekProgression(weekResult) : transition;
-      let errandResult = null;
-      let studyCircleResult = null;
-      let atelierConversationResult = null;
-      if (activeErrand) {
-        const paidReward = rewardPayment.paidReward;
-        const money = await routingRewardMoneyUpdateForResponse({
-          root,
-          readJsonIfExists,
-          drainResult,
-          payment: rewardPayment
-        });
-        const errandRecord = buildErrandContentResult({
-          week: activeErrand.week,
-          now,
-          errandId: activeErrand.errand_id,
-          title: activeErrand.title,
-          achieved: errandAchieved,
-          rewardMoney: paidReward,
-          clientCharacterId: activeErrand.client_character_id,
-          clientDisplayName: activeErrand.client_display_name
-        });
-        responseState = {
-          ...responseState,
-          [ROUTING_CONTENT_RESULT_STATE_KEY]: errandRecord
-        };
-        delete responseState[ROUTING_ACTIVE_ERRAND_STATE_KEY];
-        errandResult = {
-          errand_id: activeErrand.errand_id,
-          title: activeErrand.title,
-          achieved: errandAchieved,
-          reward_money: paidReward,
-          client_character_id: activeErrand.client_character_id,
-          client_display_name: activeErrand.client_display_name,
-          record: errandRecord,
-          money
-        };
-      }
-      if (activeStudyCircle) {
-        const money = await routingRewardMoneyUpdateForResponse({
-          root,
-          readJsonIfExists,
-          drainResult,
-          payment: rewardPayment
-        });
-        const studyCircleContentResult = await applyStudyCircleCompletion({
-          root,
-          activeStudyCircle,
-          achieved: studyCircleAchieved,
-          now
-        });
-        const studyCircleRecord = buildStudyCircleRoutingContentResult({
-          week: activeStudyCircle.week,
-          now,
-          contentResult: studyCircleContentResult
-        });
-        responseState = {
-          ...responseState,
-          [ROUTING_CONTENT_RESULT_STATE_KEY]: studyCircleRecord
-        };
-        delete responseState[ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY];
-        studyCircleResult = {
-          theme_id: activeStudyCircle.theme_id,
-          theme_name: activeStudyCircle.theme_name,
-          host_character_id: activeStudyCircle.host_character_id,
-          host_display_name: activeStudyCircle.host_display_name,
-          achieved: studyCircleAchieved,
-          reward_money: rewardPayment.paidReward,
-          record: studyCircleRecord,
-          content_result: studyCircleContentResult,
-          money
-        };
-      }
-      if (activeAtelierConversation) {
-        // The atelier conversation completed: write the `conversation_completed` content result, spend this
-        // visit's one conversation (spent_week = the marker week), and clear the active marker. No reward, no
-        // dispatch — the player returns to the atelier stay screen (fallbackScreen).
-        const atelierRecord = buildHomunculusContentResult({
-          week: activeAtelierConversation.week,
-          now,
-          action: 'conversation',
-          homunculusId: activeAtelierConversation.homunculus_id,
-          displayName: activeAtelierConversation.display_name,
-          faceId: activeAtelierConversation.face_id
-        });
-        responseState = {
-          ...responseState,
-          [ROUTING_CONTENT_RESULT_STATE_KEY]: atelierRecord,
-          [ROUTING_ATELIER_CONVERSATION_SPENT_WEEK_STATE_KEY]: activeAtelierConversation.week
-        };
-        delete responseState[ROUTING_ATELIER_ACTIVE_CONVERSATION_STATE_KEY];
-        atelierConversationResult = {
-          homunculus_id: activeAtelierConversation.homunculus_id,
-          display_name: activeAtelierConversation.display_name,
-          face_id: activeAtelierConversation.face_id,
-          record: atelierRecord
-        };
-      }
-      // The re-asserted exit state is always the authoritative last write here: routing never graduates on this
-      // path (the graduation week runs as the guide), so there is no graduation write to defer to.
-      await writeJson(root, 'game_data/runtime_state.json', responseState);
+    // An end that names a finished content conversation is its end sent again: it answers the destination of the first one,
+    // with the errand's or the study circle's completion, and writes nothing of its own. The rest of the queue still drains first, so a failed job refuses it as it refuses every exit.
+    if (explicitConversationId !== null && conversation.source_type !== ROUTING_HUB_SOURCE_TYPE) {
+      const contentScreen = contentScreenOf(conversation);
+      const contentResult = await savedContentCompletion({ save, state, conversation });
+      const finalizeJob = pendingJobFinalizer({ save, context, body, resolveRuntimeProviders, runConversationFinalization, now: new Date().toISOString(), progressReporter });
+      const drainResult = await drainAllPendingFinalizations({ root, finalizeJob });
       return {
         finalization_status: 'drained',
         conversation,
         character_id: characterId,
-        state: responseState,
-        transition: responseTransition,
-        ...(activeErrand ? { post_content_screen: fallbackScreen, errand_result: errandResult } : {}),
-        ...(activeStudyCircle ? { post_content_screen: fallbackScreen, study_circle_result: studyCircleResult } : {}),
-        ...(activeAtelierConversation ? { post_content_screen: fallbackScreen, homunculus_conversation_result: atelierConversationResult } : {}),
-        ...(routingDispatch ? { routing_dispatch: routingDispatch } : {}),
-        ...(weekResult ? {
-          week_progression: {
-            route: weekResult.route,
-            ...weekResult.routing_week_progression
-          }
-        } : {}),
-        ...(gathering ? { gathering } : {})
+        state: drainResult.state,
+        transition: transitionForScreen(contentScreen),
+        ...(Object.keys(contentResult).length > 0 ? { post_content_screen: contentScreen, ...contentResult } : {})
       };
-    });
+    }
+    const nextState = await commitState(save, (current) => exitedState(current, fallbackScreen));
+    return { skipped: true, reason: 'already_finalized', conversation, state: nextState, transition };
   }
-  const nextState = {
-    ...state,
-    current_screen: fallbackScreen,
-    current_interaction_character_id: null,
-    pending_interaction_context: null
-  };
   if (graduationEnding) {
+    // The guide conversation goes on as the 案内人's graduation under the same id, so an end that does not say it ends the
+    // graduation comes from a screen that has not learned of the change.
+    if (body.graduation_ending !== true) {
+      throw conversationAheadError(`the conversation is the graduation, which this end does not name: ${conversation.id}`);
+    }
     // The graduation conversation is never finalized: its end calls no LM and makes no record (memory, skill,
     // work record, flags, affinity). The graduation is complete the moment the conversation ends.
-    const graduatedState = markGraduationEndingComplete(nextState);
-    await writeJson(root, 'game_data/runtime_state.json', graduatedState);
+    const graduatedState = await commitState(save, (current) => markGraduationEndingComplete(exitedState(current, fallbackScreen)));
     return {
       finalization_status: 'skipped',
       conversation,
@@ -934,17 +963,186 @@ async function buildConversationEndPayload({
       transition
     };
   }
-  await writeJson(root, 'game_data/runtime_state.json', nextState);
-  const finalizationProviders = providers ?? await resolveRuntimeProviders({ requestedProvider: body.provider, context });
-  const finalization = await runConversationFinalization({ root, conversationId, characterId, providers: finalizationProviders });
-  const finalizationState = finalization.state ?? nextState;
+  return await runOutsideRoutingReadScope(async () => {
+    // Graduation guide phase active: this exit stays in the guide conversation. A manual end ("今日はここまで")
+    // during the guide is neither a title wrap-up nor a destination dispatch — the run cannot leave graduation
+    // once week 50 is reached — so it keeps the hub conversation alive and reports the guide phase unchanged.
+    // The player leaves the guide only by choosing a partner (judged per-turn), which starts phase 2.
+    const activeGuide = readRoutingGraduationGuide(state);
+    if (activeGuide) {
+      return {
+        finalization_status: 'idle',
+        conversation,
+        character_id: characterId,
+        state,
+        transition: { next_screen: state.current_screen },
+        graduation_guide: { phase: 'guide', candidate_character_ids: activeGuide.candidate_character_ids }
+      };
+    }
+    const now = new Date().toISOString();
+    const settledResults = new Map();
+    const finalizeJob = pendingJobFinalizer({ save, context, body, resolveRuntimeProviders, runConversationFinalization, now, settledResults, progressReporter });
+    const job = { conversation_id: conversationId, character_id: characterId, enqueued_at: now };
+    // Every exit first puts its conversation on the queue in the write that leaves the conversation, and then drains the
+    // whole queue before it answers, so no post-processing runs after it. The queued job is written on its own, ahead of
+    // the model's answers: an exit cut short keeps it, and the next drain goes on from there. A failed or blocked job
+    // leaves drainAllPendingFinalizations throwing (fail-fast, retryable), so a half-drained exit never transitions.
+    // A hub exit (wrap-up or send-off) refuses on a failed job before it writes anything, so the same exit passes once
+    // the retry clears the job. Every other end runs its own failed job again, so sending the end again is its retry.
+    if (routingDispatch && isRoutingTitleDispatch(routingDispatch)) {
+      // Wrap-up ('区切りをつける'): a neutral exit to the title screen that does NOT progress the week. A finalized hub
+      // conversation is a wrap-up sent again after a retry: skip the re-enqueue but still drain the queue, and answer with
+      // the footprint summary its finalization wrote. The record takes the title as its decided destination in the commit
+      // that queues it, so whatever finalizes it later, a load in between or not, knows it was wrapped up.
+      const conversationPath = `game_data/logs/conversations/${conversationId}.json`;
+      await save.commit(async () => {
+        const current = await save.storage.readJson('game_data/runtime_state.json');
+        assertNoFailedPendingFinalizations(current);
+        const titleState = exitedState(current, fallbackScreen);
+        if (conversation.discarded_after_work_record_id) {
+          await save.storage.writeJson('game_data/runtime_state.json', titleState);
+          return;
+        }
+        const record = await save.storage.readJson(conversationPath);
+        await save.storage.writeJson(conversationPath, {
+          ...record,
+          routing_destination_judgment: {
+            ...record.routing_destination_judgment,
+            decided: true,
+            destination_id: routingDispatch.destination_id,
+            destination_label: routingDispatch.destination_label
+          }
+        });
+        await save.storage.writeJson('game_data/runtime_state.json', enqueuePendingFinalizationInState(titleState, job));
+      }, { undo: ['game_data/runtime_state.json', conversationPath] });
+      const drainResult = await drainAllPendingFinalizations({ root, finalizeJob });
+      return {
+        finalization_status: 'drained',
+        conversation,
+        character_id: characterId,
+        state: drainResult.state,
+        transition,
+        routing_dispatch: routingDispatch,
+        footprint_summary: settledResults.get(conversationId)?.footprint_summary ?? writtenFootprint(drainResult.state)
+      };
+    }
+    let weekResult = null;
+    let gathering = null;
+    if (routingDispatch) {
+      // Routing never dispatches into graduation: the graduation week runs as the guide (created at hub start),
+      // which gates off destination selection, so a decided-destination dispatch only ever advances a normal
+      // week. startNextAcademyWeek fail-fasts if a routing progression would reach the graduation week.
+      await save.commit(async () => {
+        const current = await save.storage.readJson('game_data/runtime_state.json');
+        assertDepartureNotReturned({ state: current, conversation, routingDispatch });
+        assertNoFailedPendingFinalizations(current);
+        weekResult = await startNextAcademyWeek({
+          root,
+          nextScreen: routingDispatch.next_screen,
+          now,
+          routingWeekProgression: routingWeekProgressionForDispatch({ conversation, routingDispatch }),
+          prepareWeekState: async (weekState) => {
+            // This hub conversation's finalization is enqueued into the same week-commit write, so the week
+            // advance and the queued exit finalization land atomically.
+            const queuedState = enqueuePendingFinalizationInState({
+              ...weekState,
+              current_interaction_character_id: null,
+              pending_interaction_context: null
+            }, job);
+            const { state: preparedState } = await prepareSanrinCreaturePlacementsForState({ root, state: queuedState, force: true });
+            // Academy-map arrival owns the stage-description reroll: on the one dispatch that lands on the
+            // academy map, reselect every academy stage's visible situation in this same week-commit write
+            // (never a separate write / partial apply) so the map and the conversation context present new
+            // descriptions on every arrival. Other destinations do not touch academy_stage_situations.
+            if (routingDispatch.next_screen !== 'academy-map') return preparedState;
+            const locations = await save.storage.readJson('game_data/locations.json');
+            return prepareAcademyStageSituationsForState({ state: preparedState, locations }).state;
+          }
+        });
+        if (weekResult.routing_week_progression.status === 'applied') gathering = await resetGatheringStocks({ root });
+      }, { undo: ['game_data/runtime_state.json', 'game_data/gathering_stock.json'], journal: conversationId });
+    } else {
+      await commitState(save, (current) => requeuePendingFinalizationInState(exitedState(current, fallbackScreen), job));
+    }
+    const drainResult = await drainAllPendingFinalizations({ root, finalizeJob });
+    const contentResult = settledResults.get(conversationId) ?? {};
+    return {
+      finalization_status: 'drained',
+      conversation,
+      character_id: characterId,
+      state: drainResult.state,
+      transition: weekResult ? transitionForScreen(weekResult.state.current_screen) : transition,
+      ...(Object.keys(contentResult).length > 0 ? { post_content_screen: fallbackScreen, ...contentResult } : {}),
+      ...(routingDispatch ? { routing_dispatch: routingDispatch } : {}),
+      ...(weekResult ? {
+        week_progression: {
+          route: weekResult.route,
+          ...weekResult.routing_week_progression
+        }
+      } : {}),
+      ...(gathering ? { gathering } : {})
+    };
+  });
+}
+
+// Where the conversation `requestedId` names stands now, for a screen that missed what became of it. Nothing is written and
+// the model is not called; the conversation is held while it is read, so a turn or an end at work on it refuses the read
+// and no half of one is answered. `status` tells the screen what is left:
+//   in_progress      the conversation goes on from `message_count`.
+//   exit_unfinished  its last words are saved, but its exit is not over: sending its end finishes it.
+//   completed        it is over: `transition` and the results its own exit answered.
+// `graduation_ending` is on a graduation conversation, and on the guide conversation that handed over to one.
+async function readConversationState({ root, requestedId, readJson, readJsonIfExists }) {
+  const conversationId = requiredConversationId(requestedId, 'id');
+  const save = captureSave({ root });
+  return await runExclusiveConversationWork({ root, conversationId }, () => runRoutingReadBatch(async () => {
+    const state = await readJson(root, 'game_data/runtime_state.json');
+    const conversation = await readJsonIfExists(root, `game_data/logs/conversations/${conversationId}.json`);
+    if (!conversation) {
+      const error = new Error(`unknown conversation: ${conversationId}`);
+      error.statusCode = 404;
+      error.errorCode = 'CONVERSATION_NOT_FOUND';
+      throw error;
+    }
+    if (handedOverToGraduation({ state, conversation })) return { status: 'completed', conversation, state, ...graduationHandOver(state) };
+    if (conversation.source_type === DUNGEON_SOURCE_TYPE || conversationId !== state.last_conversation_id) {
+      throw routingTurnContextMismatch(`the save does not stand on the conversation: ${conversationId}`);
+    }
+    if (conversation.discarded_after_work_record_id) {
+      if ((state.pending_finalizations ?? []).length > 0) return { status: 'exit_unfinished', conversation, state };
+      return { status: 'completed', conversation, state, ...await finishedConversationExit({ save, state, conversation }) };
+    }
+    if (isGraduationEndingContextForState(state, conversation)) {
+      const graduation = { conversation, state, graduation_ending: { character_id: state.ending_character_id } };
+      return state.ending_completed === true
+        ? { status: 'completed', ...graduation, transition: transitionForScreen('title', { graduationEnding: true }) }
+        : { status: 'in_progress', ...graduation, message_count: conversationPosition(conversation) };
+    }
+    const leaves = isAchievedContentConversation(conversation)
+      || conversation.routing_destination_judgment?.decided === true
+      || findPendingFinalization(state, conversationId) !== null;
+    return { status: leaves ? 'exit_unfinished' : 'in_progress', conversation, message_count: conversationPosition(conversation), state };
+  }));
+}
+
+// How a finalized conversation the save still stands on was left, as its own exit answered it.
+async function finishedConversationExit({ save, state, conversation }) {
+  if (conversation.source_type !== ROUTING_HUB_SOURCE_TYPE) {
+    const contentScreen = contentScreenOf(conversation);
+    const contentResult = await savedContentCompletion({ save, state, conversation });
+    return {
+      finalization_status: 'drained',
+      transition: transitionForScreen(contentScreen),
+      ...(Object.keys(contentResult).length > 0 ? { post_content_screen: contentScreen, ...contentResult } : {})
+    };
+  }
+  const routingDispatch = resolveFinalizedHubDispatch({ state, conversation, characterId: conversation.character_id });
+  if (routingDispatch === null) throw routingTurnContextMismatch(`the save has gone on from the conversation: ${conversation.id}`);
   return {
-    finalization_status: 'completed',
-    finalization,
-    conversation: finalization.conversation ?? conversation,
-    character_id: characterId,
-    state: finalizationState,
-    transition
+    finalization_status: 'drained',
+    transition: transitionForScreen(state.current_screen),
+    routing_dispatch: routingDispatch,
+    ...(isRoutingTitleDispatch(routingDispatch) ? { footprint_summary: writtenFootprint(state) } : {})
   };
 }
 
@@ -956,11 +1154,9 @@ export async function attachRoutingTurnDispatch({
   resolveRuntimeProviders,
   readJson,
   readJsonIfExists,
-  writeJson,
   runConversationFinalization,
   markGraduationEndingComplete,
   isGraduationEndingContext,
-  activePlayMode,
   progressReporter = null
 }) {
   if (!turnResult?.routing_destination) return turnResult;
@@ -968,20 +1164,16 @@ export async function attachRoutingTurnDispatch({
     root,
     context,
     body: {
-      ...body,
+      provider: body.provider,
       character_id: turnResult.conversation.character_id,
       conversation_id: turnResult.conversation.id
     },
     resolveRuntimeProviders,
     readJson,
     readJsonIfExists,
-    writeJson,
     runConversationFinalization,
     markGraduationEndingComplete,
     isGraduationEndingContext,
-    activePlayMode,
-    errandAchieved: false,
-    studyCircleAchieved: false,
     progressReporter
   });
   return {
@@ -1021,14 +1213,10 @@ export async function attachRoutingGraduationGuideSelection({
   turnResult,
   resolveRuntimeProviders,
   readJson,
-  writeJson,
   runConversationFinalization,
-  activePlayMode,
   progressReporter = null
 }) {
   if (!turnResult?.routing_graduation_guide_selection) return turnResult;
-  const playMode = assertActivePlayMode(activePlayMode);
-  if (playMode.mode !== 'routing') throw new Error('graduation guide selection requires routing mode');
   const characterId = turnResult.routing_graduation_guide_selection.character_id;
   // Read the post-turn state in the ambient routing read scope (the same place buildConversationEndPayload
   // reads it); the enqueue/drain/character-event work then runs outside the scope like every other routing exit.
@@ -1036,14 +1224,16 @@ export async function attachRoutingGraduationGuideSelection({
   // Refuse on a failed job before this turn writes its waiting state, so the guide goes on untouched and the
   // player can name the partner again once the retry clears the job.
   assertNoFailedPendingFinalizations(state);
+  const save = captureSave({ root });
+  const now = new Date().toISOString();
   if (characterId === ROUTING_PERSONA_CHARACTER_ID) {
-    return await runOutsideRoutingReadScope(async () => {
-      const started = await startGuideGraduationConversation({ root, now: new Date().toISOString() });
+    return await runOutsideRoutingReadScope(() => save.commit(async () => {
+      const started = await startGuideGraduationConversation({ root, now });
       if (started.conversation_id !== turnResult.conversation.id) {
         throw new Error(`guide graduation started on ${started.conversation_id}, not the selecting guide conversation ${turnResult.conversation.id}`);
       }
       const conversation = guideGraduationConversationRecord(turnResult.conversation, started.state.pending_interaction_context);
-      await writeJson(root, `game_data/logs/conversations/${conversation.id}.json`, conversation);
+      await save.storage.writeJson(`game_data/logs/conversations/${conversation.id}.json`, conversation);
       return {
         ...turnResult,
         conversation,
@@ -1051,77 +1241,67 @@ export async function attachRoutingGraduationGuideSelection({
         graduation_ending: { character_id: characterId },
         routing_graduation_guide_selection: turnResult.routing_graduation_guide_selection
       };
-    });
+    }, {
+      undo: ['game_data/runtime_state.json', `game_data/logs/conversations/${turnResult.conversation.id}.json`],
+      journal: turnResult.conversation.id
+    }));
   }
   return await runOutsideRoutingReadScope(async () => {
-    const now = new Date().toISOString();
     const hubConversationId = turnResult.conversation.id;
-    const hubCharacterId = turnResult.conversation.character_id;
-    // Finalize the guide (hub) conversation: enqueue it (unless it was already discarded/finalized) and drain
-    // the whole pending queue, the same full-drain the destination dispatch and title wrap-up use. A
-    // failed/blocked job leaves drainAllPendingFinalizations throwing (fail-fast, retryable).
-    let queuedState = { ...state, current_interaction_character_id: null, pending_interaction_context: null };
-    let enqueuedHubJob = false;
-    if (!turnResult.conversation.discarded_after_work_record_id) {
-      const enqueuedState = enqueuePendingFinalizationInState(queuedState, {
-        conversation_id: hubConversationId,
-        character_id: hubCharacterId,
-        enqueued_at: now
-      });
-      enqueuedHubJob = enqueuedState !== queuedState;
-      queuedState = enqueuedState;
-    }
-    await writeJson(root, 'game_data/runtime_state.json', queuedState);
-    let finalizationProviders = null;
-    try {
-      await drainAllPendingFinalizations({
-        root,
-        finalizeJob: async (job) => {
-          finalizationProviders ??= await resolveRuntimeProviders({ requestedProvider: body.provider, context });
-          return await runConversationFinalization({
-            root,
-            conversationId: job.conversation_id,
-            characterId: job.character_id,
-            providers: finalizationProviders,
-            progressReporter
-          });
+    // Finalize the guide (hub) conversation: enqueue it and drain the whole pending queue, the same full-drain the
+    // destination dispatch and title wrap-up use. A failed/blocked job leaves drainAllPendingFinalizations throwing
+    // (fail-fast, retryable).
+    await commitState(save, (current) => enqueuePendingFinalizationInState({
+      ...current,
+      current_interaction_character_id: null,
+      pending_interaction_context: null
+    }, {
+      conversation_id: hubConversationId,
+      character_id: turnResult.conversation.character_id,
+      enqueued_at: now
+    }));
+    // The selected character's graduation event starts in the commit that finalizes the guide conversation. It lands on
+    // the fixed daytime conversation screen — the same landing every event conversation follows — so both the
+    // interaction's persisted current_screen (via startEventFlagInteraction) and this response's transition next_screen
+    // stay truthful to where the frontend actually lands. It opens like any event conversation.
+    let started = null;
+    const finalizeJob = pendingJobFinalizer({
+      save,
+      context,
+      body,
+      resolveRuntimeProviders,
+      runConversationFinalization,
+      now,
+      progressReporter,
+      settleJob: {
+        undo: graduationPartnerStoragePaths({ characterId }),
+        run: async ({ conversation }) => {
+          if (conversation.id !== hubConversationId) return;
+          started = await startGraduationEndingConversationForCharacter({ root, authoringRoot: context.root, characterId, now });
         }
-      });
+      }
+    });
+    try {
+      await drainAllPendingFinalizations({ root, finalizeJob });
     } catch (error) {
       // When the failed drain did not finalize the guide conversation, the guide goes on: take back what this
       // turn wrote before the drain (this turn's enqueue of the guide conversation, whether it failed or still
       // waits behind a failed job, and the cleared interaction) so the next turn of the same guide conversation
       // passes and the player can name the partner again. The other jobs keep whatever the drain did to them.
-      const failedState = await runRoutingReadScopeIfActive({ root }, () => readJson(root, 'game_data/runtime_state.json'));
-      const guideJobFinalized = enqueuedHubJob && !findPendingFinalization(failedState, hubConversationId);
-      if (!guideJobFinalized) {
-        const restoredState = enqueuedHubJob ? removePendingFinalizationInState(failedState, hubConversationId) : failedState;
-        await writeJson(root, 'game_data/runtime_state.json', {
-          ...restoredState,
+      await commitState(save, (current) => (findPendingFinalization(current, hubConversationId) === null
+        ? current
+        : {
+          ...removePendingFinalizationInState(current, hubConversationId),
           current_interaction_character_id: state.current_interaction_character_id,
           pending_interaction_context: state.pending_interaction_context
-        });
-      }
+        }));
       throw error;
     }
-    // The selected character's graduation event lands on the fixed daytime conversation screen — the same
-    // landing every event conversation follows — so both the interaction's persisted current_screen (via the
-    // startEventFlagInteraction screen arg) and this response's transition next_screen stay truthful to where the
-    // frontend actually lands. It opens like any event conversation (the conversation passage).
-    const landingScreen = resolveAcademyConversationLandingScreen();
-    const started = await startGraduationEndingConversationForCharacter({
-      root,
-      authoringRoot: context.root,
-      characterId,
-      screen: landingScreen,
-      now
-    });
     return {
       ...turnResult,
       finalization_status: 'drained',
       state: started.state,
-      transition: { next_screen: landingScreen },
-      graduation_ending: { character_id: characterId },
+      ...graduationHandOver(started.state),
       routing_graduation_guide_selection: turnResult.routing_graduation_guide_selection
     };
   });
@@ -1129,7 +1309,7 @@ export async function attachRoutingGraduationGuideSelection({
 
 // The in-turn errand auto-end: when a turn's per-turn achievement judgment fired (turnResult carries
 // errand_achievement, the client-side wrap-up 発話 is already on the turn), reuse the exact end path the
-// manual exit takes — finalize the errand conversation, pay the reward (errandAchieved: true), write the
+// manual exit takes — finalize the errand conversation, pay the reward, write the
 // achieved content result, clear the active errand, and return the post_content_screen — all inside the
 // turn response so a non-streaming and a streaming errand turn return the same completion contract. The
 // mirror of attachRoutingTurnDispatch for routing hub sendoffs. A turn with no achievement is returned
@@ -1142,11 +1322,9 @@ export async function attachRoutingErrandCompletion({
   resolveRuntimeProviders,
   readJson,
   readJsonIfExists,
-  writeJson,
   runConversationFinalization,
   markGraduationEndingComplete,
   isGraduationEndingContext,
-  activePlayMode,
   progressReporter = null
 }) {
   if (!turnResult?.errand_achievement) return turnResult;
@@ -1154,20 +1332,16 @@ export async function attachRoutingErrandCompletion({
     root,
     context,
     body: {
-      ...body,
+      provider: body.provider,
       character_id: turnResult.conversation.character_id,
       conversation_id: turnResult.conversation.id
     },
     resolveRuntimeProviders,
     readJson,
     readJsonIfExists,
-    writeJson,
     runConversationFinalization,
     markGraduationEndingComplete,
     isGraduationEndingContext,
-    activePlayMode,
-    errandAchieved: true,
-    studyCircleAchieved: false,
     progressReporter
   });
   // An achieved turn MUST finalize into an errand completion. A payload without errand_result means the
@@ -1186,7 +1360,7 @@ export async function attachRoutingErrandCompletion({
 // The in-turn study circle auto-end: the exact mirror of attachRoutingErrandCompletion. When a turn's
 // per-turn achievement judgment fired (turnResult carries study_circle_achievement, the host's wrap-up 発話
 // is already on the turn), reuse the exact end path the manual exit takes — finalize the study circle
-// conversation, apply the reward (studyCircleAchieved: true), write the achieved content result, clear the
+// conversation, apply the reward, write the achieved content result, clear the
 // active study circle, and return the post_content_screen — all inside the turn response so a non-streaming
 // and a streaming study circle turn return the same completion contract. A turn with no achievement is
 // returned untouched, so the completion result and the wrap-up 発話 are never half-signalled.
@@ -1198,11 +1372,9 @@ export async function attachRoutingStudyCircleCompletion({
   resolveRuntimeProviders,
   readJson,
   readJsonIfExists,
-  writeJson,
   runConversationFinalization,
   markGraduationEndingComplete,
   isGraduationEndingContext,
-  activePlayMode,
   progressReporter = null
 }) {
   if (!turnResult?.study_circle_achievement) return turnResult;
@@ -1210,20 +1382,16 @@ export async function attachRoutingStudyCircleCompletion({
     root,
     context,
     body: {
-      ...body,
+      provider: body.provider,
       character_id: turnResult.conversation.character_id,
       conversation_id: turnResult.conversation.id
     },
     resolveRuntimeProviders,
     readJson,
     readJsonIfExists,
-    writeJson,
     runConversationFinalization,
     markGraduationEndingComplete,
     isGraduationEndingContext,
-    activePlayMode,
-    errandAchieved: false,
-    studyCircleAchieved: true,
     progressReporter
   });
   // An achieved turn MUST finalize into a study circle completion. A payload without study_circle_result
@@ -1249,7 +1417,6 @@ export async function handleConversationLifecycleApi({
   resolveRuntimeProviders,
   readJson,
   readJsonIfExists,
-  writeJson,
   runConversationOpening,
   runConversationTurn,
   runConversationFinalization,
@@ -1260,74 +1427,44 @@ export async function handleConversationLifecycleApi({
   const root = resolveConversationLifecycleRoot(context, activePlayMode);
 
   if (req.method === 'POST' && url.pathname === '/api/conversation/opening') {
+    const save = captureSave({ root }).forConversationOpening();
     const body = await readBody(req);
-    const conversationId = assertValidConversationIdForApi(body.id, 'id');
-    const characterId = body.character_id ?? 'lina';
-    const providers = await resolveRuntimeProviders({ requestedProvider: body.provider, context });
-    const result = await runConversationOpening({
+    const { conversationId, characterId } = await requestedOpening({ root, body });
+    const open = async () => runConversationOpening({
       root,
+      save,
       id: conversationId,
       characterId,
       now: new Date().toISOString(),
-      graduationPersonaVariant: graduationPersonaVariantForActivePlayMode(activePlayMode),
-      ...providers
+      graduationPersonaVariant: activePlayMode.routing_persona_variant,
+      ...await resolveRuntimeProviders({ requestedProvider: body.provider, context })
     });
-    return sendJson(res, result);
+    return await runExclusiveConversationOpening({ save, name: academyOpeningName(characterId), conversationId }, async ({ opened }) => {
+      await assertOpeningAllowed({ save, conversationId });
+      const result = await openAcademyMapConversation({ save, open });
+      opened();
+      return sendJson(res, result);
+    });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/conversation') {
     const body = await readBody(req);
-    // A turn holds the conversation it continues: the explicit id, else the active conversation the turn resolves to.
-    const { last_conversation_id: activeConversationId } = await readJson(root, 'game_data/runtime_state.json');
-    const heldConversationId = assertValidConversationIdForApi(body.id, 'id')
-      ?? assertValidConversationIdForApi(activeConversationId, 'last_conversation_id');
-    return await runExclusiveConversationWork({ root, conversationId: heldConversationId }, async () => {
+    const turn = await requestedTurn({ root, body });
+    return await runExclusiveConversationWork({ root, conversationId: turn.conversationId }, async () => {
       const turnRequest = await resolveConversationTurnRequest({
         root,
-        body,
-        activePlayMode,
+        turn,
         readJson,
         readJsonIfExists
       });
-      const turnState = await readJson(root, 'game_data/runtime_state.json');
-      const activeErrand = activePlayMode?.mode === 'routing'
-        ? matchingActiveErrandForConversation({
-            state: turnState,
-            conversationId: turnRequest.conversationId,
-            characterId: turnRequest.characterId
-          })
-        : null;
-      const activeStudyCircle = activePlayMode?.mode === 'routing'
-        ? matchingActiveStudyCircleForConversation({
-            state: turnState,
-            conversationId: turnRequest.conversationId,
-            characterId: turnRequest.characterId
-          })
-        : null;
-      // The atelier conversation (錬成室のうちの子) is a non-field companion conversation: its 舞台 (the atelier
-      // injected scene) must be re-supplied each turn like errand/study, and it takes the companion post-turn
-      // policy (no academy-field side effects). It carries no achievement judgment.
-      const activeAtelierConversation = activePlayMode?.mode === 'routing'
-        ? matchingActiveAtelierConversation({
-            state: turnState,
-            conversationId: turnRequest.conversationId,
-            characterId: turnRequest.characterId
-          })
-        : null;
-      if (activeErrand && activeStudyCircle) {
-        throw routingStudyCircleContextMismatch('routing errand and study circle are both active');
-      }
-      const guideGraduationScene = guideGraduationSceneContextForTurn({
-        activePlayMode,
-        state: turnState,
-        conversationId: turnRequest.conversationId,
-        characterId: turnRequest.characterId
-      });
+      // The errand, study circle, atelier and guide graduation conversations are non-field companion conversations: their
+      // 舞台 must be re-supplied each turn, and they take the companion post-turn policy (no academy-field side effects).
+      const { activeErrand, activeStudyCircle, activeAtelierConversation, guideGraduationScene } = turnRequest;
       // Graduation guide (routing week 50): a hub turn while the guide phase is active presents the top-N
       // characters and judges the player's chosen graduation partner instead of a routing destination. Only a
       // routing hub turn resolves it; every other turn leaves it undefined and stays byte-equivalent.
-      const routingGraduationGuideContext = activePlayMode?.mode === 'routing' && turnRequest.routingHubContext !== undefined
-        ? await resolveRoutingGraduationGuideContext({ root, authoringRoot: context.root, state: turnState })
+      const routingGraduationGuideContext = turnRequest.routingHubContext !== undefined
+        ? await resolveRoutingGraduationGuideContext({ root, authoringRoot: context.root, state: turnRequest.state })
         : undefined;
       const providers = await resolveRuntimeProviders({ requestedProvider: body.provider, context });
       const now = new Date().toISOString();
@@ -1349,7 +1486,7 @@ export async function handleConversationLifecycleApi({
         studyCircleJudgmentContext: activeStudyCircle ? { condition_text: activeStudyCircle.condition_text } : undefined,
         routingHubContext: turnRequest.routingHubContext,
         routingGraduationGuideContext,
-        graduationPersonaVariant: graduationPersonaVariantForActivePlayMode(activePlayMode),
+        graduationPersonaVariant: activePlayMode.routing_persona_variant,
         postTurnStatePolicy: activeErrand || activeStudyCircle || activeAtelierConversation || guideGraduationScene ? companionPostTurnStatePolicy : academyPostTurnStatePolicy
       });
       const dispatched = await attachRoutingTurnDispatch({
@@ -1360,11 +1497,9 @@ export async function handleConversationLifecycleApi({
         resolveRuntimeProviders,
         readJson,
         readJsonIfExists,
-        writeJson,
         runConversationFinalization,
         markGraduationEndingComplete,
-        isGraduationEndingContext,
-        activePlayMode
+        isGraduationEndingContext
       });
       const completedErrand = await attachRoutingErrandCompletion({
         root,
@@ -1374,11 +1509,9 @@ export async function handleConversationLifecycleApi({
         resolveRuntimeProviders,
         readJson,
         readJsonIfExists,
-        writeJson,
         runConversationFinalization,
         markGraduationEndingComplete,
-        isGraduationEndingContext,
-        activePlayMode
+        isGraduationEndingContext
       });
       const response = await attachRoutingStudyCircleCompletion({
         root,
@@ -1388,11 +1521,9 @@ export async function handleConversationLifecycleApi({
         resolveRuntimeProviders,
         readJson,
         readJsonIfExists,
-        writeJson,
         runConversationFinalization,
         markGraduationEndingComplete,
-        isGraduationEndingContext,
-        activePlayMode
+        isGraduationEndingContext
       });
       const guideResponse = await attachRoutingGraduationGuideSelection({
         root,
@@ -1401,45 +1532,38 @@ export async function handleConversationLifecycleApi({
         turnResult: response,
         resolveRuntimeProviders,
         readJson,
-        writeJson,
-        runConversationFinalization,
-        activePlayMode
+        runConversationFinalization
       });
       return sendJson(res, guideResponse);
     });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/conversation/finalize/retry') {
-    const playMode = assertActivePlayMode(activePlayMode);
-    if (playMode.mode !== 'routing') throw routingModeRequiredError();
     const body = await readBody(req);
+    const characterId = body.character_id;
+    assertConversationProvider(body.provider);
+    await assertKnownActor({ root, characterId });
     // Retrying an older conversation's finalization leaves last_conversation_id on the conversation the player is
     // in now (the hub), so every route that defaults to it keeps naming the current conversation.
-    const { last_conversation_id: currentConversationId } = await readJson(root, 'game_data/runtime_state.json');
-    let finalizationProviders = null;
-    const finalizeJob = async (job) => {
-      finalizationProviders ??= await resolveRuntimeProviders({ requestedProvider: body.provider, context });
-      return await runConversationFinalization({
-        root,
-        conversationId: job.conversation_id,
-        characterId: job.character_id,
-        providers: finalizationProviders,
-        finalStateTransform: (state) => ({ ...state, last_conversation_id: currentConversationId })
-      });
-    };
-    const characterId = String(body.character_id ?? '').trim();
+    const finalizeJob = pendingJobFinalizer({
+      save: captureSave({ root }),
+      context,
+      body,
+      resolveRuntimeProviders,
+      runConversationFinalization,
+      now: new Date().toISOString(),
+      keepLastConversation: true
+    });
     const result = await retryPendingFinalizationForCharacter({ root, characterId, finalizeJob });
     return sendJson(res, retryResponsePayload(result, { character_id: characterId }));
   }
 
+  if (req.method === 'GET' && url.pathname === '/api/conversation/state') {
+    return sendJson(res, await readConversationState({ root, requestedId: url.searchParams.get('id'), readJson, readJsonIfExists }));
+  }
+
   // 卒業の星の道の材料（一年の人と相手の最後の一言）。卒業の会話を締める前に frontend が読む（締めると本文が消える）。LM は呼ばない。
   if (req.method === 'GET' && url.pathname === '/api/graduation/road') {
-    if (activePlayMode.mode !== 'routing') {
-      const error = new Error('graduation road requires routing mode');
-      error.statusCode = 409;
-      error.errorCode = 'GRADUATION_ROAD_UNAVAILABLE';
-      throw error;
-    }
     return sendJson(res, await readGraduationRoad({
       root,
       authoringRoot: context.root,
@@ -1451,15 +1575,21 @@ export async function handleConversationLifecycleApi({
 
   if (req.method === 'POST' && url.pathname === '/api/conversation/end') {
     const body = await readBody(req);
+    const namedConversationId = requestedConversationId(body.conversation_id, 'conversation_id');
+    normalizeConversationEndWrapUp(body);
+    if (body.graduation_ending !== undefined && typeof body.graduation_ending !== 'boolean') {
+      throw requestInputError(`graduation_ending must be a boolean: ${JSON.stringify(body.graduation_ending)}`, 'invalid_graduation_ending');
+    }
+    assertConversationProvider(body.provider);
+    if (requestIncludesCharacterId(body)) await assertKnownActor({ root, characterId: body.character_id });
     // The end holds the conversation it ends (the same resolution buildConversationEndPayload makes), so it is
     // refused while a turn of that conversation is still post-processing.
-    const { last_conversation_id: activeConversationId } = await readJson(root, 'game_data/runtime_state.json');
-    const endedConversationId = assertValidConversationIdForApi(body.conversation_id ?? activeConversationId, 'conversation_id');
-    return await runExclusiveConversationWork({ root, conversationId: endedConversationId }, async () => {
-      // A manual /api/conversation/end is always an unachieved exit: an achieved errand / study circle auto-ends
-      // inside its own turn (attachRoutingErrandCompletion / attachRoutingStudyCircleCompletion) and never reaches
-      // the end button, so a manual end applies no reward (errandAchieved / studyCircleAchieved: false → errand
-      // delta 0 & record achieved:false; study circle no parameter grant & record achieved:false). The week is
+    const state = await readJson(root, 'game_data/runtime_state.json');
+    const conversationId = heldConversationId({ root, state, namedConversationId });
+    return await runExclusiveConversationWork({ root, conversationId, namedConversationId }, async () => {
+      // An achieved errand / study circle auto-ends inside its own turn (attachRoutingErrandCompletion /
+      // attachRoutingStudyCircleCompletion), so a manual end is an unachieved exit — unless that turn's own end failed
+      // and is being sent again, which the conversation record tells (routingContentOfConversation). The week is
       // consumed regardless.
       const payload = await buildConversationEndPayload({
         root,
@@ -1468,13 +1598,9 @@ export async function handleConversationLifecycleApi({
         resolveRuntimeProviders,
         readJson,
         readJsonIfExists,
-        writeJson,
         runConversationFinalization,
         markGraduationEndingComplete,
-        isGraduationEndingContext,
-        activePlayMode,
-        errandAchieved: false,
-        studyCircleAchieved: false
+        isGraduationEndingContext
       });
       return sendJson(res, payload);
     });

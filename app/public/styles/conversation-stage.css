@@ -280,7 +280,7 @@
   padding-right: 6px;
 }
 
-/* Width lock (daytime-scoped so loop/academy/dungeon/routing chat stay byte-equal): a long unbroken line
+/* Width lock (daytime-scoped so dungeon/routing chat stay byte-equal): a long unbroken line
    wraps inside the bubble instead of forcing the bubble's min-content width and prying the whole chat panel
    wider. min-width:0 lets the flex rows shrink; word-break breaks Japanese at phrase boundaries and
    overflow-wrap breaks a run longer than the line. */
@@ -296,7 +296,7 @@
   word-break: auto-phrase;
 }
 
-/* Speaker-side alignment (daytime-scoped; shared loop/academy/dungeon/routing chat stays byte-equal): every
+/* Speaker-side alignment (daytime-scoped; shared dungeon/routing chat stays byte-equal): every
    message type is explicitly assigned to a side — 相手キャラの発話 (character-message) と地の文
    (narration-message) は左、主人公の発話 (player-message) と地の文 (player-narration-message) は右。全吹き出しの
    最大幅はアイコン列 (129px 顔 + 12px gap = 141px) を除いた stream 幅の8割で、長文でも反対側・相手の顔アイコン
@@ -342,8 +342,7 @@
   box-shadow: 0 3px 8px var(--cd-shadow);
 }
 
-/* Match the academy conversation-session portrait crop: reuse the same center-crop scale token so
-   the daytime companion face shows the same source center crop as the conversation-session icon.
+/* The daytime companion face reads the shared center-crop scale token.
    The 16-emotion sheet drifts toward its lower-right cells, so a full-cell frame bleeds in the
    neighboring emotion; the center closeup avoids it. */
 .conversation-day-message-stream .message-face img {
@@ -582,8 +581,8 @@
   z-index: 7;
 }
 
-/* Stage-detail popup: a centered 黒夜 modal (the legacy screen's舞台詳細 information — 舞台名 / 舞台画像 /
-   visible_situation — restyled to the --cd-* layer). Same modal流儀 as the info drawer: toggled via the
+/* Stage-detail popup: a centered 黒夜 modal (舞台名 / 舞台画像 /
+   visible_situation, on the --cd-* layer). Same modal流儀 as the info drawer: toggled via the
    hidden attribute under the id-scoped [hidden] guard, dismissed by its close button + backdrop. Token-only
    (no literal color pin). */
 .conversation-day-stage-popup {
@@ -1097,7 +1096,7 @@
   .conversation-day-screen.is-day-responding .conversation-day-decor,
   .conversation-day-screen.is-day-player-spoke .conversation-day-composer textarea,
   /* 出現アニメーション無効時: the 吹き出し appears immediately (no pop-in fade) while the cooldown-paced
-     間隔規律 is kept by the reveal queue. Daytime-scoped so the shared loop/academy/dungeon/routing pop-in
+     間隔規律 is kept by the reveal queue. Daytime-scoped so the shared dungeon/routing pop-in
      is byte-equal. */
   .conversation-day-message-stream .chat-message.pop-in {
     animation: none;

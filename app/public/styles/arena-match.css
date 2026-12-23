@@ -347,7 +347,7 @@
 .an-foot[data-ring="turn"] { opacity: 1; transform: translateX(-50%) scale(1); filter: brightness(1.3); }
 .an-foot[data-ring="wide"] { opacity: 0.9; transform: translateX(-50%) scale(1.7); transition-duration: 420ms; }
 
-/* 入りを待つ駒は見せない（輪は見せる）。倒れた学院生は灰色に褪せて少し沈み、盤に残る。 */
+/* 入りを待つ駒は見せない（輪は見せる）。倒れた学園生は灰色に褪せて少し沈み、盤に残る。 */
 .an-entity--waiting .an-token { opacity: 0; }
 .an-entity--down .an-token {
   filter: grayscale(1) brightness(0.55);

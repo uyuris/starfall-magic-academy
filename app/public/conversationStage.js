@@ -27,11 +27,11 @@
 // ── DOM-independent, headless-testable helpers ───────────────────────────────
 
 // The 1-based academy week (第1週の行動＝第1週, the graduation week＝第50週). elapsed_weeks advances when the week's
-// action begins (routing dispatch / loop week start), so a screen derives the week by where it stands in the week —
+// action begins (the routing dispatch), so a screen derives the week by where it stands in the week —
 // the same split as the backend resolveAcademyWeekNumber (graduationEnding.mjs). A missing / non-integer /
 // out-of-range elapsed_weeks is broken runtime state, not a cue to fabricate week 1 or silently clamp — fail fast.
 
-// Before the week's action (routing hub, loop 自室): elapsed_weeks is a non-negative integer, the week is elapsed + 1.
+// Before the week's action (routing hub): elapsed_weeks is a non-negative integer, the week is elapsed + 1.
 export function conversationStageWeek(elapsedWeeks) {
   if (!Number.isInteger(elapsedWeeks) || elapsedWeeks < 0) {
     throw new Error(`conversation stage week requires a non-negative integer elapsed_weeks, got ${JSON.stringify(elapsedWeeks)}`);
@@ -48,13 +48,11 @@ export function conversationStageActiveWeek(elapsedWeeks) {
   return elapsedWeeks;
 }
 
-// A graduation ending conversation is always the graduation week. Routing graduation runs inside the guide week with no
-// dispatch (elapsed_weeks totalWeeks - 1, before the action); loop graduation starts after its week start
-// (elapsed_weeks totalWeeks, inside the action). Any other elapsed_weeks under a graduation conversation throws.
+// A graduation ending conversation is always the graduation week. It runs inside the guide week with no
+// dispatch (elapsed_weeks totalWeeks - 1, before the action). Any other elapsed_weeks under a graduation conversation throws.
 export function conversationStageGraduationWeek(elapsedWeeks, totalWeeks) {
   if (elapsedWeeks === totalWeeks - 1) return conversationStageWeek(elapsedWeeks);
-  if (elapsedWeeks === totalWeeks) return conversationStageActiveWeek(elapsedWeeks);
-  throw new Error(`graduation conversation week requires elapsed_weeks ${totalWeeks - 1} or ${totalWeeks}, got ${JSON.stringify(elapsedWeeks)}`);
+  throw new Error(`graduation conversation week requires elapsed_weeks ${totalWeeks - 1}, got ${JSON.stringify(elapsedWeeks)}`);
 }
 
 // The canonical at-bottom gate threshold (px). A face-image row-height wobble within this band still
@@ -265,8 +263,7 @@ export function createConversationStage(config, deps) {
     },
 
     // Render the message stream. Only sticks to the bottom when the reader was already there (preserves a
-    // scrolled-up read position), and never offers an edit affordance (allowEdit=false) so the stage has
-    // no edit path that could drop the conversation context. When sticking, re-pin after each face image
+    // scrolled-up read position). When sticking, re-pin after each face image
     // finishes loading: a face grows its row height AFTER the initial scroll, which would otherwise leave
     // the newest message pushed below the fold (the "new utterance added off-screen" defect).
     renderStream(messages = history, { popFromDisplayIndex = -1 } = {}) {
@@ -275,7 +272,7 @@ export function createConversationStage(config, deps) {
       if (!stream) return;
       const stick = stage.streamIsAtBottom(stream);
       const rowOptions = config.quoteBookmark ? { quoteBookmark: () => config.quoteBookmark(stage) } : null;
-      stream.replaceChildren(...deps.createMessageRows(deps.displayMessages(messages), popFromDisplayIndex, false, rowOptions));
+      stream.replaceChildren(...deps.createMessageRows(deps.displayMessages(messages), popFromDisplayIndex, rowOptions));
       if (!stick) return;
       stream.scrollTop = stream.scrollHeight;
       for (const image of stream.querySelectorAll('.message-face img')) {

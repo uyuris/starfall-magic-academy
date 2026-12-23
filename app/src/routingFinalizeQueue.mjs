@@ -5,28 +5,50 @@ import path from 'node:path';
 
 import { createStorageApi } from './storage.mjs';
 import { assertValidSlotId, resolvePlayRoot } from './playSession.mjs';
+import { ROUTING_TITLE_DESTINATION_ID } from './routingDispatch.mjs';
 import { ROUTING_PERSONA_CHARACTER_ID } from './routingPersona.mjs';
-import { writeRuntimePathsManifest } from './runtimeSlotBootstrap.mjs';
 
 const CONVERSATION_ID_PATTERN = /^conv_[A-Za-z0-9_-]+$/;
 const routingReadScopes = new AsyncLocalStorage();
 const routingReadScopeRequirements = new AsyncLocalStorage();
 
-let promotionEpoch = 0;
+// How many journaled commits have ended, landed or put back. A read scope that saw one count and later another may have
+// read the save before, during and after one of them.
+let commitEpoch = 0;
 const inFlightFinalizations = new Set();
+const inFlightCommits = new Set();
 
-async function trackFinalization(run) {
+// The save a drain records its failed job through. conversationTurnExclusion.mjs owns the save sections and imports this
+// module, so it hands its captureSave over when it loads.
+let captureSaveForDrain = null;
+
+export function provideSaveCapture(captureSave) {
+  captureSaveForDrain = captureSave;
+}
+
+async function trackIn(inFlight, run) {
   const running = run();
-  inFlightFinalizations.add(running);
+  inFlight.add(running);
   try {
     return await running;
   } finally {
-    inFlightFinalizations.delete(running);
+    inFlight.delete(running);
   }
 }
 
-// Resolves once no pending-finalization drain/retry or staged finalization is running, including any that
-// start while earlier ones settle. Shutdown awaits this so a stop never cuts a finalization mid-promotion.
+// Runs `run`, a finalization or a drain, so that whatever changes the open save waits for it.
+export async function trackFinalization(run) {
+  return await trackIn(inFlightFinalizations, run);
+}
+
+// The pending-finalization drains/retries and finalizations running now, as promises that resolve when each has
+// ended, however it ends. They are tracked per process, not per save.
+export function routingFinalizationsInFlight() {
+  return [...inFlightFinalizations].map((running) => running.then(() => {}, () => {}));
+}
+
+// Resolves once no pending-finalization drain/retry or finalization is running, including any that start while
+// earlier ones settle. Shutdown awaits this so a stop never cuts a finalization mid-commit.
 export async function waitForRoutingFinalizationsIdle() {
   while (inFlightFinalizations.size > 0) {
     await Promise.allSettled([...inFlightFinalizations]);
@@ -58,15 +80,6 @@ async function readJsonIfExists(fullPath) {
   }
 }
 
-async function pathExists(targetPath) {
-  try {
-    await fs.access(targetPath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function rootLooksLikePlayRoot(root) {
   const resolved = path.resolve(root);
   return existsSync(path.join(resolved, 'active_slot.json')) || existsSync(path.join(resolved, 'slots'));
@@ -77,7 +90,7 @@ function rootLooksLikeSlotRoot(root) {
   return path.basename(path.dirname(resolved)) === 'slots' && /^slot_[A-Za-z0-9_-]+$/.test(path.basename(resolved));
 }
 
-export function resolveFinalizeStagingRoot(root) {
+function resolveFinalizeStagingRoot(root) {
   const resolved = path.resolve(root);
   if (rootLooksLikePlayRoot(resolved)) return path.join(resolved, 'finalize_staging');
   if (rootLooksLikeSlotRoot(resolved)) return path.join(path.dirname(path.dirname(resolved)), 'finalize_staging');
@@ -86,14 +99,6 @@ export function resolveFinalizeStagingRoot(root) {
 
 export function resolveSlotFinalizeStagingRoot(root, slotId) {
   return path.join(resolveFinalizeStagingRoot(root), assertValidSlotId(slotId));
-}
-
-export function resolveFinalizeStagingDir(root, slotId, conversationId) {
-  return path.join(resolveSlotFinalizeStagingRoot(root, slotId), assertValidConversationId(conversationId));
-}
-
-function promotingSentinelPath(stagingDir) {
-  return path.join(stagingDir, 'promoting');
 }
 
 async function readActiveSlotIdFromPlayRoot(playRoot) {
@@ -117,7 +122,7 @@ async function resolvePlayContext(root, explicitSlotId = null) {
 }
 
 export function routingReadRaceError() {
-  const error = new Error('routing read raced an in-flight finalize promotion; retry the request');
+  const error = new Error('routing read raced an in-flight finalize commit; retry the request');
   error.code = 'ROUTING_READ_RACED_FINALIZE';
   error.errorCode = 'routing_read_raced_finalize';
   error.statusCode = 409;
@@ -133,54 +138,19 @@ export function routingReadScopeRequiredError() {
   return error;
 }
 
-export function advancePromotionEpochForRoutingFinalize() {
-  promotionEpoch += 1;
-  return promotionEpoch;
-}
-
-export function getPromotionEpochForRoutingFinalize() {
-  return promotionEpoch;
-}
-
-export async function hasPromotingSentinel({ root, slotId }) {
-  const { playRoot, slotId: resolvedSlotId } = await resolvePlayContext(root, slotId);
-  const slotStagingRoot = resolveSlotFinalizeStagingRoot(playRoot, resolvedSlotId);
-  let entries;
+// The journals standing in a slot's staging directory, as full paths. One stands exactly while its commit is writing, or
+// after the process stopped in the middle of one.
+async function listCommitJournals(slotStagingRoot) {
   try {
-    entries = await fs.readdir(slotStagingRoot, { withFileTypes: true });
+    return (await fs.readdir(slotStagingRoot)).filter((name) => name.endsWith('.json')).map((name) => path.join(slotStagingRoot, name));
   } catch (error) {
-    if (error?.code === 'ENOENT') return false;
+    if (error?.code === 'ENOENT') return [];
     throw error;
   }
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    if (await pathExists(promotingSentinelPath(path.join(slotStagingRoot, entry.name)))) return true;
-  }
-  return false;
 }
 
-export async function hasAnyPromotingSentinel({ root }) {
-  const stagingRoot = resolveFinalizeStagingRoot(root);
-  let slotEntries;
-  try {
-    slotEntries = await fs.readdir(stagingRoot, { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === 'ENOENT') return false;
-    throw error;
-  }
-  for (const slotEntry of slotEntries) {
-    if (!slotEntry.isDirectory()) continue;
-    const slotStagingRoot = path.join(stagingRoot, slotEntry.name);
-    const conversationEntries = await fs.readdir(slotStagingRoot, { withFileTypes: true }).catch((error) => {
-      if (error?.code === 'ENOENT') return [];
-      throw error;
-    });
-    for (const conversationEntry of conversationEntries) {
-      if (!conversationEntry.isDirectory()) continue;
-      if (await pathExists(promotingSentinelPath(path.join(slotStagingRoot, conversationEntry.name)))) return true;
-    }
-  }
-  return false;
+async function hasCommitJournal({ playRoot, slotId }) {
+  return (await listCommitJournals(resolveSlotFinalizeStagingRoot(playRoot, slotId))).length > 0;
 }
 
 export async function runRoutingReadScope({ root, slotId = null }, callback) {
@@ -201,19 +171,6 @@ export async function runRoutingReadScopeIfActive({ root, slotId = null }, callb
   return routingReadScopes.run({ ...context, baselineEpoch: null }, callback);
 }
 
-export async function runRoutingReadScopeWithRecoveryIfActive({ root, slotId = null }, callback) {
-  if (typeof callback !== 'function') throw new Error('routing read scope callback is required');
-  let context;
-  try {
-    context = await resolvePlayContext(root, slotId);
-  } catch (error) {
-    if (/active slot is required/.test(error?.message ?? '')) return await callback();
-    throw error;
-  }
-  await recoverPromotingFinalizations({ root: context.playRoot, slotId: context.slotId });
-  return routingReadScopes.run({ ...context, baselineEpoch: null }, callback);
-}
-
 export function runRoutingReadScopeRequired(callback) {
   if (typeof callback !== 'function') throw new Error('routing read scope requirement callback is required');
   return routingReadScopeRequirements.run({ required: true }, callback);
@@ -222,6 +179,16 @@ export function runRoutingReadScopeRequired(callback) {
 export function runOutsideRoutingReadScope(callback) {
   if (typeof callback !== 'function') throw new Error('routing read scope exit callback is required');
   return routingReadScopes.exit(() => routingReadScopeRequirements.exit(callback));
+}
+
+// Runs `work`, a save section, outside the read fence: no journaled commit runs beside a save section, so what it reads
+// agrees with itself whatever the request had read before. What the request reads after it is fenced from there on.
+export async function runSaveSectionReads(work) {
+  const scope = currentRoutingReadScope();
+  if (!scope || scope.fencedAsBatch) return await work();
+  const result = await routingReadScopes.run({ ...scope, fencedAsBatch: true }, work);
+  scope.baselineEpoch = null;
+  return result;
 }
 
 function currentRoutingReadScope() {
@@ -241,16 +208,17 @@ export function isMutableRoutingReadPath({ fullPath, storagePaths }) {
 async function assertRoutingReadFence({ fullPath, storagePaths, phase, requireScope = false }) {
   if (!isMutableRoutingReadPath({ fullPath, storagePaths })) return;
   const scope = currentRoutingReadScope();
+  if (scope?.fencedAsBatch) return;
   if (!scope) {
     if (requireScope || isRoutingReadScopeRequired()) throw routingReadScopeRequiredError();
     return;
   }
-  if (await hasPromotingSentinel({ root: scope.playRoot, slotId: scope.slotId })) throw routingReadRaceError();
+  if (await hasCommitJournal(scope)) throw routingReadRaceError();
   if (scope.baselineEpoch == null) {
     if (phase !== 'pre') throw routingReadRaceError();
-    scope.baselineEpoch = promotionEpoch;
+    scope.baselineEpoch = commitEpoch;
   }
-  if (promotionEpoch !== scope.baselineEpoch) throw routingReadRaceError();
+  if (commitEpoch !== scope.baselineEpoch) throw routingReadRaceError();
 }
 
 export async function routingReadPreFence(args) {
@@ -259,6 +227,44 @@ export async function routingReadPreFence(args) {
 
 export async function routingReadPostFence(args) {
   await assertRoutingReadFence({ ...args, phase: 'post' });
+}
+
+// Waits until the journaled commits running now have ended. A journal with no commit running behind it is an interrupted
+// one that only a restore clears, so waiting would never end and the read is refused.
+async function waitForJournaledCommitsToEnd(scope) {
+  while (await hasCommitJournal(scope)) {
+    if (inFlightCommits.size === 0) throw routingReadRaceError();
+    await Promise.allSettled([...inFlightCommits]);
+  }
+}
+
+// Runs `read` (a read of many mutable files that must agree with each other) under one fence before it and one after
+// it, in place of a fence around each file. When a journaled commit ran in between, everything it read is dropped and it
+// runs again from the start once the commit has ended. A scope that had already read something before the commit
+// cannot be made consistent by reading this part again, so that one is refused as any raced read is. An error thrown by
+// `read` is reported only when no journaled commit ran during it.
+export async function runRoutingReadBatch(read) {
+  if (typeof read !== 'function') throw new Error('routing read batch callback is required');
+  const scope = currentRoutingReadScope();
+  if (!scope) {
+    if (isRoutingReadScopeRequired()) throw routingReadScopeRequiredError();
+    return await read();
+  }
+  if (scope.fencedAsBatch) return await read();
+  while (true) {
+    if (!(await hasCommitJournal(scope))) {
+      const epoch = commitEpoch;
+      const [outcome] = await Promise.allSettled([routingReadScopes.run({ ...scope, fencedAsBatch: true }, read)]);
+      const committing = await hasCommitJournal(scope);
+      if (!committing && commitEpoch === epoch && (scope.baselineEpoch ?? epoch) === epoch) {
+        scope.baselineEpoch = epoch;
+        if (outcome.status === 'rejected') throw outcome.reason;
+        return outcome.value;
+      }
+    }
+    if (scope.baselineEpoch != null) throw routingReadRaceError();
+    await waitForJournaledCommitsToEnd(scope);
+  }
 }
 
 function pendingFinalizationsStateError() {
@@ -284,7 +290,10 @@ function readPendingFinalizationsFromState(state) {
 }
 
 function normalizeExistingPendingFinalizationRecord(job) {
-  const conversationId = assertValidConversationId(job?.conversation_id);
+  const conversationId = String(job?.conversation_id ?? '').trim();
+  if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
+    throw pendingFinalizationRecordError(`pending finalization conversation_id is invalid: ${job?.conversation_id}`);
+  }
   const characterId = String(job?.character_id ?? '').trim();
   if (!characterId) throw pendingFinalizationRecordError('pending finalization character_id is required');
   const enqueuedAt = String(job?.enqueued_at ?? '').trim();
@@ -359,6 +368,14 @@ function normalizePendingFinalizationJob(job) {
   };
 }
 
+// A hub conversation the player wrapped up (「今日はここまで」): its record carries the title as its decided destination.
+export function isWrappedUpRoutingHubConversation(conversation) {
+  const judgment = conversation.routing_destination_judgment;
+  return judgment?.decided === true && judgment.destination_id === ROUTING_TITLE_DESTINATION_ID;
+}
+
+// Whether a hub start has to finalize the conversation the save was left on: one closed before it chose anything, or one
+// wrapped up whose finalization was cut short. A departure keeps its own job.
 export function isRecoverableInterruptedRoutingHubConversation({
   conversation,
   hasFinalizationMarker
@@ -368,11 +385,12 @@ export function isRecoverableInterruptedRoutingHubConversation({
   if (conversation.character_id !== ROUTING_PERSONA_CHARACTER_ID) return false;
   if (conversation.discarded_after_work_record_id) return false;
   if (hasFinalizationMarker) return false;
-  if (conversation.routing_destination_judgment?.decided === true) return false;
+  if (conversation.routing_destination_judgment?.decided === true && !isWrappedUpRoutingHubConversation(conversation)) return false;
   const messages = Array.isArray(conversation.messages) ? conversation.messages : [];
   return messages.some((message) => message?.role === 'user');
 }
 
+// Queues the job on the save as it stands. Run it inside a save section.
 export async function enqueuePendingFinalization({ root, job }) {
   if (!root) throw new Error('root is required');
   const storage = createStorageApi({ root });
@@ -393,9 +411,30 @@ export function enqueuePendingFinalizationInState(state, job) {
   };
 }
 
+// Queues the job for an end that can be sent again: the conversation's own failed job waits once more, its attempts kept.
+// Jobs of other conversations stay as they are.
+export function requeuePendingFinalizationInState(state, job) {
+  const { conversation_id: conversationId } = normalizePendingFinalizationJob(job);
+  const pending = readPendingFinalizationsFromState(state).map((pendingJob) => normalizeExistingPendingFinalizationRecord(pendingJob));
+  if (!pending.some((pendingJob) => pendingJob.conversation_id === conversationId && pendingJob.status === 'failed')) {
+    return enqueuePendingFinalizationInState(state, job);
+  }
+  return {
+    ...state,
+    pending_finalizations: pending.map((pendingJob) => (pendingJob.conversation_id === conversationId ? waitingAgain(pendingJob) : pendingJob))
+  };
+}
+
+function waitingAgain(failedJob) {
+  const { failed_at: _failedAt, error: _error, ...rest } = failedJob;
+  return { ...rest, status: 'pending' };
+}
+
+// The state without that conversation's job; a state it is not queued on comes back as it is.
 export function removePendingFinalizationInState(state, conversationId) {
   const normalizedConversationId = assertValidConversationId(conversationId);
   const pending = readPendingFinalizationsFromState(state).map((pendingJob) => normalizeExistingPendingFinalizationRecord(pendingJob));
+  if (!pending.some((pendingJob) => pendingJob.conversation_id === normalizedConversationId)) return state;
   return {
     ...state,
     pending_finalizations: pending.filter((pendingJob) => pendingJob.conversation_id !== normalizedConversationId)
@@ -421,8 +460,8 @@ function pendingFinalizationsBlockedError() {
   return error;
 }
 
-// A failed job is only cleared by the retry route, so every drain over this queue ends refused under the blocked
-// error. An exit that writes its waiting state before it drains checks this first and refuses with nothing written.
+// A drain never runs a failed job, so every drain over this queue ends refused under the blocked error. An exit
+// that writes its waiting state before it drains checks this first and refuses with nothing written.
 export function assertNoFailedPendingFinalizations(state) {
   const pending = readPendingFinalizationsFromState(state).map((job) => normalizeExistingPendingFinalizationRecord(job));
   if (pending.some((job) => job.status === 'failed')) throw pendingFinalizationsBlockedError();
@@ -441,42 +480,24 @@ function pendingFinalizationMatches(left, right) {
   return normalizeExistingPendingFinalizationRecord(left).conversation_id === right.conversation_id;
 }
 
-async function removePendingFinalizationJob({ root, job }) {
-  const storage = createStorageApi({ root });
-  const state = await storage.readJson('game_data/runtime_state.json');
-  const pending = readPendingFinalizationsFromState(state).map((pendingJob) => normalizeExistingPendingFinalizationRecord(pendingJob));
-  const nextPending = pending.filter((pendingJob) => !pendingFinalizationMatches(pendingJob, job));
-  const next = {
-    ...state,
-    pending_finalizations: nextPending
-  };
-  await storage.writeJson('game_data/runtime_state.json', next);
-  return next;
-}
-
-async function markPendingFinalizationFailed({ root, job, error }) {
-  const storage = createStorageApi({ root });
-  const state = await storage.readJson('game_data/runtime_state.json');
-  const pending = readPendingFinalizationsFromState(state).map((pendingJob) => normalizeExistingPendingFinalizationRecord(pendingJob));
-  let matched = false;
-  const nextPending = pending.map((pendingJob) => {
-    if (!pendingFinalizationMatches(pendingJob, job)) return pendingJob;
-    matched = true;
-    return {
-      ...pendingJob,
-      status: 'failed',
-      attempts: pendingJob.attempts + 1,
-      failed_at: new Date().toISOString(),
-      error: pendingFinalizationErrorPayload(error)
-    };
+async function markPendingFinalizationFailed({ save, job, error }) {
+  await save.commit(async () => {
+    const state = await save.storage.readJson('game_data/runtime_state.json');
+    const pending = readPendingFinalizationsFromState(state).map((pendingJob) => normalizeExistingPendingFinalizationRecord(pendingJob));
+    if (!pending.some((pendingJob) => pendingFinalizationMatches(pendingJob, job))) return;
+    await save.storage.writeJson('game_data/runtime_state.json', {
+      ...state,
+      pending_finalizations: pending.map((pendingJob) => (pendingFinalizationMatches(pendingJob, job)
+        ? {
+          ...pendingJob,
+          status: 'failed',
+          attempts: pendingJob.attempts + 1,
+          failed_at: new Date().toISOString(),
+          error: pendingFinalizationErrorPayload(error)
+        }
+        : pendingJob))
+    });
   });
-  if (!matched) return state;
-  const next = {
-    ...state,
-    pending_finalizations: nextPending
-  };
-  await storage.writeJson('game_data/runtime_state.json', next);
-  return next;
 }
 
 export function preparePendingFinalizationRetryInState(state, job) {
@@ -489,12 +510,7 @@ export function preparePendingFinalizationRetryInState(state, job) {
   for (const pendingJob of pending) {
     if (!pendingFinalizationMatches(pendingJob, selectedJob)) continue;
     if (pendingJob.status !== 'failed') break;
-    const { failed_at: _failedAt, error: _error, ...rest } = pendingJob;
-    retryJob = {
-      ...rest,
-      status: 'pending',
-      retry_started_at: new Date().toISOString()
-    };
+    retryJob = { ...waitingAgain(pendingJob), retry_started_at: new Date().toISOString() };
     break;
   }
   if (!retryJob) {
@@ -503,15 +519,24 @@ export function preparePendingFinalizationRetryInState(state, job) {
   return { job: retryJob, state };
 }
 
+// Runs one job. Its finalization takes the job off the queue in the commit that applies it, so a job that is still
+// queued afterwards was never applied.
 async function drainPendingFinalizationJob({ root, job, finalizeJob }) {
+  if (captureSaveForDrain === null) throw new Error('a pending finalization drain requires the save capture of conversationTurnExclusion.mjs');
+  const save = captureSaveForDrain({ root });
   try {
     const finalization = await finalizeJob(job);
-    const state = await removePendingFinalizationJob({ root, job });
+    const state = await save.storage.readJson('game_data/runtime_state.json');
+    if (findPendingJob(state, job)) throw pendingFinalizationDrainError(`pending finalization is still queued after its finalization: ${job.conversation_id}`);
     return { job, finalization, state };
   } catch (error) {
-    await markPendingFinalizationFailed({ root, job, error });
+    await markPendingFinalizationFailed({ save, job, error });
     throw error;
   }
+}
+
+function findPendingJob(state, job) {
+  return readPendingFinalizationsFromState(state).find((pendingJob) => pendingFinalizationMatches(pendingJob, job)) ?? null;
 }
 
 export async function retryPendingFinalizationForCharacter({ root, characterId, finalizeJob }) {
@@ -549,145 +574,165 @@ export async function drainAllPendingFinalizations({ root, finalizeJob }) {
   }));
 }
 
-async function writeFileAtomic(fullPath, bytes) {
+async function writeTextAtomic(fullPath, text) {
   await fs.mkdir(path.dirname(fullPath), { recursive: true });
   const tempPath = path.join(path.dirname(fullPath), `.${path.basename(fullPath)}.${process.pid}.${randomUUID()}.tmp`);
-  await fs.writeFile(tempPath, bytes);
-  await fs.rename(tempPath, fullPath);
-}
-
-async function copyFileAtomic(sourcePath, targetPath) {
-  await writeFileAtomic(targetPath, await fs.readFile(sourcePath));
-}
-
-async function readDirectoryEntriesOrEmpty(targetRoot) {
   try {
-    return await fs.readdir(targetRoot, { withFileTypes: true });
+    await fs.writeFile(tempPath, text, 'utf8');
+    await fs.rename(tempPath, fullPath);
   } catch (error) {
-    if (error?.code === 'ENOENT') return [];
+    await fs.rm(tempPath, { force: true });
     throw error;
   }
 }
 
-async function mirrorDirectoryFilesAtomic(sourceRoot, targetRoot) {
-  const entries = await fs.readdir(sourceRoot, { withFileTypes: true });
-  const sourceNames = new Set(entries.map((entry) => entry.name));
-  await fs.mkdir(targetRoot, { recursive: true });
+// ----- undoing a commit -----
+//
+// A commit names what it writes in `undo`: files, or directories whose files it adds and removes. Their content before it
+// is kept as { path, text } for a file and { path, files: { name: text } } for a directory, `path` being relative to the
+// save's game_data. Where nothing was, `text` is null and `path` is the topmost directory that was missing on the way. A
+// commit that fails puts them back.
+//
+// A journaled commit also writes that record to `finalize_staging/<slot>/<name>.json` before its first write and removes
+// it after its last. Removing it is the commit point: a process that stops earlier leaves the journal, and the next entry
+// to the save puts everything back, so the save holds the whole commit or none of it. While the journal stands the read
+// fence refuses what is being written.
+
+async function readTextIfExists(fullPath) {
+  try {
+    return await fs.readFile(fullPath, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+// The content under `fullPath`: { text } of a file or of nothing (null), { files } of a directory.
+async function readUndoContent(fullPath) {
+  let names;
+  try {
+    names = await fs.readdir(fullPath);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { text: null };
+    if (error?.code === 'ENOTDIR') return { text: await fs.readFile(fullPath, 'utf8') };
+    throw error;
+  }
+  return { files: Object.fromEntries(await Promise.all(names.map(async (name) => [name, await fs.readFile(path.join(fullPath, name), 'utf8')]))) };
+}
+
+function topmostMissingPath(mutableRoot, savePath) {
+  const parts = savePath.split(path.sep);
+  const depth = parts.findIndex((_, index) => !existsSync(path.join(mutableRoot, ...parts.slice(0, index + 1))));
+  return depth === -1 ? savePath : path.join(...parts.slice(0, depth + 1));
+}
+
+async function captureUndo({ storage, undo }) {
+  const { mutableRoot } = storage.paths;
+  const entries = await Promise.all([...new Set(undo)].map(async (relativePath) => {
+    const fullPath = storage.resolveWritePath(relativePath);
+    const savePath = path.relative(mutableRoot, fullPath);
+    if (!savePath || savePath.startsWith('..')) throw new Error(`a commit can only undo what is in the save: ${relativePath}`);
+    const content = await readUndoContent(fullPath);
+    return content.text === null ? { path: topmostMissingPath(mutableRoot, savePath), text: null } : { path: savePath, ...content };
+  }));
+  return [...new Map(entries.map((entry) => [entry.path, entry])).values()];
+}
+
+async function putBackEntry(fullPath, entry) {
+  if (entry.files === undefined) {
+    if (entry.text === null) await fs.rm(fullPath, { recursive: true, force: true });
+    else if (await readTextIfExists(fullPath) !== entry.text) await writeTextAtomic(fullPath, entry.text);
+    return;
+  }
+  await fs.mkdir(fullPath, { recursive: true });
+  for (const name of await fs.readdir(fullPath)) {
+    if (!Object.hasOwn(entry.files, name)) await fs.rm(path.join(fullPath, name));
+  }
+  for (const [name, text] of Object.entries(entry.files)) {
+    const target = path.join(fullPath, name);
+    if (await readTextIfExists(target) !== text) await writeTextAtomic(target, text);
+  }
+}
+
+// Puts every entry back, going on past one that cannot be, and returns the errors.
+async function putBack({ mutableRoot, entries }) {
+  const errors = [];
   for (const entry of entries) {
-    const sourcePath = path.join(sourceRoot, entry.name);
-    const targetPath = path.join(targetRoot, entry.name);
-    if (entry.isDirectory()) {
-      const targetStat = await fs.lstat(targetPath).catch((error) => {
-        if (error?.code === 'ENOENT') return null;
-        throw error;
-      });
-      if (targetStat && !targetStat.isDirectory()) await fs.rm(targetPath, { recursive: true, force: true });
-      await mirrorDirectoryFilesAtomic(sourcePath, targetPath);
-    } else if (entry.isFile()) {
-      const targetStat = await fs.lstat(targetPath).catch((error) => {
-        if (error?.code === 'ENOENT') return null;
-        throw error;
-      });
-      if (targetStat?.isDirectory()) await fs.rm(targetPath, { recursive: true, force: true });
-      await copyFileAtomic(sourcePath, targetPath);
-    } else {
-      throw new Error(`unsupported finalize staging entry type: ${sourcePath}`);
+    try {
+      await putBackEntry(path.join(mutableRoot, entry.path), entry);
+    } catch (error) {
+      errors.push(error);
     }
   }
-  for (const targetEntry of await readDirectoryEntriesOrEmpty(targetRoot)) {
-    if (!sourceNames.has(targetEntry.name)) {
-      await fs.rm(path.join(targetRoot, targetEntry.name), { recursive: true, force: true });
+  return errors;
+}
+
+// The slot staging directory of the save `storage` writes to, or null when it is not a save slot.
+function slotStagingRootOf(storage) {
+  const slotRoot = path.dirname(storage.paths.mutableRoot);
+  return rootLooksLikeSlotRoot(slotRoot) ? resolveSlotFinalizeStagingRoot(slotRoot, path.basename(slotRoot)) : null;
+}
+
+// Runs `work` so that its failure leaves the `undo` paths as they were before it. What cannot be put back is reported on
+// the thrown error as `undoErrors`; the rest is still put back, and a journal stays for the next entry to finish it.
+// `journal` (a conversation id) makes it a journaled commit. Run it inside a save section.
+export async function runUndoingOnFailure({ storage, undo, journal = null }, work) {
+  const entries = await captureUndo({ storage, undo });
+  const { mutableRoot } = storage.paths;
+  if (journal === null) {
+    try {
+      return await work();
+    } catch (error) {
+      const undoErrors = await putBack({ mutableRoot, entries });
+      if (undoErrors.length > 0) error.undoErrors = undoErrors;
+      throw error;
     }
   }
-}
-
-function preserveScreenOwnership(state, liveState) {
-  return {
-    ...state,
-    current_screen: liveState.current_screen ?? null,
-    current_interaction_character_id: liveState.current_interaction_character_id ?? null,
-    pending_interaction_context: liveState.pending_interaction_context ?? null
-  };
-}
-
-export async function runAtomicFinalizationWithStaging(args) {
-  return await trackFinalization(() => runStagedFinalization(args));
-}
-
-async function runStagedFinalization({
-  root,
-  conversationId,
-  finalStateTransform = null,
-  finalizer
-}) {
-  if (!root) throw new Error('root is required');
-  const normalizedConversationId = assertValidConversationId(conversationId);
-  if (typeof finalizer !== 'function') throw new Error('atomic finalizer is required');
-
-  const liveStorage = createStorageApi({ root });
-  const liveMutableRoot = liveStorage.paths.mutableRoot;
-  const slotProjectRoot = path.dirname(liveMutableRoot);
-  const slotId = assertValidSlotId(path.basename(slotProjectRoot));
-  const playRoot = path.dirname(path.dirname(slotProjectRoot));
-  const stagingDir = resolveFinalizeStagingDir(playRoot, slotId, normalizedConversationId);
-  const workspaceRoot = path.join(stagingDir, 'workspace');
-  if (await pathExists(stagingDir)) throw new Error(`finalize staging already exists: ${stagingDir}`);
-
-  const liveState = await liveStorage.readJson('game_data/runtime_state.json');
-  await fs.mkdir(stagingDir, { recursive: true });
-  try {
-    await fs.cp(slotProjectRoot, workspaceRoot, { recursive: true, force: false, errorOnExist: false, verbatimSymlinks: true });
-    await writeRuntimePathsManifest({ root: workspaceRoot, sourceRoot: root, mutableRoot: path.join(workspaceRoot, 'game_data') });
-    const result = await finalizer({
-      root: workspaceRoot,
-      finalStateTransform: (state) => {
-        const transformed = typeof finalStateTransform === 'function' ? finalStateTransform(state) : state;
-        return preserveScreenOwnership(transformed, liveState);
-      }
-    });
-
-    await writeFileAtomic(promotingSentinelPath(stagingDir), '1\n');
-    await mirrorDirectoryFilesAtomic(path.join(workspaceRoot, 'game_data'), liveMutableRoot);
-    advancePromotionEpochForRoutingFinalize();
-    await fs.rm(stagingDir, { recursive: true, force: true });
-
-    const promotedState = await liveStorage.readJson('game_data/runtime_state.json');
-    const promotedConversation = await liveStorage.readJsonIfExists(`game_data/logs/conversations/${normalizedConversationId}.json`);
-    return {
-      ...result,
-      finalization_status: 'completed',
-      state: promotedState,
-      conversation: promotedConversation ?? result?.conversation ?? null
-    };
-  } catch (error) {
-    if (!(await pathExists(promotingSentinelPath(stagingDir)))) {
-      await fs.rm(stagingDir, { recursive: true, force: true });
+  const slotStagingRoot = slotStagingRootOf(storage);
+  if (slotStagingRoot === null) throw new Error(`a journaled commit requires a save slot: ${mutableRoot}`);
+  const journalPath = path.join(slotStagingRoot, `${assertValidConversationId(journal)}.json`);
+  return await trackIn(inFlightCommits, async () => {
+    await writeTextAtomic(journalPath, JSON.stringify({ entries }));
+    try {
+      const result = await work();
+      commitEpoch += 1;
+      await fs.rm(journalPath);
+      return result;
+    } catch (error) {
+      const undoErrors = await putBack({ mutableRoot, entries });
+      commitEpoch += 1;
+      if (undoErrors.length > 0) error.undoErrors = undoErrors;
+      else await fs.rm(journalPath, { force: true });
+      throw error;
     }
-    throw error;
-  }
+  });
 }
 
-export async function recoverPromotingFinalizations({ root, slotId = null }) {
+async function restoreJournaledCommits({ slotStagingRoot, mutableRoot }) {
+  const restored = [];
+  for (const journalPath of await listCommitJournals(slotStagingRoot)) {
+    const { entries } = JSON.parse(await fs.readFile(journalPath, 'utf8'));
+    const errors = await putBack({ mutableRoot, entries });
+    if (errors.length > 0) throw new AggregateError(errors, `an interrupted commit could not be put back: ${journalPath}`);
+    commitEpoch += 1;
+    await fs.rm(journalPath);
+    restored.push(path.basename(journalPath, '.json'));
+  }
+  return restored;
+}
+
+// Puts back what an interrupted journaled commit of the save `storage` writes to left behind. Every commit runs this
+// first, so nothing is written over a half-applied save. Run it inside a save section, where no commit is under way.
+export async function restoreInterruptedCommitsOf(storage) {
+  const slotStagingRoot = slotStagingRootOf(storage);
+  return slotStagingRoot === null ? [] : await restoreJournaledCommits({ slotStagingRoot, mutableRoot: storage.paths.mutableRoot });
+}
+
+// The same for a slot of the play area, the active one unless `slotId` names another. Returns the conversation ids.
+export async function restoreInterruptedCommits({ root, slotId = null }) {
   const { playRoot, slotId: resolvedSlotId } = await resolvePlayContext(root, slotId);
-  const slotStagingRoot = resolveSlotFinalizeStagingRoot(playRoot, resolvedSlotId);
-  const liveMutableRoot = path.join(playRoot, 'slots', resolvedSlotId, 'game_data');
-  let entries;
-  try {
-    entries = await fs.readdir(slotStagingRoot, { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === 'ENOENT') return [];
-    throw error;
-  }
-  const recovered = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const stagingDir = path.join(slotStagingRoot, entry.name);
-    if (!(await pathExists(promotingSentinelPath(stagingDir)))) continue;
-    const workspaceGameData = path.join(stagingDir, 'workspace/game_data');
-    await mirrorDirectoryFilesAtomic(workspaceGameData, liveMutableRoot);
-    advancePromotionEpochForRoutingFinalize();
-    await fs.rm(stagingDir, { recursive: true, force: true });
-    recovered.push(entry.name);
-  }
-  return recovered;
+  return await restoreJournaledCommits({
+    slotStagingRoot: resolveSlotFinalizeStagingRoot(playRoot, resolvedSlotId),
+    mutableRoot: path.join(playRoot, 'slots', resolvedSlotId, 'game_data')
+  });
 }

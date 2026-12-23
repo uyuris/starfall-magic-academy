@@ -136,6 +136,7 @@ export async function sellEquipmentInstance({ root, storage, instance_id } = {})
 
   const transaction = await consumeInventoryItems({
     root: api.paths.projectRoot,
+    storage: api,
     itemCosts: [],
     moneyCost: 0,
     moneyReward: sellPrice,

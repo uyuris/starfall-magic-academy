@@ -5,6 +5,11 @@ import {
   CHARACTER_AFFINITY_MIN
 } from './affinityConstants.mjs';
 
+// applied_affinity_conversation_ids holds two kinds of idempotency keys: the plain id of a finalized conversation, and
+// the plain id with this suffix for the gift handed over in a conversation (finalized or not). A conversation id never
+// contains '#', so the suffix alone tells them apart.
+export const GIFT_AFFINITY_KEY_SUFFIX = '#gift';
+
 function resolveAffinityCharacterActor(characterId) {
   const actor = resolveDialogueActor(characterId);
   if (actor.kind !== 'character') {
@@ -60,6 +65,12 @@ export function normalizeCharacterAffinityFile(affinityFile, characterId) {
     affinity: affinityFile.affinity,
     applied_affinity_conversation_ids: appliedIds
   };
+}
+
+// The ids of the conversations finalized with this character, once each: the gift keys are left out, so a conversation
+// that only has a gift (in progress or interrupted) is not among them.
+export function finalizedConversationIds(affinityFile) {
+  return affinityFile.applied_affinity_conversation_ids.filter((id) => !id.endsWith(GIFT_AFFINITY_KEY_SUFFIX));
 }
 
 export function parseAffinityDeltaAnswer(answer) {

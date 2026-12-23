@@ -21,7 +21,7 @@
 }
 
 /* 深夜銀パネル: each debug panel is a deep-night silver panel with a starlight hairline sitting directly on the
-   night ground (no shell / app-card wrapper). The dense monospace dev readouts keep their own inner scroll. */
+   night ground (no shell wrapper). The dense monospace dev readouts keep their own inner scroll. */
 .debug-panel {
   max-height: 648px;
   overflow: auto;
@@ -64,7 +64,7 @@
    画面全体が深夜銀の地になり、その上に密度の高いデバッグパネルが直接載る（背景の上に大ウィンドウを置く
    shell 外殻は無い・全画面直接）。#debug-screen スコープの CSS は var(--meta-*) のみ消費（literal 色 pin なし・
    test-by-token）。--meta-* は #debug-screen 自身のスコープで宣言済み（共有トークンブロック）。recolor は
-   #debug-screen スコープに限定し、共有 .app-card / .primary-action / .danger-action には波及しない。 */
+   #debug-screen スコープに限定し、共有 .primary-action / .danger-action には波及しない。 */
 .layout:has(#debug-screen.active) {
   box-sizing: border-box;
   height: 100%;

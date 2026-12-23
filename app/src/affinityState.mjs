@@ -19,6 +19,8 @@ export {
 export {
   characterAffinityPath,
   defaultCharacterAffinityFile,
+  finalizedConversationIds,
+  GIFT_AFFINITY_KEY_SUFFIX,
   normalizeCharacterAffinityFile,
   parseAffinityDeltaAnswer
 } from './affinitySchema.mjs';

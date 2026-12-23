@@ -1,16 +1,9 @@
-.training-legacy-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(340px, 0.9fr);
-  gap: 16px;
-  align-items: start;
-}
-
 /* ── 棚の画面（購買・採取・鍛錬） ──────────────────────────────────────────────────────────────────────────
    三つの画面は一つの層の組み方を分け合う: 地（入るときの待機幕と同じ絵を画面いっぱいに敷く・src は app.js が一か所から入れる）と
    上下の縁だけの沈め、左上の場所の名（placeHeading.css の .place-heading）、右上の値と戻るアイコン、選ぶもの（円か板＋その下の名と値）、菱形の数の印、字の下の温墨の
    楕円。色は三画面で一組の昼のトークン（琥珀と象牙）。 */
 :root {
-  /* 購買の地の縦位置（学院マップの覗きから購買へ沈むときも、覗きの絵がこの位置へ寄る・academyMapLayer.css）。 */
+  /* 購買の地の縦位置（学園マップの覗きから購買へ沈むときも、覗きの絵がこの位置へ寄る・academyMapLayer.css）。 */
   --shop-ground-position: 50% 62%;
 }
 
@@ -122,7 +115,7 @@
   background: var(--shelf-grade-training);
 }
 
-/* 購買の地の縦位置。購買の沈め（.shop-grade）は、学院マップの覗きから購買へ移るあいだに覗きの絵の上で
+/* 購買の地の縦位置。購買の沈め（.shop-grade）は、学園マップの覗きから購買へ移るあいだに覗きの絵の上で
    同じ沈めが満ちる（academyMapLayer.js）ので、沈みきった覗きの絵がそのまま購買の地になる。 */
 .shop-screen .shelf-ground { object-position: var(--shop-ground-position); }
 
@@ -226,4 +219,3 @@
 @media (prefers-reduced-motion: reduce) {
   .shelf-screen.active > :is(.place-heading, .shelf-cluster, .shop-shelves, .shop-satchel, .gathering-spots, .academy-training-params, .academy-training-drills) { animation: none; }
 }
-

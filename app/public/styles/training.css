@@ -186,190 +186,32 @@
 }
 
 :root {
-  --training-legacy-border: rgb(211 180 105 / 0.24);
-  --training-legacy-border-strong: rgb(211 180 105 / 0.35);
-  --training-legacy-border-hover: rgb(211 180 105 / 0.78);
-  --training-legacy-border-complete: rgb(211 180 105 / 0.66);
-  --training-legacy-bg-card: rgb(7 11 20 / 0.34);
-  --training-legacy-bg-img: rgb(7 11 20 / 0.58);
-  --training-legacy-bg-weekday: rgb(7 11 20 / 0.42);
-  --training-legacy-border-weekday: rgb(150 212 255 / 0.42);
-  --training-legacy-border-progress: rgb(182 200 145 / 0.34);
-  --training-legacy-option-bg:
-    radial-gradient(circle at 16% 20%, rgb(211 180 105 / 0.18), transparent 36%),
-    linear-gradient(180deg, rgb(239 230 207 / 0.13), rgb(35 49 77 / 0.68));
-  --training-legacy-panel-bg:
-    radial-gradient(circle at 14% 8%, rgb(211 180 105 / 0.16), transparent 36%),
-    linear-gradient(180deg, rgb(239 230 207 / 0.09), rgb(7 11 20 / 0.64));
-  --training-legacy-img-shadow: inset 0 0 0 1px rgb(255 250 240 / 0.22), 0 12px 24px rgb(0 0 0 / 0.24);
-  --training-legacy-hover-shadow: 0 16px 34px rgb(0 0 0 / 0.25);
-  --training-legacy-panel-shadow: 0 18px 52px rgb(0 0 0 / 0.28);
-  --training-legacy-effect-bg: rgb(255 250 240 / 0.08);
-  --training-legacy-decrease: #f0a7a7;
-  --training-legacy-overlay-border: rgb(211 180 105 / 0.62);
-  --training-legacy-overlay-bg:
+  --training-base-border-complete: rgb(211 180 105 / 0.66);
+  --training-base-bg-card: rgb(7 11 20 / 0.34);
+  --training-base-bg-weekday: rgb(7 11 20 / 0.42);
+  --training-base-border-weekday: rgb(150 212 255 / 0.42);
+  --training-base-border-progress: rgb(182 200 145 / 0.34);
+  --training-base-overlay-border: rgb(211 180 105 / 0.62);
+  --training-base-overlay-bg:
     radial-gradient(circle at 30% 10%, rgb(255 245 190 / 0.28), transparent 38%),
     rgb(13 19 31 / 0.92);
-  --training-legacy-overlay-shadow: 0 24px 80px rgb(0 0 0 / 0.48), 0 0 42px rgb(211 180 105 / 0.26);
-  --training-legacy-transition-bg:
+  --training-base-overlay-shadow: 0 24px 80px rgb(0 0 0 / 0.48), 0 0 42px rgb(211 180 105 / 0.26);
+  --training-base-transition-bg:
     radial-gradient(circle at 50% 42%, rgb(255 247 210 / 0.22), transparent 18%),
     linear-gradient(180deg, rgb(8 12 24 / 0), rgb(8 12 24 / 0.72) 46%, rgb(255 230 172 / 0.14));
-  --training-legacy-transition-shadow: 0 8px 30px rgb(0 0 0 / 0.58);
+  --training-base-transition-shadow: 0 8px 30px rgb(0 0 0 / 0.58);
 }
 
 #academy-training-screen [hidden] {
   display: none;
 }
 
-.training-hero {
-  align-items: stretch;
-}
-
-.academy-map-status-card.training-turn-summary {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 8px;
-}
-
-.training-grid {
-  grid-template-columns: minmax(0, 1.25fr) minmax(340px, 0.75fr);
-  height: min(720px, calc(var(--stage-h) - 220px));
-  min-height: 0;
-}
-
-.money-display {
-  margin: 0 0 14px;
-  color: var(--accent-gold);
-  font-size: var(--fs-lg);
-  font-weight: 700;
-}
-
-.economy-item-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 12px;
-}
-
-.economy-item-card {
-  display: grid;
-  gap: 8px;
-  border: 1px solid var(--training-legacy-border);
-  border-radius: 16px;
-  padding: 14px;
-  background: var(--training-legacy-bg-card);
-}
-
-.economy-item-card strong,
-.economy-item-card p,
-.economy-item-card small,
-.economy-empty {
-  margin: 0;
-}
-
-.economy-item-card p,
-.economy-empty {
-  color: var(--text-subtle);
-  line-height: 1.55;
-}
-
-.economy-item-card small {
-  color: var(--eyebrow);
-}
-
-.training-options {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 10px;
-  max-height: 100%;
-  overflow: auto;
-  padding-top: 14px;
-  padding-right: 4px;
-}
-
-.training-option-card {
-  position: relative;
-  display: grid;
-  grid-template-rows: auto 1fr;
-  align-items: stretch;
-  gap: 10px;
-  text-align: left;
-  border-radius: 22px;
-  padding: 10px;
-  overflow: hidden;
-  background: var(--training-legacy-option-bg);
-  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
-}
-
-.training-card-image {
-  width: 100%;
-  aspect-ratio: 16 / 10;
-  object-fit: cover;
-  border-radius: 16px;
-  background: var(--training-legacy-bg-img);
-  box-shadow: var(--training-legacy-img-shadow);
-}
-
-.training-option-card:hover:not(:disabled) {
-  transform: translateY(-2px);
-  border-color: var(--training-legacy-border-hover);
-  box-shadow: var(--training-legacy-hover-shadow);
-}
-
-.training-card-body {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-.training-option-card strong {
-  color: var(--text);
-  font-size: var(--fs-body);
-}
-
-.training-effect-preview {
-  color: var(--accent-gold);
-  font-size: var(--fs-quiet);
-}
-
-.training-weekday-bonus {
-  color: var(--text-cool);
-  font-size: var(--fs-xs);
-  font-weight: 700;
-}
-
-.training-option-card small {
-  color: var(--text-subtle);
-  line-height: 1.5;
-}
-
-.training-panel {
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid var(--training-legacy-border-strong);
-  background: var(--training-legacy-panel-bg);
-  box-shadow: var(--training-legacy-panel-shadow);
-}
-
-.training-title-row {
-  margin-top: 0;
-}
-
-.training-turn-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
 .training-weekday {
   margin: 0;
   padding: 8px 12px;
-  border: 1px solid var(--training-legacy-border-weekday);
+  border: 1px solid var(--training-base-border-weekday);
   border-radius: 999px;
-  background: var(--training-legacy-bg-weekday);
+  background: var(--training-base-bg-weekday);
   color: var(--text-cool);
   font-weight: 800;
 }
@@ -383,65 +225,16 @@
 .training-progress {
   margin: 0;
   padding: 8px 12px;
-  border: 1px solid var(--training-legacy-border-progress);
+  border: 1px solid var(--training-base-border-progress);
   border-radius: 999px;
-  background: var(--training-legacy-bg-card);
+  background: var(--training-base-bg-card);
   color: var(--eyebrow);
   font-weight: 700;
 }
 
 .training-progress.completed {
   color: var(--accent-gold);
-  border-color: var(--training-legacy-border-complete);
-}
-
-.training-status-panel {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-}
-
-.training-player-parameters {
-  margin-top: 12px;
-  min-height: 0;
-  overflow: auto;
-}
-
-.training-result {
-  margin-top: 16px;
-  padding: 14px;
-  border: 1px solid var(--training-legacy-border);
-  border-radius: 16px;
-  background: var(--training-legacy-bg-card);
-  color: var(--text-subtle);
-}
-
-.training-result h4 {
-  margin: 0 0 10px;
-  color: var(--text);
-}
-
-.training-effect-list {
-  display: grid;
-  gap: 8px;
-}
-
-.training-effect {
-  margin: 0;
-  padding: 7px 9px;
-  border-radius: 12px;
-  background: var(--training-legacy-effect-bg);
-}
-
-.training-effect.increase {
-  color: var(--eyebrow);
-}
-
-.training-effect.decrease {
-  color: var(--training-legacy-decrease);
-}
-
-.training-effect.no-change {
-  color: var(--text-subtle);
+  border-color: var(--training-base-border-complete);
 }
 
 .training-effect-overlay {
@@ -453,16 +246,16 @@
   opacity: 0;
   pointer-events: none;
   padding: 18px 26px;
-  border: 1px solid var(--training-legacy-overlay-border);
+  border: 1px solid var(--training-base-overlay-border);
   border-radius: 999px;
-  background: var(--training-legacy-overlay-bg);
+  background: var(--training-base-overlay-bg);
   color: var(--text-strong);
   --result-serif: var(--runtime-reading-font);
   font-family: var(--runtime-reading-font);
   font-size: var(--fs-lg);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  box-shadow: var(--training-legacy-overlay-shadow);
+  box-shadow: var(--training-base-overlay-shadow);
 }
 
 /* 結果の光の能力上昇の列（resultType.css）は光の中央に寄せて並べる。 */
@@ -490,12 +283,12 @@
   opacity: 0;
   pointer-events: none;
   padding: 24px;
-  background: var(--training-legacy-transition-bg);
+  background: var(--training-base-transition-bg);
   color: var(--text-strong);
   font-size: var(--fs-xl);
   font-weight: 900;
   text-align: center;
-  text-shadow: var(--training-legacy-transition-shadow);
+  text-shadow: var(--training-base-transition-shadow);
 }
 
 .training-day-transition.visible {
@@ -509,10 +302,8 @@
   100% { opacity: 0; filter: brightness(1.24) blur(0); transform: scale(1.01); }
 }
 
-/* Amber recolor of the shared training overlays for the 鍛錬 screen only: the burst and the day-passage
-   sweep read as amber lamplight rather than the legacy night glow. Static tint only — the shared
-   position/animation on .training-effect-overlay / .training-day-transition stays authoritative, so the
-   legacy #training-screen overlays are untouched. */
+/* Amber color of the training overlays: the burst and the day-passage sweep read as amber lamplight.
+   Static tint only — position and animation belong to .training-effect-overlay / .training-day-transition. */
 #academy-training-screen .training-effect-overlay {
   --result-ink-dim: var(--shelf-ink-dim);
   border-color: var(--training-line-strong);
@@ -526,4 +317,3 @@
   color: var(--training-ink-strong);
   text-shadow: 0 4px 18px var(--training-shadow);
 }
-

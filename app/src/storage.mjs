@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, promises as fs } from 'node:fs';
+import { readFileSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { createRuntimePaths, defaultRuntimePaths, runtimePathsManifestFilename } from './runtimePaths.mjs';
@@ -48,53 +48,19 @@ function loadRuntimePathsManifest(projectRoot) {
   }
 }
 
-function findNearestRuntimePathsManifest(startRoot) {
-  let current = path.resolve(startRoot);
-  while (true) {
-    const manifest = loadRuntimePathsManifest(current);
-    if (manifest) return { projectRoot: current, manifest };
-    const parent = path.dirname(current);
-    if (parent === current) return null;
-    current = parent;
+// A save slot holds only its play records (game_data); the authored side is always the running app's. A slot is
+// therefore opened with its project root as `root` and itself as `slotRoot`, never as a root of its own.
+function assertNotSaveSlotRoot(resolvedRoot) {
+  const slotsRoot = path.dirname(resolvedRoot);
+  if (path.basename(resolvedRoot).startsWith('slot_') && path.basename(slotsRoot) === 'slots' && path.basename(path.dirname(slotsRoot)) === 'play') {
+    throw new Error(`a save slot is not a storage root (open it with createSlotStorageApi): ${resolvedRoot}`);
   }
 }
 
 function normalizePaths({ root, ...paths } = {}) {
   const explicitProjectRoot = root ?? paths.projectRoot;
   const resolvedProjectRoot = path.resolve(explicitProjectRoot ?? defaultRuntimePaths.projectRoot);
-  const legacyGameDataRoot = path.join(resolvedProjectRoot, 'game_data');
-  const useLegacyProjectLayout = root != null && existsSync(legacyGameDataRoot);
-  if (useLegacyProjectLayout) {
-    const inheritedRuntime = findNearestRuntimePathsManifest(resolvedProjectRoot);
-    if (inheritedRuntime) {
-      const { manifest } = inheritedRuntime;
-      const resourceRoot = path.resolve(paths.resourceRoot ?? manifest.resourceRoot);
-      return {
-        projectRoot: resolvedProjectRoot,
-        configRoot: path.resolve(paths.configRoot ?? manifest.configRoot),
-        definitionsRoot: path.resolve(paths.definitionsRoot ?? manifest.definitionsRoot),
-        seedsRoot: path.resolve(paths.seedsRoot ?? manifest.seedsRoot),
-        mutableRoot: legacyGameDataRoot,
-        characterContentRoot: path.resolve(paths.characterContentRoot ?? manifest.characterContentRoot),
-        creatureContentRoot: path.resolve(paths.creatureContentRoot ?? manifest.creatureContentRoot ?? path.join(resourceRoot, 'content/creatures')),
-        canonicalAssetsRoot: path.resolve(paths.canonicalAssetsRoot ?? manifest.canonicalAssetsRoot),
-        publicRoot: path.resolve(paths.publicRoot ?? manifest.publicRoot),
-        resourceRoot
-      };
-    }
-    return {
-      projectRoot: resolvedProjectRoot,
-      configRoot: path.join(resolvedProjectRoot, 'app', 'config'),
-      definitionsRoot: legacyGameDataRoot,
-      seedsRoot: legacyGameDataRoot,
-      mutableRoot: legacyGameDataRoot,
-      characterContentRoot: path.join(legacyGameDataRoot, 'characters'),
-      creatureContentRoot: path.join(legacyGameDataRoot, 'creatures'),
-      canonicalAssetsRoot: path.join(resolvedProjectRoot, 'assets', 'canonical'),
-      publicRoot: path.join(resolvedProjectRoot, 'app', 'public'),
-      resourceRoot: resolvedProjectRoot
-    };
-  }
+  assertNotSaveSlotRoot(resolvedProjectRoot);
   const manifest = loadRuntimePathsManifest(resolvedProjectRoot);
   if (manifest) {
     const resourceRoot = path.resolve(paths.resourceRoot ?? manifest.resourceRoot);
@@ -316,9 +282,15 @@ function resolveLegacyWritePath(paths, relativePath) {
   return resolveWithinBase(paths.projectRoot, relativePath);
 }
 
+// Opens the storage of `root`: the authored side and the play records it resolves to. With `slotRoot`, the authored
+// side stays that of `root` and the play records are those of that save slot.
 export function createStorageApi(options = {}) {
-  const { root, paths = {}, readOperationHooks = {}, requireRoutingReadScope = false } = options;
-  const resolvedPaths = normalizePaths(root == null ? paths : { root, ...paths });
+  const { root, slotRoot = null, paths = {}, readOperationHooks = {}, requireRoutingReadScope = false } = options;
+  if (slotRoot != null && root == null) throw new Error('slotRoot requires the root whose authored side it is read with');
+  const rootPaths = normalizePaths(root == null ? paths : { root, ...paths });
+  const resolvedPaths = slotRoot == null
+    ? rootPaths
+    : { ...rootPaths, projectRoot: path.resolve(slotRoot), mutableRoot: path.resolve(slotRoot, 'game_data') };
 
   async function readJsonFile(relativePath, fullPath) {
     await routingReadPreFence({ fullPath, storagePaths: resolvedPaths, requireScope: requireRoutingReadScope });
@@ -333,13 +305,14 @@ export function createStorageApi(options = {}) {
   // A character's profile is the authored profile with the slot's play-changed parameters laid over it, so
   // authored persona edits reach every slot while a boost stays in the slot that earned it. A slot that still
   // holds a whole profile copy (the previous slot form) is refused rather than read past.
-  async function readCharacterProfile(relativePath, characterId) {
+  // `readAuthored` supplies the authored profile, so a caller that holds it reads only what the slot adds.
+  async function readCharacterProfile(characterId, readAuthored) {
     const authoredPath = resolveAuthoredCharacterProfilePath(resolvedPaths, characterId);
     const slotProfilePath = resolveSlotCharacterProfilePath(resolvedPaths, characterId);
     if (slotProfilePath !== authoredPath && await pathExists(slotProfilePath)) {
       throw new Error(`slot holds a whole character profile copy, which this build does not read; a slot keeps only game_data/characters/${characterId}/parameters.json: ${slotProfilePath}`);
     }
-    const profile = await readJsonFile(relativePath, authoredPath);
+    const profile = await readAuthored();
     const parametersRelativePath = `game_data/characters/${characterId}/parameters.json`;
     const parametersPath = resolveLegacyWritePath(resolvedPaths, parametersRelativePath);
     let slotParameters;
@@ -354,7 +327,9 @@ export function createStorageApi(options = {}) {
 
   async function readJson(relativePath) {
     const characterId = characterIdOfProfilePath(relativePath);
-    if (characterId) return await readCharacterProfile(relativePath, characterId);
+    if (characterId) {
+      return await readCharacterProfile(characterId, () => readJsonFile(relativePath, resolveAuthoredCharacterProfilePath(resolvedPaths, characterId)));
+    }
     return await readJsonFile(relativePath, await resolveLegacyReadPath(resolvedPaths, relativePath));
   }
 
@@ -461,6 +436,7 @@ export function createStorageApi(options = {}) {
     readJson,
     readJsonIfExists,
     writeJson,
+    readCharacterProfile,
     readAuthoredCharacterProfile,
     writeAuthoredCharacterProfile,
     readCharacter,

@@ -2,8 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { createStorageApi } from './storage.mjs';
-import { ensureCreatureMutableSurface, writeRuntimePathsManifest } from './runtimeSlotBootstrap.mjs';
-import { runtimePathsManifestFilename } from './runtimePaths.mjs';
+import { ensureCreatureMutableSurface } from './runtimeSlotBootstrap.mjs';
 import { faceExpressions } from './faceExpressions.mjs';
 import { normalizeParameters, magicParameterDefinitions, abilityParameterDefinitions } from './parameters.mjs';
 
@@ -259,14 +258,6 @@ export async function listCreatureEncounterSummaries({ root, authoringRoot = roo
 
 export async function ensureCreatureStorage({ root, authoringRoot = root, creatureId }) {
   const index = creatureIndexFromId(creatureId);
-  if (path.resolve(root) !== path.resolve(authoringRoot)) {
-    const manifestPath = path.join(root, runtimePathsManifestFilename);
-    const hasRuntimeManifest = await fs.access(manifestPath).then(() => true).catch(() => false);
-    if (!hasRuntimeManifest) {
-      await fs.mkdir(path.join(root, 'game_data'), { recursive: true });
-      await writeRuntimePathsManifest({ root, sourceRoot: authoringRoot, mutableRoot: path.join(root, 'game_data') });
-    }
-  }
   const profile = await loadCreatureProfile({ root, authoringRoot, index });
   const { flags, skills } = await ensureCreatureMutableSurface({ root, creatureId: creatureIdForIndex(index) });
   return { profile, flags, skills };

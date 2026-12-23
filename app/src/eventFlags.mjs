@@ -3,6 +3,7 @@ import { normalizeStageFlagJudgment } from './stageFlags.mjs';
 import { loadInventory } from './economy.mjs';
 import { selectRandomLocationSituation } from './fieldRuntime.mjs';
 import { isSelectableCharacterId } from './characterCatalog.mjs';
+import { rememberAcademyMapConversationStart } from './routingUnstartedWeek.mjs';
 
 export const EVENT_FLAG_DEFINITIONS_PATH = 'game_data/event_flags.json';
 
@@ -112,9 +113,11 @@ function normalizeParticipantOverrideJudgment(participantOverrideJudgment) {
 }
 
 export async function loadEventFlags({ root }) {
-  const file = await readJsonIfExists(root, EVENT_FLAG_DEFINITIONS_PATH);
+  const storage = storageApiFor(root);
+  const file = await storage.readJsonIfExists(EVENT_FLAG_DEFINITIONS_PATH);
+  if (file === null) throw new Error(`event flag definitions file is missing: ${await storage.resolveReadPath(EVENT_FLAG_DEFINITIONS_PATH)}`);
   return {
-    flags: (file?.flags ?? []).map((flag) => ({
+    flags: (file.flags ?? []).map((flag) => ({
       id: String(flag.id ?? ''),
       label: flag.label ?? flag.title ?? flag.id ?? '',
       condition: flag.condition ?? '',
@@ -516,9 +519,8 @@ export async function getEventFlagStatus({ root }) {
 // partnerCharacterId: the counterpart of an event whose interaction.partner is 'stage_occupant' (the caller chose
 // one student present at the event's location). It is required for such an event and refused for every other
 // event — a fixed or source-derived counterpart is never replaced, and a missing one is never filled in.
-export async function startEventFlagInteraction({ root, flagId, screen = 'interaction', random = Math.random, keepCurrentLocation = false, partnerCharacterId = null }) {
+export async function startEventFlagInteraction({ root, flagId, random = Math.random, keepCurrentLocation = false, partnerCharacterId = null }) {
   if (!root) throw new Error('root is required');
-  const nextScreen = screen === 'academy-conversation-session' ? 'academy-conversation-session' : 'interaction';
   const definitions = await loadEventFlags({ root });
   const [state, inventory, locations] = await Promise.all([
     readJsonIfExists(root, 'game_data/runtime_state.json', { global_flags: {} }),
@@ -556,7 +558,7 @@ export async function startEventFlagInteraction({ root, flagId, screen = 'intera
       auto_ready: true
     };
   }
-  next.current_screen = nextScreen;
+  next.current_screen = 'interaction';
   if (!keepCurrentLocation) {
     next.current_location_id = readyFlag.interaction.location_id;
     next.current_location_visible_situation = selectRandomLocationSituation({ location, random }) ?? next.current_location_visible_situation ?? null;
@@ -582,6 +584,7 @@ export async function startEventFlagInteraction({ root, flagId, screen = 'intera
     opening_context: readyFlag.interaction.opening_context
   };
   await writeJson(root, 'game_data/runtime_state.json', next);
+  rememberAcademyMapConversationStart({ root, before: state, after: next });
   return {
     event_flag: readyFlag,
     character_id: characterId,

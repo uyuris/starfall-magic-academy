@@ -56,7 +56,7 @@ async function buildRecentConversationContext({ storage, state }) {
     // branch above: validator with `accepted_memory[0].text` → the memory text verbatim; validator with an empty
     // `accepted_memory` → explicit null (`conversation_without_memory` counterpart, rendered as the "新しい記憶なし"
     // fallback line); missing validator log → fail fast (the finalizer writes all three validator logs inside the
-    // same atomic promotion as the pointer, so a pointer targeting a missing validator is genuine corruption).
+    // same save.commit as the pointer, so a pointer targeting a missing validator is genuine corruption).
     if (pointer.summary_source.validator_log_paths.length !== pointer.participants.length) {
       throw new Error(
         `unconsumed_routing_conversation lounge pointer participant/validator count mismatch for conversation: ${pointer.conversation_id}`
@@ -104,9 +104,9 @@ async function buildRecentConversationContext({ storage, state }) {
       memories
     };
   }
-  // A 1:1 pointer reads its participant identity directly from the pointer (populated by the finalizer's atomic
-  // promotion) and its recent memory from the pointer's summary_source. Finalization writes the validator log
-  // unconditionally BEFORE the state pointer is written in the same atomic promotion, so the validator log MUST
+  // A 1:1 pointer reads its participant identity directly from the pointer (populated in the save.commit that applies
+  // the finalization) and its recent memory from the pointer's summary_source. Finalization writes the validator log
+  // unconditionally BEFORE the state pointer is written in the same save.commit, so the validator log MUST
   // exist when a pointer targets it. Missing validator here is corruption, not an unfinalized-opening case.
   const [participant] = pointer.participants;
   if (!participant) throw new Error(`unconsumed_routing_conversation.participants is empty for 1:1 pointer: ${pointer.conversation_id}`);

@@ -73,7 +73,7 @@ const ARENA_VOICE_OPENING_ANGLES = Object.freeze([
   '客席のどよめきと熱気',
   '場内に満ちていく魔力の気配',
   'この番付で向き合うことの重み',
-  '試合を見守る学院の者たちの眼差し'
+  '試合を見守る学園の者たちの眼差し'
 ]);
 const ARENA_VOICE_OPENING_SHAPES = Object.freeze([
   '名を文の頭に置いて語り出す',
@@ -119,8 +119,8 @@ function requireNonEmptyString(value, label) {
 
 // ----- shared prompt fragments -----
 
-const ARENA_VOICE_ROLE = 'あなたは魔法学院の闘技会の場内の語り手である。';
-const ARENA_ANNOUNCE_ROLE = 'あなたは魔法学院の闘技会の場内アナウンスの地の文を綴る。';
+const ARENA_VOICE_ROLE = 'あなたは魔法学園の闘技会の場内の語り手である。';
+const ARENA_ANNOUNCE_ROLE = 'あなたは魔法学園の闘技会の場内アナウンスの地の文を綴る。';
 
 // The 世界整合ガード行: the anachronism guard followed by the shared canon guard.
 const ARENA_WORLD_GUARD_LINE = `- 実在の地名・人名・歴史、現代語・外来語、現代の器具や単位を混ぜない。${WORLD_CANON_GUARD_CLAUSE}`;

@@ -26,10 +26,48 @@ export function sendSseEvent(res, event, data) {
   res.write(`data: ${JSON.stringify(data)}\n\n`);
 }
 
-export async function readBody(req) {
+// A violation the request alone shows: answered 400 with `errorCode` as its error_code.
+export function requestInputError(message, errorCode) {
+  const error = new Error(message);
+  error.statusCode = 400;
+  error.errorCode = errorCode;
+  return error;
+}
+
+// The request body as a JSON object; an empty body is {}. A route whose contract names its own code for a body that is
+// not an object passes it as `notObjectErrorCode`.
+export async function readBody(req, { notObjectErrorCode = 'request_body_not_object' } = {}) {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const text = Buffer.concat(chunks).toString('utf8');
   if (!text) return {};
-  return JSON.parse(text);
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw requestInputError('リクエストJSONの形式が不正です。', 'request_json_malformed');
+  }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw requestInputError('リクエストJSONはオブジェクトで指定してください。', notObjectErrorCode);
+  }
+  return body;
+}
+
+function malformedUrlError() {
+  return requestInputError('リクエストURLの形式が不正です。', 'request_url_malformed');
+}
+
+export function parseRequestUrl(req) {
+  const base = `http://${req.headers.host}`;
+  if (!URL.canParse(req.url, base)) throw malformedUrlError();
+  return new URL(req.url, base);
+}
+
+// Decodes one percent-encoded part of the request path.
+export function decodeUrlPart(encoded) {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    throw malformedUrlError();
+  }
 }

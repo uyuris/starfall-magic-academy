@@ -16,6 +16,6 @@
 //     title and footnote prompts use it where a full body prompt would be too much and no prompt would
 //     let a title drift into a generic fantasy world.
 
-export const WORLD_CANON_GUARD_CLAUSE = 'この世界の成り立ち（魔法の力がどこから来るのか・学院がなぜその地に建つのか）については、この世界に伝わる定説と食い違う断定を足さない。';
+export const WORLD_CANON_GUARD_CLAUSE = 'この世界の成り立ち（魔法の力がどこから来るのか・学園がなぜその地に建つのか）については、この世界に伝わる定説と食い違う断定を足さない。';
 
-export const WORLD_CANON_ANCHOR_LINE = `この世界は、古くから魔法の営みが続いてきた学院を中心とする世界である。${WORLD_CANON_GUARD_CLAUSE}`;
+export const WORLD_CANON_ANCHOR_LINE = `この世界は、古くから魔法の営みが続いてきた学園を中心とする世界である。${WORLD_CANON_GUARD_CLAUSE}`;

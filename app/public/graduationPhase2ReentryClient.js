@@ -1,16 +1,14 @@
 import { ROUTING_PERSONA_CHARACTER_ID } from './routingFinalizeClient.js';
 
-// The persisted current_screen an in-flight graduation phase 2 conversation can hold on entry: the daytime
-// event surface ('interaction') or the legacy conversation session screen. Any other value under the in-flight
-// predicate is a backend data-integrity error (fail-fast), never coerced to a default. Mirrors the backend
-// GRADUATION_PHASE2_ENTRY_SCREENS closed set (server/playModeRouting.mjs).
-export const GRADUATION_PHASE2_REENTRY_SCREENS = Object.freeze(['interaction', 'academy-conversation-session']);
+// The persisted current_screen an in-flight graduation phase 2 conversation holds on entry: the daytime event surface.
+// Any other value is a data-integrity error (fail-fast), never coerced to a default.
+export const GRADUATION_PHASE2_REENTRY_SCREEN = 'interaction';
 
 // Read + validate the in-flight graduation phase-2 re-entry contract carried on a POST /api/slots/load or
 // GET /api/slots response (server/playModeRouting.mjs resolveGraduationPhase2Reentry). Returns null when the
 // slot is not mid-phase-2 (the frontend then follows the ordinary hub / post-content landing). A present
 // contract is fully shape-checked with no silent / default fallback: character_id (non-empty string), screen
-// (closed set), last_conversation_id (non-empty string | null), is_guide_persona (boolean that must equal
+// ('interaction'), last_conversation_id (non-empty string | null), is_guide_persona (boolean that must equal
 // character_id === the routing persona id), and routing_persona_visual present iff the guide persona (the
 // backend attaches the persona summary only for the 案内人 / lina phase 2; a candidate character_### carries
 // none). A missing or malformed field is a real contract violation and throws — it is never read as non-phase-2.
@@ -24,8 +22,8 @@ export function parseGraduationPhase2Reentry(result, source) {
   if (typeof character_id !== 'string' || character_id === '') {
     throw new Error(`${source}: graduation_phase2_reentry.character_id must be a non-empty string: ${JSON.stringify(character_id)}`);
   }
-  if (!GRADUATION_PHASE2_REENTRY_SCREENS.includes(screen)) {
-    throw new Error(`${source}: graduation_phase2_reentry.screen is outside the closed set: ${JSON.stringify(screen)}`);
+  if (screen !== GRADUATION_PHASE2_REENTRY_SCREEN) {
+    throw new Error(`${source}: graduation_phase2_reentry.screen must be ${JSON.stringify(GRADUATION_PHASE2_REENTRY_SCREEN)}: ${JSON.stringify(screen)}`);
   }
   if (last_conversation_id !== null && (typeof last_conversation_id !== 'string' || last_conversation_id === '')) {
     throw new Error(`${source}: graduation_phase2_reentry.last_conversation_id must be a non-empty string or null: ${JSON.stringify(last_conversation_id)}`);

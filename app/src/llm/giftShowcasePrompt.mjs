@@ -90,7 +90,7 @@ const INPUT_KEYS_BY_KIND = Object.freeze({
 const PIECE_KEYS = ['title', 'direction', 'subject', 'inspiration'];
 const AXIS_KEYS = ['label', 'description'];
 const INSPIRATION_KEYS = ['kind', 'characterName', 'summary', 'week'];
-const INSPIRATION_KIND_LABELS = Object.freeze({ bookmark: '会話の栞', memory: '学院生との記憶' });
+const INSPIRATION_KIND_LABELS = Object.freeze({ bookmark: '会話の栞', memory: '学園生との記憶' });
 const CREATURE_KEYS = ['speciesName', 'speciesFlavor', 'nickname', 'mutationName'];
 const BOOK_KEYS = ['title', 'category', 'text'];
 const BOOK_KEYS_WITH_READ_WEEK = [...BOOK_KEYS, 'readWeek'];
@@ -287,7 +287,7 @@ function buildLibraryBookContext(characterName, book) {
     `- 本の題: ${title}`,
     `- 本の分類: ${category}`
   ];
-  if (hasReadWeek) lines.push(`- 主人公がこの本を読んだ時期: 学院で過ごした第${readWeekNumber}週`);
+  if (hasReadWeek) lines.push(`- 主人公がこの本を読んだ時期: 学園で過ごした第${readWeekNumber}週`);
   lines.push(
     excerpted ? '- 本の中身（主人公が読んだ文面の、冒頭からの抜粋）:' : '- 本の中身（主人公が読んだ文面）:',
     ...textLines,

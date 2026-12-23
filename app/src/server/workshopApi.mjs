@@ -1,9 +1,8 @@
-import { resolvePostContentScreen } from '../playMode.mjs';
+import { ROUTING_HUB_SCREEN } from '../playMode.mjs';
 import { buildWorkshopArrivalView, executeWorkshopCraft, executeWorkshopReforge } from '../routingWorkshop.mjs';
 import { normalizeCraftInscription } from '../llm/craftNaming.mjs';
-import { ROUTING_CONTENT_RESULT_STATE_KEY } from '../routingContentResult.mjs';
 import { isRoutingContentResultOfThisWeek } from '../graduationEnding.mjs';
-import { createStorageApi } from '../storage.mjs';
+import { captureSave, runExclusiveGeneration } from './conversationTurnExclusion.mjs';
 
 const ROUTES = new Set([
   'GET /api/workshop',
@@ -34,9 +33,6 @@ function requiredRecipeId(value) {
 }
 
 function requiredReforgeInstanceId(body) {
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
-    throw statusError('request body must be a JSON object { instance_id }', 400, { errorCode: 'WORKSHOP_REFORGE_BODY_INVALID' });
-  }
   const instanceId = body.instance_id;
   if (typeof instanceId !== 'string' || instanceId.length === 0) {
     throw statusError('instance_id is required', 400, { errorCode: 'WORKSHOP_REFORGE_INSTANCE_ID_REQUIRED' });
@@ -76,7 +72,7 @@ function optionalInscription(value) {
 // materials is the caller's 400; the LM Studio config/connection errors carry their
 // own 503. Anything else (e.g. a naming-gate violation on malformed LLM output) is a
 // genuine server-side failure and propagates to the 500 handler. Every path leaves
-// materials unconsumed (craftWithLlmNaming fails fast before completeCraft).
+// materials unconsumed (the naming writes nothing and completeCraft is atomic).
 function craftClientErrorStatus(error) {
   if (error?.statusCode === 400 || error?.statusCode === 409) return error.statusCode;
   if (error?.statusCode === 503) return 503;
@@ -103,18 +99,19 @@ export async function handleWorkshopApi({
   if (!canHandleWorkshopApiRoute(req.method, url.pathname)) return false;
   assertRoutingMode(activePlayMode);
   const root = context.activeRoot ?? context.root;
+  const save = captureSave({ root });
   // Server-authoritative exit destination for the workshop, resolved identically for
   // arrival and craft. The workshop is a stay-and-craft screen with no cost guarantee
   // (every recipe may be unaffordable), so the arrival response must already carry the
   // way out instead of the frontend hardcoding it; the craft response returns the same
   // value. In routing mode this is the routing hub.
-  const postContentScreen = resolvePostContentScreen({ mode: activePlayMode.mode, loopScreen: 'academy-map' });
+  const postContentScreen = ROUTING_HUB_SCREEN;
 
   if (req.method === 'GET' && url.pathname === '/api/workshop') {
     const arrivalView = await buildWorkshopArrivalView({ root, authoringRoot: context.root });
     // content_entered: this week's workshop content result is on the save, so the exit spends the week; until then the
     // exit is the pre-entry return that gives the week back.
-    const state = await createStorageApi({ root }).readJson('game_data/runtime_state.json');
+    const state = await save.storage.readJson('game_data/runtime_state.json');
     return sendJson(res, {
       ...arrivalView,
       content_entered: isRoutingContentResultOfThisWeek(state, 'workshop'),
@@ -126,67 +123,41 @@ export async function handleWorkshopApi({
     const body = await readBody(req);
     const recipeId = requiredRecipeId(body.recipe_id);
     const inscription = optionalInscription(body.inscription);
-    // Resolve the LM config before crafting: an unconfigured LM Studio fails fast here
-    // (503) with nothing consumed, matching the conversation requirement level.
-    const config = await resolveLmStudioConfig();
-    let result;
-    try {
-      result = await executeWorkshopCraft({
-        root,
-        recipe_id: recipeId,
-        ...(inscription !== null ? { inscription } : {}),
-        config,
-        now: new Date().toISOString()
-      });
-    } catch (error) {
-      const status = craftClientErrorStatus(error);
-      if (status) return sendJson(res, { error: error.message, ...(error.errorCode ? { error_code: error.errorCode } : {}) }, status);
-      throw error;
-    }
-
-    // The player stays in the workshop to craft again; only the content result is
-    // recorded (destructively replacing any earlier one this visit). The screen is
-    // left unchanged so multiple crafts in one visit each replace the result.
-    const storage = createStorageApi({ root });
-    const state = await storage.readJson('game_data/runtime_state.json');
-    const nextState = {
-      ...state,
-      [ROUTING_CONTENT_RESULT_STATE_KEY]: result.content_result
-    };
-    await storage.writeJson('game_data/runtime_state.json', nextState);
-    return sendJson(res, {
-      result,
-      state: nextState,
-      post_content_screen: postContentScreen
+    // The same craft asked for again while this one is at work is refused before it reads anything.
+    return await runExclusiveGeneration({ save, name: `workshop-craft:${recipeId}` }, async () => {
+      // Resolve the LM config before crafting: an unconfigured LM Studio fails fast here
+      // (503) with nothing consumed, matching the conversation requirement level.
+      const config = await resolveLmStudioConfig();
+      let crafted;
+      try {
+        crafted = await executeWorkshopCraft({
+          save,
+          recipe_id: recipeId,
+          ...(inscription !== null ? { inscription } : {}),
+          config,
+          now: new Date().toISOString()
+        });
+      } catch (error) {
+        const status = craftClientErrorStatus(error);
+        if (status) return sendJson(res, { error: error.message, ...(error.errorCode ? { error_code: error.errorCode } : {}) }, status);
+        throw error;
+      }
+      return sendJson(res, { result: crafted.result, state: crafted.state, post_content_screen: postContentScreen });
     });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/workshop/reforge') {
     assertActiveSlot(context);
-    const instanceId = requiredReforgeInstanceId(await readBody(req));
-    let result;
+    const instanceId = requiredReforgeInstanceId(await readBody(req, { notObjectErrorCode: 'WORKSHOP_REFORGE_BODY_INVALID' }));
+    let reforged;
     try {
-      result = await executeWorkshopReforge({ root, instance_id: instanceId, now: new Date().toISOString() });
+      reforged = await executeWorkshopReforge({ save, instance_id: instanceId, now: new Date().toISOString() });
     } catch (error) {
       const clientError = reforgeClientError(error);
       if (clientError) return sendJson(res, { error: error.message, error_code: clientError.errorCode }, clientError.status);
       throw error;
     }
-
-    // Same stay-and-record grammar as craft: the content result destructively replaces
-    // any earlier one this visit and current_screen is left unchanged.
-    const storage = createStorageApi({ root });
-    const state = await storage.readJson('game_data/runtime_state.json');
-    const nextState = {
-      ...state,
-      [ROUTING_CONTENT_RESULT_STATE_KEY]: result.content_result
-    };
-    await storage.writeJson('game_data/runtime_state.json', nextState);
-    return sendJson(res, {
-      result,
-      state: nextState,
-      post_content_screen: postContentScreen
-    });
+    return sendJson(res, { result: reforged.result, state: reforged.state, post_content_screen: postContentScreen });
   }
 
   return sendJson(res, { error: 'not found' }, 404);

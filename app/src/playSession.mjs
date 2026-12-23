@@ -1,11 +1,10 @@
-import { existsSync, promises as fs } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createStorageApi, writeJsonFileAtomic } from './storage.mjs';
-import { createRuntimePaths } from './runtimePaths.mjs';
+import { createRuntimePaths, runtimePathsManifestFilename } from './runtimePaths.mjs';
 import { ensureCharacterMutableSurface, resetSlotGameDataRoot, writeRuntimePathsManifest } from './runtimeSlotBootstrap.mjs';
-import { ensureSelectableCharacterStorage, isSelectableCharacterId } from './characterCatalog.mjs';
 import { normalizeParameters } from './parameters.mjs';
-import { validatePlayMode, validateRoutingPersonaVariant } from './playMode.mjs';
+import { ROUTING_PLAY_MODE, validateRoutingPersonaVariant } from './playMode.mjs';
 import { emptyLibraryCollection } from './libraryCollection.mjs';
 import { emptyConcertHallPieces } from './concertHallPieces.mjs';
 import { addRoutingOpeningEvent } from './routingOpeningEvent.mjs';
@@ -13,19 +12,8 @@ import { withSlotMutationLock } from './slotMutationLock.mjs';
 
 export const playAreaRelativeRoot = 'game_data/play';
 export const playSlotsRelativeRoot = `${playAreaRelativeRoot}/slots`;
-export const slotPlayModeMigrationCommand = 'node scripts/stamp-slot-play-mode.mjs';
-
-const sharedDefinitionEntries = [
-  'event_flags.json',
-  'locations.json',
-  'shop_catalog.json',
-  'stage_flags.json',
-  'world'
-];
 
 const SLOT_ID_PATTERN = /^slot_[A-Za-z0-9_-]+$/;
-const NUMBERED_CHARACTER_ID_PATTERN = /^character_\d{3}$/;
-const FIRST_PLAY_OPENING_MENTOR_CHARACTER_ID = 'character_001';
 
 function invalidSlotIdError(slotId) {
   const error = new Error(`invalid slotId: ${slotId}`);
@@ -35,8 +23,8 @@ function invalidSlotIdError(slotId) {
   return error;
 }
 
-function slotPlayModeMigrationError(slotId, reason, errorCode) {
-  const error = new Error(`slot ${slotId} ${reason}; run ${slotPlayModeMigrationCommand} <slot_id> <loop|routing>`);
+function slotPlayModeError(slotId, reason, errorCode) {
+  const error = new Error(`slot ${slotId} ${reason}; only a save with play_mode ${JSON.stringify(ROUTING_PLAY_MODE)} and a routing_persona_variant can be loaded`);
   error.code = errorCode;
   error.errorCode = errorCode;
   error.statusCode = 400;
@@ -52,48 +40,36 @@ export function assertValidSlotId(slotId) {
 
 export function assertValidSlotPlayMode(value, slotId) {
   if (value == null || value === '') {
-    throw slotPlayModeMigrationError(slotId, 'is missing play_mode', 'slot_play_mode_missing');
+    throw slotPlayModeError(slotId, 'is missing play_mode', 'slot_play_mode_missing');
   }
-  try {
-    return validatePlayMode(value);
-  } catch {
-    throw slotPlayModeMigrationError(slotId, `has invalid play_mode: ${JSON.stringify(value)}`, 'slot_play_mode_invalid');
+  if (value !== ROUTING_PLAY_MODE) {
+    throw slotPlayModeError(slotId, `has unsupported play_mode ${JSON.stringify(value)}`, 'slot_play_mode_invalid');
   }
+  return value;
 }
 
 export function assertValidSlotRoutingPersonaVariant(value, slotId) {
   if (value == null || value === '') {
-    throw slotPlayModeMigrationError(slotId, 'is missing routing_persona_variant for routing play_mode', 'slot_routing_persona_variant_missing');
+    throw slotPlayModeError(slotId, 'is missing routing_persona_variant', 'slot_routing_persona_variant_missing');
   }
   try {
     return validateRoutingPersonaVariant(value);
   } catch {
-    throw slotPlayModeMigrationError(slotId, `has invalid routing_persona_variant: ${JSON.stringify(value)}`, 'slot_routing_persona_variant_invalid');
+    throw slotPlayModeError(slotId, `has invalid routing_persona_variant: ${JSON.stringify(value)}`, 'slot_routing_persona_variant_invalid');
   }
-}
-
-export function assertValidSlotActivePlayMode({ playMode, routingPersonaVariant }, slotId) {
-  const mode = assertValidSlotPlayMode(playMode, slotId);
-  if (mode !== 'routing') return { mode };
-  return {
-    mode,
-    routing_persona_variant: assertValidSlotRoutingPersonaVariant(routingPersonaVariant, slotId)
-  };
 }
 
 // Read-path normalization for a save slot's persisted play mode. Validates play_mode and the routing
 // variant SHAPE (a non-empty string) but NOT its closed-set membership: an existing save slot whose
 // routing_persona_variant predates a closed-set replacement must stay listable, loadable, and
 // dispatchable rather than 400-ing server boot / GET / / settings / the slot list. Closed-set membership
-// is enforced on write (createSaveSlot / new-game / re-selection) and at the point of use (routing persona
-// build), so a stale slot variant fails fast only when a routing operation actually needs it, and is
-// recoverable by re-selection. The stale variant is carried through raw — never mapped, defaulted, or
-// silently rewritten on read.
+// is enforced on write (new-game) and at the point of use (routing persona build), so a stale slot variant
+// fails fast only when a routing operation actually needs it. The stale variant is carried through raw —
+// never mapped, defaulted, or silently rewritten on read.
 export function normalizeSlotActivePlayModeForRead({ playMode, routingPersonaVariant }, slotId) {
   const mode = assertValidSlotPlayMode(playMode, slotId);
-  if (mode !== 'routing') return { mode };
   if (routingPersonaVariant == null || routingPersonaVariant === '') {
-    throw slotPlayModeMigrationError(slotId, 'is missing routing_persona_variant for routing play_mode', 'slot_routing_persona_variant_missing');
+    throw slotPlayModeError(slotId, 'is missing routing_persona_variant', 'slot_routing_persona_variant_missing');
   }
   return { mode, routing_persona_variant: routingPersonaVariant };
 }
@@ -113,8 +89,8 @@ function freshRuntimeState({ currentLocationId = 'herbology_garden', disabledSta
     active_character_ids: [],
     last_conversation_id: null,
     // The top-level unconsumed_routing_conversation pointer: null in a fresh save. An eligible finalization
-    // (field 1:1 / lounge / errand / study_circle / dungeon / homunculus) writes it inside atomic promotion,
-    // and the hub finalization clears it back to null — the routing hub reads only this pointer.
+    // (field 1:1 / lounge / errand / study_circle / dungeon / homunculus) writes it in the save.commit that
+    // applies it, and the hub finalization clears it back to null — the routing hub reads only this pointer.
     unconsumed_routing_conversation: null,
     characters: {},
     pending_interaction_context: null,
@@ -161,16 +137,6 @@ function slotLabelFor(slotId) {
 
 function runtimePathsFor(root) {
   const resolvedRoot = path.resolve(root);
-  const legacyGameDataRoot = path.join(resolvedRoot, 'game_data');
-  if (existsSync(legacyGameDataRoot)) {
-    return {
-      playRoot: path.join(resolvedRoot, playAreaRelativeRoot),
-      playSlotsRoot: path.join(resolvedRoot, playSlotsRelativeRoot),
-      slotProjectRoot: (slotId) => path.join(resolvedRoot, playSlotsRelativeRoot, slotId),
-      mutableGameDataRoot: legacyGameDataRoot,
-      characterContentRoot: path.join(legacyGameDataRoot, 'characters')
-    };
-  }
   const runtimePaths = createRuntimePaths({ projectRoot: resolvedRoot });
   const playRoot = path.join(runtimePaths.mutableRoot, 'play');
   const playSlotsRoot = path.join(playRoot, 'slots');
@@ -191,8 +157,19 @@ export function resolvePlaySlotsRoot(root) {
   return runtimePathsFor(root).playSlotsRoot;
 }
 
+// Where a deleted slot is moved, in one rename, before it is removed: beside `slots`, so no listing shows it.
+export function resolveDeletedSlotsRoot(root) {
+  return path.join(resolvePlayRoot(root), 'deleted_slots');
+}
+
 export function resolveSlotProjectRoot(root, slotId) {
   return runtimePathsFor(root).slotProjectRoot(assertValidSlotId(slotId));
+}
+
+// The storage of one save slot: the authored side of `root` over the slot's own play records.
+export function createSlotStorageApi({ root, slotId }) {
+  if (!root) throw new Error('root is required');
+  return createStorageApi({ root, slotRoot: resolveSlotProjectRoot(root, slotId) });
 }
 
 function resolveActiveSlotFile(root) {
@@ -257,79 +234,14 @@ async function nextGeneratedSlotId(root) {
   return `slot_${String(max + 1).padStart(3, '0')}`;
 }
 
-export async function listOpeningMentorCharacterIds(root) {
-  const storage = createStorageApi({ root });
-  const charactersRoot = storage.paths.characterContentRoot;
-  const entries = await fs.readdir(charactersRoot, { withFileTypes: true }).catch(() => []);
-  const characterIds = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    if (!(await pathExists(path.join(charactersRoot, entry.name, 'profile.json')))) continue;
-    // A numbered character_NNN directory is only a valid opening mentor when the catalog
-    // selects it (index within 1..characterCount). A profile that exists on disk beyond the
-    // catalog range — e.g. a Phase A profile committed ahead of the character count — is not
-    // selectable, so it must never enter the mentor pool; otherwise new-game would 500 when
-    // the catalog rejects it. Non-numbered defaults (lina) are kept as before.
-    if (NUMBERED_CHARACTER_ID_PATTERN.test(entry.name) && !isSelectableCharacterId(entry.name)) continue;
-    characterIds.push(entry.name);
-  }
-  characterIds.sort();
-  return characterIds;
-}
-
-function missingFirstPlayOpeningMentorError(characterId) {
-  const error = new Error(`first-play opening mentor profile is missing: ${characterId}`);
-  error.code = 'FIRST_PLAY_OPENING_MENTOR_MISSING';
-  error.errorCode = 'first_play_opening_mentor_missing';
-  error.statusCode = 500;
-  return error;
-}
-
-async function chooseFirstPlayOpeningMentorCharacterId(root) {
-  const characterIds = await listOpeningMentorCharacterIds(root);
-  if (!characterIds.includes(FIRST_PLAY_OPENING_MENTOR_CHARACTER_ID)) {
-    throw missingFirstPlayOpeningMentorError(FIRST_PLAY_OPENING_MENTOR_CHARACTER_ID);
-  }
-  return FIRST_PLAY_OPENING_MENTOR_CHARACTER_ID;
-}
-
-async function chooseRandomOpeningMentorCharacterId(root, random = Math.random) {
-  const characterIds = await listOpeningMentorCharacterIds(root);
-  if (!characterIds.length) return null;
-  const index = Math.min(characterIds.length - 1, Math.floor(random() * characterIds.length));
-  return characterIds[index];
-}
-
-async function chooseOpeningMentorCharacterId(root, hasExistingSaveData, random = Math.random) {
-  if (!hasExistingSaveData) return await chooseFirstPlayOpeningMentorCharacterId(root);
-  return await chooseRandomOpeningMentorCharacterId(root, random);
-}
-
-function addOpeningMentorEvent(state, mentorCharacterId, now = new Date().toISOString()) {
-  if (!mentorCharacterId) return state;
-  const next = structuredClone(state);
-  next.global_flags ??= {};
-  next.event_flag_sources ??= {};
-  next.global_flags['event.opening_mentor_intro.ready'] = true;
-  next.event_flag_sources['event.opening_mentor_intro.ready'] = {
-    character_id: mentorCharacterId,
-    conversation_id: null,
-    achieved_at: now,
-    source_type: 'new_game'
-  };
-  return next;
-}
-
 async function readParentRuntimeState(root) {
   const storage = createStorageApi({ root });
   const state = await storage.readJsonIfExists('game_data/runtime_state.json');
   return state ?? {};
 }
 
-async function createSlotCharacterStorage(root, slotGameDataRoot) {
-  const storage = createStorageApi({ root });
+async function createSlotCharacterStorage(storage) {
   const sourceCharactersRoot = storage.paths.characterContentRoot;
-  const slotRoot = path.dirname(slotGameDataRoot);
   const entries = await fs.readdir(sourceCharactersRoot, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
@@ -337,7 +249,7 @@ async function createSlotCharacterStorage(root, slotGameDataRoot) {
     const sourceProfilePath = path.join(sourceCharacterDir, 'profile.json');
     if (!(await pathExists(sourceProfilePath))) continue;
     await ensureCharacterMutableSurface({
-      root: slotRoot,
+      storage,
       characterId: entry.name,
       flags: { character_id: entry.name, flags: {} },
       skills: { character_id: entry.name, skills: [] }
@@ -345,15 +257,12 @@ async function createSlotCharacterStorage(root, slotGameDataRoot) {
   }
 }
 
-async function copyDefinitionsToSlot(root, slotRoot) {
-  const slotGameDataRoot = path.join(slotRoot, 'game_data');
-  await resetSlotGameDataRoot(slotRoot);
-  await writeRuntimePathsManifest({ root: slotRoot, sourceRoot: root, mutableRoot: slotGameDataRoot });
-  await createSlotCharacterStorage(root, slotGameDataRoot);
+async function copyDefinitionsToSlot(root, slotId) {
+  await resetSlotGameDataRoot(resolveSlotProjectRoot(root, slotId));
+  await createSlotCharacterStorage(createSlotStorageApi({ root, slotId }));
 }
 
-function buildSlotMeta({ slotId, label, state, now, playMode, routingPersonaVariant }) {
-  const activePlayMode = assertValidSlotActivePlayMode({ playMode, routingPersonaVariant }, slotId);
+function buildSlotMeta({ slotId, label, state, now, routingPersonaVariant }) {
   return {
     slot_id: slotId,
     label: label ?? slotLabelFor(slotId),
@@ -362,8 +271,8 @@ function buildSlotMeta({ slotId, label, state, now, playMode, routingPersonaVari
     current_location_id: state.current_location_id ?? null,
     current_screen: state.current_screen ?? null,
     graduation_completed: state.ending_completed === true,
-    play_mode: activePlayMode.mode,
-    ...(activePlayMode.routing_persona_variant ? { routing_persona_variant: activePlayMode.routing_persona_variant } : {})
+    play_mode: ROUTING_PLAY_MODE,
+    routing_persona_variant: routingPersonaVariant
   };
 }
 
@@ -378,9 +287,19 @@ export async function readValidActiveSlotId(root) {
   return await isValidSlot(root, slotId) ? slotId : null;
 }
 
+// Restores the active slot's play root. Without a valid active slot it returns null and the play root keeps no runtime
+// paths manifest. A slot whose play mode is not loadable throws its reason before anything is written.
 export async function resolveValidActivePlayRoot(root) {
   const slotId = await readValidActiveSlotId(root);
-  if (!slotId) return null;
+  if (!slotId) {
+    await fs.rm(path.join(resolvePlayRoot(root), runtimePathsManifestFilename), { force: true });
+    return null;
+  }
+  const meta = await readSlotMeta(root, slotId);
+  normalizeSlotActivePlayModeForRead({
+    playMode: meta.play_mode,
+    routingPersonaVariant: meta.routing_persona_variant
+  }, slotId);
   const playRoot = resolvePlayRoot(root);
   const slotRoot = resolveSlotProjectRoot(root, slotId);
   await fs.mkdir(resolvePlaySlotsRoot(root), { recursive: true });
@@ -441,74 +360,51 @@ export async function refreshSlotMetaFromRuntime(root, slotId) {
     current_screen: state?.current_screen ?? existingMeta?.current_screen ?? null,
     graduation_completed: state?.ending_completed === true,
     play_mode: activePlayMode.mode,
-    ...(activePlayMode.routing_persona_variant ? { routing_persona_variant: activePlayMode.routing_persona_variant } : {})
+    routing_persona_variant: activePlayMode.routing_persona_variant
   };
   await writeSlotMeta(root, slotId, nextMeta);
   return nextMeta;
 }
 
-export async function initializeNewPlayArea({ root, slotId, label, playMode, routingPersonaVariant, now = new Date().toISOString() }) {
+export async function initializeNewPlayArea({ root, slotId, label, routingPersonaVariant, now = new Date().toISOString() }) {
   if (!root) throw new Error('root is required');
   return await withSlotMutationLock(root, async () => {
     const normalizedSlotId = slotId || await nextGeneratedSlotId(root);
-    const activePlayMode = assertValidSlotActivePlayMode({ playMode, routingPersonaVariant }, normalizedSlotId);
+    const personaVariant = assertValidSlotRoutingPersonaVariant(routingPersonaVariant, normalizedSlotId);
     const slotRoot = resolveSlotProjectRoot(root, normalizedSlotId);
-    const hasExistingSaveData = (await listValidSlotIds(root)).length > 0;
     const parentRuntimeState = await readParentRuntimeState(root);
-    await copyDefinitionsToSlot(root, slotRoot);
-    const freshState = freshRuntimeState({
+    await copyDefinitionsToSlot(root, normalizedSlotId);
+    // A new game opens on the 案内人's hub greeting.
+    const state = addRoutingOpeningEvent(freshRuntimeState({
       disabledStageFlagJudgmentFlows: parentRuntimeState.disabled_stage_flag_judgment_flows ?? {}
-    });
-    // Each mode seeds exactly its own opening event: loop opens on the academy-map mentor intro (actor is
-    // a selectable mentor character), routing opens on the ルミ hub greeting (actor is the routing
-    // persona). The mentor event only ever fires through the loop academy-map scan, so seeding it in
-    // routing would leave a permanently-dead flag; keeping the seeds mode-specific preserves the
-    // mechanism's symmetry (one new game → one mode-appropriate opening event).
-    let state;
-    if (activePlayMode.mode === 'routing') {
-      state = addRoutingOpeningEvent(freshState, now);
-    } else {
-      const mentorCharacterId = await chooseOpeningMentorCharacterId(root, hasExistingSaveData);
-      if (NUMBERED_CHARACTER_ID_PATTERN.test(String(mentorCharacterId ?? ''))) {
-        await ensureSelectableCharacterStorage({ root: slotRoot, authoringRoot: root, characterId: mentorCharacterId });
-      }
-      state = addOpeningMentorEvent(freshState, mentorCharacterId, now);
-    }
+    }), now);
     const playerParameters = freshPlayerParameters();
     await writeJson(slotRoot, 'game_data/runtime_state.json', state);
     await writeJson(slotRoot, 'game_data/runtime/player_parameters.json', playerParameters);
     await writeJson(slotRoot, 'game_data/player_inventory.json', { money: 0, items: [] });
     await writeJson(slotRoot, 'game_data/player_equipment.json', { version: 1, instances: [] });
-    // The MP reserve surface tracks a companion behavior line per roster character. Dungeon companions
-    // exist in both loop and routing, so unlike the routing-only library / homunculi surfaces this seeds
-    // in both modes (an empty surface reads every character at the initial line anyway).
+    // The MP reserve surface tracks a companion behavior line per roster character (an empty surface reads every
+    // character at the initial line).
     await writeJson(slotRoot, 'game_data/mp_reserve.json', { version: 1, reserves: {} });
-    // The library collection, concert hall pieces and homunculi surfaces are routing-only (大書庫 / 奏楽堂 /
-    // 錬成室 are routing destinations). Seeding them in loop mode would add routing surfaces to the loop
-    // mutable set, so a loop new game leaves them absent — absence reads as the empty surface anyway.
-    if (activePlayMode.mode === 'routing') {
-      await writeJson(slotRoot, 'game_data/library_collection.json', emptyLibraryCollection());
-      await writeJson(slotRoot, 'game_data/concert_hall_pieces.json', emptyConcertHallPieces());
-      await writeJson(slotRoot, 'game_data/homunculi.json', { version: 1, active: [], nameplates: [] });
-      // The star cradle (ハブの箱庭) is a routing-only hub side-activity: its garden and its caged-creature
-      // item surfaces seed empty here, matching the library / homunculi routing-only surfaces.
-      await writeJson(slotRoot, 'game_data/star_cradle.json', { version: 1, pots: [], creatures: [] });
-      await writeJson(slotRoot, 'game_data/star_cradle_creatures.json', { version: 1, instances: [] });
-      // 作りたい印 marks 工房 / 調合室 recipes, both routing destinations, so the surface is routing-only too.
-      await writeJson(slotRoot, 'game_data/craft_pins.json', { version: 1, pins: [] });
-    }
+    await writeJson(slotRoot, 'game_data/library_collection.json', emptyLibraryCollection());
+    await writeJson(slotRoot, 'game_data/concert_hall_pieces.json', emptyConcertHallPieces());
+    await writeJson(slotRoot, 'game_data/homunculi.json', { version: 1, active: [], nameplates: [] });
+    // The star cradle (ハブの箱庭): its garden and its caged-creature item surfaces.
+    await writeJson(slotRoot, 'game_data/star_cradle.json', { version: 1, pots: [], creatures: [] });
+    await writeJson(slotRoot, 'game_data/star_cradle_creatures.json', { version: 1, instances: [] });
+    // 作りたい印 marks 工房 / 調合室 recipes.
+    await writeJson(slotRoot, 'game_data/craft_pins.json', { version: 1, pins: [] });
     await fs.mkdir(path.join(slotRoot, 'game_data/logs'), { recursive: true });
     const meta = buildSlotMeta({
       slotId: normalizedSlotId,
       label,
       state,
       now,
-      playMode: activePlayMode.mode,
-      routingPersonaVariant: activePlayMode.routing_persona_variant
+      routingPersonaVariant: personaVariant
     });
     await writeSlotMeta(root, normalizedSlotId, meta);
     await setActiveSlot(root, normalizedSlotId);
-    return { area: 'play', root: slotRoot, slot: meta, state, player_parameters: playerParameters };
+    return { area: 'play', root: resolvePlayRoot(root), slot: meta, state, player_parameters: playerParameters };
   });
 }
 

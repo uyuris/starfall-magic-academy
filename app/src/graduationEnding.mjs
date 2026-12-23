@@ -4,30 +4,27 @@ import { createStorageApi } from './storage.mjs';
 import { startEventFlagInteraction } from './eventFlags.mjs';
 import { ensureSelectableCharacterStorage } from './characterCatalog.mjs';
 import { ROUTING_PERSONA_CHARACTER_ID } from './routingPersona.mjs';
-import { resolveRoutingDestinationDispatch } from './routingDispatch.mjs';
 import { readActiveRoutingLounge, ROUTING_ACTIVE_LOUNGE_STATE_KEY } from './routingLounge.mjs';
-import { readArenaTournamentSlot, ARENA_TOURNAMENT_STATE_KEY } from './arena/arenaTournament.mjs';
-import { readActiveRoutingErrand, ROUTING_ACTIVE_ERRAND_STATE_KEY } from './routingErrands.mjs';
-import { readActiveRoutingStudyCircle, ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY } from './routingStudyCircle.mjs';
-import { readRoutingContentResult, ROUTING_CONTENT_RESULT_STATE_KEY } from './routingContentResult.mjs';
+import { readRoutingContentResult } from './routingContentResult.mjs';
+import { withTrainingWeekAtStart } from './training.mjs';
 import {
-  ROUTING_ATELIER_ACTIVE_CONVERSATION_STATE_KEY,
-  ROUTING_ATELIER_CONVERSATION_SPENT_WEEK_STATE_KEY,
-  readActiveAtelierConversation,
-  readAtelierConversationSpentWeek
-} from './homunculusAtelierVisit.mjs';
+  readAuctionSlotForWeek,
+  readConsignmentForWeek,
+  ROUTING_AUCTION_CONSIGNMENT_STATE_KEY,
+  ROUTING_AUCTION_STATE_KEY
+} from './routingAuction.mjs';
+import { isReturnableRoutingDestination, judgeUnstartedRoutingWeek, UNSTARTED_WEEK_REASONS } from './routingUnstartedWeek.mjs';
 
 export const GRADUATION_ENDING_FLAG_ID = 'event.graduation_ending.ready';
 export const GRADUATION_ENDING_COMPLETED_FLAG_ID = 'event.graduation_ending.completed';
 export const GRADUATION_ENDING_WEEK = 50;
 
 // The one 1-based academy week the game shows, records and tells the LLM (第1週の行動＝第1週, the graduation
-// week＝第50週). elapsed_weeks advances when the week's action begins (routing dispatch / loop week start), so the
+// week＝第50週). elapsed_weeks advances when the week's action begins (the routing dispatch), so the
 // derivation depends on where the reader stands in the week:
-//   'pre_action'    — waiting / choosing before this week's action (routing hub, loop 自室, the routing graduation
-//                     week): elapsed_weeks is a non-negative integer and the week is elapsed_weeks + 1.
+//   'pre_action'    — waiting / choosing before this week's action (routing hub, the graduation week): elapsed_weeks is a non-negative integer and the week is elapsed_weeks + 1.
 //   'active_action' — inside the week's action after it began (a destination screen / conversation, a value recorded
-//                     during the action, the loop graduation after its week start): elapsed_weeks is a positive
+//                     during the action): elapsed_weeks is a positive
 //                     integer and is itself the week.
 // An unknown context or an out-of-range / non-integer value is broken state and throws.
 export const ACADEMY_WEEK_CONTEXTS = Object.freeze(['pre_action', 'active_action']);
@@ -52,24 +49,21 @@ export function resolveAcademyWeekNumber(state, { context }) {
   return academyWeekNumberFromElapsedWeeks(state?.elapsed_weeks, { context });
 }
 
-// The week context of a graduation ending conversation. Routing graduation runs inside the guide week without a
-// dispatch (elapsed_weeks held at GRADUATION_ENDING_WEEK - 1, so it is 'pre_action'); loop graduation starts after
-// its week start advanced elapsed_weeks to GRADUATION_ENDING_WEEK ('active_action'). Both read as 第50週. Any other
-// elapsed_weeks under a graduation conversation is broken state.
+// The week context of a graduation ending conversation. The graduation runs inside the guide week without a dispatch
+// (elapsed_weeks held at GRADUATION_ENDING_WEEK - 1), so it is 'pre_action' and reads as 第50週. Any other elapsed_weeks
+// under a graduation conversation is broken state.
 export function graduationConversationWeekContext(state) {
   if (state?.elapsed_weeks === GRADUATION_ENDING_WEEK - 1) return 'pre_action';
-  if (state?.elapsed_weeks === GRADUATION_ENDING_WEEK) return 'active_action';
-  throw new Error(`graduation conversation requires elapsed_weeks ${GRADUATION_ENDING_WEEK - 1} or ${GRADUATION_ENDING_WEEK}: ${JSON.stringify(state?.elapsed_weeks)}`);
+  throw new Error(`graduation conversation requires elapsed_weeks ${GRADUATION_ENDING_WEEK - 1}: ${JSON.stringify(state?.elapsed_weeks)}`);
 }
 // The runtime_state key that holds the routing graduation guide phase. Its presence is the single source of
 // truth for "the routing graduation guide is active": any routing hub turn while it is present runs the guide
 // selection (top-N partner) instead of routing destination selection, and the manual end stays in the
 // conversation. It is set when a routing dispatch at week 50 begins the guide and cleared when the player's
-// choice starts the character graduation event. Loop graduation never sets it (loop goes straight to the
-// top-1 character event), so the loop path is unaffected.
+// choice starts the character graduation event.
 export const ROUTING_GRADUATION_GUIDE_STATE_KEY = 'routing_graduation_guide';
 // How many memory-count-ranked characters the routing graduation guide presents. Fewer are presented when the
-// roster is smaller; zero candidates falls back to the same missing-character-profile behavior loop uses.
+// roster is smaller.
 export const GRADUATION_GUIDE_CANDIDATE_LIMIT = 3;
 const CHARACTER_ID_PATTERN = /^character_\d{3}$/;
 const CONVERSATION_ID_PATTERN = /^conv_[A-Za-z0-9_-]+$/;
@@ -188,7 +182,6 @@ export function buildRoutingWeekProgressionKey({ conversationId, destinationId }
 }
 
 function normalizeRoutingWeekProgressionInput(value) {
-  if (value == null) return null;
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw routingWeekProgressionError('routingWeekProgression must be an object');
   }
@@ -235,7 +228,6 @@ export function isRoutingWeekProgressionRecordApplied(record) {
 }
 
 function completeRoutingWeekProgression(state, routingWeekProgression, { route, now }) {
-  if (!routingWeekProgression) return state;
   const appliedAt = String(now ?? '').trim();
   if (!appliedAt) throw routingWeekProgressionError('routing week progression applied_at is required');
   const existingRecords = normalizeRoutingWeekProgressionRecords(state);
@@ -252,37 +244,17 @@ function completeRoutingWeekProgression(state, routingWeekProgression, { route, 
     elapsed_weeks: normalizeWeekCount(state.elapsed_weeks),
     route
   };
+  // Every departure leaves the previous week behind, whichever destination it held and however it was left, so the
+  // training week's mid-week values start over here. The load keeps them: until the next departure, the accumulator is
+  // what tells a trained week from an unstarted one (routingUnstartedWeek.mjs).
   return {
-    ...state,
+    ...withTrainingWeekAtStart(state),
     routing_week_progressions: [
       ...existingRecords,
       appliedRecord
     ]
   };
 }
-
-// The pre-entry return (ルーティングハブへ週を使わずに戻る): from a routing destination screen whose own content has not
-// started yet, the player goes back to the hub and the week the dispatch spent is given back. Each screen declares the
-// destination whose applied progression it may revert (the academy map's field view is the academy map's) and the content
-// result kind that records this week's content of that destination as played. The errand and study circle card rooms
-// keep this week's three offers on the save, so coming back the same week shows the same cards. The stay destinations
-// (workshop, alchemy lab, library, concert hall, atelier) count as not entered until their content result of this week
-// is written — the first craft / reforge / brew / read book / composed piece / synthesis, farewell or finished
-// conversation; craft pins and the concert hall's custom BGM set or cleared there stay on the save.
-const PRE_ENTRY_RETURN_SCREENS = Object.freeze({
-  'academy-map': Object.freeze({ destinationId: 'academy-map', contentResultKind: null }),
-  field: Object.freeze({ destinationId: 'academy-map', contentResultKind: null }),
-  'academy-dungeon': Object.freeze({ destinationId: 'dungeon', contentResultKind: 'dungeon' }),
-  'academy-lounge': Object.freeze({ destinationId: 'lounge', contentResultKind: 'lounge' }),
-  'academy-arena': Object.freeze({ destinationId: 'arena', contentResultKind: 'arena' }),
-  'academy-errand': Object.freeze({ destinationId: 'errand', contentResultKind: 'errand' }),
-  'academy-study-circle': Object.freeze({ destinationId: 'study_circle', contentResultKind: 'study_circle' }),
-  'academy-workshop': Object.freeze({ destinationId: 'workshop', contentResultKind: 'workshop' }),
-  'academy-alchemy': Object.freeze({ destinationId: 'alchemy', contentResultKind: 'alchemy' }),
-  'academy-library': Object.freeze({ destinationId: 'library', contentResultKind: 'library' }),
-  'academy-concert-hall': Object.freeze({ destinationId: 'concert_hall', contentResultKind: 'concert_hall' }),
-  'academy-atelier': Object.freeze({ destinationId: 'homunculus', contentResultKind: 'homunculus' })
-});
 
 // The visit record of the routing destination the player is in or has just come back from without entering
 // (`routing_pre_entry_visit`). While the academy map is open after its dispatch, every gathering collect and
@@ -345,7 +317,7 @@ export function validateRoutingPreEntryVisit(value) {
   assertVisitExactKeys(value, ['week', 'destination_id', 'returned_before_entry', 'gathered', 'trades'], 'value');
   if (!Number.isInteger(value.week) || value.week < 0) throw preEntryVisitError('.week must be a non-negative integer');
   const destinationId = requireVisitString(value.destination_id, '.destination_id');
-  if (!Object.values(PRE_ENTRY_RETURN_SCREENS).some((entry) => entry.destinationId === destinationId)) {
+  if (!isReturnableRoutingDestination(destinationId)) {
     throw preEntryVisitError(`.destination_id is not a destination with a pre-entry return: ${destinationId}`);
   }
   if (typeof value.returned_before_entry !== 'boolean') throw preEntryVisitError('.returned_before_entry must be a boolean');
@@ -422,93 +394,26 @@ function preEntryReturnError(message, errorCode, statusCode = 409) {
   return error;
 }
 
-// The destination content held on the save, whichever screen is showing: a dungeon run, this week's lounge talk, this
-// week's arena tournament, an errand or study circle card taken or an atelier conversation started (each holds its
-// conversation on the save), or this week's atelier conversation already finished. A lounge pointer, arena slot or
-// atelier spent week of an earlier week is the record of a past visit, not an entry.
-function heldPreEntryContent(state, elapsedWeeks) {
-  if (state.dungeon_run != null) return 'dungeon_run';
-  if (readActiveRoutingLounge(state)?.week === elapsedWeeks) return ROUTING_ACTIVE_LOUNGE_STATE_KEY;
-  if (readArenaTournamentSlot(state)?.week === elapsedWeeks) return ARENA_TOURNAMENT_STATE_KEY;
-  if (readActiveRoutingErrand(state) !== null) return ROUTING_ACTIVE_ERRAND_STATE_KEY;
-  if (readActiveRoutingStudyCircle(state) !== null) return ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY;
-  if (readActiveAtelierConversation(state) !== null) return ROUTING_ATELIER_ACTIVE_CONVERSATION_STATE_KEY;
-  if (readAtelierConversationSpentWeek(state) === elapsedWeeks) return ROUTING_ATELIER_CONVERSATION_SPENT_WEEK_STATE_KEY;
-  return null;
+// An event that completes when it starts was marked completed by a start whose first line never arrived: the mark goes
+// back, so the event is met again on the next arrival.
+function withoutUnopenedEventCompletion(state) {
+  const eventFlagId = state.pending_interaction_context?.event_flag_id ?? null;
+  if (eventFlagId === null) return state;
+  const completedIds = Object.entries(state.event_completion_sources ?? {})
+    .filter(([, source]) => source?.event_flag_id === eventFlagId && source.completed_when_started === true)
+    .map(([completedId]) => completedId);
+  if (completedIds.length === 0) return state;
+  const without = (record) => Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => !completedIds.includes(key)));
+  return { ...state, global_flags: without(state.global_flags), event_completion_sources: without(state.event_completion_sources) };
 }
 
-export async function revertPreEntryRoutingWeek({ root }) {
-  if (!root) throw new Error('root is required');
-  const state = await readRuntimeState(root);
-  if (isInFlightGraduationPhase2(state)) {
-    throw preEntryReturnError(
-      'pre-entry return is not allowed during an in-flight graduation phase 2 conversation',
-      'GRADUATION_PHASE2_IN_FLIGHT'
-    );
-  }
-  const elapsedWeeks = Number(state.elapsed_weeks);
-  if (!Number.isInteger(elapsedWeeks) || elapsedWeeks < 1) {
-    throw preEntryReturnError(
-      `pre-entry return requires elapsed_weeks >= 1, got ${JSON.stringify(state.elapsed_weeks ?? null)}`,
-      'PRE_ENTRY_RETURN_INVALID_WEEK'
-    );
-  }
-  // Held content is named before the screen: taking an errand or study circle card (or starting an atelier
-  // conversation) moves the save onto its conversation, so the refusal says the content was entered rather than that
-  // the screen is wrong.
-  const held = heldPreEntryContent(state, elapsedWeeks);
-  if (held !== null) {
-    throw preEntryReturnError(
-      `pre-entry return is not allowed after the destination content was entered (${held})`,
-      'PRE_ENTRY_RETURN_CONTENT_ENTERED'
-    );
-  }
-  const screen = state?.current_screen;
-  if (!Object.hasOwn(PRE_ENTRY_RETURN_SCREENS, screen ?? '')) {
-    throw preEntryReturnError(
-      `pre-entry return requires current_screen to be one of ${Object.keys(PRE_ENTRY_RETURN_SCREENS).join('/')}, got ${JSON.stringify(screen ?? null)}`,
-      'PRE_ENTRY_RETURN_INVALID_SCREEN'
-    );
-  }
-  const { destinationId, contentResultKind } = PRE_ENTRY_RETURN_SCREENS[screen];
-  // This week's content result belongs to the destination the screen stands for: its kind means the content was
-  // played this week. A content result of this week of any other kind cannot stand beside this screen — the save
-  // contradicts itself, and giving the week back would leave that result on a week the player has not reached.
-  const contentResult = readRoutingContentResult(state);
-  if (contentResult?.week === elapsedWeeks) {
-    if (contentResult.kind === contentResultKind) {
-      throw preEntryReturnError(
-        `pre-entry return is not allowed after the destination content was entered (${ROUTING_CONTENT_RESULT_STATE_KEY}: ${contentResult.kind})`,
-        'PRE_ENTRY_RETURN_CONTENT_ENTERED'
-      );
-    }
-    throw preEntryReturnError(
-      `pre-entry return from ${screen} found this week's content result of another destination: ${contentResult.kind}`,
-      'PRE_ENTRY_RETURN_CONTENT_RESULT_MISMATCH'
-    );
-  }
-  if (state.current_interaction_character_id != null || state.pending_interaction_context != null) {
-    throw preEntryReturnError(
-      'pre-entry return is not allowed while a conversation or event is in progress',
-      'PRE_ENTRY_RETURN_INTERACTION_ACTIVE'
-    );
-  }
-  const route = resolveRoutingDestinationDispatch(destinationId).next_screen;
-  const records = normalizeRoutingWeekProgressionRecords(state);
-  const latest = records.at(-1) ?? null;
-  if (
-    !latest
-    || latest.phase !== ROUTING_WEEK_PROGRESSION_PHASE_APPLIED
-    || latest.destination_id !== destinationId
-    || latest.route !== route
-    || latest.elapsed_weeks !== elapsedWeeks
-  ) {
-    throw preEntryReturnError(
-      `pre-entry return requires the latest applied routing_week_progressions entry for ${destinationId} at elapsed_weeks ${elapsedWeeks}`,
-      'PRE_ENTRY_RETURN_PROGRESSION_MISMATCH'
-    );
-  }
+// The save with the departure's week given back: the week and its progression record are taken back, the hub that sent
+// the player out is the last conversation again, and what an entry without content left for this week (the lounge
+// pointer, the auction slot and its consignment) is gone, so the same week's next visit begins from the start.
+function returnedRoutingWeekState(state, progression) {
+  const elapsedWeeks = state.elapsed_weeks;
   const nextElapsedWeeks = elapsedWeeks - 1;
+  const destinationId = progression.destination_id;
   // The facts of this visit (the academy map's collects and trades) carry over into the returned visit record.
   const visitInProgress = readRoutingPreEntryVisit(state);
   const visitFacts = visitInProgress && !visitInProgress.returned_before_entry
@@ -516,10 +421,13 @@ export async function revertPreEntryRoutingWeek({ root }) {
     ? visitInProgress
     : { gathered: [], trades: [] };
   const nextState = {
-    ...state,
+    ...withoutUnopenedEventCompletion(state),
     elapsed_weeks: nextElapsedWeeks,
     current_screen: 'interaction',
-    routing_week_progressions: records.slice(0, -1),
+    current_interaction_character_id: null,
+    pending_interaction_context: null,
+    last_conversation_id: progression.conversation_id,
+    routing_week_progressions: normalizeRoutingWeekProgressionRecords(state).slice(0, -1),
     [ROUTING_PRE_ENTRY_VISIT_STATE_KEY]: validateRoutingPreEntryVisit({
       week: nextElapsedWeeks,
       destination_id: destinationId,
@@ -528,11 +436,78 @@ export async function revertPreEntryRoutingWeek({ root }) {
       trades: visitFacts.trades
     })
   };
-  await writeRuntimeState(root, nextState);
+  if (readActiveRoutingLounge(state)?.week === elapsedWeeks) delete nextState[ROUTING_ACTIVE_LOUNGE_STATE_KEY];
+  if (readAuctionSlotForWeek(state, elapsedWeeks) !== null) delete nextState[ROUTING_AUCTION_STATE_KEY];
+  if (readConsignmentForWeek(state, elapsedWeeks) !== null) delete nextState[ROUTING_AUCTION_CONSIGNMENT_STATE_KEY];
+  return nextState;
+}
+
+// Judges the save and, when its week is unstarted, builds the save with that week given back. Writes nothing: the
+// caller lands `state` in its own single write. `readJsonIfExists` reads a game_data path of the same save.
+// Answers { returned: true, state, progression } or { returned: false, reason, held }.
+export async function planRoutingWeekReturn({ state, readJsonIfExists }) {
+  if (isInFlightGraduationPhase2(state)) return { returned: false, reason: 'graduation_phase2', held: null };
+  const progression = latestAppliedRoutingWeekProgression(state);
+  const judgment = await judgeUnstartedRoutingWeek({ state, progression, readJsonIfExists });
+  if (!judgment.unstarted) return { returned: false, reason: judgment.reason, held: judgment.held };
+  return { returned: true, state: returnedRoutingWeekState(state, progression), progression };
+}
+
+// What every response that may have given a week back says about it: whether it did, and the week and destination.
+export function routingWeekReturnSummary(plan) {
+  if (!plan.returned) return { returned: false };
+  return { returned: true, destination_id: plan.progression.destination_id, elapsed_weeks: plan.state.elapsed_weeks };
+}
+
+function preEntryReturnRefusal(state, { reason, held }) {
+  if (reason === 'graduation_phase2') {
+    return preEntryReturnError('pre-entry return is not allowed during an in-flight graduation phase 2 conversation', 'GRADUATION_PHASE2_IN_FLIGHT');
+  }
+  if (reason === UNSTARTED_WEEK_REASONS.contentResult) {
+    // A content result of another destination cannot stand on this departure's week: the save contradicts itself.
+    const { kind } = readRoutingContentResult(state);
+    const { destination_id: destinationId } = latestAppliedRoutingWeekProgression(state);
+    if (kind !== destinationId) {
+      return preEntryReturnError(
+        `pre-entry return from ${destinationId} found this week's content result of another destination: ${kind}`,
+        'PRE_ENTRY_RETURN_CONTENT_RESULT_MISMATCH'
+      );
+    }
+  }
+  if (reason === UNSTARTED_WEEK_REASONS.contentResult || reason === UNSTARTED_WEEK_REASONS.contentStarted) {
+    return preEntryReturnError(
+      `pre-entry return is not allowed after the destination content was entered (${held})`,
+      'PRE_ENTRY_RETURN_CONTENT_ENTERED'
+    );
+  }
+  if (reason === UNSTARTED_WEEK_REASONS.hubStarted) {
+    return preEntryReturnError('pre-entry return is not allowed once a hub conversation stands on this week', 'PRE_ENTRY_RETURN_HUB_STARTED');
+  }
+  return preEntryReturnError(
+    `pre-entry return requires a departure at elapsed_weeks ${JSON.stringify(state.elapsed_weeks ?? null)}`,
+    'PRE_ENTRY_RETURN_PROGRESSION_MISMATCH'
+  );
+}
+
+// The pre-entry return (ルーティングハブへ週を使わずに戻る): gives back the week the dispatch spent on a destination whose
+// content has not started (routingUnstartedWeek.mjs), whichever screen the save shows, in one write. Refuses 409
+// otherwise. The errand and study circle card rooms keep this week's three offers on the save, so coming back the same
+// week shows the same cards; craft pins and the concert hall's custom BGM set or cleared there stay too.
+export async function revertPreEntryRoutingWeek({ root }) {
+  if (!root) throw new Error('root is required');
+  const storage = createStorageApi({ root });
+  const state = await readRuntimeState(storage);
+  const plan = await planRoutingWeekReturn({
+    state,
+    readJsonIfExists: (relativePath) => storage.readJsonIfExists(relativePath)
+  });
+  if (!plan.returned) throw preEntryReturnRefusal(state, plan);
+  await writeRuntimeState(storage, plan.state);
   return {
-    state: nextState,
-    elapsed_weeks: nextElapsedWeeks,
-    reverted_progression: latest,
+    state: plan.state,
+    elapsed_weeks: plan.state.elapsed_weeks,
+    routing_week_return: routingWeekReturnSummary(plan),
+    reverted_progression: plan.progression,
     transition: { next_screen: 'interaction' }
   };
 }
@@ -586,13 +561,8 @@ async function sortedCharacterMemorySummaries(root) {
   return summaries;
 }
 
-export async function selectGraduationEndingCharacterId(root) {
-  const summaries = await sortedCharacterMemorySummaries(root);
-  return summaries[0]?.characterId ?? null;
-}
-
-// The routing graduation guide generalizes the loop's top-1 selection to the top-N characters, keeping the
-// same ordering (memory count desc, latest memory file mtime desc, character id asc). Fewer than `limit` are
+// The characters the routing graduation guide presents: the top `limit` by memory count desc, latest memory file
+// mtime desc, character id asc. Fewer than `limit` are
 // returned when the roster is smaller; an empty roster returns [].
 export async function selectGraduationEndingCharacterIds(root, { limit } = {}) {
   if (!Number.isInteger(limit) || limit <= 0) {
@@ -673,18 +643,22 @@ function graduationStartedState(startedState, { elapsedWeeks, characterId }) {
   return nextState;
 }
 
-// Starts the character graduation event for an academy person the guide presented (routing phase 2). Reuses the exact
-// event-flag interaction the loop graduation uses and clears the guide phase state in the same runtime-state write as
+// What startGraduationEndingConversationForCharacter writes besides the state, for the `undo` of its commit: the partner's
+// own storage, which it creates where the save has none.
+export function graduationPartnerStoragePaths({ characterId }) {
+  return ['flags.json', 'skills.json', 'affinity.json', 'memory', 'work_records'].map((leaf) => `game_data/characters/${characterId}/${leaf}`);
+}
+
+// Starts the character graduation event for an academy person the guide presented (routing phase 2): starts the
+// graduation event-flag interaction and clears the guide phase state in the same runtime-state write as
 // the ending flags. Fail-fasts when the selection is not one of the presented memory-ranked candidates, so a stray
 // selection cannot start an off-list ending. The 案内人 herself starts through startGuideGraduationConversation.
 export async function startGraduationEndingConversationForCharacter({
   root,
   authoringRoot = root,
   characterId,
-  screen,
   now = new Date().toISOString()
 }) {
-  if (typeof screen !== 'string' || !screen) throw new Error('screen is required');
   const normalizedCharacterId = String(characterId ?? '').trim();
   if (!CHARACTER_ID_PATTERN.test(normalizedCharacterId)) {
     throw new Error(`graduation guide selection must be a character id: ${characterId}`);
@@ -701,8 +675,7 @@ export async function startGraduationEndingConversationForCharacter({
 
   const started = await startEventFlagInteraction({
     root,
-    flagId: GRADUATION_ENDING_FLAG_ID,
-    screen
+    flagId: GRADUATION_ENDING_FLAG_ID
   });
   const nextState = graduationStartedState(started.state, { elapsedWeeks: state.elapsed_weeks, characterId: normalizedCharacterId });
   await writeRuntimeState(root, nextState);
@@ -771,12 +744,10 @@ export async function setElapsedWeeksDebug({ root, elapsedWeeks }) {
 
 export async function startNextAcademyWeek({
   root,
-  authoringRoot = root,
   now = new Date().toISOString(),
-  nextScreen = 'academy-training',
-  graduationEndingScreen = null,
+  nextScreen,
   prepareWeekState = null,
-  routingWeekProgression = null
+  routingWeekProgression
 }) {
   if (typeof nextScreen !== 'string' || !nextScreen) throw new Error('nextScreen is required');
   if (prepareWeekState != null && typeof prepareWeekState !== 'function') throw new Error('prepareWeekState must be a function');
@@ -790,9 +761,7 @@ export async function startNextAcademyWeek({
     return preparedState;
   };
   let state = normalizeGraduationState(await readRuntimeState(root));
-  const existingRoutingWeekProgression = normalizedRoutingWeekProgression
-    ? findRoutingWeekProgression(state, normalizedRoutingWeekProgression.idempotency_key)
-    : null;
+  const existingRoutingWeekProgression = findRoutingWeekProgression(state, normalizedRoutingWeekProgression.idempotency_key);
   if (existingRoutingWeekProgression?.phase === ROUTING_WEEK_PROGRESSION_PHASE_APPLIED) {
     return {
       route: existingRoutingWeekProgression.route,
@@ -806,93 +775,27 @@ export async function startNextAcademyWeek({
   const previousElapsedWeeks = state.elapsed_weeks;
   state.elapsed_weeks += 1;
   const targetElapsedWeeks = state.elapsed_weeks;
-  // Routing never advances the week into graduation: the routing graduation guide is created at hub start (the
-  // displayed graduation week runs entirely as the guide) and the ending conversation is what advances the week.
-  // A routing week progression that would reach the graduation week is a wiring bug (a dispatch reached while the
-  // guide should be active) — fail-fast before any write instead of silently running the loop graduation path.
-  if (normalizedRoutingWeekProgression && targetElapsedWeeks >= GRADUATION_ENDING_WEEK) {
+  // The week never advances into graduation: the routing graduation guide is created at hub start (the displayed
+  // graduation week runs entirely as the guide) and the ending conversation is held in that same week. A progression
+  // that would reach the graduation week is a wiring bug (a dispatch reached while the guide should be active) —
+  // fail-fast before any write.
+  if (targetElapsedWeeks >= GRADUATION_ENDING_WEEK) {
     throw routingWeekProgressionError(
       `routing week progression must not advance into graduation: ${previousElapsedWeeks} -> ${targetElapsedWeeks}`
     );
   }
 
-  if (state.elapsed_weeks < GRADUATION_ENDING_WEEK || state.ending_completed) {
-    state.current_screen = nextScreen;
-    state = await prepareStateForWeekCommit(state, targetElapsedWeeks);
-    state = completeRoutingWeekProgression(state, normalizedRoutingWeekProgression, { route: nextScreen, now });
-    await writeRuntimeState(root, state);
-    return {
-      route: nextScreen,
-      state,
-      ...(normalizedRoutingWeekProgression ? {
-        routing_week_progression: {
-          status: 'applied',
-          ...state.routing_week_progressions.at(-1)
-        }
-      } : {})
-    };
-  }
-
+  state.current_screen = nextScreen;
   state = await prepareStateForWeekCommit(state, targetElapsedWeeks);
-
-  // Only loop graduation reaches this branch (routing is blocked above): it lands directly on the top-1
-  // memory-ranked character's graduation event. There is no routing week progression here.
-  const characterId = state.ending_character_id ?? await selectGraduationEndingCharacterId(root);
-  if (!characterId) {
-    state.current_screen = nextScreen;
-    await writeRuntimeState(root, state);
-    return {
-      route: nextScreen,
-      state,
-      fallback_reason: 'missing_character_profile'
-    };
-  }
-
-  // The loop graduation event lands on the conversation screen the caller resolved (routing is the official
-  // mode, so the resolver is fixed to the daytime screen); startEventFlagInteraction maps that to current_screen
-  // below, so the persisted screen stays truthful to where the frontend lands. Fail-fast before any graduation
-  // write if the loop caller omitted it (a half-applied graduation start with an unresolved landing screen is not
-  // left behind).
-  if (typeof graduationEndingScreen !== 'string' || !graduationEndingScreen) {
-    throw new Error('graduationEndingScreen is required for the loop graduation ending');
-  }
-
-  await ensureSelectableCharacterStorage({
-    root,
-    authoringRoot,
-    characterId
-  });
-
-  state.ending_started = true;
-  state.ending_completed = false;
-  state.ending_character_id = characterId;
-  state.global_flags[GRADUATION_ENDING_FLAG_ID] = true;
-  state.global_flags[GRADUATION_ENDING_COMPLETED_FLAG_ID] = false;
-  state.event_flag_sources[GRADUATION_ENDING_FLAG_ID] = {
-    character_id: characterId,
-    source_type: 'graduation_ending',
-    achieved_at: now
-  };
-  delete state.event_completion_sources[GRADUATION_ENDING_COMPLETED_FLAG_ID];
+  state = completeRoutingWeekProgression(state, normalizedRoutingWeekProgression, { route: nextScreen, now });
   await writeRuntimeState(root, state);
-
-  const started = await startEventFlagInteraction({
-    root,
-    flagId: GRADUATION_ENDING_FLAG_ID,
-    screen: graduationEndingScreen
-  });
-  const nextState = normalizeGraduationState(started.state);
-  nextState.elapsed_weeks = state.elapsed_weeks;
-  nextState.ending_started = true;
-  nextState.ending_completed = false;
-  nextState.ending_character_id = characterId;
-  nextState.global_flags[GRADUATION_ENDING_COMPLETED_FLAG_ID] = false;
-  await writeRuntimeState(root, nextState);
   return {
-    route: 'graduation-ending',
-    character_id: characterId,
-    ...started,
-    state: nextState
+    route: nextScreen,
+    state,
+    routing_week_progression: {
+      status: 'applied',
+      ...state.routing_week_progressions.at(-1)
+    }
   };
 }
 

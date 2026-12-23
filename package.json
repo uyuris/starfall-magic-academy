@@ -2,7 +2,7 @@
   "name": "starfall-magic-academy",
   "private": true,
   "license": "UNLICENSED",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "main": "electron/main.mjs",
   "description": "Local-first browser and Electron runtime for STARFALL MAGIC ACADEMY.",

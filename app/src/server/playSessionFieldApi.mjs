@@ -1,9 +1,12 @@
-import { evaluateLocationsForState, moveToLocation, ensureSanrinCreaturePlacements, validateSanrinCreaturePlacements } from '../fieldRuntime.mjs';
-import { initializeNewPlayArea } from '../playSession.mjs';
+import { evaluateLocationsForState, moveToLocation, ensureSanrinCreaturePlacements, resolveSelectedLocationSituation, validateSanrinCreaturePlacements } from '../fieldRuntime.mjs';
+import { initializeNewPlayArea, resolvePlayRoot } from '../playSession.mjs';
+import { storageRefusingDungeonExploration } from '../dungeonExploration.mjs';
 import { creatureEncounterSummary, listCreatureEncounterSummaries } from '../creatureCatalog.mjs';
 import { createStorageApi } from '../storage.mjs';
 import { resolveNewGameScreenRouting } from './playModeRouting.mjs';
 import { withSlotMutationLock } from '../slotMutationLock.mjs';
+import { captureSave, switchSaveAfterConversationWork } from './conversationTurnExclusion.mjs';
+import { requestInputError } from './httpHelpers.mjs';
 
 function storageFor(root) {
   return createStorageApi({ root });
@@ -45,6 +48,25 @@ async function stateWithCurrentCreatureEncounter({ root, state }) {
   };
 }
 
+async function assertFieldMove({ storage, body }) {
+  const { location_id: locationId, selected_visible_situation: situation } = body;
+  if (typeof locationId !== 'string' || !locationId) throw requestInputError('location_id is required', 'FIELD_LOCATION_ID_REQUIRED');
+  const location = (await storage.readJson('game_data/locations.json')).find((entry) => entry.id === locationId);
+  if (!location) throw requestInputError(`unknown location: ${locationId}`, 'FIELD_LOCATION_UNKNOWN');
+  if (location.screen && location.screen !== 'field') {
+    throw requestInputError(`location is not a field location: ${locationId}`, 'FIELD_LOCATION_NOT_FIELD');
+  }
+  if (situation === undefined || situation === null) return;
+  const unknownSituation = () => requestInputError(`selected_visible_situation is not a situation of ${locationId}`, 'FIELD_SITUATION_UNKNOWN');
+  if (typeof situation !== 'string') throw unknownSituation();
+  try {
+    resolveSelectedLocationSituation({ location, selectedVisibleSituation: situation });
+  } catch (error) {
+    if (error.message === `selectedVisibleSituation must match a description variant for ${locationId}`) throw unknownSituation();
+    throw error;
+  }
+}
+
 export function canHandlePlaySessionFieldApiRoute(method, pathname) {
   return (
     isNewGameRoute(method, pathname) ||
@@ -61,23 +83,23 @@ export function isNewGameRoute(method, pathname) {
 
 export async function handlePlaySessionFieldApi({ req, res, url, context, sendJson, readBody }) {
   if (req.method === 'POST' && url.pathname === '/api/new-game') {
-    return await withSlotMutationLock(context.root, async () => {
-      // A new game is always routing with a uniformly-random persona variant — the play-mode sidecar (and any
-      // settings-chosen mode/variant) is deliberately not consulted here.
-      const routing = resolveNewGameScreenRouting({ loopScreen: 'academy-map' });
-      const playSession = await initializeNewPlayArea({
+    // The new save becomes the active one only once every conversation at work in the play area has ended: a conversation
+    // started through the play root writes to whichever save is active when it writes.
+    const routing = resolveNewGameScreenRouting();
+    const playSession = await withSlotMutationLock(context.root, () => switchSaveAfterConversationWork({ playRoot: resolvePlayRoot(context.root) }, async () => {
+      const created = await initializeNewPlayArea({
         root: context.root,
-        playMode: routing.active_play_mode.mode,
         routingPersonaVariant: routing.active_play_mode.routing_persona_variant
       });
-      context.activeRoot = playSession.root;
-      return sendJson(res, {
-        area: playSession.area,
-        slot: playSession.slot,
-        state: playSession.state,
-        player_parameters: playSession.player_parameters,
-        ...routing
-      });
+      context.activeRoot = created.root;
+      return created;
+    }));
+    return sendJson(res, {
+      area: playSession.area,
+      slot: playSession.slot,
+      state: playSession.state,
+      player_parameters: playSession.player_parameters,
+      ...routing
     });
   }
 
@@ -89,6 +111,8 @@ export async function handlePlaySessionFieldApi({ req, res, url, context, sendJs
 
   if (!context.activeRoot) return sendNoActiveSlot(res, sendJson);
   const root = context.activeRoot;
+  const save = captureSave({ root });
+  const { storage } = save;
 
   if (req.method === 'GET' && url.pathname === '/api/state') {
     return sendJson(res, await readJson(root, 'game_data/runtime_state.json'));
@@ -97,12 +121,15 @@ export async function handlePlaySessionFieldApi({ req, res, url, context, sendJs
   if (req.method === 'GET' && url.pathname === '/api/field') {
     // Opening the field/map fixes the Sanrin creature placement if it is not set yet
     // (ensure-if-unassigned, then fixed — same shape as the academy map fixing its stage
-    // occupants on open); a new week re-draws it via /api/academy/week/start.
-    await ensureSanrinCreaturePlacements({ root });
-    const [state, locations] = await Promise.all([
-      readJson(root, 'game_data/runtime_state.json'),
-      readJson(root, 'game_data/locations.json')
-    ]);
+    // occupants on open); the week advance re-draws it. The answer is read in the section that fixes the placement, so
+    // it always shows the placement the save keeps.
+    const [state, locations] = await save.commit(async () => {
+      await ensureSanrinCreaturePlacements({ root: storage });
+      return await Promise.all([
+        storage.readJson('game_data/runtime_state.json'),
+        storage.readJson('game_data/locations.json')
+      ]);
+    });
     const responseState = await stateWithCurrentCreatureEncounter({ root, state });
     // One full-catalog evaluation: academy_stage_situations is validated against the whole location set
     // (an unknown stage key must fail fast, which a per-location subset could not detect), and the current
@@ -116,10 +143,13 @@ export async function handlePlaySessionFieldApi({ req, res, url, context, sendJs
 
   if (req.method === 'POST' && url.pathname === '/api/field/move') {
     const body = await readBody(req);
-    return sendJson(res, await moveToLocation({
-      root,
-      locationId: body.location_id,
-      selectedVisibleSituation: body.selected_visible_situation
+    return sendJson(res, await save.commit(async () => {
+      await assertFieldMove({ storage, body });
+      return await moveToLocation({
+        root: storageRefusingDungeonExploration(storage),
+        locationId: body.location_id,
+        selectedVisibleSituation: body.selected_visible_situation
+      });
     }));
   }
 }

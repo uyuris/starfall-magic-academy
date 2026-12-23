@@ -1,7 +1,7 @@
-import { resolvePostContentScreen } from '../playMode.mjs';
+import { ROUTING_HUB_SCREEN } from '../playMode.mjs';
 import { isRoutingContentResultOfThisWeek } from '../graduationEnding.mjs';
 import { requireRoutingContentWeek } from '../routingContentResult.mjs';
-import { createStorageApi } from '../storage.mjs';
+import { captureSave, runExclusiveGeneration } from './conversationTurnExclusion.mjs';
 import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
 import {
   isLibraryBookReadable,
@@ -77,9 +77,6 @@ export function canHandleLibraryApiRoute(method, pathname) {
 // caller that believes in an affordance this API does not have (a confirm flag, a provider hint),
 // so it is refused rather than ignored — the shelf mutations touch no generator and take no options.
 function assertExactBodyKeys(body, expectedKeys) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    throw statusError('request body must be an object', 400, { errorCode: 'LIBRARY_COLLECTION_BODY_INVALID' });
-  }
   const unexpected = Object.keys(body).filter((key) => !expectedKeys.includes(key));
   if (unexpected.length > 0) {
     throw statusError(
@@ -104,9 +101,6 @@ function requiredEntryId(value) {
 // library route accepts, and nothing else. The read book's 本文 / 分類 / layer are NOT accepted from
 // the client — the stored 収蔵 entry is the only authority for what is being footnoted.
 function assertFootnoteBody(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    throw statusError('request body must be an object', 400, { errorCode: 'LIBRARY_FOOTNOTES_BODY_INVALID' });
-  }
   const unexpected = Object.keys(body).filter((key) => key !== 'entry_id' && key !== 'provider');
   if (unexpected.length > 0) {
     throw statusError(
@@ -162,12 +156,17 @@ function mockLibraryGenerators() {
     generateFragment: async ({ title, category }) => `${title}（${category}）の一節。羊皮紙の頁に鉄褐色の文字が静かに並んでいる。`,
     // Three references covering the two reference kinds and both catalog layers: the leading core
     // book (whose gate the projection then decides), the leading periphery book, and one
-    // catalog-external title. Deterministic and never self-referential.
-    generateFootnotes: async ({ title, candidates, selfBookId }) => {
-      const core = candidates.find((candidate) => candidate.layer === 'core' && candidate.id !== selfBookId);
-      const periphery = candidates.find((candidate) => candidate.layer === 'periphery' && candidate.id !== selfBookId);
+    // catalog-external title. Deterministic and never self-referential: the book being read is told
+    // by its title, and the external title is the first numbered one that neither it nor the catalog carries.
+    generateFootnotes: async ({ title, candidates }) => {
+      const selfTitle = title.trim();
+      const core = candidates.find((candidate) => candidate.layer === 'core' && candidate.title !== selfTitle);
+      const periphery = candidates.find((candidate) => candidate.layer === 'periphery' && candidate.title !== selfTitle);
       if (!core || !periphery) throw new Error('mock library footnotes need a core and a periphery candidate');
-      return [{ book_id: core.id }, { book_id: periphery.id }, { generated_title: `${title}余聞` }];
+      const takenTitles = new Set([selfTitle, ...candidates.map((candidate) => candidate.title)]);
+      let number = 1;
+      while (takenTitles.has(`関連写本${number}`)) number += 1;
+      return [{ book_id: core.id }, { book_id: periphery.id }, { generated_title: `関連写本${number}` }];
     }
   };
 }
@@ -232,7 +231,8 @@ export async function handleLibraryApi({
   if (!canHandleLibraryApiRoute(req.method, url.pathname)) return false;
   assertRoutingMode(activePlayMode);
   const root = context.activeRoot ?? context.root;
-  const storage = createStorageApi({ root });
+  const save = captureSave({ root });
+  const { storage } = save;
 
   if (req.method === 'GET' && url.pathname === '/api/library') {
     // Arrival view for the stay-type library screen: the current week (display header) and the
@@ -244,7 +244,7 @@ export async function handleLibraryApi({
     // footnotes write no content result.
     const state = await storage.readJson('game_data/runtime_state.json');
     const week = requireRoutingContentWeek(state);
-    const postContentScreen = resolvePostContentScreen({ mode: activePlayMode.mode, loopScreen: 'academy-map' });
+    const postContentScreen = ROUTING_HUB_SCREEN;
     return sendJson(res, {
       week,
       content_entered: isRoutingContentResultOfThisWeek(state, 'library'),
@@ -259,20 +259,20 @@ export async function handleLibraryApi({
 
   // The two shelf mutations (お気に入り / 処分) are pure storage edits inside the same routing-mode
   // gate as the rest of the library: no generator, no LM config touch, and nothing written outside
-  // library_collection.json (no content result, no player parameters, no conversation record).
+  // library_collection.json (no content result, no player parameters, no conversation record). Each reads the shelf and
+  // writes it whole in one save section, like the read that adds to it.
   if (req.method === 'POST' && url.pathname === '/api/library/collection/favorite') {
-    const body = assertExactBodyKeys(await readBody(req), ['entry_id', 'favorite']);
-    const entries = await setLibraryCollectionFavorite({
-      storage,
-      entryId: requiredEntryId(body.entry_id),
-      favorite: requiredFavorite(body.favorite)
-    });
+    const body = assertExactBodyKeys(await readBody(req, { notObjectErrorCode: 'LIBRARY_COLLECTION_BODY_INVALID' }), ['entry_id', 'favorite']);
+    const entryId = requiredEntryId(body.entry_id);
+    const favorite = requiredFavorite(body.favorite);
+    const entries = await save.commit(() => setLibraryCollectionFavorite({ storage, entryId, favorite }));
     return sendJson(res, { entries });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/library/collection/dispose') {
-    const body = assertExactBodyKeys(await readBody(req), ['entry_id']);
-    const entries = await removeLibraryCollectionEntry({ storage, entryId: requiredEntryId(body.entry_id) });
+    const body = assertExactBodyKeys(await readBody(req, { notObjectErrorCode: 'LIBRARY_COLLECTION_BODY_INVALID' }), ['entry_id']);
+    const entryId = requiredEntryId(body.entry_id);
+    const entries = await save.commit(() => removeLibraryCollectionEntry({ storage, entryId }));
     return sendJson(res, { entries });
   }
 
@@ -294,7 +294,7 @@ export async function handleLibraryApi({
     // already 収蔵されている, so this route writes NOTHING (no collection entry, no content result, no
     // parameters) and a failure here costs the reader nothing but the footnotes. A retry is the very
     // same request again, and 収蔵 の読み返し uses this same route with the same entry_id.
-    const body = assertFootnoteBody(await readBody(req));
+    const body = assertFootnoteBody(await readBody(req, { notObjectErrorCode: 'LIBRARY_FOOTNOTES_BODY_INVALID' }));
     const entryId = requiredFootnoteEntryId(body.entry_id);
     // The request is settled before any file is touched: a malformed body or an unrecognized
     // provider is refused without reading the shelf or the catalog.
@@ -336,57 +336,59 @@ export async function handleLibraryApi({
     if (!bookId && !generatedTitle) {
       throw statusError('book_id or generated_title is required', 400, { errorCode: 'LIBRARY_READ_TARGET_REQUIRED' });
     }
-    // The visit this read is asked in (the 大書庫 or the hub's 収蔵庫 drawer; any other screen is refused here, before a
-    // body is generated): the commit keeps the read only if the save still stands on it once the body is resolved (a
-    // week given back while the body is generated ends the visit).
-    const visit = await readLibraryReadVisit({ storage });
-    const catalog = await loadLibraryCatalog({ root });
-    const index = libraryCatalogIndex(catalog);
-    const catalogBookIds = new Set(index.byId.keys());
-    const generators = resolveLibraryGenerators({
-      requestedProvider: requestedProviderFor({ url, body }),
-      resolveLmStudioConfig
-    });
+    // The same book asked for again while it is being written is refused before anything is read.
+    return await runExclusiveGeneration({ save, name: `library-read:${bookId ? `book:${bookId}` : `title:${generatedTitle}`}` }, async () => {
+      // The visit this read is asked in (the 大書庫 or the hub's 収蔵庫 drawer; any other screen is refused here, before a
+      // body is generated): the commit keeps the read only if the save still stands on it once the body is resolved (a
+      // week given back while the body is generated ends the visit).
+      const visit = await readLibraryReadVisit({ storage });
+      const catalog = await loadLibraryCatalog({ root });
+      const index = libraryCatalogIndex(catalog);
+      const catalogBookIds = new Set(index.byId.keys());
+      const generators = resolveLibraryGenerators({
+        requestedProvider: requestedProviderFor({ url, body }),
+        resolveLmStudioConfig
+      });
 
-    // 同題解決: a `generated_title` that exactly names a catalog book IS that book, so the lazy
-    // generation chain never produces a second copy of an authored 題 — and a 禁書 cannot be walked
-    // around by asking for its title as though it were catalog-external (the gate below still runs).
-    let book = null;
-    if (bookId) {
-      book = index.byId.get(bookId);
-      if (!book) throw statusError(`library book not found: ${bookId}`, 404, { errorCode: 'LIBRARY_BOOK_NOT_FOUND' });
-    } else {
-      book = resolveLibraryCatalogTitle(index, generatedTitle);
-    }
-
-    let readResult;
-    if (book) {
-      // Re-verify the gate on the resolved book (fail-closed even when reached through a filtered
-      // candidate or a footnote), and refuse the body without generating anything on a gate miss.
-      const playerParameters = await loadPlayerParameters(storage);
-      if (!isLibraryBookReadable(book, playerParameters)) {
-        throw statusError(`library book is gated: ${book.id}`, 403, { errorCode: 'LIBRARY_BOOK_GATED' });
+      // 同題解決: a `generated_title` that exactly names a catalog book IS that book, so the lazy
+      // generation chain never produces a second copy of an authored 題 — and a 禁書 cannot be walked
+      // around by asking for its title as though it were catalog-external (the gate below still runs).
+      let book = null;
+      if (bookId) {
+        book = index.byId.get(bookId);
+        if (!book) throw statusError(`library book not found: ${bookId}`, 404, { errorCode: 'LIBRARY_BOOK_NOT_FOUND' });
+      } else {
+        book = resolveLibraryCatalogTitle(index, generatedTitle);
       }
-      readResult = await readLibraryCatalogBook({ book, generators });
-    } else {
-      readResult = await readLibraryGeneratedBook({ generatedTitle, generators });
-    }
 
-    const commit = await commitLibraryRead({
-      storage,
-      readResult,
-      catalogBookIds,
-      visit,
-      now: new Date().toISOString(),
-      playMode: activePlayMode.mode
-    });
-    return sendJson(res, {
-      title: readResult.title,
-      category: readResult.category,
-      layer: readResult.layer,
-      text: readResult.text,
-      collection_entry_id: commit.collection_entry_id,
-      style_id: readResult.style_id
+      let readResult;
+      if (book) {
+        // Re-verify the gate on the resolved book (fail-closed even when reached through a filtered
+        // candidate or a footnote), and refuse the body without generating anything on a gate miss.
+        const playerParameters = await loadPlayerParameters(storage);
+        if (!isLibraryBookReadable(book, playerParameters)) {
+          throw statusError(`library book is gated: ${book.id}`, 403, { errorCode: 'LIBRARY_BOOK_GATED' });
+        }
+        readResult = await readLibraryCatalogBook({ book, generators });
+      } else {
+        readResult = await readLibraryGeneratedBook({ generatedTitle, generators });
+      }
+
+      const commit = await commitLibraryRead({
+        save,
+        readResult,
+        catalogBookIds,
+        visit,
+        now: new Date().toISOString()
+      });
+      return sendJson(res, {
+        title: readResult.title,
+        category: readResult.category,
+        layer: readResult.layer,
+        text: readResult.text,
+        collection_entry_id: commit.collection_entry_id,
+        style_id: readResult.style_id
+      });
     });
   }
 

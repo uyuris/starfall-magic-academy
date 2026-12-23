@@ -26,7 +26,7 @@ export function activeHomunculusIdSet(surface) {
   return new Set(surface.active.map((entry) => entry.homunculus_id));
 }
 
-// Loads the ACTIVE homunculus id set from storage. An absent surface (fresh routing new-game / loop save)
+// Loads the ACTIVE homunculus id set from storage. An absent surface (fresh new game)
 // reads as the empty set (no active homunculi), the honest initial state — not a silent fallback.
 export async function loadActiveHomunculusIdSet({ root, storage } = {}) {
   return activeHomunculusIdSet(await loadHomunculiSurface({ root, storage }));

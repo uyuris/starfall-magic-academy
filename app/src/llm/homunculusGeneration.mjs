@@ -50,9 +50,9 @@ function requireNonEmptyString(value, label) {
 // verbatim in both surfaces is why the child's声 stays consistent between生成 and お別れ, and why the
 // backbone (「灯し」ではなく誕生語) never drifts.
 const ORIGIN_FRAME_LINES = (name) => [
-  `- ${name}は、星灯魔法学院の錬成室で、主人公の手によって硝子の器に残光を集めて宿された人格である。役目を終えた星の残光から一つの人格として生み出された存在で、命を無から生んだのではない。`,
+  `- ${name}は、星灯魔法学園の錬成室で、主人公の手によって硝子の器に残光を集めて宿された人格である。役目を終えた星の残光から一つの人格として生み出された存在で、命を無から生んだのではない。`,
   `- ${name}は自分がそうして生まれたことを自覚している。目の前の主人公が自分の創り主だと知っていて、生まれたときからその人を強く慕っている。`,
-  '- 居場所は錬成室で、学院の生徒ではない。'
+  '- 居場所は錬成室で、学園の生徒ではない。'
 ];
 
 // ----- prompt builders (pure) -----

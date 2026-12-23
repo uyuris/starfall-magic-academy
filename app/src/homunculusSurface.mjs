@@ -148,7 +148,7 @@ function storageFor({ root, storage }) {
   return storage ?? createStorageApi({ root });
 }
 
-// Loads the surface. Absent (fresh routing new-game / loop save) reads as an empty surface;
+// Loads the surface. Absent (fresh new game) reads as an empty surface;
 // present-but-malformed throws.
 export async function loadHomunculiSurface({ root, storage } = {}) {
   const raw = await storageFor({ root, storage }).readJsonIfExists(HOMUNCULI_SURFACE_PATH);

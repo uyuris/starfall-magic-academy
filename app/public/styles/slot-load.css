@@ -68,24 +68,6 @@
   gap: 10px;
 }
 
-/* Moonlight action buttons (both the header resume/back and the per-card load/delete): the shared academy
-   button keeps its layout/sizing while the slot-load content scope recolors the chrome to a silver filigree
-   frame with a starlight hover/focus-visible flare (var(--meta-*) only). Scoped to .slot-load-content so the
-   shared delete-confirm dialog (a sibling of the content layer) keeps its own chrome. */
-#slot-load-screen .slot-load-content .academy-map-action-button {
-  border: 1px solid var(--meta-line-strong);
-  background: var(--meta-panel);
-  color: var(--meta-silver-strong);
-}
-
-#slot-load-screen .slot-load-content .academy-map-action-button:hover:not(:disabled),
-#slot-load-screen .slot-load-content .academy-map-action-button:focus-visible {
-  border-color: var(--meta-starlight);
-  background: var(--meta-panel-strong);
-  color: var(--meta-silver-strong);
-  box-shadow: 0 0 14px var(--meta-glow);
-}
-
 /* 記憶のカード: each slot is a deep-night silver panel with a starlight hairline; hover / focus-within (a child
    button or the note field taking focus) lifts a soft starlight glow. */
 .slot-load-item {
@@ -215,4 +197,3 @@
   font-size: var(--fs-xs);
   color: var(--meta-silver-dim);
 }
-

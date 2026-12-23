@@ -1,10 +1,10 @@
 // 昼の会話画面の見せ方の層。見せ方だけを持ち、会話の中身・進み方・送信・終了・SSE は製品のまま委譲する（製品の要素を押し、製品の描いた
-// 言葉を読む）。app.js が #conversation-day-screen の data-conversation-kind に会話の種類を立てる — 学院マップから相手を選んで
-// 入る会話（学院の人・山林の生き物）は field、依頼は errand、研究会は study-circle、ホムンクルスは atelier、出来事は event。印の立った
+// 言葉を読む）。app.js が #conversation-day-screen の data-conversation-kind に会話の種類を立てる — 学園マップから相手を選んで
+// 入る会話（学園の人・山林の生き物）は field、依頼は errand、研究会は study-circle、ホムンクルスは atelier、出来事は event。印の立った
 // 会話はどれも一つの形で見せ、種類ごとに違うのは地にする場所の絵と場所の名だけ。印が無い会話（卒業）では何も描かず何も押さず、
 // 製品の要素への手入れはすべて元に戻す:
 // - 地: 会話の画面に着いたら、いまの会話の舞台（app.js の読み口の conversationStage()）の絵を --cl-stage-art に置く。依頼・研究会・
-//   ホムンクルスは種類ごとに決まった場所の絵、学院の会話と出来事はいま居る舞台（出来事はイベントの場所）の横長の絵。
+//   ホムンクルスは種類ごとに決まった場所の絵、学園の会話と出来事はいま居る舞台（出来事はイベントの場所）の横長の絵。
 //   会話の途中で場所が移ったら（app.js が stageMoves() を呼ぶ）、人を光へ溶かし、地と名を新しい場所へ置き直し、人を現す。
 //   移動を通知したターンが失敗したら（app.js が stageReturns() を呼ぶ）、地と名がいる場所と違うときだけ、同じ見せ方でいる場所へ戻す。
 //   場所が移るのはいま居る舞台を地にする会話（field・event）だけで、ほかの種類で移れば落ちる。
@@ -20,12 +20,12 @@
 // - 舞台の光: 舞台の絵の色から光の色を読み（stageLight）、人の絵に乗せ、人が現れる・消える光の色にする（--cl-light-rgb）。
 // - 閉じる: 会話を終えるを押すと、製品のボタンの前でいったん受け、人が光へ溶けて消えてから（動きを減らす設定では待たずに）製品の
 //   会話を終えるを押す。製品が自分で会話を終えるとき（相手が会話を切り上げた）は、製品が partnerLeaves() を待ってから終える。
-//   どちらも消えるあいだは場所だけが残る。
+//   どちらも消えるあいだは場所だけが残る。終えられずに会話の画面に残るときは、製品が partnerComesBack() で人を戻す。
 // - 書く口: 札と使い方の一文を外し、ハブの書く口の細線アイコンのコピーを置く。
 // - 差し出す／見せる・送る: 昼の標準アイコン（daySigils.js の dressDaySigilButton の give・go）を着せる。名は製品のボタンの字を
 //   aria-label に持たせる。会話を終える（#conversation-day-end）は app.js の dressDayScreenSigils() が昼の標準アイコン（end-talk）を着せる。
 // - 左の印: 製品の六つの印そのもの。字は CSS で消すので、読み上げの名をボタンに持たせる。
-// - 会話へ移るあいだ（passage*）: 学院の会話・出来事・ホムンクルスへ移る読み込みは、箱・字・夜の絵・星座を出さず、読み込みの画面の上で場へ入って
+// - 会話へ移るあいだ（passage*）: 学園の会話・出来事・ホムンクルスへ移る読み込みは、箱・字・夜の絵・星座を出さず、読み込みの画面の上で場へ入って
 //   いく移り変わりにする。夜から行き先の場所が満ち、舞台の名が表示され、相手が立つ左下の隅の明るみが LM を待つあいだ息をする。応答が
 //   始まると（app.js が passageArrives を呼ぶ）、場所が満ちきってから明るみが顔へ譲り、顔が現れきったところで返る。app.js がそこで
 //   会話の画面へ移り、層は読み込みの顔と同じ絵をそのまま現れた姿で受け取る（場所・顔・名は同じ場所にあり、移っても何も動かない）。
@@ -896,6 +896,12 @@ export function partnerEmerged() {
   });
 }
 
+// 会話を終えられず会話の画面に残るとき、app.js が呼ぶ。溶けて消えた（消えかけの）人が光の中からまた現れ、会話を終えるをもう一度
+// 押せる。人が去っていなければ何もしない。
+export function partnerComesBack() {
+  face.classList.remove('is-leaving');
+}
+
 endButton.addEventListener('click', (event) => {
   if (releasingEnd || !layerActive || !face.classList.contains('is-present') || partnerStaysOnEnd()) return;
   event.stopImmediatePropagation();
@@ -972,7 +978,7 @@ const passageFaceLayer = requireNode('.cl-face-layer', passageFace);
 const passageFaceName = requireNode('.cl-face-name', passageFace);
 
 // 応答が始まらないまま、場所が満ちはじめてからこれだけ経つと「待ちが長引いた」に移る。LM の応答の始まりは、開幕の言葉を配信する会話
-// （学院・出来事）で数秒、開幕の言葉を一度に返す会話（ホムンクルス）でも十数秒に収まる。
+// （学園・出来事）で数秒、開幕の言葉を一度に返す会話（ホムンクルス）でも十数秒に収まる。
 export const PASSAGE_LONG_WAIT_MS = 20000;
 
 let passagePlaced = null;

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg">
-  <!-- 昼の学院系画面で共有する単色線画アイコン（魔導書挿絵・天文図モチーフ、currentColor 消費）。
+  <!-- 昼の学園系画面で共有する単色線画アイコン（魔導書挿絵・天文図モチーフ、currentColor 消費）。
        11 能力（day-sigil-<能力 key>）と操作印（day-sigil-harvest / go / give / dispose / play / stop / bell / heal /
        end-talk / hub-return / step-back / retreat / unequip / reset-selection）と、
        奏楽堂の会場の印（day-sigil-retry / compose / quill / written / materials / direction / guidance / skeleton）・購買の手もとの印（day-sigil-use / sell / sell-all）の閉集合 36 種。

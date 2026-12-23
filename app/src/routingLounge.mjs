@@ -6,10 +6,9 @@
 // behind by a save/load is simply replaced on the next enter (the in-flight record is abandoned, never resumed).
 
 const CONVERSATION_ID_PATTERN = /^conv_[A-Za-z0-9_-]+$/;
+const LOUNGE_CONVERSATION_ID_PATTERN = /^conv_lounge_\d+_[0-9A-Za-z]+$/;
 
 export const ROUTING_ACTIVE_LOUNGE_STATE_KEY = 'routing_active_lounge';
-
-export const LOUNGE_ACTIVE_PARTICIPANT_COUNT = 3;
 
 function requiredString(value, label) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${label} is required`);
@@ -33,6 +32,11 @@ function validConversationId(id) {
 export function makeLoungeConversationId({ now, week }) {
   const stamp = requiredString(now, 'now').replace(/[^0-9A-Za-z]/g, '');
   return validConversationId(`conv_lounge_${nonNegativeInteger(week, 'week')}_${stamp}`);
+}
+
+// Whether an id a request carries has the shape makeLoungeConversationId gives.
+export function isLoungeConversationId(id) {
+  return LOUNGE_CONVERSATION_ID_PATTERN.test(id);
 }
 
 function validateActiveRoutingLounge(value) {

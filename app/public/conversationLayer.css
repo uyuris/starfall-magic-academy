@@ -1,8 +1,8 @@
 /* 昼の会話画面の見せ方の層。製品の昼の会話（#conversation-day-screen）の上に置き、app.js が data-conversation-kind に会話の種類
-   （学院マップから相手を選んで入る会話 field・依頼 errand・研究会 study-circle・ホムンクルス atelier・出来事 event）を立てた会話の間だけ
+   （学園マップから相手を選んで入る会話 field・依頼 errand・研究会 study-circle・ホムンクルス atelier・出来事 event）を立てた会話の間だけ
    適用される。どの種類も同じ一つの形で、違うのは地の絵と場所の名だけ（どちらも conversationLayer.js が置く）。印の無い会話（卒業）は製品の
    見た目のまま。
-   - 地はいまの会話の舞台の絵（学院の会話・出来事は舞台の background_url、依頼・研究会・ホムンクルスは種類ごとの stage.jpg）を全画面
+   - 地はいまの会話の舞台の絵（学園の会話・出来事は舞台の background_url、依頼・研究会・ホムンクルスは種類ごとの stage.jpg）を全画面
      cover で敷く（絵の URL は conversationLayer.js が --cl-stage-art に置く）。絵はぼかさない。絵を囲む額・中身の箱・「あなた」の札・角の飾り・宙に浮く飾りはやめる。
    - 場所と言葉が主役。相手は左下の隅、左の印の列のすぐ右に一人だけ立つ。胸の上の切れ目は画面の下の縁に沈め、肩の端は下の暗がりへ
      溶かす（宙に浮いた頭にしない）。顔の絵の地は描くときに抜き、舞台の光を薄く乗せる（conversationLayer.js の matteFace・
@@ -225,7 +225,7 @@
 
 #conversation-day-screen[data-conversation-kind] .conversation-day-corner { display: none; }
 
-/* ── 週: 昼の学院マップと同じ金色 8 光条陽光グリフと象牙色の週・舞台名表示。札の部屋（依頼・研究会。styles/room-cards.css の .room-cards-screen）も同じ場所・
+/* ── 週: 昼の学園マップと同じ金色 8 光条陽光グリフと象牙色の週・舞台名表示。札の部屋（依頼・研究会。styles/room-cards.css の .room-cards-screen）も同じ場所・
    同じ字で週と場所の名を置く（札から会話へ移っても字は動かない） ─────────────────────────────────────────────── */
 :is(#conversation-day-screen[data-conversation-kind], #academy-loading-screen[data-conversation-passage], .room-cards-screen) .conversation-day-topbar {
   position: absolute;
@@ -296,7 +296,6 @@
 
 /* 言葉ごとの顔と名はやめる（顔は列の脇の一つ、名はその顔の下）。 */
 #conversation-day-screen[data-conversation-kind] .conversation-day-message-stream :is(.message-face, .message-speaker) { display: none; }
-#conversation-day-screen[data-conversation-kind] .conversation-day-message-stream .message-edit-button { display: none; }
 
 /* 言葉の枠: どの行も言葉の列の幅の 82% で止めた同じ幅の枠に入り、枠の中は左揃えで折り返す。相手の行は左（人の隣）、主人公の
    行は右（人から遠い側）に寄る。 */
@@ -1126,7 +1125,7 @@
 
 #academy-loading-screen[data-conversation-passage] :is(.academy-loading-backdrop, .academy-loading-copy) { display: none; }
 
-/* ハブの送り出しの幕（絵を持たない夜・hubTerrace の #terrace-opened）は読み込みの間も上に残る。学院マップへの送り出しの読み込みの下で
+/* ハブの送り出しの幕（絵を持たない夜・hubTerrace の #terrace-opened）は読み込みの間も上に残る。学園マップへの送り出しの読み込みの下で
    出来事の会話が始まると行き先は会話になるので、移り変わりが出ている間は幕を出さない（幕は会話の画面に着いたときハブが上げる）。 */
 body:has(#academy-loading-screen[data-conversation-passage]) #terrace-opened { display: none; }
 

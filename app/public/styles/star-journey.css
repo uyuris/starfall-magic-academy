@@ -86,6 +86,15 @@
   clip-path: var(--star-journey-star);
 }
 
+/* 状態の行: 題と戻るの間。字の大きさ・色・字間は門・広間の状態の行と同じ。 */
+.star-journey-status {
+  margin: 0;
+  color: var(--meta-silver-dim);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.08em;
+  text-shadow: var(--star-journey-ink-halo);
+}
+
 /* 戻る・奏でる／止めるは夜の標準アイコン（.terrace-sigil-button）。 */
 #star-journey-back {
   flex: none;
@@ -301,7 +310,7 @@
   pointer-events: none;
 }
 
-/* 縁: 卒業の相手とバディを並べ、その下に縁を結んだ学院生。項目は一言の有る無しで背丈が違い、隣に合わせて伸ばさない。 */
+/* 縁: 卒業の相手とバディを並べ、その下に縁を結んだ学園生。項目は一言の有る無しで背丈が違い、隣に合わせて伸ばさない。 */
 .star-journey-bonds-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -428,7 +437,7 @@
   min-width: 0;
 }
 
-/* 学院生の名: 長い名は項目の中で折り返す。 */
+/* 学園生の名: 長い名は項目の中で折り返す。 */
 .star-journey-student-name {
   color: var(--meta-silver-strong);
   font-size: var(--fs-popup);
@@ -439,7 +448,7 @@
   overflow-wrap: anywhere;
 }
 
-/* 出来事: 完了した順に一列。縁の学院生の項目と同じ顔・霞・線で、出来事の名の下に相手の思い出の一文（あれば）、共にした学院生の名と舞台。 */
+/* 出来事: 完了した順に一列。縁の学園生の項目と同じ顔・霞・線で、出来事の名の下に相手の思い出の一文（あれば）、共にした学園生の名と舞台。 */
 .star-journey-events {
   display: grid;
   gap: 14px;

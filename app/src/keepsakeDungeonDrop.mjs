@@ -1,4 +1,4 @@
-// The keepsake (学院生ゆかりの品) dungeon acquisition seam: a routing kept run (踏破/撤退) that reached
+// The keepsake (学園生ゆかりの品) dungeon acquisition seam: a routing kept run (踏破/撤退) that reached
 // KEEPSAKE_DUNGEON_MIN_FLOOR or deeper may yield one keepsake. The roll is deterministic per run seed through its
 // own namespace, so it never touches the generation / combat / material-drop / warm-egg streams. A hit picks one
 // keepsake among those the player does not hold and whose event is not completed; at most one keepsake per run.

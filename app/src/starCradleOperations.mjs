@@ -102,6 +102,7 @@ export async function plantStarCradleSeed({ root, storage, catalog, itemId, curr
 
   const result = await consumeInventoryItems({
     root,
+    storage,
     itemCosts: [{ item_id: itemId, quantity: 1 }],
     moneyCost: 0,
     rewards: [],
@@ -133,6 +134,7 @@ export async function feedStarCradleIndividual({ root, storage, catalog, kind, s
 
   const result = await consumeInventoryItems({
     root,
+    storage,
     itemCosts: [{ item_id: materialItemId, quantity: 1 }],
     moneyCost: 0,
     rewards: [],
@@ -154,6 +156,7 @@ export async function harvestStarCradlePlant({ root, storage, catalog, slotIndex
 
   const result = await consumeInventoryItems({
     root,
+    storage,
     itemCosts: [],
     moneyCost: 0,
     rewards,
@@ -176,6 +179,7 @@ export async function claimStarCradleByproduct({ root, storage, catalog, slotInd
 
   const result = await consumeInventoryItems({
     root,
+    storage,
     itemCosts: [],
     moneyCost: 0,
     rewards,

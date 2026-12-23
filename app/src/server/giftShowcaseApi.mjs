@@ -10,6 +10,7 @@
 
 import { isSelectableCharacterId } from '../characterCatalog.mjs';
 import { createStorageApi } from '../storage.mjs';
+import { runExclusiveConversationWork } from './conversationTurnExclusion.mjs';
 import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
 import { companionPostTurnStatePolicy } from '../llm/conversationPipeline.mjs';
 import {
@@ -37,6 +38,8 @@ import { loadStarCradleCatalog } from '../starCradleCatalog.mjs';
 import { loadStarCradleCreaturesSurface } from '../starCradleSurface.mjs';
 import { resolveCreatureIdentity } from '../starCradle.mjs';
 import { loadLibraryCollection } from '../libraryCollection.mjs';
+import { assertNoDungeonExploration } from '../dungeonExploration.mjs';
+import { DUNGEON_SOURCE_TYPE } from '../routingMetaContext.mjs';
 import { buildRoutingErrandSceneContext, readActiveRoutingErrand } from '../routingErrands.mjs';
 import { buildRoutingStudyCircleSceneContext, readActiveRoutingStudyCircle } from '../routingStudyCircle.mjs';
 
@@ -68,13 +71,6 @@ function assertRoutingMode(activePlayMode) {
   if (activePlayMode.mode !== 'routing') {
     throw showcaseError('conversation showcase requires routing mode', 409, 'ROUTING_MODE_REQUIRED');
   }
-}
-
-function requireBodyObject(body) {
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
-    throw showcaseError('request body must be a JSON object', 400, 'SHOWCASE_BODY_INVALID');
-  }
-  return body;
 }
 
 function requiredIdField(body, field, errorCode) {
@@ -149,11 +145,12 @@ function summarizeBookCandidate(entry) {
   };
 }
 
-async function resolveActiveShowcaseConversation({ storage }) {
+async function resolveActiveShowcaseConversation({ storage, heldConversationId }) {
   const state = await storage.readJson('game_data/runtime_state.json');
+  assertNoDungeonExploration(state);
   const conversationId = String(state.last_conversation_id ?? '').trim();
   const characterId = String(state.current_interaction_character_id ?? '').trim();
-  if (state.current_screen !== 'interaction' || !conversationId || !characterId) {
+  if (state.current_screen !== 'interaction' || conversationId !== heldConversationId || !characterId) {
     throw showcaseError('no active conversation is open for gift or showcase', 409, 'SHOWCASE_NO_ACTIVE_CONVERSATION');
   }
   const conversation = await storage.readJsonIfExists(`game_data/logs/conversations/${conversationId}.json`);
@@ -169,6 +166,10 @@ async function resolveActiveShowcaseConversation({ storage }) {
   }
   if (conversation.discarded_after_work_record_id) {
     throw showcaseError('the active conversation is already finalized', 409, 'SHOWCASE_CONVERSATION_FINALIZED');
+  }
+  // A dungeon companion's conversation belongs to its run, which is over by now: nothing is given or shown in it.
+  if (conversation.source_type === DUNGEON_SOURCE_TYPE) {
+    throw showcaseError('no active conversation is open for gift or showcase', 409, 'SHOWCASE_NO_ACTIVE_CONVERSATION');
   }
   const profile = await storage.readJson(`game_data/characters/${characterId}/profile.json`);
   const characterName = String(profile?.display_name ?? '').trim();
@@ -208,6 +209,20 @@ async function buildShowcaseSceneContext({ root, storage, state, conversationId,
   };
 }
 
+// The workshop piece to give, owned and worn by nobody. Judged before the reaction is generated and again when it lands.
+async function requireGiftableEquipment({ storage, state, instanceId }) {
+  const instance = findEquipmentInstance(await loadEquipmentSurface({ storage }), instanceId);
+  if (!instance) {
+    throw showcaseError(`equipment instance not found: ${instanceId}`, 404, 'SHOWCASE_EQUIPMENT_NOT_FOUND');
+  }
+  if (equippedInstanceIds(state).has(instanceId)) {
+    throw showcaseError(`equipment instance is currently equipped: ${instanceId}`, 409, 'SHOWCASE_EQUIPMENT_EQUIPPED');
+  }
+  return instance;
+}
+
+// Runs the reaction turn. What it leaves besides the conversation — the memory, and the gift when there is one
+// ({ undo, give }) — is settled in the turn's own commit, so a refused gift leaves no reaction behind.
 async function executeShowcaseReactionTurn({
   root,
   storage,
@@ -217,6 +232,8 @@ async function executeShowcaseReactionTurn({
   showcaseContext,
   providers,
   runConversationTurn,
+  memory,
+  gift = null,
   now
 }) {
   const dungeonSceneContext = await buildShowcaseSceneContext({
@@ -227,7 +244,8 @@ async function executeShowcaseReactionTurn({
     characterId,
     promptTailContext: showcaseContext.prompt_tail_context
   });
-  return runConversationTurn({
+  let settled = null;
+  const turn = await runConversationTurn({
     root,
     id: conversationId,
     characterId,
@@ -240,8 +258,17 @@ async function executeShowcaseReactionTurn({
     conversationContinuationProvider: async () => true,
     characterSpeechConstraints: providers.characterSpeechConstraints ?? [],
     dungeonSceneContext,
-    postTurnStatePolicy: companionPostTurnStatePolicy
+    postTurnStatePolicy: companionPostTurnStatePolicy,
+    settlement: {
+      undo: [`game_data/characters/${characterId}/memory`, ...(gift?.undo ?? [])],
+      run: async ({ state: turnedState, conversation }) => {
+        const reply = extractLatestAssistantReply(conversation);
+        const gifted = gift ? await gift.give(turnedState) : null;
+        settled = { reply, gifted, ...await recordGiftShowcaseMemory({ root, characterId, ...memory, now }) };
+      }
+    }
   });
+  return { turn, reply: settled.reply, gifted: settled.gifted, memory: settled.memory };
 }
 
 function extractLatestAssistantReply(conversation) {
@@ -321,29 +348,58 @@ export async function handleGiftShowcaseApi({
     return sendJson(res, { equipment, pieces, creatures, books });
   }
 
-  const body = requireBodyObject(await readBody(req));
+  const body = await readBody(req, { notObjectErrorCode: 'SHOWCASE_BODY_INVALID' });
   const requestedProvider = assertRecognizedRoutingProvider(body.provider);
-  const { state, conversationId, characterId, characterName } = await resolveActiveShowcaseConversation({ storage });
+  const acceptedState = await storage.readJson('game_data/runtime_state.json');
+  assertNoDungeonExploration(acceptedState);
+  const heldConversationId = String(acceptedState.last_conversation_id ?? '').trim();
+  if (!heldConversationId) {
+    throw showcaseError('no active conversation is open for gift or showcase', 409, 'SHOWCASE_NO_ACTIVE_CONVERSATION');
+  }
+  // The gift or showcase holds its conversation like a turn does: from before its checks until the response has been sent.
+  return await runExclusiveConversationWork({ root, conversationId: heldConversationId }, () => runGiftShowcaseReaction({
+    req,
+    res,
+    url,
+    context,
+    sendJson,
+    resolveRuntimeProviders,
+    runConversationTurn,
+    root,
+    storage,
+    body,
+    requestedProvider,
+    heldConversationId
+  }));
+}
+
+async function runGiftShowcaseReaction({
+  req,
+  res,
+  url,
+  context,
+  sendJson,
+  resolveRuntimeProviders,
+  runConversationTurn,
+  root,
+  storage,
+  body,
+  requestedProvider,
+  heldConversationId
+}) {
+  const { state, conversationId, characterId, characterName } = await resolveActiveShowcaseConversation({ storage, heldConversationId });
   const now = new Date().toISOString();
 
   if (req.method === 'POST' && url.pathname === '/api/conversation/gift-equipment') {
     const instanceId = requiredIdField(body, 'instance_id', 'SHOWCASE_INSTANCE_ID_REQUIRED');
-    const equipmentSurface = await loadEquipmentSurface({ storage });
-    const instance = findEquipmentInstance(equipmentSurface, instanceId);
-    if (!instance) {
-      throw showcaseError(`equipment instance not found: ${instanceId}`, 404, 'SHOWCASE_EQUIPMENT_NOT_FOUND');
-    }
-    const equipped = equippedInstanceIds(state);
-    if (equipped.has(instanceId)) {
-      throw showcaseError(`equipment instance is currently equipped: ${instanceId}`, 409, 'SHOWCASE_EQUIPMENT_EQUIPPED');
-    }
+    const instance = await requireGiftableEquipment({ storage, state, instanceId });
     const showcaseContext = buildGiftShowcaseTurnContext({
       kind: GIFT_SHOWCASE_KIND_EQUIPMENT,
       characterName,
       equipment: instance
     });
     const providers = await resolveRuntimeProviders({ requestedProvider, context });
-    const turn = await executeShowcaseReactionTurn({
+    const { turn, reply, gifted, memory } = await executeShowcaseReactionTurn({
       root,
       storage,
       state,
@@ -352,16 +408,18 @@ export async function handleGiftShowcaseApi({
       showcaseContext,
       providers,
       runConversationTurn,
-      now
-    });
-    const reply = extractLatestAssistantReply(turn.conversation);
-    const gifted = await giftEquipmentToCharacter({ root, characterId, instanceId });
-    const memoryResult = await recordGiftShowcaseMemory({
-      root,
-      characterId,
-      showcaseKind: 'equipment_gift',
-      eventKey: instanceId,
-      text: buildEquipmentGiftMemoryText(instance),
+      memory: {
+        showcaseKind: 'equipment_gift',
+        eventKey: instanceId,
+        text: buildEquipmentGiftMemoryText(instance)
+      },
+      gift: {
+        undo: ['game_data/companion_equipment.json', 'game_data/player_equipment.json'],
+        give: async (turnedState) => {
+          await requireGiftableEquipment({ storage, state: turnedState, instanceId });
+          return await giftEquipmentToCharacter({ root, characterId, instanceId });
+        }
+      },
       now
     });
     const stateAfter = await storage.readJson('game_data/runtime_state.json');
@@ -370,7 +428,7 @@ export async function handleGiftShowcaseApi({
         kind: 'equipment_gift',
         equipment: summarizeEquipmentCandidate(instance),
         gifted,
-        memory: memoryResult.memory,
+        memory,
         player_line: showcaseContext.player_line,
         conversation: turn.conversation,
         assistant_message: reply.assistant_message,
@@ -404,7 +462,7 @@ export async function handleGiftShowcaseApi({
       }
     });
     const providers = await resolveRuntimeProviders({ requestedProvider, context });
-    const turn = await executeShowcaseReactionTurn({
+    const { turn, reply, memory } = await executeShowcaseReactionTurn({
       root,
       storage,
       state,
@@ -413,15 +471,11 @@ export async function handleGiftShowcaseApi({
       showcaseContext,
       providers,
       runConversationTurn,
-      now
-    });
-    const reply = extractLatestAssistantReply(turn.conversation);
-    const memoryResult = await recordGiftShowcaseMemory({
-      root,
-      characterId,
-      showcaseKind: 'composition_showcase',
-      eventKey: `${conversationId}_${entryId}`,
-      text: buildPieceShowcaseMemoryText(piece, direction, subject),
+      memory: {
+        showcaseKind: 'composition_showcase',
+        eventKey: `${conversationId}_${entryId}`,
+        text: buildPieceShowcaseMemoryText(piece, direction, subject)
+      },
       now
     });
     const stateAfter = await storage.readJson('game_data/runtime_state.json');
@@ -432,7 +486,7 @@ export async function handleGiftShowcaseApi({
           ...summarizePieceCandidate(piece, concertCatalog.axes),
           score: piece.score
         },
-        memory: memoryResult.memory,
+        memory,
         player_line: showcaseContext.player_line,
         conversation: turn.conversation,
         assistant_message: reply.assistant_message,
@@ -465,7 +519,7 @@ export async function handleGiftShowcaseApi({
       }
     });
     const providers = await resolveRuntimeProviders({ requestedProvider, context });
-    const turn = await executeShowcaseReactionTurn({
+    const { turn, reply, memory } = await executeShowcaseReactionTurn({
       root,
       storage,
       state,
@@ -474,19 +528,15 @@ export async function handleGiftShowcaseApi({
       showcaseContext,
       providers,
       runConversationTurn,
-      now
-    });
-    const reply = extractLatestAssistantReply(turn.conversation);
-    const memoryResult = await recordGiftShowcaseMemory({
-      root,
-      characterId,
-      showcaseKind: 'creature_showcase',
-      eventKey: `${conversationId}_${instanceId}`,
-      text: buildCreatureShowcaseMemoryText({
-        speciesName: variety.name,
-        nickname: instance.name,
-        mutationName
-      }),
+      memory: {
+        showcaseKind: 'creature_showcase',
+        eventKey: `${conversationId}_${instanceId}`,
+        text: buildCreatureShowcaseMemoryText({
+          speciesName: variety.name,
+          nickname: instance.name,
+          mutationName
+        })
+      },
       now
     });
     const stateAfter = await storage.readJson('game_data/runtime_state.json');
@@ -494,7 +544,7 @@ export async function handleGiftShowcaseApi({
       result: {
         kind: 'creature_showcase',
         creature: summarizeCreatureCandidate(instance, starCradleCatalog),
-        memory: memoryResult.memory,
+        memory,
         player_line: showcaseContext.player_line,
         conversation: turn.conversation,
         assistant_message: reply.assistant_message,
@@ -522,7 +572,7 @@ export async function handleGiftShowcaseApi({
       }
     });
     const providers = await resolveRuntimeProviders({ requestedProvider, context });
-    const turn = await executeShowcaseReactionTurn({
+    const { turn, reply, memory } = await executeShowcaseReactionTurn({
       root,
       storage,
       state,
@@ -531,15 +581,11 @@ export async function handleGiftShowcaseApi({
       showcaseContext,
       providers,
       runConversationTurn,
-      now
-    });
-    const reply = extractLatestAssistantReply(turn.conversation);
-    const memoryResult = await recordGiftShowcaseMemory({
-      root,
-      characterId,
-      showcaseKind: 'library_book',
-      eventKey: `${conversationId}_${entryId}`,
-      text: buildBookShowcaseMemoryText(entry),
+      memory: {
+        showcaseKind: 'library_book',
+        eventKey: `${conversationId}_${entryId}`,
+        text: buildBookShowcaseMemoryText(entry)
+      },
       now
     });
     const stateAfter = await storage.readJson('game_data/runtime_state.json');
@@ -547,7 +593,7 @@ export async function handleGiftShowcaseApi({
       result: {
         kind: 'library_book',
         book: summarizeBookCandidate(entry),
-        memory: memoryResult.memory,
+        memory,
         player_line: showcaseContext.player_line,
         conversation: turn.conversation,
         assistant_message: reply.assistant_message,

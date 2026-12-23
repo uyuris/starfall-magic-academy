@@ -13,8 +13,7 @@
 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createStorageApi } from '../app/src/storage.mjs';
-import { assertValidSlotId, isValidSlot, listValidSlotIds, resolveSlotProjectRoot } from '../app/src/playSession.mjs';
+import { assertValidSlotId, createSlotStorageApi, isValidSlot, listValidSlotIds } from '../app/src/playSession.mjs';
 import { planStaleAuctionBidderStateRemoval } from '../app/src/routingAuction.mjs';
 
 const RUNTIME_STATE_PATH = 'game_data/runtime_state.json';
@@ -52,7 +51,7 @@ async function resolveSlotIds(root, slotId) {
 }
 
 async function cleanSlot(root, slotId, apply) {
-  const storage = createStorageApi({ root: resolveSlotProjectRoot(root, slotId) });
+  const storage = createSlotStorageApi({ root, slotId });
   const state = await storage.readJson(RUNTIME_STATE_PATH);
   const { removed, next } = planStaleAuctionBidderStateRemoval(state);
   if (apply && next) await storage.writeJson(RUNTIME_STATE_PATH, next);

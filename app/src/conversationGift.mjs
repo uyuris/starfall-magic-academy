@@ -4,20 +4,19 @@
 // (at most one delivery of either category per conversation), whose marker lives on the conversation record.
 //
 // The order is: generate the recipient's reaction first (the caller's LLM seam), then consume + apply
-// atomically. Consumption, effect persistence, the reaction append, and the gate marker are bundled into a
-// single economy transaction (consumeInventoryItems beforeWrite) so a failed inventory write rolls the whole
-// delivery back — the item is never consumed without the effect, and the effect is never applied without the
-// item consumed. Every rejection (non-eligible item, not owned, already given, malformed state) fails fast
+// atomically. Consumption, effect persistence, the reaction append, and the gate marker are one commit on the save
+// the gift was accepted on, so a failed write puts the whole delivery back — the item is never consumed without the
+// effect, and the effect is never applied without the item consumed. Every rejection (non-eligible item, not owned, already given, malformed state) fails fast
 // with a structured error; there is no silent fallback.
 
-import { createStorageApi } from './storage.mjs';
 import { consumeInventoryItems, loadInventory } from './economy.mjs';
 import { DELIVERABLE_GIFT_CATEGORIES, loadGiftResolutionSources } from './auctionEffectItems.mjs';
 import { applyCharacterParameterEffects } from './characterCatalog.mjs';
+import { conversationGiftHandoverNarration } from './llm/conversationPipeline.mjs';
 import {
   applyCharacterAffinityDelta,
   characterAffinityPath,
-  normalizeCharacterAffinityFile
+  GIFT_AFFINITY_KEY_SUFFIX
 } from './affinityState.mjs';
 
 // The only item categories that can be handed over in conversation. Every other category (self_boost /
@@ -25,6 +24,8 @@ import {
 // the single legitimate consumption route for gifts and ally boosts. The vocabulary lives with the deliverable
 // merge (auctionEffectItems) so the resolver and the merged source agree on what "deliverable" means.
 export const CONVERSATION_GIFT_ITEM_CATEGORIES = DELIVERABLE_GIFT_CATEGORIES;
+
+const INVENTORY_PATH = 'game_data/player_inventory.json';
 
 function giftError(message, statusCode, errorCode) {
   const error = new Error(message);
@@ -44,7 +45,7 @@ function conversationLogRelativePath(conversationId) {
 export function giftAffinityIdempotencyKey(conversationId) {
   const normalized = String(conversationId ?? '').trim();
   if (!normalized) throw new Error('conversationId is required for the gift affinity key');
-  return `${normalized}#gift`;
+  return `${normalized}${GIFT_AFFINITY_KEY_SUFFIX}`;
 }
 
 // True once any gift / ally-boost has been handed over in this conversation (the shared one-per-conversation
@@ -70,6 +71,19 @@ export async function resolveGiftItem({ root, itemId }) {
   throw giftError(`unknown gift item: ${normalizedItemId}`, 400, 'GIFT_ITEM_UNKNOWN');
 }
 
+// The index of the recipient's reaction to this conversation's gift in its messages, or -1 when no gift was given. The
+// delivery appends the hand-over narration and the reaction together, and the reaction carries no expression: it is the
+// first reply without one that directly follows the narration naming the given item.
+export async function giftReactionMessageIndex({ root, conversation }) {
+  if (!conversationGiftAlreadyGiven(conversation)) return -1;
+  const item = await resolveGiftItem({ root, itemId: conversation.gift_given.item_id });
+  const narration = conversationGiftHandoverNarration({ itemName: item.name });
+  return conversation.messages.findIndex((message, index, messages) => message.role === 'assistant'
+    && !Object.hasOwn(message, 'expression')
+    && messages[index - 1]?.role === 'user'
+    && messages[index - 1].content === narration);
+}
+
 // Fail-fast ownership pre-check so an unowned item is rejected (400) before the LLM reaction is generated.
 export async function assertGiftItemOwned({ root, itemId }) {
   const inventory = await loadInventory({ root });
@@ -77,149 +91,91 @@ export async function assertGiftItemOwned({ root, itemId }) {
   if (owned < 1) throw giftError(`gift item is not owned: ${itemId}`, 400, 'GIFT_ITEM_NOT_OWNED');
 }
 
-// Applies the item's effect and returns a rollback closure that undoes only that effect, so a downstream failure
-// leaves no partial effect. Gift raises the recipient's affinity (independent idempotency key); ally_boost raises
-// the recipient's per-slot parameters.
-async function applyGiftEffect({ storage, root, authoringRoot, item, conversation, characterId }) {
+// The file that holds what the item raises in the recipient: the affinity for a gift, the per-slot parameters for an
+// ally_boost.
+function giftEffectPath({ item, characterId }) {
+  return item.category === 'gift'
+    ? characterAffinityPath(characterId)
+    : `game_data/characters/${characterId}/parameters.json`;
+}
+
+// Applies the item's effect. Gift raises the recipient's affinity (independent idempotency key); ally_boost raises the
+// recipient's per-slot parameters.
+async function applyGiftEffect({ root, item, conversationId, characterId }) {
   if (item.category === 'gift') {
-    const affinityRelativePath = characterAffinityPath(characterId);
-    const giftKey = giftAffinityIdempotencyKey(conversation.id);
     const applied = await applyCharacterAffinityDelta({
       root,
       characterId,
-      conversationId: giftKey,
+      conversationId: giftAffinityIdempotencyKey(conversationId),
       conversationDelta: item.affinity_bonus,
       buddyDelta: 0,
       enemyDelta: 0
     });
     return {
-      effect: {
-        affinity_before: applied.before_affinity,
-        affinity_after: applied.after_affinity,
-        bonus: item.affinity_bonus
-      },
-      // Re-reads the affinity file and, while it still holds this gift's result (the after value with the gift key
-      // applied), puts back the before value and drops the gift key, leaving every other applied key as read.
-      // Anything else means another write moved the affinity: nothing is written and it throws. An already-applied
-      // key wrote nothing, so there is nothing to undo.
-      rollback: async () => {
-        if (applied.already_applied) return;
-        const latest = normalizeCharacterAffinityFile(await storage.readJsonIfExists(affinityRelativePath), characterId);
-        if (latest.affinity !== applied.after_affinity || !latest.applied_affinity_conversation_ids.includes(giftKey)) {
-          throw new Error(`affinity of ${characterId} changed before the gift rollback`);
-        }
-        await storage.writeJson(affinityRelativePath, {
-          ...latest,
-          affinity: applied.before_affinity,
-          applied_affinity_conversation_ids: latest.applied_affinity_conversation_ids.filter((id) => id !== giftKey)
-        });
-      }
+      affinity_before: applied.before_affinity,
+      affinity_after: applied.after_affinity,
+      bonus: item.affinity_bonus
     };
   }
   const applied = await applyCharacterParameterEffects({
     root,
-    authoringRoot,
     characterId,
     parameterEffects: item.parameter_effects
   });
-  return {
-    effect: { parameter_effects: applied.effects },
-    rollback: applied.rollback
-  };
+  return { parameter_effects: applied.effects };
 }
 
-// Atomically consumes one unit of the item and applies its effect, appends the hand-over narration + reaction
-// to the conversation record, and stamps the shared gift gate — all bundled into one economy transaction.
-// A gate re-check inside the transaction rejects a concurrent double delivery, and either write failure
-// (reaction/effect or inventory) rolls the whole delivery back, so no partial state survives.
+// Delivers the item on `save` (server/conversationTurnExclusion.mjs captureSave) in one commit: judges the gate and the
+// ownership on the save as it is now, applies the effect, appends the hand-over narration + reaction to the conversation
+// record with the shared gift gate, and consumes one unit. A failure anywhere puts every file back, so no partial state
+// survives and the same gift can be given again. `state` is the runtime state the delivery left.
 export async function applyConversationGift({
-  root,
-  authoringRoot = root,
+  save,
   item,
-  conversation,
+  conversationId,
   characterId,
   reactionText,
   handoverNarration,
   now
 }) {
-  if (!root) throw new Error('root is required');
+  if (!save) throw new Error('save is required');
   const reaction = String(reactionText ?? '').trim();
   if (!reaction) throw new Error('reactionText is required');
   const narration = String(handoverNarration ?? '').trim();
   if (!narration) throw new Error('handoverNarration is required');
   const timestamp = String(now ?? '').trim();
   if (!timestamp) throw new Error('now is required');
-  const storage = createStorageApi({ root });
-  const conversationRelativePath = conversationLogRelativePath(conversation.id);
+  const { root, storage } = save;
+  const conversationRelativePath = conversationLogRelativePath(conversationId);
 
-  const transaction = await consumeInventoryItems({
-    root,
-    itemCosts: [{ item_id: item.item_id, quantity: 1 }],
-    moneyCost: 0,
-    rewards: [],
-    beforeWrite: async () => {
-      const freshConversation = await storage.readJson(conversationRelativePath);
-      if (conversationGiftAlreadyGiven(freshConversation)) {
-        throw giftError('a gift has already been given in this conversation', 409, 'GIFT_ALREADY_GIVEN');
-      }
-      if (freshConversation.discarded_after_work_record_id) {
-        throw giftError('the active conversation is already finalized', 409, 'GIFT_CONVERSATION_FINALIZED');
-      }
-      const effectApplied = await applyGiftEffect({ storage, root, authoringRoot, item, conversation: freshConversation, characterId });
-      try {
-        const nextConversation = {
-          ...freshConversation,
-          updated_at: timestamp,
-          gift_given: { item_id: item.item_id, category: item.category, given_at: timestamp },
-          messages: [
-            ...(freshConversation.messages ?? []),
-            { role: 'user', content: narration },
-            { role: 'assistant', content: reaction }
-          ]
-        };
-        await storage.writeJson(conversationRelativePath, nextConversation);
-        return {
-          priorConversation: freshConversation,
-          nextConversation,
-          effect: effectApplied.effect,
-          effectRollback: effectApplied.rollback
-        };
-      } catch (error) {
-        // The reaction/gate write failed after the effect was applied: undo the effect so beforeWrite leaves
-        // no partial state, then propagate (the inventory is never written when beforeWrite throws).
-        await effectApplied.rollback();
-        throw error;
-      }
-    },
-    // Re-reads the conversation and takes back only this delivery: the gift gate marker and the two appended
-    // messages (which must still be in place exactly as written, else nothing is written and it throws), and
-    // updated_at when it still carries this delivery's stamp. Every other field stays as the fresh read holds it.
-    // Then the effect is undone the same way.
-    rollbackBeforeWrite: async ({ beforeWriteResult }) => {
-      const { priorConversation, nextConversation } = beforeWriteResult;
-      const latest = await storage.readJson(conversationRelativePath);
-      const appendedAt = (priorConversation.messages ?? []).length;
-      const appended = nextConversation.messages.slice(appendedAt);
-      const latestMessages = latest.messages ?? [];
-      if (
-        JSON.stringify(latest.gift_given) !== JSON.stringify(nextConversation.gift_given)
-        || JSON.stringify(latestMessages.slice(appendedAt, appendedAt + appended.length)) !== JSON.stringify(appended)
-      ) {
-        throw new Error(`conversation ${conversation.id} gift delivery changed before its rollback`);
-      }
-      const restored = { ...latest, messages: latestMessages.toSpliced(appendedAt, appended.length) };
-      for (const key of ['gift_given', ...(latest.updated_at === nextConversation.updated_at ? ['updated_at'] : [])]) {
-        if (Object.hasOwn(priorConversation, key)) restored[key] = priorConversation[key];
-        else delete restored[key];
-      }
-      await storage.writeJson(conversationRelativePath, restored);
-      await beforeWriteResult.effectRollback();
+  return await save.commit(async () => {
+    const conversation = await storage.readJson(conversationRelativePath);
+    if (conversationGiftAlreadyGiven(conversation)) {
+      throw giftError('a gift has already been given in this conversation', 409, 'GIFT_ALREADY_GIVEN');
     }
-  });
+    if (conversation.discarded_after_work_record_id) {
+      throw giftError('the active conversation is already finalized', 409, 'GIFT_CONVERSATION_FINALIZED');
+    }
+    await assertGiftItemOwned({ root, itemId: item.item_id });
 
-  return {
-    effect: transaction.beforeWriteResult.effect,
-    inventory: transaction.inventory,
-    conversation: transaction.beforeWriteResult.nextConversation
-  };
+    const effect = await applyGiftEffect({ root, item, conversationId, characterId });
+    await storage.writeJson(conversationRelativePath, {
+      ...conversation,
+      updated_at: timestamp,
+      gift_given: { item_id: item.item_id, category: item.category, given_at: timestamp },
+      messages: [
+        ...(conversation.messages ?? []),
+        { role: 'user', content: narration },
+        { role: 'assistant', content: reaction }
+      ]
+    });
+    const { inventory } = await consumeInventoryItems({
+      root,
+      storage,
+      itemCosts: [{ item_id: item.item_id, quantity: 1 }],
+      moneyCost: 0,
+      rewards: []
+    });
+    return { effect, inventory, state: await storage.readJson('game_data/runtime_state.json') };
+  }, { undo: [giftEffectPath({ item, characterId }), conversationRelativePath, INVENTORY_PATH] });
 }

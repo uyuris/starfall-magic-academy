@@ -1,4 +1,4 @@
-// 談話室 (lounge) group conversation record: the single source of truth for a 3 NPC + プレイヤー round conversation.
+// 談話室 (lounge) group conversation record: the single source of truth for a 3 NPC + 主人公 round conversation.
 // Unlike a 1:1 conversation record (one top-level actor, every assistant message that actor's), a group record
 // carries the three seated participants, an actor-context snapshot per participant, a transcript whose every
 // assistant message names its own speaker, an authoritative cursor (round number, that round's original NPC speaking

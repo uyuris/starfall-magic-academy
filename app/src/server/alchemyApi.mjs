@@ -1,8 +1,10 @@
-import { resolvePostContentScreen } from '../playMode.mjs';
+import { ROUTING_HUB_SCREEN } from '../playMode.mjs';
 import { buildAlchemyBookView, craftAlchemyRecipe } from '../routingAlchemy.mjs';
 import { ROUTING_CONTENT_RESULT_STATE_KEY } from '../routingContentResult.mjs';
 import { isRoutingContentResultOfThisWeek } from '../graduationEnding.mjs';
 import { createStorageApi } from '../storage.mjs';
+import { CRAFT_PINS_PATH } from '../craftPins.mjs';
+import { captureSave } from './conversationTurnExclusion.mjs';
 
 const ROUTES = new Set([
   'GET /api/alchemy',
@@ -61,7 +63,7 @@ export async function handleAlchemyApi({
   // book view and each craft. The alchemy lab is a stay-and-craft screen with no cost guarantee (a recipe
   // may be unaffordable), so the arrival response already carries the way out; the craft response returns
   // the same value. In routing mode this is the routing hub.
-  const postContentScreen = resolvePostContentScreen({ mode: activePlayMode.mode, loopScreen: 'academy-map' });
+  const postContentScreen = ROUTING_HUB_SCREEN;
 
   if (req.method === 'GET' && url.pathname === '/api/alchemy') {
     const bookView = await buildAlchemyBookView({ root });
@@ -76,32 +78,31 @@ export async function handleAlchemyApi({
   }
 
   if (req.method === 'POST' && url.pathname === '/api/alchemy/craft') {
+    const save = captureSave({ root });
+    const { storage } = save;
     const body = await readBody(req);
     const recipeId = requiredRecipeId(body.recipe_id);
-    let result;
+    let crafted;
     try {
-      result = await craftAlchemyRecipe({ root, recipe_id: recipeId, materials: body.materials ?? null, now: new Date().toISOString() });
+      // The craft and its content result are one save section. The player stays in the alchemy lab to craft again; only
+      // the content result is recorded (destructively replacing any earlier one this visit). The screen is left
+      // unchanged, so multiple crafts in one visit each replace the result — the same stay-and-craft grammar as the
+      // workshop.
+      crafted = await save.commit(async () => {
+        const result = await craftAlchemyRecipe({ root, storage, recipe_id: recipeId, materials: body.materials ?? null, now: new Date().toISOString() });
+        const state = {
+          ...await storage.readJson('game_data/runtime_state.json'),
+          [ROUTING_CONTENT_RESULT_STATE_KEY]: result.content_result
+        };
+        await storage.writeJson('game_data/runtime_state.json', state);
+        return { result, state };
+      }, { undo: ['game_data/player_inventory.json', CRAFT_PINS_PATH, 'game_data/runtime_state.json'] });
     } catch (error) {
       const status = craftClientErrorStatus(error);
       if (status) return sendJson(res, { error: error.message, ...(error.errorCode ? { error_code: error.errorCode } : {}) }, status);
       throw error;
     }
-
-    // The player stays in the alchemy lab to craft again; only the content result is recorded
-    // (destructively replacing any earlier one this visit). The screen is left unchanged, so multiple
-    // crafts in one visit each replace the result — the same stay-and-craft grammar as the workshop.
-    const storage = createStorageApi({ root });
-    const state = await storage.readJson('game_data/runtime_state.json');
-    const nextState = {
-      ...state,
-      [ROUTING_CONTENT_RESULT_STATE_KEY]: result.content_result
-    };
-    await storage.writeJson('game_data/runtime_state.json', nextState);
-    return sendJson(res, {
-      result,
-      state: nextState,
-      post_content_screen: postContentScreen
-    });
+    return sendJson(res, { ...crafted, post_content_screen: postContentScreen });
   }
 
   return sendJson(res, { error: 'not found' }, 404);

@@ -2,7 +2,7 @@
 // Smoke test: boot the runtime server over a fresh temporary root and confirm the playable browser shell
 // is served (HTTP 200 on `/`), then shut the server down and remove the temporary root.
 //
-// This is the user-visible behavior gate for `make smoke`. The server never sees this repository's saves
+// Run it from the repository root with `node scripts/smoke.mjs`. The server never sees this repository's saves
 // (data/mutable) or local config (app/config): its root and its LM Studio config path both live in the
 // temporary root, so smoke runs without LM Studio configured and does not contend for the one-server lock
 // a repository server holds. The shell itself (app/public) and the canonical assets are read from the repo.

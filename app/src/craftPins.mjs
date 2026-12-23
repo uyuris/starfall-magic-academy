@@ -8,12 +8,13 @@
 // equipmentCraft, 調合室 56 種 = alchemy_recipes.json). It is carried by slot save/load/clone like the
 // other player surfaces.
 //
+// A change reads the pins, judges them and writes them whole, so a request runs it inside the save section of the save
+// it was accepted on (server/conversationTurnExclusion.mjs captureSave).
+//
 // Pin order on disk is the order the player pinned them. A pin is removed explicitly, or automatically
 // when its recipe is crafted (routingWorkshop / routingAlchemy call removeCraftPinIfPresent after a
 // successful craft). The summary derives, from the pins and the current inventory, the summed material
 // requirement per material and whether each pinned recipe — and each destination — can be crafted now.
-
-import path from 'node:path';
 
 import { createStorageApi } from './storage.mjs';
 import { listCraftRecipes } from './equipmentCraft.mjs';
@@ -29,10 +30,6 @@ export const CRAFT_PIN_KINDS = Object.freeze(['workshop', 'alchemy']);
 const KIND_SET = new Set(CRAFT_PIN_KINDS);
 const SURFACE_KEYS = ['version', 'pins'];
 const PIN_KEYS = ['kind', 'recipe_id'];
-
-// Reads and writes of one slot's pins run one at a time, so a concurrent add / remove never writes back
-// a snapshot that drops the other's change.
-const writeChains = new Map();
 
 function craftPinError(message, statusCode, errorCode) {
   const error = new Error(`craft pins: ${message}`);
@@ -116,16 +113,6 @@ export async function loadCraftPins({ root, storage } = {}) {
   return readCraftPins(api, await loadCraftPinCatalogs(api));
 }
 
-function serialized(api, operation) {
-  const key = path.resolve(api.resolveWritePath(CRAFT_PINS_PATH));
-  const previous = writeChains.get(key) ?? Promise.resolve();
-  const run = previous.then(operation, operation);
-  const tail = run.catch(() => {});
-  writeChains.set(key, tail);
-  tail.then(() => { if (writeChains.get(key) === tail) writeChains.delete(key); });
-  return run;
-}
-
 function requireKind(kind) {
   if (!KIND_SET.has(kind)) throw craftPinError(`kind must be one of ${CRAFT_PIN_KINDS.join('/')}: ${JSON.stringify(kind)}`, 400, 'INVALID_CRAFT_PIN_KIND');
   return kind;
@@ -145,18 +132,16 @@ export async function addCraftPin({ root, storage, kind, recipeId } = {}) {
   const api = storageFor({ root, storage });
   const catalogs = await loadCraftPinCatalogs(api);
   if (!catalogs[kind].has(recipeId)) throw craftPinError(`no ${kind} recipe has the id ${recipeId}`, 400, 'CRAFT_PIN_RECIPE_NOT_FOUND');
-  return serialized(api, async () => {
-    const surface = await readCraftPins(api, catalogs);
-    if (surface.pins.some((pin) => pin.kind === kind && pin.recipe_id === recipeId)) {
-      throw craftPinError(`${kind} ${recipeId} is already pinned`, 409, 'CRAFT_PIN_ALREADY_EXISTS');
-    }
-    if (surface.pins.length >= CRAFT_PINS_MAX) {
-      throw craftPinError(`at most ${CRAFT_PINS_MAX} recipes can be pinned`, 409, 'CRAFT_PIN_LIMIT_REACHED');
-    }
-    const next = { version: CRAFT_PINS_VERSION, pins: [...surface.pins, { kind, recipe_id: recipeId }] };
-    await api.writeJson(CRAFT_PINS_PATH, next);
-    return next;
-  });
+  const surface = await readCraftPins(api, catalogs);
+  if (surface.pins.some((pin) => pin.kind === kind && pin.recipe_id === recipeId)) {
+    throw craftPinError(`${kind} ${recipeId} is already pinned`, 409, 'CRAFT_PIN_ALREADY_EXISTS');
+  }
+  if (surface.pins.length >= CRAFT_PINS_MAX) {
+    throw craftPinError(`at most ${CRAFT_PINS_MAX} recipes can be pinned`, 409, 'CRAFT_PIN_LIMIT_REACHED');
+  }
+  const next = { version: CRAFT_PINS_VERSION, pins: [...surface.pins, { kind, recipe_id: recipeId }] };
+  await api.writeJson(CRAFT_PINS_PATH, next);
+  return next;
 }
 
 // Unpins one recipe. An unknown kind or an empty recipe id is 400; a recipe that is not pinned is 404
@@ -166,15 +151,13 @@ export async function removeCraftPin({ root, storage, kind, recipeId } = {}) {
   requireRecipeIdString(recipeId);
   const api = storageFor({ root, storage });
   const catalogs = await loadCraftPinCatalogs(api);
-  return serialized(api, async () => {
-    const surface = await readCraftPins(api, catalogs);
-    if (!surface.pins.some((pin) => pin.kind === kind && pin.recipe_id === recipeId)) {
-      throw craftPinError(`${kind} ${recipeId} is not pinned`, 404, 'CRAFT_PIN_NOT_FOUND');
-    }
-    const next = { version: CRAFT_PINS_VERSION, pins: surface.pins.filter((pin) => !(pin.kind === kind && pin.recipe_id === recipeId)) };
-    await api.writeJson(CRAFT_PINS_PATH, next);
-    return next;
-  });
+  const surface = await readCraftPins(api, catalogs);
+  if (!surface.pins.some((pin) => pin.kind === kind && pin.recipe_id === recipeId)) {
+    throw craftPinError(`${kind} ${recipeId} is not pinned`, 404, 'CRAFT_PIN_NOT_FOUND');
+  }
+  const next = { version: CRAFT_PINS_VERSION, pins: surface.pins.filter((pin) => !(pin.kind === kind && pin.recipe_id === recipeId)) };
+  await api.writeJson(CRAFT_PINS_PATH, next);
+  return next;
 }
 
 // Unpins a recipe that was just crafted. With no matching pin it writes nothing (an absent surface stays
@@ -184,13 +167,11 @@ export async function removeCraftPinIfPresent({ root, storage, kind, recipeId } 
   if (typeof recipeId !== 'string' || recipeId.length === 0) throw new Error('craft pin recipe_id must be a non-empty string');
   const api = storageFor({ root, storage });
   const catalogs = await loadCraftPinCatalogs(api);
-  return serialized(api, async () => {
-    const surface = await readCraftPins(api, catalogs);
-    if (!surface.pins.some((pin) => pin.kind === kind && pin.recipe_id === recipeId)) return surface;
-    const next = { version: CRAFT_PINS_VERSION, pins: surface.pins.filter((pin) => !(pin.kind === kind && pin.recipe_id === recipeId)) };
-    await api.writeJson(CRAFT_PINS_PATH, next);
-    return next;
-  });
+  const surface = await readCraftPins(api, catalogs);
+  if (!surface.pins.some((pin) => pin.kind === kind && pin.recipe_id === recipeId)) return surface;
+  const next = { version: CRAFT_PINS_VERSION, pins: surface.pins.filter((pin) => !(pin.kind === kind && pin.recipe_id === recipeId)) };
+  await api.writeJson(CRAFT_PINS_PATH, next);
+  return next;
 }
 
 // The pins with the summed material need and craftability against the current inventory.

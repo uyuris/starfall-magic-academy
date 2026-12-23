@@ -7,7 +7,7 @@ import { abilitySigilLabel, createHubTerrace, destinationArt, dressSigilButton, 
 import { startAcademyMapLayer } from './academyMapLayer.js';
 import { createDaySigilSvg, dayAbilitySigilLabel, dressDaySigilButton, loadDaySigils } from './daySigils.js';
 import { lightResultSpecial, resultGainList, resultItemRow, resultSpecialLine, resultSpecialReward } from './resultType.js';
-import { faceFade, litFace, mattedFace, partnerLeaves, passageArrives, passageBegins, passageEnds, passagePlaces, passageShowing, passageStops, stageLight, stageMoves, stageReturns, startConversationLayer } from './conversationLayer.js';
+import { faceFade, litFace, mattedFace, partnerComesBack, partnerLeaves, passageArrives, passageBegins, passageEnds, passagePlaces, passageShowing, passageStops, stageLight, stageMoves, stageReturns, startConversationLayer } from './conversationLayer.js';
 import { ROUTING_DISPATCH_SCREENS, assertDrainedRoutingFinalization, assertRoutingDispatchFinalization, validateRoutingDispatchScreen } from './routingDispatchClient.js';
 import {
   ALCHEMY_CATEGORY_ORDER,
@@ -141,7 +141,21 @@ import { parseGraduationPhase2Reentry } from './graduationPhase2ReentryClient.js
 import { createConversationStage, createStarfieldAmbient, conversationStageWeek, conversationStageActiveWeek, conversationStageGraduationWeek, conversationStageMoonPhase, conversationStageMoonImageUrl, buildConversationStageStars, resolveConversationStageInfoCategoryTitle } from './conversationStage.js';
 import { createLoadingConstellation } from './loadingConstellation.js';
 import { startMetaJourney } from './metaJourney.js';
-import { MODEL_LIST_FAILURE_LINE, playerFailureLine, settingsSaveFailureLine } from './playerErrorDisplay.js';
+import {
+  DELETED_SLOT_LIST_FAILURE_LINE,
+  DELETE_SLOT_FAILURE_LINE,
+  LOAD_SLOT_FAILURE_LINE,
+  MODEL_LIST_FAILURE_LINE,
+  NEW_GAME_FAILURE_LINE,
+  OPEN_SLOTS_FAILURE_LINE,
+  RESUME_PLAY_FAILURE_LINE,
+  STAR_JOURNEY_FAILURE_LINE,
+  STAR_JOURNEY_PIECE_FAILURE_LINE,
+  STAR_JOURNEY_RETURN_FAILURE_LINE,
+  playerFailureLine,
+  settingsLoadFailureLine,
+  settingsSaveFailureLine
+} from './playerErrorDisplay.js';
 import {
   FRAME_DECORATION_CALIBRATION_TARGETS,
   MAP_PIN_CALIBRATION_TARGETS,
@@ -173,8 +187,19 @@ function getStageFrameElement() {
   return el;
 }
 
+function getTopbarElement() {
+  const el = document.querySelector('.topbar');
+  if (!el) throw new Error('stage-frame: .topbar element is missing');
+  return el;
+}
+
+// The stage stands below the dev entries' tab band, so it fits into the window height the band leaves over. A hidden band
+// (display: none) measures 0. The band takes at most half of the window height from the stage: in a window shorter than two
+// bands the stage keeps that half, and the page scrolls to its bottom.
 function computeStageZoom() {
-  return Math.min(1, window.innerWidth / STAGE_FRAME_WIDTH, window.innerHeight / STAGE_FRAME_HEIGHT);
+  const topbarHeight = getTopbarElement().getBoundingClientRect().height;
+  const availableHeight = Math.max(window.innerHeight - topbarHeight, window.innerHeight / 2);
+  return Math.min(1, window.innerWidth / STAGE_FRAME_WIDTH, availableHeight / STAGE_FRAME_HEIGHT);
 }
 
 function syncStageFrameZoom() {
@@ -202,8 +227,12 @@ function stageLocalRect(node) {
 
 syncStageFrameZoom();
 window.addEventListener('resize', syncStageFrameZoom);
+// The band growing or wrapping onto another line, and the band coming and going with the body's classes.
+new ResizeObserver(syncStageFrameZoom).observe(getTopbarElement(), { box: 'border-box' });
 
 const tabs = document.querySelectorAll('[data-screen]');
+// The boxes around every screen that can hold a scroll of their own (showScreen returns them to the top).
+const screenScrollFrames = document.querySelectorAll('#stage-frame, #stage-frame > .layout');
 const screens = {
   title: document.querySelector('#title-screen'),
   'slot-load': document.querySelector('#slot-load-screen'),
@@ -212,11 +241,9 @@ const screens = {
   settings: document.querySelector('#settings-screen'),
   field: document.querySelector('#field-screen'),
   'academy-map': document.querySelector('#academy-map-screen'),
-  'academy-conversation-session': document.querySelector('#academy-conversation-session-screen'),
   'academy-training': document.querySelector('#academy-training-screen'),
   'academy-dungeon': document.querySelector('#academy-dungeon-screen'),
   'academy-loading': document.querySelector('#academy-loading-screen'),
-  'academy-room': document.querySelector('#academy-room-screen'),
   'routing-hub': document.querySelector('#routing-hub-screen'),
   'conversation-day': document.querySelector('#conversation-day-screen'),
   'academy-errand': document.querySelector('#academy-errand-screen'),
@@ -229,8 +256,6 @@ const screens = {
   'academy-arena': document.querySelector('#academy-arena-screen'),
   'academy-auction': document.querySelector('#academy-auction-screen'),
   'academy-lounge': document.querySelector('#academy-lounge-screen'),
-  training: document.querySelector('#training-screen'),
-  inventory: document.querySelector('#inventory-screen'),
   shop: document.querySelector('#shop-screen'),
   gathering: document.querySelector('#gathering-screen'),
   debug: document.querySelector('#debug-screen')
@@ -275,9 +300,7 @@ const BGM_SCREEN_TRACKS = Object.freeze({
   'academy-loading': 'v5-loading',
   'routing-hub': 'v1-moonlit',
   'academy-map': 'base',
-  'academy-room': 'base',
   'conversation-day': 'v2-daytime',
-  'academy-conversation-session': 'v2-daytime',
   'academy-errand': 'v2-daytime',
   'academy-training': 'v9-training',
   'academy-dungeon': 'v3-tense',
@@ -314,6 +337,17 @@ const CONCERT_HALL_SAMPLE_BASE_URL = '/canonical/concert_hall/';
 const BGM_CROSSFADE_SECONDS = 1;
 // crossfade automation 完了後に旧 source/gain を切断・解放するための猶予（automation 端の取りこぼし回避）。
 const BGM_TEARDOWN_DELAY_MS = BGM_CROSSFADE_SECONDS * 1000 + 80;
+
+function requireAudioSettings({ bgm_enabled, bgm_volume, se_enabled, se_volume } = {}) {
+  for (const [key, value] of Object.entries({ bgm_enabled, se_enabled })) {
+    if (typeof value !== 'boolean') throw new Error(`audio settings: ${key} must be a boolean, got ${value}`);
+  }
+  for (const [key, value] of Object.entries({ bgm_volume, se_volume })) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) {
+      throw new Error(`audio settings: ${key} must be a number within 0..1, got ${value}`);
+    }
+  }
+}
 
 const bgmController = (() => {
   let audioContext = null;
@@ -496,18 +530,7 @@ const bgmController = (() => {
   // The settings API is the strict 4-key source; a malformed shape or missing key is a contract violation and
   // fail-fasts rather than being papered over. Playing sources are never restarted.
   function applyAudioSettings({ bgm_enabled, bgm_volume, se_enabled, se_volume } = {}) {
-    if (typeof bgm_enabled !== 'boolean') {
-      throw new Error(`BGM: applyAudioSettings bgm_enabled must be a boolean, got ${bgm_enabled}`);
-    }
-    if (typeof bgm_volume !== 'number' || !Number.isFinite(bgm_volume) || bgm_volume < 0 || bgm_volume > 1) {
-      throw new Error(`BGM: applyAudioSettings bgm_volume must be a number within 0..1, got ${bgm_volume}`);
-    }
-    if (typeof se_enabled !== 'boolean') {
-      throw new Error(`BGM: applyAudioSettings se_enabled must be a boolean, got ${se_enabled}`);
-    }
-    if (typeof se_volume !== 'number' || !Number.isFinite(se_volume) || se_volume < 0 || se_volume > 1) {
-      throw new Error(`BGM: applyAudioSettings se_volume must be a number within 0..1, got ${se_volume}`);
-    }
+    requireAudioSettings({ bgm_enabled, bgm_volume, se_enabled, se_volume });
     masterGainValue = bgm_enabled ? bgm_volume : 0;
     seMasterGainValue = se_enabled ? se_volume : 0;
     if (masterGain) {
@@ -654,21 +677,28 @@ let currentCustomBgm = { custom_bgm_piece_id: null, piece: null };
 let currentConcertHallPieces = [];
 let customBgmAvailable = false;
 
-function resetCustomBgmState() {
-  currentCustomBgm = { custom_bgm_piece_id: null, piece: null };
-  currentConcertHallPieces = [];
-  customBgmAvailable = false;
+// selection is the answer of /api/concert-hall/bgm, pieces the shelf of the save in play (null: this save offers no choice).
+const customBgmOrder = createSettingOrder(['selection', 'pieces']);
+
+function adoptCustomBgm() {
+  const pieces = customBgmOrder.held('pieces');
+  currentCustomBgm = customBgmOrder.held('selection') ?? { custom_bgm_piece_id: null, piece: null };
+  currentConcertHallPieces = pieces ?? [];
+  customBgmAvailable = pieces !== null;
   syncBgmForUiState();
   renderCustomBgmSetting();
 }
 
-function applyCustomBgmState(payload) {
-  const validated = validateCustomBgmPayload(payload);
-  currentCustomBgm = validated;
-  syncBgmForUiState();
-  renderCustomBgmSetting();
+function adoptCustomBgmWithShelf() {
+  adoptCustomBgm();
   if (concertHallArrival) renderConcertHallShelf();
-  return validated;
+}
+
+// No save, or another save: nothing held, and nothing still being answered, belongs to it.
+function resetCustomBgmState() {
+  customBgmOrder.reset();
+  audioStatusLine.supersedeLoad(CUSTOM_BGM_LOAD_LABEL);
+  adoptCustomBgm();
 }
 
 // The states in which the active slot has no custom BGM to offer: no active slot, a non-routing slot, or a
@@ -676,17 +706,37 @@ function applyCustomBgmState(payload) {
 // hidden, not as an error.
 const CUSTOM_BGM_UNAVAILABLE_ERROR_CODES = Object.freeze(['NO_ACTIVE_SLOT', 'ROUTING_MODE_REQUIRED', 'slot_concert_hall_pieces_incompatible']);
 
-async function refreshCustomBgm() {
-  const payload = await getJson('/api/concert-hall/bgm');
-  return applyCustomBgmState(payload);
+async function readCustomBgm(ask) {
+  const ticket = customBgmOrder.read();
+  let values;
+  try {
+    values = await ask();
+  } catch (error) {
+    if (!CUSTOM_BGM_UNAVAILABLE_ERROR_CODES.includes(error?.errorCode)) throw error;
+    values = { selection: null, pieces: null };
+  }
+  if (customBgmOrder.answer(ticket, values)) adoptCustomBgmWithShelf();
 }
 
-async function setCustomBgmPiece(pieceId) {
+function refreshCustomBgm() {
+  return readCustomBgm(async () => ({ selection: validateCustomBgmPayload(await getJson('/api/concert-hall/bgm')) }));
+}
+
+async function setCustomBgmPiece(pieceId, { line = null } = {}) {
   if (pieceId !== null && (typeof pieceId !== 'string' || pieceId.trim() === '')) {
     throw new Error(`custom BGM pieceId must be a non-empty string or null, got ${pieceId}`);
   }
-  const payload = await patchJson('/api/concert-hall/bgm', { piece_id: pieceId });
-  return applyCustomBgmState(payload);
+  await saveSetting({
+    order: customBgmOrder,
+    key: 'selection',
+    value: pieceId,
+    send: async () => ({ selection: validateCustomBgmPayload(await patchJson('/api/concert-hall/bgm', { piece_id: pieceId })) }),
+    adopt: adoptCustomBgmWithShelf,
+    revert: renderCustomBgmSetting,
+    line,
+    loadLabel: CUSTOM_BGM_LOAD_LABEL,
+    label: '学園の調べ'
+  });
 }
 
 // Recompute the desired BGM track from the current UI state (active screen + 星の揺り籠 overlay open) and hand it
@@ -711,19 +761,26 @@ function syncBgmForUiState() {
 }
 
 // Read the persisted audio settings once at boot and apply them to the controller, so the stored BGM on/off +
-// volume take effect without opening the settings screen. A failed boot read drops the master gain to silence
-// (bgm_enabled:false) and surfaces the error — the same posture as a decode failure — never keeping the BGM
-// sounding at a fabricated default.
+// volume take effect without opening the settings screen. A failed boot read surfaces the error, and drops the master
+// gains to silence while no audio setting is held (adoptAudioSettings) — the same posture as a decode failure — never
+// keeping the BGM sounding at a fabricated default.
 async function initAudioSettings() {
+  const ticket = audioOrder.read();
   try {
-    bgmController.applyAudioSettings(await getJson('/api/settings/audio'));
+    const settings = await getJson('/api/settings/audio');
+    requireAudioSettings(settings);
+    if (audioOrder.answer(ticket, settings)) adoptAudioSettings();
   } catch (error) {
-    bgmController.applyAudioSettings({ bgm_enabled: false, bgm_volume: 0, se_enabled: false, se_volume: 0 });
-    console.error('BGM: failed to load audio settings at boot; dropping to silence', error);
+    audioBootReadFailed = true;
+    adoptAudioSettings();
+    console.error('BGM: failed to load audio settings at boot', error);
     reportError(error);
   }
 }
 
+// The page was opened through a dev entry (an initialScreen query): the top tab band is up, and the ワールド / フィールド /
+// デバッグ screens are reachable from it. Only then are the reads those screens alone show made, and their DOM drawn.
+const DEV_ENTRY = new URLSearchParams(window.location.search).has('initialScreen');
 let currentField = null;
 let selectableCharacters = [];
 let characterDeleteFlaggedIds = new Set();
@@ -775,11 +832,9 @@ const trainingWeekdays = [
   { index: 4, id: 'earth_day', name: '土曜', element: 'earth', element_label: '土' },
   { index: 5, id: 'wind_day', name: '風曜', element: 'wind', element_label: '風' }
 ];
-const CONVERSATION_EDIT_ITEM_ID = 'eternel_cube';
 const REFRESH_TASK_TIMEOUT_MS = 3000;
 const ACADEMY_LOADING_MINIMUM_MS = 1000;
 const ACADEMY_MAP_REGION_SWITCH_FLOURISH_MS = 420;
-const GRADUATION_ENDING_WEEK = 50;
 // The metaphysical-moonlight ambient for the loading screen: a silver starfield twinkle over its own canvas,
 // reusing the shared conversation-stage starfield part (same reduced-motion static draw + canvas.dataset.starfield
 // contract as the routing hub). showScreen starts it on the loading screen and stops it on leave. The title,
@@ -795,7 +850,6 @@ let trainingEffectTimer = null;
 let trainingEffectInFlight = false;
 let trainingActionInFlight = false;
 let trainingDayTransitionInFlight = false;
-let academyRoomActionInFlight = false;
 const trainingCardImageUrls = {
   artifact_appraisal: '/canonical/ui/card_images/artifact_appraisal.jpg',
   barrier_weaving: '/canonical/ui/card_images/barrier_weaving.jpg',
@@ -818,7 +872,7 @@ const trainingCardImageUrls = {
   water_meditation: '/canonical/ui/card_images/water_meditation.jpg',
   wind_step: '/canonical/ui/card_images/wind_step.jpg'
 };
-// 舞台ピンのアセット画像。region（学院=①金の星水晶ジュエル / 山林=③魔法陣メダリオン）と
+// 舞台ピンのアセット画像。region（学園=①金の星水晶ジュエル / 山林=③魔法陣メダリオン）と
 // 関係状態（通常 / バディー / エネミー）で別画像を出し、状態を見た目で判別できるようにする。
 const mapPinImageUrls = {
   academy_neutral: '/canonical/map_pins/academy_neutral.png',
@@ -826,7 +880,7 @@ const mapPinImageUrls = {
   academy_enemy: '/canonical/map_pins/academy_enemy.png',
   sanrin_neutral: '/canonical/map_pins/sanrin_neutral.png'
 };
-// region + 状態 → ピン画像。学院はバディー優先（バディー+エネミー重複時はバディー画像）。
+// region + 状態 → ピン画像。学園はバディー優先（バディー+エネミー重複時はバディー画像）。
 // 山林はバディー/エネミーが付かない neutral のみ。未知の region は fail-fast。
 function academyMapPinImageUrl(region, hasBuddy, hasEnemy) {
   if (region === 'sanrin') return mapPinImageUrls.sanrin_neutral;
@@ -865,17 +919,26 @@ let currentLmStudioSettings = null;
 let lmStudioFetchedModelOptions = null;
 let geminiFetchedModelOptions = [];
 let selectedSettingsProvider = 'lmstudio';
-let currentInventory = { money: 0, items: [] };
+let currentInventory = null;
 let currentShop = null;
 let currentGathering = { points: [] };
 let activeCharacterId = 'character_001';
 // The active routing hub conversation id, non-null exactly while the player is inside the routing hub
-// conversation (the routing persona on the conversation-session screen). It holds the routing persona
+// conversation (the routing persona on the hub terrace). It holds the routing persona
 // actor identity so refreshCharacters() does not reset it to the selectable-roster head, drives the
 // routing-hub display model (speaker / stage), and is sent as the explicit conversation id so a
-// routing turn continues deterministically. null in loop mode and in normal field interactions, so
-// those paths stay byte-equivalent.
+// routing turn continues deterministically. null in normal field interactions.
 let routingHubConversationId = null;
+// The screen of the conversation whose exit has begun and not come through yet ('routing-hub' or 'conversation-day'), from
+// the exit's request (or the drain signal of the turn that exits by itself) until its result has been checked. A failed exit
+// leaves it set: the conversation waits on that screen for its exit to be run again. null otherwise.
+let unfinishedExitScreen = null;
+// Whether the daytime conversation has been achieved and only its end is left: the turn that achieved it is saved, and its
+// own end failed (runConversationDayConversation). Dropped by clearVisibleConversation.
+let conversationDayAchieved = false;
+// The LM error that took the player to the settings screen, held while that screen is up: { hubOwn, exitScreen, opensHub,
+// leaving } (holdSettingsRedirect). null when the player opened the settings screen, and on every other screen (showScreen).
+let settingsRedirect = null;
 // 森のお礼の品: ハブに入るときの判定が今週の delivered の記録を返したとき、その週のハブの言葉の列の先頭に置く地の文の行の中身
 // （{ scene, itemId, itemName, itemIcon, quantity, kindled }）。画面の側だけのもので、会話の履歴にも要求にも入らない。届かない週・判定を
 // 飛ばした入口では null で、ハブを離れると（clearRoutingHubConversation）null に戻る。kindled は行が一度表示されたか。
@@ -890,8 +953,8 @@ let routingHubAchievementReward = null;
 // the errand arrival screen). Unlike the routing hub id it does NOT hold a special actor identity (the
 // errand client is an ordinary roster character), but it IS sent as the explicit turn conversation id:
 // the backend routes an active-errand turn through matchingActiveErrandForConversation, which fail-fasts
-// unless the turn carries the errand conversation id. null in loop mode, in the routing hub, and in
-// normal field interactions, so those paths stay byte-equivalent.
+// unless the turn carries the errand conversation id. null in the routing hub and in normal field
+// interactions.
 let activeErrandConversationId = null;
 // The active errand's scene data (POST /api/errand/start's `errand`), held as the single source for the
 // daytime errand stage frame (依頼主 standee) + detail popup (依頼 + title/situation). The errand scene
@@ -903,8 +966,8 @@ let activeErrandScene = null;
 // the study circle arrival screen). Like the errand id it holds no special actor identity (the host is an
 // ordinary roster character) but IS sent as the explicit turn conversation id: the backend routes an active
 // study circle turn by the request conversation id + host actor, which fail-fasts unless the turn carries the
-// study circle conversation id. null in loop mode, in the routing hub, in an errand, and in normal field
-// interactions, so those paths stay byte-equivalent. Hub / errand / study circle are mutually exclusive.
+// study circle conversation id. null in the routing hub, in an errand, and in normal field interactions.
+// Hub / errand / study circle are mutually exclusive.
 let activeStudyCircleConversationId = null;
 // The active study circle's scene data (POST /api/study-circle/start's `study_circle`, the decorated offer),
 // held as the single source for the daytime study circle stage frame (主催 standee) + detail popup (研究会の会場
@@ -920,7 +983,7 @@ let heldRoomCard = null;
 // circle ids it IS sent as the explicit turn conversation id (the backend routes an active-atelier turn by the
 // request conversation id + homunculus actor via matchingActiveAtelierConversation, which is non-interfering).
 // Unlike them the actor is NOT a roster character — it is the per-slot homunculus, resolved from activeAtelierActor
-// below. null in loop mode, in the hub, in an errand / study circle, and in normal field interactions.
+// below. null in the hub, in an errand / study circle, and in normal field interactions.
 let activeAtelierConversationId = null;
 // The active atelier conversation's scene (the injected 錬成室 scene held from the conversation-start response's
 // conversation.location_name / visible_situation — the server-authoritative injected scene, NOT a frontend copy),
@@ -947,38 +1010,43 @@ let atelierContentEntered = null;
 // registry: the routing persona is absent from the selectable roster, so its face / standee / icon are
 // resolved from here (before the selectable-roster fallback) rather than borrowing character_001.
 let routingPersonaVisual = null;
-let messageHistory = [];
 let currentRuntimeState = null;
 let currentActiveSlotId = null;
 let slotLoadCanResumePlay = false;
-// The play-mode route resolved from the latest GET /api/slots, used by the resume action (which
-// does not re-load a slot) to pick loop vs routing without re-deriving the mode itself.
-let slotLoadEntryRoute = null;
 // The in-flight graduation phase-2 re-entry contract resolved from the same GET /api/slots response,
 // used by the resume action (which does not re-load a slot, so it has no load response to read the
-// contract from) to re-enter the phase-2 conversation instead of the hub / academy-room landing.
+// contract from) to re-enter the phase-2 conversation instead of the hub landing.
 // null when the active slot is not mid-phase-2 (every ordinary resume stays byte-equivalent).
 let slotLoadGraduationPhase2Reentry = null;
-// true when the active routing save slot is mid-tournament in the weekly arena and load/resume should
-// reopen #academy-arena-screen instead of landing on the routing hub so the bracket or live match resumes in place.
-let slotLoadArenaResume = false;
-// The active global play mode ('loop' | 'routing'), tracked from the same resolved slots route.
-// Conversation end must pick its flow (loop's optimistic detached finalization vs routing's
-// immediate queued dispatch) before the request, so it reads the mode rather than the response.
-let currentPlayMode = null;
+// The active slot's play mode from the same response, asserted by the resume action.
+let slotLoadActivePlayMode = null;
+// The destination screen the active routing save slot resumes in the same week ('academy-arena' mid-tournament,
+// 'academy-dungeon' while a run is explored or held for its finalize), resolved from the same GET /api/slots
+// response: load/resume reopens that screen instead of landing on the routing hub. null when the week has nothing
+// to resume.
+let slotLoadWeekResumeScreen = null;
 // true when the active save slot is a degraded (incompatible) slot: GET /api/slots reports
 // active_slot_incompatible with active_play_mode / post_content_screen / graduation_phase2_reentry
-// explicitly null. refreshSaveSlots must NOT resolve the play-mode route in that state (the null
-// fields would fail-fast in resolvePlayModeEntryRoute), and the resume ("プレイに戻る")導線 must be
+// explicitly null. refreshSaveSlots must NOT read those fields in that state, and the resume ("プレイに戻る")導線 must be
 // disabled — a degraded active slot has no resumable play session, only a deletable degraded card.
 let activeSlotIncompatible = false;
 // Daytime 渡す (会話中の贈与) client state. Deliverable eligibility comes from the server-authoritative
 // `items[].gift_category` annotation on the inventory payload (the same set POST /api/conversation/gift accepts) —
-// the client neither hardcodes ids nor re-composes a catalog. giftGivenConversationId is the last_conversation_id
-// of the conversation a gift was delivered in, the client mirror of the backend's 1会話1回 gate (the server is the
-// final defense). conversationGiftInFlight is the single-flight guard that stops a double POST /api/conversation/gift.
+// the client neither hardcodes ids nor re-composes a catalog. giftGivenConversationId is the id of the open conversation
+// once a gift was delivered in it (null while none was), the client mirror of the backend's 1会話1回 gate — the
+// conversation record's gift_given (the server is the final defense). reflectConversationGift is its only writer.
+// conversationGiftInFlight is the single-flight guard that stops a double POST /api/conversation/gift.
 let giftGivenConversationId = null;
 let conversationGiftInFlight = false;
+
+// Reflect whether the open conversation already holds its gift: from the record (gift_given) when a daytime conversation
+// opens or is re-entered, and from a delivery the server just accepted.
+function reflectConversationGift({ conversationId, given }) {
+  if (typeof conversationId !== 'string' || conversationId === '') {
+    throw new Error(`conversation gift state requires a conversation id, got ${JSON.stringify(conversationId)}`);
+  }
+  giftGivenConversationId = given ? conversationId : null;
+}
 let pendingDeleteSlotId = null;
 const SLOT_LOAD_NOTE_MAX_LENGTH = 2000;
 // The player-facing reason on a degraded (incompatible) save slot card, one sentence per compatibility
@@ -1005,8 +1073,26 @@ function slotLoadDegradedReason(errorCode) {
 }
 let playerInputIsComposing = false;
 let conversationRequestInFlight = false;
+// How many times the player has left the screen in play: another screen was shown, or the settings were laid over it. A send
+// that waited compares it to tell whether the player stayed.
+let screenChanges = 0;
+// The guide's first words being revealed on the hub (createSendGate), null otherwise. A send pressed meanwhile is taken and
+// goes out once they have settled.
+let routingHubGreeting = null;
+// True from a send taken during the first words until its turn ends. A request that opened the hub from inside itself
+// finishes after the first words do, so it hands conversationRequestInFlight over to that turn instead of dropping it.
+let routingHubGreetingSend = false;
+
+// The stay on the screens a conversation's opening or end is being asked for on (beginConversationOpeningStay), null when none is.
+let conversationOpeningStay = null;
+
+// What a send waits for: settle(true) when it came to its end, settle(false) when it failed.
+function createSendGate() {
+  let settle;
+  const settled = new Promise((resolve) => { settle = resolve; });
+  return { settled, settle };
+}
 let conversationFinalizationInFlight = false;
-let activeConversationFinalizationPromise = null;
 let processingToastTimer = null;
 let economyMessageTimer = null;
 // Sanrin creature candidates are resolved from the encounter payload, never from
@@ -1017,12 +1103,6 @@ const creatureCandidatesById = {};
 // The full creature roster (backend-driven, `/api/creatures`) for the debug field
 // screen, which lists every creature regardless of encounter or current location.
 let allCreatureCandidates = [];
-
-function updateViewportMetrics() {
-  const topbar = document.querySelector('.topbar');
-  const topbarHeight = topbar && getComputedStyle(topbar).display !== 'none' ? topbar.getBoundingClientRect().height : 0;
-  document.documentElement.style.setProperty('--runtime-topbar-height', `${Math.ceil(topbarHeight)}px`);
-}
 
 // The available Sanrin creature is delivered inside the /api/field payload
 // (currentField.state.creature_encounter.creature_summary). The summary is added
@@ -1109,17 +1189,6 @@ async function refreshAllCreatures() {
   });
 }
 
-// The routing hub display stage: a meta location, not a field location. Its name is the player-facing
-// 案内人の部屋; the situation mirrors app/src/routingMetaContext.mjs ROUTING_HUB_VISIBLE_SITUATION.
-// It has no background art, so its stage card renders with a blank background instead of the previous
-// field location (e.g. the greenhouse) that the player stood on before entering the hub.
-const ROUTING_HUB_STAGE = Object.freeze({
-  id: 'routing-hub',
-  display_name: '案内人の部屋',
-  visible_situation: '新しい一週間の始まりを告げ、プレイヤーと次の行き先を話して決める場所。',
-  background_url: ''
-});
-
 // True while a routing hub conversation is the active conversation. Requires a concrete conversation
 // id string — an undefined/empty id is NOT an active hub, so a turn body never sends `id: undefined`
 // (which JSON serialization would silently drop back to the fragile implicit-continuation path).
@@ -1199,11 +1268,12 @@ function enterRoutingHubConversation(conversation) {
   activeCharacterId = conversation.character_id;
 }
 
-// Leave the routing hub: clear the routing conversation id so subsequent normal interactions / loop
-// turns are not treated as routing (no stale id, actor, or hub stage), and empty the hub stage's history so the next
+// Leave the routing hub: clear the routing conversation id so subsequent normal interactions
+// are not treated as routing (no stale id, actor, or hub stage), and empty the hub stage's history so the next
 // landing — the opened hub and the hub without a conversation alike — shows only that landing's rows.
 function clearRoutingHubConversation() {
   routingHubConversationId = null;
+  unfinishedExitScreen = null;
   routingHubStage.surface.setHistory([]);
   routingHubForestThanks = null;
   routingHubAchievementReward = null;
@@ -1218,13 +1288,12 @@ function markTerraceGraduation(on) {
 }
 
 // A routing turn confirmed an academy person as the graduation partner (routing phase 2 begins off the terrace): the
-// backend attached routing_graduation_guide_selection naming someone other than the 案内人. Gated on routing mode so a
-// loop turn never matches. The turn handler that consumes it has already navigated to the character's graduation event
+// backend attached routing_graduation_guide_selection naming someone other than the 案内人. The turn handler that consumes it has already navigated to the character's graduation event
 // on the daytime screen, so the caller must not auto-end / refresh the closed hub (same discipline as
 // isRoutingTurnDispatch). Choosing the 案内人 herself is not a hand-off: the conversation goes on on the terrace.
 function isRoutingGraduationHandOff(result) {
   const selection = result?.routing_graduation_guide_selection;
-  return currentPlayMode === 'routing' && Boolean(selection) && selection.character_id !== ROUTING_PERSONA_CHARACTER_ID;
+  return Boolean(selection) && selection.character_id !== ROUTING_PERSONA_CHARACTER_ID;
 }
 
 // The active conversation is a graduation conversation (routing phase 2: an academy person's event on the daytime
@@ -1381,7 +1450,7 @@ function showScreen(name, { rerollAcademyMap = false, skipDungeonRefresh = false
   document.body.classList.toggle('star-journey-screen-active', name === 'star-journey');
   document.body.classList.toggle('settings-screen-active', name === 'settings');
   document.body.classList.toggle('academy-loading-screen-active', name === 'academy-loading');
-  updateViewportMetrics();
+  syncStageFrameZoom();
   if (name === 'academy-map' && conversationFinalizationInFlight) {
     showProcessingToast();
     return;
@@ -1390,8 +1459,9 @@ function showScreen(name, { rerollAcademyMap = false, skipDungeonRefresh = false
   if (name !== 'academy-loading') academyLoadingConstellation.stop();
   if (name !== 'academy-loading') passageEnds();
   if (name !== 'settings') stopConversationPopupPreview();
+  if (name !== 'settings') settingsRedirect = null;
   if (name !== 'academy-training') clearAcademyTrainingParameterHighlight();
-  if (name !== 'training') resetTrainingResultDisplay();
+  resetTrainingResultDisplay();
   if (name === 'academy-map') {
     ensureAcademyMapCharacterAssignments({ force: rerollAcademyMap });
     // 昼版マップ: 開くたびにドロワーを閉じて（召喚-only: 開いたドロワーを持ち越さない）、週グリフを更新し、
@@ -1401,16 +1471,20 @@ function showScreen(name, { rerollAcademyMap = false, skipDungeonRefresh = false
     renderAcademyMapWeek();
     playAcademyMapDayArrival();
   }
-  for (const tab of tabs) tab.classList.toggle('active', tab.dataset.screen === name);
+  lightScreenTab(name);
+  if (!screens[name].classList.contains('active')) screenChanges += 1;
+  if (conversationOpeningStay !== null && !conversationOpeningStay.screens.has(name)) conversationOpeningStay.abort();
   for (const [screenName, element] of Object.entries(screens)) element.classList.toggle('active', screenName === name);
+  // Every screen opens at its top: the page, the frame and the layout around the screens are shared by all of them, so a
+  // scroll made on the screen before would shift this one. A screen that opens at an end of its own (a conversation stream)
+  // places that scroll itself, after this.
+  for (const scroller of [document.scrollingElement, ...screenScrollFrames, screens[name]]) scroller.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   // True entry only: a non-loader → loader transition starts (resets to zero) the starfield + constellation. A
   // loader → loader re-show (loaderAlreadyActive) leaves both running so the traced segments are preserved across
   // the continuous handoff; only the loading copy/phase is updated in that case.
   // The conversation passage (会話へ移るあいだ) shows neither the night art nor the constellation, so it never starts them.
   if (name === 'academy-loading' && !loaderAlreadyActive && !passageShowing()) academyLoadingStarfield.start();
   if (name === 'academy-loading' && !loaderAlreadyActive && !passageShowing()) academyLoadingConstellation.start();
-  if (name === 'academy-conversation-session') renderAcademyConversationSessionScreen();
-  if (name === 'academy-room') renderAcademyRoomScreen();
   if (name === 'routing-hub') {
     routingHubStage.renderScreen();
     hubTerrace.syncCraftPins(currentCraftPins);
@@ -1613,10 +1687,9 @@ function applyInitialScreenOverride() {
 }
 
 function clearVisibleConversation() {
-  messageHistory = [];
   // Leaving/clearing the visible conversation drops the active errand / study circle conversation id + scene so
   // a stale content-conversation state can never leak into a later normal turn / stage frame. Every conversation
-  // entry that clears the surface (the hub, the legacy session, the errand / study circle end/exit) runs through
+  // entry that clears the surface (the hub, the errand / study circle end/exit) runs through
   // here, so the content state is scoped to its own session; startErrandConversation / startStudyCircleConversation re-set both after this
   // clear. (The routing hub id has its own explicit clear points.)
   activeErrandConversationId = null;
@@ -1626,54 +1699,25 @@ function clearVisibleConversation() {
   activeAtelierConversationId = null;
   activeAtelierScene = null;
   activeAtelierActor = null;
-  setConversationStatus('');
-  renderMessageStream([]);
+  conversationDayAchieved = false;
+  dropClosedGraduation();
 }
 
-function waitForConversationFinalization() {
-  return activeConversationFinalizationPromise ?? Promise.resolve();
+// The id of the conversation open on the daytime screen, or null when its first line has not arrived here.
+function openConversationDayId() {
+  return activeErrandConversationId ?? activeStudyCircleConversationId ?? activeAtelierConversationId ?? conversationDayStage.getConversationId();
 }
 
-function waitForAcademyMapReadiness() {
-  return waitForConversationFinalization();
-}
-
-function isEnteringGraduationEndingWeek() {
-  return (currentRuntimeState?.elapsed_weeks ?? 0) + 1 >= GRADUATION_ENDING_WEEK
-    && currentRuntimeState?.ending_completed !== true;
-}
-
-function setAcademyLoadingDestinationCopy(nextScreen, { copyKey = null, loadingCopy = null } = {}) {
-  const copyByScreen = {
-    'academy-conversation-session': {
-      title: '会話セッションへ移動中',
-      status: '会話の準備を待っています。'
-    },
-    'academy-training': {
-      title: '次の一週間が始まります',
-      status: '会話を終えて、次の一週間の鍛錬予定を整えています。'
-    },
-    'academy-room': {
-      title: '自室へ移動中',
-      status: '会話セッションの整理を続けながら自室を開いています。'
-    },
-    'academy-map': {
-      title: '学院マップへ移動中',
-      status: '会話セッションの整理と学院マップの準備を待っています。'
-    }
+// What clearVisibleConversation drops, as a function that puts it back: a content conversation whose end failed is still
+// the one on the daytime screen.
+function keepVisibleConversation() {
+  const kept = [activeErrandConversationId, activeErrandScene, activeStudyCircleConversationId, activeStudyCircleScene, activeAtelierConversationId, activeAtelierScene, activeAtelierActor, conversationDayAchieved];
+  return () => {
+    [activeErrandConversationId, activeErrandScene, activeStudyCircleConversationId, activeStudyCircleScene, activeAtelierConversationId, activeAtelierScene, activeAtelierActor, conversationDayAchieved] = kept;
   };
-  const copyByKey = {
-    // 卒業の入りと終わりの箱は題の一行だけ。
-    'graduation-ending-start': {
-      title: '卒業のときを迎えました',
-      status: null
-    },
-    'graduation-ending-complete': {
-      title: '卒業しました。',
-      status: null
-    }
-  };
-  const copy = loadingCopy ?? (copyKey ? copyByKey[copyKey] : null) ?? copyByScreen[nextScreen] ?? copyByScreen['academy-map'];
+}
+
+function setAcademyLoadingCopy(copy) {
   const title = document.querySelector('#academy-loading-title');
   const status = document.querySelector('#academy-loading-status');
   if (title) title.textContent = copy.title;
@@ -1981,7 +2025,7 @@ function createLoadingProgressDeltaThrottle() {
   };
 }
 
-// ── 会話へ移るあいだ（conversationLayer.js の passage*）: 学院の会話・出来事・ホムンクルスへ移る読み込みは、箱・字・夜の絵・星座の
+// ── 会話へ移るあいだ（conversationLayer.js の passage*）: 学園の会話・出来事・ホムンクルスへ移る読み込みは、箱・字・夜の絵・星座の
 // 代わりに、行き先の場所が夜から満ち、応答が始まると相手の顔が現れる移り変わりになる（依頼・研究会は札の部屋のまま会話になる）。
 // ほかの行き先の読み込みは箱のまま。
 // The passage replaces the copy box on a loader that is already up (the event start under an arrival loader) as well as
@@ -2031,7 +2075,7 @@ async function awaitConversationReadiness(readiness, { passage }) {
   try {
     await readiness;
   } catch (error) {
-    if (passage && settingsRedirectErrorMessage(error) == null) await passageStops();
+    if (passage && settingsRedirectErrorMessage(error) == null && !isConversationOpeningLeft(error)) await passageStops();
     throw error;
   }
 }
@@ -2040,9 +2084,9 @@ async function awaitConversationReadiness(readiness, { passage }) {
 // is only known once readiness has set the conversation up, in which case readiness places it). The loader then shows
 // the destination filling in from the night instead of the copy box, the partner's face appears once readiness
 // resolves, and the switch to nextScreen waits until the face has fully appeared.
-async function showAcademyLoadingScreenUntilReady({ readiness, nextScreen = null, refreshBeforeNextScreen = true, rerollAcademyMap = false, strictFieldRefresh = false, routingArrival = null, copyKey = null, loadingCopy = null, passage = null }) {
+async function showAcademyLoadingScreenUntilReady({ readiness, nextScreen = null, refreshBeforeNextScreen = true, strictFieldRefresh = false, routingArrival = null, loadingCopy = null, passage = null }) {
   if (passage) beginConversationPassage(passage.stage);
-  else setAcademyLoadingDestinationCopy(nextScreen, { copyKey, loadingCopy });
+  else setAcademyLoadingCopy(loadingCopy);
   showScreen('academy-loading');
   const minimumDisplay = new Promise((resolve) => setTimeout(resolve, ACADEMY_LOADING_MINIMUM_MS));
   try {
@@ -2051,12 +2095,12 @@ async function showAcademyLoadingScreenUntilReady({ readiness, nextScreen = null
     // The pre-arrival refresh runs INSIDE the try: on a strict routing arrival a failed /api/field refresh
     // throws here, is reported through reportLoadingError, and rethrows — so the code never reaches the
     // showScreen(nextScreen) below with a stale currentField. A resilient (non-strict) refresh never throws,
-    // so this is a no-op change for loop and every other caller.
+    // so this is a no-op for every other caller.
     if (nextScreen != null && refreshBeforeNextScreen) {
       await refresh({ strictField: strictFieldRefresh });
       // The pre-arrival field refresh is a real observed boundary for the callers that opt into it (the generic
       // in-turn routing destination and the routing post-content arrival: performRoutingTurnDispatch /
-      // navigateToPostContentScreen with refreshBeforeNextScreen). Advance the constellation here so those flows
+      // navigateToDispatchScreen with refreshBeforeNextScreen). Advance the constellation here so those flows
       // are no longer 0-edge. Callers that pass refreshBeforeNextScreen:false (fixed-minimum / single-JSON flows)
       // never reach this and so are never given fabricated progress.
       notifyAcademyLoadingProgress();
@@ -2066,174 +2110,20 @@ async function showAcademyLoadingScreenUntilReady({ readiness, nextScreen = null
     throw error;
   }
   if (nextScreen == null) return;
-  showScreen(nextScreen, { rerollAcademyMap, routingArrival });
-}
-
-// The loop graduation ending event conversation (week 50 direct) lands on the daytime screen: routing is the official
-// mode, so a newly entered graduation conversation always lands there. The graduation interaction is already set up
-// server-side (startNextAcademyWeek called startEventFlagInteraction with the resolved landing screen, so
-// started.state carries the truthful current_screen); this only chooses which surface renders it and
-// never re-runs the event setup. The legacy session surface (routeGraduationEndingSessionLegacy) survives only
-// for the load/resume re-entry of a save whose current_screen was persisted as legacy (reenterGraduationPhase2).
-async function routeGraduationEndingSession(started, { loadingAlreadyVisible = false } = {}) {
-  await routeGraduationEndingSessionDay(started, { loadingAlreadyVisible });
-}
-
-// Legacy (academy-conversation-session) landing for the graduation ending event conversation. It survives only
-// for the load/resume phase-2 re-entry of a save whose current_screen was persisted as legacy: reenterGraduationPhase2
-// picks this by the SAVED current_screen. A newly entered graduation conversation always lands on the daytime
-// screen (routeGraduationEndingSession → routeGraduationEndingSessionDay). Like the daytime landing, the graduation
-// interaction is already set up server-side, so this adopts the started state and runs the opening WITHOUT
-// re-calling /api/event-flags/start.
-async function routeGraduationEndingSessionLegacy(started, { loadingAlreadyVisible = false } = {}) {
-  let openingStreamStartedResolve = null;
-  let openingStreamStartedResolved = false;
-  let openingPromise = Promise.resolve();
-  const openingStreamStarted = new Promise((resolve) => {
-    openingStreamStartedResolve = resolve;
-  });
-  const markOpeningStreamStarted = () => {
-    if (openingStreamStartedResolved) return;
-    openingStreamStartedResolved = true;
-    openingStreamStartedResolve?.();
-  };
-  activeCharacterId = started.character_id ?? activeCharacterId;
-  currentRuntimeState = started.state ?? currentRuntimeState;
-  clearVisibleConversation();
-  writeDebugLog({
-    started_event_interaction: started.flag_id,
-    character_id: started.character_id,
-    location_id: started.location_id,
-    state: started.state,
-    screen: 'academy-conversation-session',
-    route: 'graduation-ending'
-  });
-  const readiness = (async () => {
-    await refresh();
-    openingPromise = ensureOpeningUtterance({ onAssistantStreamStart: markOpeningStreamStarted });
-    await Promise.race([openingStreamStarted, openingPromise]);
-  })();
-  try {
-    conversationRequestInFlight = true;
-    setConversationControlsDisabled(true);
-    if (loadingAlreadyVisible) {
-      try {
-        await readiness;
-      } catch (error) {
-        reportLoadingError(error);
-        throw error;
-      }
-      showScreen('academy-conversation-session');
-    } else {
-      await showAcademyLoadingScreenUntilReady({
-        readiness,
-        nextScreen: 'academy-conversation-session',
-        refreshBeforeNextScreen: false,
-        copyKey: 'graduation-ending-start'
-      });
-    }
-    await openingPromise;
-  } catch (error) {
-    // Loading-residual defense (same discipline as runRoutingHubConversation): a failed graduation entry must not
-    // leave the player on the academy-loading screen. A settings-redirect error already left it (reportLoadingError
-    // → settings); for any other failure still on the loader, un-strand to the legacy graduation surface with the
-    // cause on its status line, then re-raise so the caller's own reporter logs it once.
-    if (isAcademyLoadingScreenActive() && settingsRedirectErrorMessage(error) == null) {
-      showScreen('academy-conversation-session');
-      setConversationStatus(errorDisplayMessage(error), { tone: 'error' });
-    }
-    throw error;
-  } finally {
-    conversationRequestInFlight = false;
-    setConversationControlsDisabled(false);
-  }
-}
-
-// Daytime landing for the graduation ending event conversation of the loop graduation (in routing, an academy person
-// opens through openEventConversationDay and the 案内人's graduation goes on on the terrace). Unlike startConversationDayFromPendingEvent, the graduation interaction is ALREADY set up server-side, so this
-// adopts the started state and opens the daytime surface WITHOUT re-calling /api/event-flags/start (a second
-// start on an already-started graduation flag would be wrong). The stage frame shows the event location's field
-// stage (renderConversationDayStage → the refreshed field). Loading stays covered by the shared
-// graduation-ending-start copy (M-2026-07-06-001), reusing the caller's already-visible loading when present.
-async function routeGraduationEndingSessionDay(started, { loadingAlreadyVisible = false } = {}) {
-  markConversationDayKind(null);
-  let openingStreamStartedResolve = null;
-  let openingStreamStartedResolved = false;
-  let openingPromise = Promise.resolve();
-  const openingStreamStarted = new Promise((resolve) => {
-    openingStreamStartedResolve = resolve;
-  });
-  const markOpeningStreamStarted = () => {
-    if (openingStreamStartedResolved) return;
-    openingStreamStartedResolved = true;
-    openingStreamStartedResolve?.();
-  };
-  activeCharacterId = started.character_id ?? activeCharacterId;
-  currentRuntimeState = started.state ?? currentRuntimeState;
-  clearVisibleConversation();
-  conversationDayStage.surface.setHistory([]);
-  writeDebugLog({
-    started_event_interaction: started.flag_id,
-    character_id: started.character_id,
-    location_id: started.location_id,
-    state: started.state,
-    screen: 'conversation-day',
-    route: 'graduation-ending'
-  });
-  const readiness = (async () => {
-    await refresh();
-    openingPromise = ensureConversationDayOpening({ onAssistantStreamStart: markOpeningStreamStarted });
-    await Promise.race([openingStreamStarted, openingPromise]);
-  })();
-  try {
-    conversationRequestInFlight = true;
-    conversationDayStage.setControlsDisabled(true);
-    if (loadingAlreadyVisible) {
-      try {
-        await readiness;
-      } catch (error) {
-        reportLoadingError(error);
-        throw error;
-      }
-      showScreen('conversation-day');
-    } else {
-      await showAcademyLoadingScreenUntilReady({
-        readiness,
-        nextScreen: 'conversation-day',
-        refreshBeforeNextScreen: false,
-        copyKey: 'graduation-ending-start'
-      });
-    }
-    renderConversationDayStage();
-    await openingPromise;
-  } catch (error) {
-    // Loading-residual defense: same as the legacy landing, but the daytime graduation surface. A non-settings
-    // failure still on the loader un-strands to conversation-day with the cause on its status line, then re-raises.
-    if (isAcademyLoadingScreenActive() && settingsRedirectErrorMessage(error) == null) {
-      showScreen('conversation-day');
-      conversationDayStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
-    }
-    throw error;
-  } finally {
-    conversationRequestInFlight = false;
-    conversationDayStage.setControlsDisabled(false);
-    focusConversationDayInputIfContinuing();
-  }
+  showScreen(nextScreen, { routingArrival });
 }
 
 // Re-enter an in-flight graduation phase-2 conversation from a load / resume play entry (contract:
-// graduationPhase2ReentryClient.parseGraduationPhase2Reentry). This bypasses the routing hub start / academy-room
+// graduationPhase2ReentryClient.parseGraduationPhase2Reentry). This bypasses the routing hub start
 // landing entirely: the saved conversation entry state (actor, pending graduation event context, active
 // conversation) is preserved by the backend load, so the phase-2 conversation resumes in place instead of the
 // graduation flow restarting after the next action.
 //
 // The 案内人 re-enters on the terrace (reenterGuideGraduationOnTerrace). An academy person's routing graduation
 // re-enters like any event conversation (openEventConversationDay: the passage onto the daytime screen marked event),
-// whichever screen the slot was saved under. The loop graduation picks its surface by the SAVED screen ('interaction' →
-// daytime, 'academy-conversation-session' → legacy). The opening runs with no explicit conversation id: the backend
+// whichever screen the slot was saved under. The opening runs with no explicit conversation id: the backend
 // re-uses the active conversation (messages present → the existing conversation is returned and its full history is
-// restored to the stream; absent → a fresh opening is generated). /api/event-flags/start is never re-issued (same
-// discipline as routeGraduationEndingSessionDay).
+// restored to the stream; absent → a fresh opening is generated). /api/event-flags/start is never re-issued.
 // The preserved state of an in-flight phase 2 must still carry the graduation ending event context. Read it strictly
 // (fail-fast) rather than substituting a default: a missing/mismatched context is a real backend-contract violation
 // for a slot the entry contract already declared mid-phase-2, not something to paper over with a hardcoded flag id.
@@ -2257,10 +2147,9 @@ async function readPreservedGraduationPhase2(reentry) {
 // hub-entry one every routing load shows (never the graduation-ending-start box). The conversation is the active one
 // the backend restores with its full history (the opening with no id); it must be the contract's conversation.
 async function reenterGuideGraduationOnTerrace(reentry) {
-  setAcademyLoadingDestinationCopy(null, { loadingCopy: ROUTING_HUB_ENTRY_LOADING_COPY });
+  setAcademyLoadingCopy(ROUTING_HUB_ENTRY_LOADING_COPY);
   showScreen('academy-loading');
   conversationRequestInFlight = true;
-  setConversationControlsDisabled(true);
   try {
     hubTerrace.setDestinations(reentry.routing_destinations);
     registerRoutingPersonaVisual(reentry.routing_persona_visual);
@@ -2282,241 +2171,36 @@ async function reenterGuideGraduationOnTerrace(reentry) {
     notifyAcademyLoadingProgress();
     showScreen('routing-hub');
     routingHubStage.renderStream(routingHubStage.surface.getHistory());
-    await Promise.all([refreshPrompt(), refreshRecordStatus()]);
+    if (DEV_ENTRY) await refreshRecordStatus();
   } catch (error) {
-    // Loading-residual defense: a failed re-entry never strands the player on the loader. A settings-redirect error
-    // already left it for the settings screen; any other failure returns to the slot list it was entered from.
-    if (isAcademyLoadingScreenActive() && settingsRedirectErrorMessage(error) == null) showScreen('slot-load');
+    // Loading-residual defense: a failed re-entry never strands the player on the loader. An LM error goes to the
+    // settings screen; any other failure returns to the slot list it was entered from.
+    if (isAcademyLoadingScreenActive() && !handleRuntimeApiError(error, { allowSettingsRedirect: true })) showScreen('slot-load');
     throw error;
   } finally {
     conversationRequestInFlight = false;
-    setConversationControlsDisabled(false);
   }
 }
 
-async function reenterGraduationPhase2(reentry, { mode }) {
-  if (mode !== 'loop' && mode !== 'routing') throw new Error(`graduation phase-2 re-entry: unexpected play mode ${JSON.stringify(mode)}`);
-  if (mode === 'routing' && reentry.is_guide_persona) {
+async function reenterGraduationPhase2(reentry) {
+  if (reentry.is_guide_persona) {
     await reenterGuideGraduationOnTerrace(reentry);
     return;
   }
-  if (mode === 'routing') {
-    // Adopt the preserved state before the passage begins, so the week it lays out is the conversation's week.
-    const started = await readPreservedGraduationPhase2(reentry);
-    activeCharacterId = started.character_id;
-    currentRuntimeState = started.state;
-    await openEventConversationDay(async () => started, { loader: 'own' });
-    return;
-  }
-  markConversationDayKind(null);
-  const readiness = (async () => {
-    // Adopt the preserved runtime state (graduation ending event context intact) up front, before the route
-    // function's own refresh.
-    const started = await readPreservedGraduationPhase2(reentry);
-    activeCharacterId = started.character_id;
-    currentRuntimeState = started.state;
-    if (reentry.screen === 'academy-conversation-session') {
-      await routeGraduationEndingSessionLegacy(started, { loadingAlreadyVisible: true });
-    } else {
-      await routeGraduationEndingSessionDay(started, { loadingAlreadyVisible: true });
-    }
-  })();
-  try {
-    await showAcademyLoadingScreenUntilReady({
-      readiness,
-      refreshBeforeNextScreen: false,
-      copyKey: 'graduation-ending-start'
-    });
-  } catch (error) {
-    // Loading-residual defense for the re-entry's OWN pre-route failures (the /api/state read + preserved-context
-    // validation that run before the route function is called): those never reach the route function's un-strand,
-    // so a non-settings failure would otherwise strand the loader. Un-strand to the surface the saved screen would
-    // have re-entered (legacy → conversation session, else daytime) with the cause on its status line. A failure
-    // inside the route function has already un-stranded itself (loader inactive), so the guard skips it here.
-    if (isAcademyLoadingScreenActive() && settingsRedirectErrorMessage(error) == null) {
-      if (reentry.screen === 'academy-conversation-session') {
-        showScreen('academy-conversation-session');
-        setConversationStatus(errorDisplayMessage(error), { tone: 'error' });
-      } else {
-        showScreen('conversation-day');
-        conversationDayStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
-      }
-    }
-    throw error;
-  }
+  // Adopt the preserved state before the passage begins, so the week it lays out is the conversation's week.
+  const started = await readPreservedGraduationPhase2(reentry);
+  activeCharacterId = started.character_id;
+  currentRuntimeState = started.state;
+  await openEventConversationDay(async () => started, { loader: 'own' });
 }
 
-async function openAcademyRoomTraining() {
-  if (academyRoomActionInFlight) {
-    showProcessingToast();
-    return;
-  }
-  academyRoomActionInFlight = true;
-  setAcademyRoomActionButtonsDisabled(true);
-  try {
-    if (isEnteringGraduationEndingWeek()) {
-      const readiness = (async () => {
-        await waitForConversationFinalization();
-        const started = await postJson('/api/academy/week/start', {});
-        writeDebugLog(started);
-        currentRuntimeState = started.state ?? currentRuntimeState;
-        if (started.route === 'graduation-ending') {
-          await routeGraduationEndingSession(started, { loadingAlreadyVisible: true });
-          return;
-        }
-        showScreen('academy-training');
-      })();
-      await showAcademyLoadingScreenUntilReady({
-        readiness,
-        refreshBeforeNextScreen: false,
-        copyKey: 'graduation-ending-start'
-      });
-      return;
-    }
-    const started = await postJson('/api/academy/week/start', {});
-    writeDebugLog(started);
-    currentRuntimeState = started.state ?? currentRuntimeState;
-    if (started.route === 'graduation-ending') {
-      await routeGraduationEndingSession(started);
-      return;
-    }
-    await showAcademyLoadingScreenUntilReady({
-      readiness: Promise.resolve(),
-      nextScreen: 'academy-training',
-      refreshBeforeNextScreen: false
-    });
-  } catch (error) {
-    // Loading-residual defense: the graduation-week branch runs the week start behind the loading screen, so a
-    // non-settings failure there would strand the loader. Un-strand to the 自室 (academy-room) — the operable origin
-    // these buttons live on, reachable via the top bar — then re-raise so the click handler's reporter logs it. A
-    // graduation-route failure has already un-stranded to its conversation surface (loader inactive), so the guard
-    // skips it. The non-graduation week start runs BEFORE any loader, so its failure never reaches the loader.
-    if (isAcademyLoadingScreenActive() && settingsRedirectErrorMessage(error) == null) showScreen('academy-room');
-    throw error;
-  } finally {
-    academyRoomActionInFlight = false;
-    setAcademyRoomActionButtonsDisabled(false);
-  }
-}
-
-async function openAcademyRoomSkipTraining() {
-  if (academyRoomActionInFlight) {
-    showProcessingToast();
-    return;
-  }
-  academyRoomActionInFlight = true;
-  setAcademyRoomActionButtonsDisabled(true);
-  try {
-    if (isEnteringGraduationEndingWeek()) {
-      const readiness = (async () => {
-        await waitForConversationFinalization();
-        const started = await postJson('/api/academy/week/start', {});
-        writeDebugLog(started);
-        currentRuntimeState = started.state ?? currentRuntimeState;
-        if (started.route === 'graduation-ending') {
-          await routeGraduationEndingSession(started, { loadingAlreadyVisible: true });
-          return;
-        }
-        const skipped = await postJson('/api/training/skip', {});
-        currentWorld = skipped.world;
-        currentRuntimeState = skipped.state ?? currentRuntimeState;
-        renderPlayerParametersEditor(currentWorld.player_parameters ?? {});
-        renderTrainingPlayerParameters(currentWorld.player_parameters ?? {});
-        renderTrainingProgress(skipped.training_progress);
-        await refreshPrompt();
-        await routeAfterCompletedAcademyTraining(skipped.post_content_screen);
-      })();
-      await showAcademyLoadingScreenUntilReady({
-        readiness,
-        refreshBeforeNextScreen: false,
-        copyKey: 'graduation-ending-start'
-      });
-      return;
-    }
-    const started = await postJson('/api/academy/week/start', {});
-    writeDebugLog(started);
-    currentRuntimeState = started.state ?? currentRuntimeState;
-    if (started.route === 'graduation-ending') {
-      await routeGraduationEndingSession(started);
-      return;
-    }
-    const skipped = await postJson('/api/training/skip', {});
-    currentWorld = skipped.world;
-    currentRuntimeState = skipped.state ?? currentRuntimeState;
-    renderPlayerParametersEditor(currentWorld.player_parameters ?? {});
-    renderTrainingPlayerParameters(currentWorld.player_parameters ?? {});
-    renderTrainingProgress(skipped.training_progress);
-    await refreshPrompt();
-    await routeAfterCompletedAcademyTraining(skipped.post_content_screen);
-  } catch (error) {
-    // Loading-residual defense (mirror of openAcademyRoomTraining): the graduation-week branch runs the week start
-    // behind the loading screen, so a non-settings failure there un-strands to the 自室 (academy-room). A graduation
-    // route / training-completion failure has already un-stranded itself (loader inactive), so the guard skips it.
-    if (isAcademyLoadingScreenActive() && settingsRedirectErrorMessage(error) == null) showScreen('academy-room');
-    throw error;
-  } finally {
-    academyRoomActionInFlight = false;
-    setAcademyRoomActionButtonsDisabled(false);
-  }
-}
-
-async function routePendingEventFromAcademyMap() {
-  const status = await refreshEventFlagStatus();
-  const autoStartFlag = (status.pending_events ?? []).find((flag) => flag.interaction?.location_id && flag.character_id);
-  if (!autoStartFlag) return false;
-  await startAcademyConversationSessionFromPendingEvent(autoStartFlag.id);
-  return true;
-}
-
-async function routeNewGameIntroFromTitle() {
-  const status = await refreshEventFlagStatus();
-  const introFlag = (status.pending_events ?? []).find((flag) => flag.id === 'event.opening_mentor_intro.ready' && flag.interaction?.location_id && flag.character_id);
-  if (!introFlag) return false;
-  // The new-game mentor intro is an event conversation too: it lands on the daytime screen through the conversation
-  // passage. Routing is the official mode, so there is no legacy landing here.
-  await startConversationDayFromPendingEvent(introFlag.id);
-  return true;
-}
-
+// Completed training returns to the hub over the training ground's art (returnToRoutingHubFromPlace). An unexpected
+// screen is a fail-fast, not a silent default.
 async function routeAfterCompletedAcademyTraining(postContentScreen) {
-  // routing dispatched the player here; completed training returns to the hub over the training ground's art
-  // (returnToRoutingHubFromPlace).
-  if (postContentScreen === 'interaction') {
-    await returnToRoutingHubFromPlace();
-    return;
-  }
-  // loop returns to the academy map (the event-aware loading route). An unexpected screen is a
-  // fail-fast, not a silent default.
-  if (postContentScreen !== 'academy-map') {
+  if (postContentScreen !== 'interaction') {
     throw new Error(`training completion: unexpected post_content_screen ${JSON.stringify(postContentScreen)}`);
   }
-  setAcademyLoadingDestinationCopy('academy-map');
-  showScreen('academy-loading');
-  try {
-    const minimumDisplay = new Promise((resolve) => setTimeout(resolve, ACADEMY_LOADING_MINIMUM_MS));
-    await Promise.all([minimumDisplay, waitForAcademyMapReadiness()]);
-    // The readiness wait and the pending-event scan are the observed boundaries this loop completion holds under
-    // the loading screen. Advance the constellation at each so the no-event map landing is no longer 0-edge; the
-    // pending-event branch continues into the event start's own wiring.
-    notifyAcademyLoadingProgress();
-    const status = await refreshEventFlagStatus();
-    notifyAcademyLoadingProgress();
-    const autoStartFlag = (status.pending_events ?? []).find((flag) => flag.interaction?.location_id && flag.character_id);
-    if (autoStartFlag) {
-      await startAcademyConversationSessionFromPendingEvent(autoStartFlag.id, { loadingAlreadyVisible: true });
-      return;
-    }
-    await refresh();
-    notifyAcademyLoadingProgress();
-    showScreen('academy-map');
-  } catch (error) {
-    // Loading-residual defense: this loop branch raises the loading screen directly, so a non-settings failure in the
-    // readiness / event scan / refresh would strand it. Un-strand to the academy map — the loop destination this
-    // completion reaches, operable and top-bar reachable — then re-raise so the caller's reporter logs it. An event
-    // auto-start failure has already un-stranded to its own conversation surface (loader inactive), so the guard skips.
-    if (isAcademyLoadingScreenActive() && settingsRedirectErrorMessage(error) == null) showScreen('academy-map');
-    throw error;
-  }
+  await returnToRoutingHubFromPlace();
 }
 
 // The settings screen is a master-detail category nav: a category list plus only the selected
@@ -2563,26 +2247,100 @@ function refreshSettingsScreen() {
   loadLmStudioSettings().catch(reportError);
   loadConversationPopupSettings().catch(reportError);
   loadAudioSettings().catch(reportError);
+  loadCustomBgmSettings().catch(reportError);
+}
+
+function lightScreenTab(name) {
+  for (const tab of tabs) tab.classList.toggle('active', tab.dataset.screen === name);
+}
+
+function openTabScreen(name) {
+  if (name === 'slot-load') {
+    openLoadScreen({ canResumePlay: document.body.classList.contains('play-mode') }).catch(reportError);
+    return;
+  }
+  if (name === 'settings') {
+    openSettingsScreen();
+    return;
+  }
+  if (name === 'academy-map' && playValuesMissing) throw new Error('academy map tab: the play values of this save have not been read');
+  showScreen(name);
+}
+
+// The tabs can be pressed while the boot of a dev entry is still reading. Such a press only lights its tab; the last one
+// pressed opens once every read has settled, whether it succeeded or failed.
+let tabReadsInFlight = true;
+let heldTabScreen = null;
+
+function settleTabReads() {
+  tabReadsInFlight = false;
+  const name = heldTabScreen;
+  heldTabScreen = null;
+  if (name === null) return;
+  try {
+    openTabScreen(name);
+  } catch (error) {
+    // The screen before is still the one shown, so its tab is lit again.
+    lightScreenTab(Object.keys(screens).find((screenName) => screens[screenName].classList.contains('active')));
+    reportError(error);
+  }
 }
 
 for (const tab of tabs) {
   tab.addEventListener('click', () => {
     playSe('ui-select');
-    if (tab.dataset.screen === 'slot-load') {
-      openLoadScreen({ canResumePlay: document.body.classList.contains('play-mode') }).catch(reportError);
+    const name = tab.dataset.screen;
+    if (!tabReadsInFlight && !playValuesMissing) {
+      openTabScreen(name);
       return;
     }
-    if (tab.dataset.screen === 'settings') {
-      openSettingsScreen();
-      return;
-    }
-    showScreen(tab.dataset.screen);
+    heldTabScreen = name;
+    lightScreenTab(name);
+    if (tabReadsInFlight) return;
+    // The play values of this save have not been read (the last read failed): read again before opening.
+    tabReadsInFlight = true;
+    refresh({ noSaveYet: true }).catch(reportError).then(settleTabReads);
   });
 }
 
+// Every read of the API is no-store: the browser's HTTP cache holds a GET back while another GET of the same URL is
+// unanswered, so a read that goes through the cache would not reach the server until the one before it had returned.
+function fetchApi(url) {
+  return fetch(url, { cache: 'no-store' });
+}
+
+// The requests that change the save in play (a new game, a load, a deletion), settled once every one asked so far has.
+let saveChangeSettled = Promise.resolve();
+
+// request() asks for the change and, on its answer, drops the values of the save before (dropPlayValues).
+function changePlaySave(request) {
+  const change = request();
+  saveChangeSettled = Promise.allSettled([saveChangeSettled, change]);
+  return change;
+}
+
+const closedSaveFailures = new WeakSet();
+
+// Ask the API for something of the save in play. The server can refuse a read of the save being closed before it answers the
+// change itself, so a failure waits for the change being asked: once the save has changed it is the closed save's, which
+// reportError does not show. Any other failure is the save in play's own, whatever its error code.
+async function readOfPlaySave(ask) {
+  const save = playSaveSerial;
+  try {
+    return await ask();
+  } catch (error) {
+    await saveChangeSettled;
+    if (save !== playSaveSerial) closedSaveFailures.add(error);
+    throw error;
+  }
+}
+
+// What the API answers apart from the save in play: the settings, the dev tools' own records, and a save named by its id.
+const READS_APART_FROM_PLAY_SAVE = ['/api/settings/', '/api/character-delete-flags', '/api/debug/', '/api/slots/'];
+
 async function getJson(url) {
-  const response = await fetch(url);
-  return readJsonResponse(response, url);
+  const ask = async () => readJsonResponse(await fetchApi(url), url);
+  return READS_APART_FROM_PLAY_SAVE.some((path) => url.startsWith(path)) ? ask() : readOfPlaySave(ask);
 }
 
 async function patchJson(url, body) {
@@ -2633,6 +2391,220 @@ async function readJsonResponse(response, url) {
   return payload;
 }
 
+// ── The order of the settings' answers ────────────────────────────────────────────────────────────────────────────────────
+// A setting can be changed while a read or an earlier save of it is still unanswered. Each key of a setting keeps its own
+// order: a change takes its place when it is made (when its save is asked), and an answer is held only when nothing newer
+// is held or still being saved. A read asked while a save was in flight may carry the value from before that save, so it
+// counts as asked before it. A save's answer carries the other keys too; for those it is a read. What an overtaken answer
+// says is kept aside and becomes the held value if every newer save fails: it is then what the server has.
+function createSettingOrder(keys) {
+  let epoch = 0;
+  let lanes;
+  function reset() {
+    epoch += 1;
+    lanes = new Map(keys.map((key) => [key, { changes: 0, reads: 0, saving: [], answered: null, held: null }]));
+  }
+  reset();
+  const isNewer = (a, b) => a.change > b.change || (a.change === b.change && a.read > b.read);
+
+  function read() {
+    const places = new Map();
+    for (const [key, lane] of lanes) {
+      lane.reads += 1;
+      places.set(key, { change: lane.saving.length ? lane.saving[0].change - 1 : lane.changes, read: lane.reads });
+    }
+    return { epoch, places, changed: null };
+  }
+
+  function change(key, value) {
+    const ticket = read();
+    const lane = lanes.get(key);
+    lane.changes += 1;
+    lane.saving.push({ change: lane.changes, value });
+    ticket.places.set(key, { change: lane.changes, read: 0 });
+    ticket.changed = key;
+    return ticket;
+  }
+
+  // Takes the save out of flight, and holds the newest answer unless a newer change is still being saved. Yields whether a
+  // held value changed.
+  function settle(ticket) {
+    if (ticket.changed !== null) {
+      const lane = lanes.get(ticket.changed);
+      lane.saving = lane.saving.filter((entry) => entry.change !== ticket.places.get(ticket.changed).change);
+    }
+    let moved = false;
+    for (const lane of lanes.values()) {
+      if (lane.answered === lane.held || lane.saving.some((entry) => entry.change > lane.answered.place.change)) continue;
+      lane.held = lane.answered;
+      moved = true;
+    }
+    return moved;
+  }
+
+  function answer(ticket, values) {
+    if (ticket.epoch !== epoch) return false;
+    for (const [key, lane] of lanes) {
+      if (!Object.hasOwn(values, key)) continue;
+      const place = ticket.places.get(key);
+      if (lane.answered === null || isNewer(place, lane.answered.place)) lane.answered = { place, value: values[key] };
+    }
+    return settle(ticket);
+  }
+
+  // Yields whether the failed save was the last word on its key: no newer change of it is held or still being saved.
+  function fail(ticket) {
+    if (ticket.epoch !== epoch) return false;
+    settle(ticket);
+    const lane = lanes.get(ticket.changed);
+    const { change: place } = ticket.places.get(ticket.changed);
+    return !(lane.saving.some((entry) => entry.change > place) || (lane.held !== null && lane.held.place.change > place));
+  }
+
+  return {
+    reset,
+    read,
+    change,
+    answer,
+    fail,
+    isCurrent: (ticket) => ticket.epoch === epoch,
+    unchangedSince: (ticket, key) => ticket.epoch === epoch && ticket.places.get(key).change === lanes.get(key).changes,
+    isChanged: (key) => lanes.get(key).changes > 0,
+    isSaving: (key) => lanes.get(key).saving.length > 0,
+    held: (key) => lanes.get(key).held?.value ?? null,
+    // The change being saved that is newer than the held value: { value }, or null.
+    chosen(key) {
+      const { saving, held } = lanes.get(key);
+      const last = saving.at(-1);
+      return last && (held === null || last.change > held.place.change) ? last : null;
+    }
+  };
+}
+
+// The status line of a settings category. It is drawn from what is still awaited, what was last said on it, and which of the
+// category's loads (loadLabels) failed. A save's failure and a closing line are said; a save or a read asked later stands
+// over what was said, and an earlier one neither clears nor covers it. A load that failed stays named until it is asked
+// again or a save of its setting is answered. restLine is the line while there is nothing else to tell.
+function createSettingsStatusLine(statusElement, loadLabels, restLine) {
+  let turn = 0;
+  let settledTurn = 0;
+  let said = null;
+  const saving = new Map();
+  const reading = new Map();
+  const failedLoads = new Set();
+
+  function draw() {
+    const awaited = [...saving.keys(), ...[...reading.values()].map((read) => read.turn)];
+    const waiting = awaited.some((asked) => asked > settledTurn);
+    // While a setting is being saved, whether it could be read is not the last word on it.
+    const unread = loadLabels.filter((label) => failedLoads.has(label) && ![...saving.values()].includes(label));
+    const loadFailure = unread.length > 0 ? settingsLoadFailureLine(unread.join('・')) : '';
+    const text = waiting ? loadFailure : said || loadFailure || (said === null ? restLine() : '');
+    const status = statusElement();
+    if (status.textContent === text && (status.querySelector('.screen-wait-mark') !== null) === waiting) return;
+    status.replaceChildren(text, ...(waiting ? [screenWaitMark()] : []));
+  }
+
+  function write(text) {
+    turn += 1;
+    settledTurn = turn;
+    said = text;
+    draw();
+  }
+
+  // The setting has an answer newer than the read in flight and the failure before it.
+  function supersedeLoad(label) {
+    failedLoads.delete(label);
+    if (reading.has(label)) reading.get(label).superseded = true;
+    draw();
+  }
+
+  draw();
+  return {
+    write,
+    supersedeLoad,
+    startSave(label) {
+      turn += 1;
+      saving.set(turn, label);
+      draw();
+      return turn;
+    },
+    endSave(mark) {
+      const label = saving.get(mark);
+      saving.delete(mark);
+      if (mark > settledTurn) {
+        settledTurn = mark;
+        said = null;
+      }
+      supersedeLoad(label);
+    },
+    // A failed save that a newer change has overtaken says nothing.
+    dropSave(mark) {
+      saving.delete(mark);
+      draw();
+    },
+    failSave(mark, text) {
+      saving.delete(mark);
+      write(text);
+    },
+    startRead(label) {
+      turn += 1;
+      reading.set(label, { turn, superseded: false });
+      failedLoads.delete(label);
+      said = null;
+      draw();
+      return turn;
+    },
+    // Only the last read asked of a load ends it.
+    endRead(label, mark, { failed, closingLine }) {
+      const read = reading.get(label);
+      if (read?.turn !== mark) return;
+      reading.delete(label);
+      if (failed && !read.superseded) failedLoads.add(label);
+      if (closingLine !== null && mark > settledTurn) {
+        settledTurn = mark;
+        said = closingLine;
+      }
+      draw();
+    }
+  };
+}
+
+// One read of a setting for the settings screen. Both success and failure end its wait on the status line, and the original
+// error is rethrown to the caller. closingLine is left on the line in place of what the read itself would leave.
+async function loadSetting({ line, loadLabel, read, closingLine = null }) {
+  const mark = line.startRead(loadLabel);
+  try {
+    await read();
+  } catch (error) {
+    line.endRead(loadLabel, mark, { failed: true, closingLine });
+    throw error;
+  }
+  line.endRead(loadLabel, mark, { failed: false, closingLine });
+}
+
+// One change of a setting: its save is asked now. adopt puts the held values to use; revert shows them again after the
+// last save of the key failed. Both success and failure drive the status line to a terminal state, and the original error is
+// rethrown to reportError so console/global reporting is unchanged. No silent retry or fallback.
+async function saveSetting({ order, key, value, send, adopt, revert, line, loadLabel, label }) {
+  const ticket = order.change(key, value);
+  const mark = line?.startSave(loadLabel);
+  try {
+    if (order.answer(ticket, await send())) adopt();
+  } catch (error) {
+    const last = order.fail(ticket);
+    adopt();
+    if (last) {
+      revert();
+      line?.failSave(mark, settingsSaveFailureLine(label));
+    } else {
+      line?.dropSave(mark);
+    }
+    throw error;
+  }
+  line?.endSave(mark);
+}
+
 function defaultLmStudioSettings() {
   return {
     host: '127.0.0.1',
@@ -2670,10 +2642,6 @@ function lmStudioSettingsElements() {
     geminiModelStatus: document.querySelector('#gemini-model-status'),
     fetchGeminiModelsButton: document.querySelector('#fetch-gemini-models')
   };
-}
-
-function normalizeLmStudioHost(value) {
-  return String(value ?? '').trim();
 }
 
 function normalizeLmStudioModelValue(value) {
@@ -2714,9 +2682,23 @@ function normalizeLmStudioModelOptions(models = []) {
     .filter(Boolean);
 }
 
-function setLmStudioSettingsStatus(message) {
-  const { status } = lmStudioSettingsElements();
-  if (status) status.textContent = message;
+const lmStudioOrder = createSettingOrder(['settings']);
+let lmStudioReadsInFlight = 0;
+
+// The fields (by their name in lmStudioSettingsElements, and provider) that hold what the player entered and no save has
+// taken yet. An answer never draws over them.
+const lmStudioEdits = new Set();
+const LM_STUDIO_LOAD_LABEL = '接続設定';
+const lmStudioStatusLine = createSettingsStatusLine(() => lmStudioSettingsElements().status, [LM_STUDIO_LOAD_LABEL], lmStudioSettledLine);
+const LM_STUDIO_TEXT_FIELDS = Object.freeze({ lmstudio: ['host', 'port'], gemini: ['geminiApiKey'] });
+
+function lmStudioFieldValue(name) {
+  return name === 'provider' ? selectedSettingsProvider : lmStudioSettingsElements()[name].value;
+}
+
+// Until the first read settles the form shows no saved value to change, so it takes no input.
+function syncLmStudioFormInput() {
+  document.querySelector('#lmstudio-settings-form').inert = currentLmStudioSettings === null && lmStudioReadsInFlight > 0;
 }
 
 // 設定の欄の待機表示: 状態の行の文字の代わりに画面の中の待機マークを置く（右下で待機アイコンが回る）。
@@ -2760,7 +2742,9 @@ function renderGeminiModelOptions(settings = currentLmStudioSettings, { preferre
   const { geminiModel } = lmStudioSettingsElements();
   if (!geminiModel) return;
   const defaultModel = effectiveGeminiDefaultModel(settings);
-  const selectedModel = normalizeLmStudioModelValue(preferredModel) || effectiveGeminiModel(settings) || defaultModel;
+  const selectedModel = (lmStudioEdits.has('geminiModel') ? geminiModel.value : normalizeLmStudioModelValue(preferredModel))
+    || effectiveGeminiModel(settings)
+    || defaultModel;
   const fetchedOptions = normalizeLmStudioModelOptions(geminiFetchedModelOptions);
   const hasCurrentValue = fetchedOptions.some((option) => option.id === selectedModel);
   const options = fetchedOptions.slice();
@@ -2791,7 +2775,7 @@ function renderGeminiModelOptions(settings = currentLmStudioSettings, { preferre
 function renderLmStudioModelOptions(settings = currentLmStudioSettings) {
   const { model } = lmStudioSettingsElements();
   if (!model) return;
-  const selectedModel = effectiveLmStudioModel(settings);
+  const selectedModel = lmStudioEdits.has('model') ? model.value : effectiveLmStudioModel(settings);
   const isFetched = Array.isArray(lmStudioFetchedModelOptions);
   const fetchedOptions = isFetched ? normalizeLmStudioModelOptions(lmStudioFetchedModelOptions) : [];
   const hasCurrentValue = fetchedOptions.some((option) => option.id === selectedModel);
@@ -2819,39 +2803,74 @@ function renderLmStudioModelOptions(settings = currentLmStudioSettings) {
   }
 }
 
-function renderLmStudioSettings(settings = currentLmStudioSettings ?? defaultLmStudioSettings()) {
+// Draw the settings in use into every field the player is not in the middle of changing.
+function renderLmStudioSettings() {
+  const settings = currentLmStudioSettings;
   if (!settings) return;
   const { host, port, thinkingEffort } = lmStudioSettingsElements();
-  const provider = settings.provider === 'gemini' ? 'gemini' : 'lmstudio';
-  setSettingsProviderView(provider);
-  if (host) host.value = settings.host ?? '127.0.0.1';
-  if (port) port.value = String(settings.port ?? 1234);
-  if (thinkingEffort) thinkingEffort.value = normalizeLmStudioThinkingEffortSelectValue(settings.thinking_effort);
+  if (!lmStudioEdits.has('provider')) setSettingsProviderView(settings.provider === 'gemini' ? 'gemini' : 'lmstudio');
+  if (!lmStudioEdits.has('host')) host.value = settings.host ?? '127.0.0.1';
+  if (!lmStudioEdits.has('port')) port.value = String(settings.port ?? 1234);
+  if (!lmStudioEdits.has('thinkingEffort')) thinkingEffort.value = normalizeLmStudioThinkingEffortSelectValue(settings.thinking_effort);
   renderLmStudioModelOptions(settings);
   renderGeminiKeyStatus(Boolean(settings.has_gemini_key));
   renderGeminiModelOptions(settings);
-  setLmStudioSettingsStatus(provider === 'gemini' && !settings.has_gemini_key ? '現在: Gemini API（APIキー未設定）' : '');
 }
 
-async function loadLmStudioSettings() {
-  const { status, geminiApiKey } = lmStudioSettingsElements();
-  showSettingsStatusWait(status);
-  if (geminiApiKey) geminiApiKey.value = '';
-  try {
-    currentLmStudioSettings = await getJson('/api/settings/lmstudio');
-  } catch (error) {
-    if (error?.errorCode !== 'LMSTUDIO_CONFIG_REQUIRED' && error?.errorCode !== 'GEMINI_CONFIG_REQUIRED') throw error;
-    currentLmStudioSettings = defaultLmStudioSettings();
-    lmStudioFetchedModelOptions = null;
-    geminiFetchedModelOptions = [];
-    renderLmStudioSettings(currentLmStudioSettings);
-    setLmStudioSettingsStatus('接続設定が必要です。接続先とモデルを設定してください。');
-    return currentLmStudioSettings;
-  }
+// The provider is the one the form shows: the player's unsaved choice, or else the settings in use.
+function lmStudioSettledLine() {
+  if (currentLmStudioSettings?.config_required) return '接続設定が必要です。接続先とモデルを設定してください。';
+  const provider = lmStudioEdits.has('provider') ? selectedSettingsProvider : currentLmStudioSettings?.provider;
+  return provider === 'gemini' && !currentLmStudioSettings?.has_gemini_key ? '現在: Gemini API（APIキー未設定）' : '';
+}
+
+let lmStudioHeldAnswer = null;
+
+function adoptLmStudioSettings() {
+  const held = lmStudioOrder.held('settings');
+  if (held === lmStudioHeldAnswer) return;
+  lmStudioHeldAnswer = held;
+  currentLmStudioSettings = held;
+  syncLmStudioFormInput();
+  renderLmStudioSettings();
+}
+
+// Reading starts the form afresh: what was entered and not saved, and the fetched model lists, are dropped, except under a
+// save still in flight. closingLine is left on the status line in place of the line the settings themselves call for.
+async function loadLmStudioSettings({ closingLine = null } = {}) {
+  const { geminiApiKey } = lmStudioSettingsElements();
+  const ticket = lmStudioOrder.read();
   lmStudioFetchedModelOptions = null;
   geminiFetchedModelOptions = [];
-  renderLmStudioSettings(currentLmStudioSettings);
-  return currentLmStudioSettings;
+  if (!lmStudioOrder.isSaving('settings')) {
+    lmStudioEdits.clear();
+    geminiApiKey.value = '';
+    renderLmStudioSettings();
+  }
+  lmStudioReadsInFlight += 1;
+  syncLmStudioFormInput();
+  await loadSetting({
+    line: lmStudioStatusLine,
+    loadLabel: LM_STUDIO_LOAD_LABEL,
+    closingLine,
+    read: async () => {
+      let settings;
+      try {
+        settings = await getJson('/api/settings/lmstudio');
+      } catch (error) {
+        if (error?.errorCode !== 'LMSTUDIO_CONFIG_REQUIRED' && error?.errorCode !== 'GEMINI_CONFIG_REQUIRED') {
+          // Nothing read yet to draw: the model line still ends its wait.
+          if (currentLmStudioSettings === null) renderLmStudioModelOptions();
+          throw error;
+        }
+        settings = { ...defaultLmStudioSettings(), config_required: true };
+      } finally {
+        lmStudioReadsInFlight -= 1;
+        syncLmStudioFormInput();
+      }
+      if (lmStudioOrder.answer(ticket, { settings })) adoptLmStudioSettings();
+    }
+  });
 }
 
 // Terminal text for a failed モデル一覧を取得. The server names a transport failure as 502
@@ -2935,6 +2954,7 @@ async function fetchGeminiModels() {
   showSettingsStatusWait(geminiModelStatus);
   if (fetchGeminiModelsButton) fetchGeminiModelsButton.disabled = true;
   const typedKey = String(geminiApiKey?.value ?? '').trim();
+  const ticket = lmStudioOrder.read();
   try {
     const response = await fetch('/api/settings/gemini/models', {
       method: 'POST',
@@ -2943,17 +2963,19 @@ async function fetchGeminiModels() {
     });
     const payload = (await readJsonResponse(response, '/api/settings/gemini/models')) ?? { models: [] };
     geminiFetchedModelOptions = normalizeLmStudioModelOptions(payload.models);
-    if (currentLmStudioSettings) {
+    // After a change made since, neither the key nor the current model this answer names is the last word.
+    const unchanged = lmStudioOrder.unchangedSince(ticket, 'settings');
+    if (currentLmStudioSettings && unchanged) {
       currentLmStudioSettings = {
         ...currentLmStudioSettings,
         gemini_default_model: normalizeLmStudioModelValue(payload.default_model) || effectiveGeminiDefaultModel(currentLmStudioSettings),
         has_gemini_key: Boolean(payload.has_gemini_key)
       };
     }
-    renderGeminiKeyStatus(Boolean(payload.has_gemini_key));
+    if (unchanged) renderGeminiKeyStatus(Boolean(payload.has_gemini_key));
     const currentSelection = normalizeLmStudioModelValue(geminiModel?.value);
     const defaultModel = normalizeLmStudioModelValue(payload.default_model) || effectiveGeminiDefaultModel(currentLmStudioSettings);
-    const preferredModel = currentSelection && geminiFetchedModelOptions.some((o) => o.id === currentSelection)
+    const preferredModel = currentSelection && (!unchanged || geminiFetchedModelOptions.some((o) => o.id === currentSelection))
       ? currentSelection
       : (normalizeLmStudioModelValue(payload.current) || defaultModel);
     renderGeminiModelOptions(currentLmStudioSettings, { preferredModel });
@@ -2974,35 +2996,22 @@ async function fetchGeminiModels() {
 // is the host + port fields alone (the server builds base_url from them). The backend requires a model;
 // while none is chosen the model status names it 未選択 and no PATCH leaves the client (not a silent
 // skip or a defaulted model). An empty host is the server's to reject (400 host is required), and that
-// reason lands on the status line like any other failed save.
+// failure lands on the status line like any other failed save.
 async function saveLmStudioSettings() {
   const { host, port, model, thinkingEffort } = lmStudioSettingsElements();
   const selectedModel = normalizeLmStudioModelValue(model?.value);
   if (!selectedModel) {
     setLmStudioModelStatus('未選択');
-    return null;
+    return false;
   }
-  showSettingsStatusWait(lmStudioSettingsElements().status);
-  // Both success and failure drive the category status to a terminal state: on failure the category panel
-  // shows the concrete reason (server error body / network reject / malformed response) instead of staying
-  // stuck on the wait mark, then the original error is rethrown to reportError so console/global reporting is
-  // unchanged. No silent retry or fallback.
-  try {
-    const saved = await patchJson('/api/settings/lmstudio', {
-      provider: 'lmstudio',
-      host: host?.value,
-      port: Number(port?.value || 1234),
-      model: selectedModel,
-      thinking_effort: lmStudioThinkingEffortFromSelectValue(thinkingEffort?.value ?? 'none')
-    });
-    if (!saved) throw new Error('LM Studio settings save returned no body');
-    currentLmStudioSettings = saved;
-    renderLmStudioSettings(currentLmStudioSettings);
-    return currentLmStudioSettings;
-  } catch (error) {
-    setLmStudioSettingsStatus(settingsSaveFailureLine('LM Studio'));
-    throw error;
-  }
+  await saveConnectionSettings('LM Studio', ['provider', 'host', 'port', 'model', 'thinkingEffort'], {
+    provider: 'lmstudio',
+    host: host?.value,
+    port: Number(port?.value || 1234),
+    model: selectedModel,
+    thinking_effort: lmStudioThinkingEffortFromSelectValue(thinkingEffort?.value ?? 'none')
+  });
+  return true;
 }
 
 async function saveGeminiSettings() {
@@ -3012,42 +3021,63 @@ async function saveGeminiSettings() {
   const selectedModel = normalizeLmStudioModelValue(geminiModel?.value) || effectiveGeminiDefaultModel(currentLmStudioSettings);
   if (!typedKey && !hasSavedKey) {
     renderGeminiKeyStatus(false);
-    setLmStudioSettingsStatus('現在: Gemini API（APIキー未設定）');
-    return null;
+    lmStudioStatusLine.write('現在: Gemini API（APIキー未設定）');
+    return;
   }
-  showSettingsStatusWait(lmStudioSettingsElements().status);
   const requestBody = {
     provider: 'gemini',
     gemini_model: selectedModel
   };
   if (typedKey) requestBody.gemini_api_key = typedKey;
-  try {
-    const saved = await patchJson('/api/settings/lmstudio', requestBody);
-    if (!saved) throw new Error('Gemini API settings save returned no body');
-    if (geminiApiKey) geminiApiKey.value = '';
-    currentLmStudioSettings = saved;
-    renderLmStudioSettings(currentLmStudioSettings);
-    return currentLmStudioSettings;
-  } catch (error) {
-    setLmStudioSettingsStatus(settingsSaveFailureLine('Gemini API'));
-    throw error;
-  }
+  await saveConnectionSettings('Gemini API', ['provider', 'geminiApiKey', 'geminiModel'], requestBody);
+}
+
+// Saves the named fields as they stand. A field still showing what was sent is no longer an edit once it is saved. When the
+// save fails, the choices go back to the settings in use, while entered text stays to be corrected, with its panel open.
+async function saveConnectionSettings(label, fields, requestBody) {
+  const sent = new Map(fields.map((name) => [name, lmStudioFieldValue(name)]));
+  const unmoved = () => fields.filter((name) => lmStudioFieldValue(name) === sent.get(name));
+  await saveSetting({
+    order: lmStudioOrder,
+    key: 'settings',
+    value: requestBody,
+    send: async () => {
+      const saved = await patchJson('/api/settings/lmstudio', requestBody);
+      if (!saved) throw new Error(`${label} settings save returned no body`);
+      for (const name of unmoved()) {
+        lmStudioEdits.delete(name);
+        if (name === 'geminiApiKey') lmStudioSettingsElements().geminiApiKey.value = '';
+      }
+      return { settings: saved };
+    },
+    adopt: adoptLmStudioSettings,
+    revert: () => {
+      const textFields = LM_STUDIO_TEXT_FIELDS[requestBody.provider];
+      const textEdited = textFields.some((name) => lmStudioEdits.has(name));
+      for (const name of unmoved()) {
+        if (textFields.includes(name) || (name === 'provider' && textEdited)) continue;
+        lmStudioEdits.delete(name);
+      }
+      renderLmStudioSettings();
+    },
+    line: lmStudioStatusLine,
+    loadLabel: LM_STUDIO_LOAD_LABEL,
+    label
+  });
 }
 
 async function selectSettingsProvider(provider) {
   if (provider !== 'lmstudio' && provider !== 'gemini') {
     throw new Error(`unknown LLM provider: ${provider}`);
   }
-  if (provider === selectedSettingsProvider) return null;
+  if (provider === selectedSettingsProvider) return;
   setSettingsProviderView(provider);
+  lmStudioEdits.add('provider');
   if (provider === 'gemini') {
-    return saveGeminiSettings();
+    await saveGeminiSettings();
+    return;
   }
-  const saved = await saveLmStudioSettings();
-  if (!saved) {
-    setLmStudioSettingsStatus('');
-  }
-  return saved;
+  if (!(await saveLmStudioSettings())) lmStudioStatusLine.write('');
 }
 
 function conversationPopupSettingsElements() {
@@ -3057,10 +3087,9 @@ function conversationPopupSettingsElements() {
   };
 }
 
-function setConversationPopupSettingsStatus(text) {
-  const { status } = conversationPopupSettingsElements();
-  if (status) status.textContent = text;
-}
+const CONVERSATION_POPUP_LOAD_LABEL = 'セリフの出かた';
+const conversationPopupStatusLine = createSettingsStatusLine(() => conversationPopupSettingsElements().status, [CONVERSATION_POPUP_LOAD_LABEL], () => '');
+const conversationPopupOrder = createSettingOrder(['cooldown_ms']);
 
 let conversationPopupPreviewTimers = [];
 
@@ -3104,37 +3133,43 @@ function playConversationPopupPreview() {
 
 function renderConversationPopupSettings() {
   const { cooldown } = conversationPopupSettingsElements();
-  if (cooldown) cooldown.value = String(conversationPopupCooldownMs());
+  const chosen = conversationPopupOrder.chosen('cooldown_ms');
+  if (cooldown) cooldown.value = String(chosen ? chosen.value : conversationPopupCooldownMs());
+}
+
+function adoptConversationPopupSettings() {
+  const cooldownMs = conversationPopupOrder.held('cooldown_ms');
+  if (cooldownMs !== null) conversationPopupSettings.cooldown_ms = cooldownMs;
+  renderConversationPopupSettings();
 }
 
 async function loadConversationPopupSettings() {
-  const settings = await getJson('/api/settings/conversation-popup');
-  applyConversationPopupSettings(settings);
-  renderConversationPopupSettings();
-  setConversationPopupSettingsStatus('');
-  return settings;
+  const ticket = conversationPopupOrder.read();
+  await loadSetting({
+    line: conversationPopupStatusLine,
+    loadLabel: CONVERSATION_POPUP_LOAD_LABEL,
+    read: async () => {
+      const settings = await getJson('/api/settings/conversation-popup');
+      if (conversationPopupOrder.answer(ticket, { cooldown_ms: conversationPopupCooldownOf(settings) })) adoptConversationPopupSettings();
+    }
+  });
 }
 
 async function saveConversationPopupSettings() {
-  const { cooldown, status } = conversationPopupSettingsElements();
-  showSettingsStatusWait(status);
-  // Both success and failure drive the category status to a terminal state: on failure the category panel
-  // shows the concrete reason (server error body / network reject / malformed response) instead of staying
-  // stuck on the wait mark, then the original error is rethrown to reportError so console/global reporting is
-  // unchanged. No silent retry or fallback.
-  try {
-    const saved = await patchJson('/api/settings/conversation-popup', {
-      cooldown_ms: Number(cooldown?.value)
-    });
-    if (!saved) throw new Error('conversation popup settings save returned no body');
-    applyConversationPopupSettings(saved);
-    renderConversationPopupSettings();
-    setConversationPopupSettingsStatus('');
-    return saved;
-  } catch (error) {
-    setConversationPopupSettingsStatus(settingsSaveFailureLine('会話ポップアップ'));
-    throw error;
-  }
+  const cooldownMs = Number(conversationPopupSettingsElements().cooldown?.value);
+  await saveSetting({
+    order: conversationPopupOrder,
+    key: 'cooldown_ms',
+    value: cooldownMs,
+    send: async () => ({
+      cooldown_ms: conversationPopupCooldownOf(await patchJson('/api/settings/conversation-popup', { cooldown_ms: cooldownMs }))
+    }),
+    adopt: adoptConversationPopupSettings,
+    revert: renderConversationPopupSettings,
+    line: conversationPopupStatusLine,
+    loadLabel: CONVERSATION_POPUP_LOAD_LABEL,
+    label: '会話ポップアップ'
+  });
 }
 
 function audioSettingsElements() {
@@ -3165,21 +3200,52 @@ function renderAudioVolumeValue(outputElement, volume) {
   }
 }
 
-function setAudioSettingsStatus(text) {
-  const { status } = audioSettingsElements();
-  if (status) status.textContent = text;
+const AUDIO_LOAD_LABEL = 'サウンド';
+const CUSTOM_BGM_LOAD_LABEL = '学園の調べ';
+const audioStatusLine = createSettingsStatusLine(() => audioSettingsElements().status, [AUDIO_LOAD_LABEL, CUSTOM_BGM_LOAD_LABEL], () => '');
+const audioOrder = createSettingOrder(['bgm_enabled', 'bgm_volume', 'se_enabled', 'se_volume']);
+const AUDIO_VOLUME_KEYS = Object.freeze(['bgm_volume', 'se_volume']);
+// What the controller sounds with. Before anything is read it is the controller's own first-run value.
+let audioInUse = { bgm_enabled: true, bgm_volume: 1, se_enabled: true, se_volume: 1 };
+let audioBootReadFailed = false;
+// The volume keys whose slider is being moved: nothing draws over it until it is let go.
+const audioSlidersMoving = new Set();
+
+// Put the held values to use on the controller and draw them. While nothing is held or being saved, a failed boot read
+// leaves the sound off.
+function adoptAudioSettings() {
+  const keys = Object.keys(audioInUse);
+  const held = Object.fromEntries(keys.map((key) => [key, audioOrder.held(key)]).filter(([, value]) => value !== null));
+  if (Object.keys(held).length > 0) {
+    audioInUse = { ...audioInUse, ...held };
+    bgmController.applyAudioSettings(audioInUse);
+  } else if (audioBootReadFailed && !keys.some((key) => audioOrder.isSaving(key))) {
+    audioInUse = { bgm_enabled: false, bgm_volume: 0, se_enabled: false, se_volume: 0 };
+    bgmController.applyAudioSettings(audioInUse);
+  }
+  renderAudioSettings();
 }
 
-// Reflect the disk values into the controls + apply them to the controller. The controller applyAudioSettings is
-// strict, so a malformed GET response fails fast rather than rendering a fabricated state.
-function renderAudioSettings(settings) {
+// Each control shows the change being saved, or else the value in use. One never read nor changed is left as it is.
+function renderAudioSettings() {
   const { bgmEnabled, bgmVolume, bgmVolumeValue, seEnabled, seVolume, seVolumeValue } = audioSettingsElements();
-  if (bgmEnabled) bgmEnabled.checked = settings.bgm_enabled;
-  if (bgmVolume) bgmVolume.value = String(settings.bgm_volume);
-  renderAudioVolumeValue(bgmVolumeValue, settings.bgm_volume);
-  if (seEnabled) seEnabled.checked = settings.se_enabled;
-  if (seVolume) seVolume.value = String(settings.se_volume);
-  renderAudioVolumeValue(seVolumeValue, settings.se_volume);
+  const controls = {
+    bgm_enabled: [bgmEnabled],
+    bgm_volume: [bgmVolume, bgmVolumeValue],
+    se_enabled: [seEnabled],
+    se_volume: [seVolume, seVolumeValue]
+  };
+  for (const [key, [control, output]] of Object.entries(controls)) {
+    if (audioSlidersMoving.has(key) || (audioOrder.held(key) === null && !audioOrder.isChanged(key))) continue;
+    const chosen = audioOrder.chosen(key);
+    const value = chosen ? chosen.value : audioInUse[key];
+    if (AUDIO_VOLUME_KEYS.includes(key)) {
+      control.value = String(value);
+      renderAudioVolumeValue(output, value);
+    } else {
+      control.checked = value;
+    }
+  }
 }
 
 function renderCustomBgmSetting() {
@@ -3200,69 +3266,60 @@ function renderCustomBgmSetting() {
     options.push(option);
   }
   customBgmSelect.replaceChildren(...options);
-  customBgmSelect.value = currentCustomBgm.custom_bgm_piece_id ?? '';
+  const chosen = customBgmOrder.chosen('selection');
+  customBgmSelect.value = (chosen ? chosen.value : currentCustomBgm.custom_bgm_piece_id) ?? '';
 }
 
 async function loadCustomBgmSettings() {
-  try {
-    const [arrivalPayload, bgmPayload] = await Promise.all([
-      getJson('/api/concert-hall'),
-      getJson('/api/concert-hall/bgm')
-    ]);
-    const arrival = validateConcertHallArrivalPayload(arrivalPayload);
-    currentConcertHallPieces = arrival.pieces;
-    customBgmAvailable = true;
-    applyCustomBgmState(bgmPayload);
-  } catch (error) {
-    if (CUSTOM_BGM_UNAVAILABLE_ERROR_CODES.includes(error?.errorCode)) {
-      resetCustomBgmState();
-      return;
-    }
-    throw error;
-  }
+  await loadSetting({
+    line: audioStatusLine,
+    loadLabel: CUSTOM_BGM_LOAD_LABEL,
+    read: () => readCustomBgm(async () => {
+      const [arrivalPayload, bgmPayload] = await Promise.all([
+        getJson('/api/concert-hall'),
+        getJson('/api/concert-hall/bgm')
+      ]);
+      return { selection: validateCustomBgmPayload(bgmPayload), pieces: validateConcertHallArrivalPayload(arrivalPayload).pieces };
+    })
+  });
 }
 
 async function loadAudioSettings() {
-  const settings = await getJson('/api/settings/audio');
-  bgmController.applyAudioSettings(settings);
-  renderAudioSettings(settings);
-  await loadCustomBgmSettings();
-  setAudioSettingsStatus('');
-  return settings;
+  const ticket = audioOrder.read();
+  await loadSetting({
+    line: audioStatusLine,
+    loadLabel: AUDIO_LOAD_LABEL,
+    read: async () => {
+      const settings = await getJson('/api/settings/audio');
+      requireAudioSettings(settings);
+      if (audioOrder.answer(ticket, settings)) adoptAudioSettings();
+    }
+  });
 }
 
-async function saveCustomBgmSetting(pieceId) {
-  showSettingsStatusWait(audioSettingsElements().status);
-  try {
-    const saved = await setCustomBgmPiece(pieceId);
-    setAudioSettingsStatus('');
-    return saved;
-  } catch (error) {
-    renderCustomBgmSetting();
-    setAudioSettingsStatus(settingsSaveFailureLine('学院の調べ'));
-    throw error;
-  }
+function saveCustomBgmSetting(pieceId) {
+  return setCustomBgmPiece(pieceId, { line: audioStatusLine });
 }
 
 // On-change PATCH of a single field (the changed control), symmetric with the other categories' no-save-button
-// apply. A non-OK response throws to reportError — no silent fallback. The persisted response is applied to the
-// controller so the change takes effect on the playing BGM without restarting the source.
-async function saveAudioSettings(update) {
-  showSettingsStatusWait(audioSettingsElements().status);
-  // Both success and failure drive the category status to a terminal state: on failure the category panel
-  // shows the concrete reason (server error body / network reject / malformed response — applyAudioSettings
-  // is strict and throws on a malformed shape) instead of staying stuck on the wait mark, then the original
-  // error is rethrown to reportError so console/global reporting is unchanged. No silent retry or fallback.
-  try {
-    const saved = await patchJson('/api/settings/audio', update);
-    bgmController.applyAudioSettings(saved);
-    renderAudioSettings(saved);
-    setAudioSettingsStatus('');
-    return saved;
-  } catch (error) {
-    setAudioSettingsStatus(settingsSaveFailureLine('音声'));
-    throw error;
-  }
+// apply. The persisted response is applied to the controller so the change takes effect on the playing BGM without
+// restarting the source.
+async function saveAudioSetting(key, value) {
+  await saveSetting({
+    order: audioOrder,
+    key,
+    value,
+    send: async () => {
+      const saved = await patchJson('/api/settings/audio', { [key]: value });
+      requireAudioSettings(saved);
+      return saved;
+    },
+    adopt: adoptAudioSettings,
+    revert: renderAudioSettings,
+    line: audioStatusLine,
+    loadLabel: AUDIO_LOAD_LABEL,
+    label: '音声'
+  });
 }
 
 function normalizeSlotNoteValue(value) {
@@ -3389,13 +3446,10 @@ function sourceSheetImageUrl({ expression = 'neutral', view = 'standee', charact
   return `/canonical/character_visual_sets/${visualSetId}/face_emotions/${expression}.jpg`;
 }
 
-function renderCharacterDetailStandees(character = activeCharacter()) {
-  for (const selector of ['#field-character-detail-standee', '#academy-conversation-session-character-detail-standee']) {
-    const image = document.querySelector(selector);
-    if (!image) continue;
-    setActorImageSource(image, characterSceneStandeeUrl(character));
-    image.alt = `${character.display_name ?? character.character_id}の一枚絵`;
-  }
+function renderCharacterDetailStandee(character = activeCharacter()) {
+  const image = document.querySelector('#field-character-detail-standee');
+  setActorImageSource(image, characterSceneStandeeUrl(character));
+  image.alt = `${character.display_name ?? character.character_id}の一枚絵`;
 }
 
 function splitMessageContent(message, makeNarrationPart) {
@@ -3434,8 +3488,7 @@ function splitPlayerContent(message) {
 function displayMessages(messages) {
   return messages.flatMap((message, messageIndex) => {
     // Preserve an index that already rode in on a split segment so re-feeding a
-    // display list (sequential reveal, edit rewind) stays idempotent and each
-    // player utterance keeps a single edit button pinned to its original turn.
+    // display list (sequential reveal) stays idempotent.
     const withIndex = (entry) => ({ ...entry, __message_index: entry.__message_index ?? messageIndex });
     if (message.role === 'assistant') return splitAssistantContent(message).map(withIndex);
     if (message.role === 'user') return splitPlayerContent(message).map(withIndex);
@@ -3542,17 +3595,13 @@ function conversationPopupCooldownMs() {
   return conversationPopupSettings.cooldown_ms;
 }
 
-function applyConversationPopupSettings(settings) {
+function conversationPopupCooldownOf(settings) {
   const cooldownMs = Number(settings?.cooldown_ms);
   if (!Number.isFinite(cooldownMs)) {
     throw new Error('conversation popup settings must include numeric cooldown_ms');
   }
-  conversationPopupSettings.cooldown_ms = cooldownMs;
+  return cooldownMs;
 }
-function hasConversationEditItem(inventory = currentInventory) {
-  return (inventory?.items ?? []).some((item) => item.item_id === CONVERSATION_EDIT_ITEM_ID && Number(item.quantity ?? 0) > 0);
-}
-
 
 // ── 作りたい印（craft pins）クライアント状態・UI 同期 ───────────────────────────────
 let currentCraftPins = emptyCraftPinsSummary();
@@ -3924,7 +3973,7 @@ async function loadQuoteBookmarksIntoPanel(panelEl, { popupSelector }) {
   renderQuoteBookmarksListInto(panelEl, bookmarks);
 }
 
-function createMessageRows(displayList, popFromDisplayIndex, allowEdit, options = null) {
+function createMessageRows(displayList, popFromDisplayIndex, options = null) {
   const quoteBookmarkContext = typeof options?.quoteBookmark === 'function' ? options.quoteBookmark : null;
   const initialBookmarkCtx = quoteBookmarkContext ? quoteBookmarkContext() : null;
   return displayList.map((message, index) => {
@@ -3960,19 +4009,6 @@ function createMessageRows(displayList, popFromDisplayIndex, allowEdit, options 
     const text = document.createElement('p');
     text.textContent = message.content ?? '';
     bubble.append(text);
-    // A split player utterance (speech + ground text) becomes several rows that
-    // share one __message_index; the edit affordance belongs once, on the tail
-    // row, so a narration-only turn still keeps its button.
-    const isPlayerUtteranceTail = (message.role === 'user' || message.role === 'player-narration')
-      && (index === displayList.length - 1 || displayList[index + 1].__message_index !== message.__message_index);
-    if (allowEdit && isPlayerUtteranceTail && hasConversationEditItem()) {
-      const editButton = document.createElement('button');
-      editButton.type = 'button';
-      editButton.className = 'message-edit-button';
-      editButton.textContent = '編集';
-      editButton.addEventListener('click', () => editUserMessageAtIndex(message.__message_index).catch(reportError));
-      bubble.append(editButton);
-    }
     row.append(bubble);
     if (isOpponentSpeech && quoteBookmarkContext) {
       const quoteText = String(message.content ?? '').trim();
@@ -3996,17 +4032,6 @@ function createMessageRows(displayList, popFromDisplayIndex, allowEdit, options 
     }
     return row;
   });
-}
-
-function renderMessageStream(messages = messageHistory, { popFromDisplayIndex = -1 } = {}) {
-  messageHistory = messages;
-  const displayList = displayMessages(messages);
-  for (const selector of ['#academy-conversation-session-message-stream']) {
-    const stream = document.querySelector(selector);
-    if (!stream) continue;
-    stream.replaceChildren(...createMessageRows(displayList, popFromDisplayIndex, true));
-    stream.scrollTop = stream.scrollHeight;
-  }
 }
 
 function messagesFromConversation(conversation) {
@@ -4064,120 +4089,12 @@ function setAcademyMapNavigationDisabled(disabled) {
   tab.setAttribute('aria-disabled', disabled ? 'true' : 'false');
 }
 
-function setConversationControlsDisabled(disabled) {
-  for (const selector of ['#academy-conversation-session-run-conversation', '#academy-conversation-session-end-conversation', '#academy-conversation-session-player-input']) {
-    const control = document.querySelector(selector);
-    if (control) control.disabled = disabled;
-  }
-}
-
 function conversationProvider() {
   return 'lmstudio';
 }
 
 function conversationShouldAutoEnd(result) {
   return result?.conversation?.conversation_continuation?.continue_conversation === false;
-}
-
-async function autoEndConversationAfterFinalReply(result) {
-  if (!conversationShouldAutoEnd(result)) return false;
-  setStreamStatus('reflection: auto-ending after final reply');
-  await holdClosingReadingPause(cutoffReadingPauseMs(result));
-  await endConversation({ allowDuringInFlight: true });
-  return true;
-}
-
-function renderConversationResult(result, { revealAssistant = false } = {}) {
-  const previousDisplayCount = displayMessages(messageHistory).length;
-  renderMessageStream(messagesFromConversation(result.conversation), {
-    popFromDisplayIndex: revealAssistant ? previousDisplayCount : -1
-  });
-  writeDebugLog({
-    conversation_id: result.conversation.id,
-    validator: result.validator,
-    state: result.state
-  });
-}
-
-function commitConversationResultState(result) {
-  messageHistory = messagesFromConversation(result.conversation);
-}
-
-async function renderConversationResultSequentially(result) {
-  const previousDisplay = displayMessages(messageHistory);
-  const fullMessages = messagesFromConversation(result.conversation);
-  const fullDisplay = displayMessages(fullMessages);
-  const newSegments = fullDisplay.slice(previousDisplay.length);
-
-  writeDebugLog({
-    conversation_id: result.conversation.id,
-    validator: result.validator,
-    state: result.state
-  });
-
-  for (let index = 0; index < newSegments.length; index += 1) {
-    renderMessageStream([
-      ...previousDisplay,
-      ...newSegments.slice(0, index + 1)
-    ], { popFromDisplayIndex: previousDisplay.length + index });
-    await sleep(conversationPopupCooldownMs());
-  }
-
-  // Keep the revealed DOM in place after the last segment. Replacing it with
-  // freshly split rows here subtly shifts character and narration bubbles at
-  // the moment the reply finishes; only the canonical state needs to switch
-  // back from display segments to raw conversation messages.
-  commitConversationResultState(result);
-}
-
-async function ensureOpeningUtterance({ characterId = activeCharacterId, onAssistantStreamStart = null } = {}) {
-  if (messageHistory.length > 0) return;
-  const provider = conversationProvider();
-  setStreamStatus(provider === 'lmstudio' ? 'opening: generating with LM Studio' : 'opening: generating');
-  if (provider === 'lmstudio') {
-    await runOpeningConversationStream({ characterId, provider, onAssistantStreamStart });
-  } else {
-    onAssistantStreamStart?.();
-    const result = await postJson('/api/conversation/opening', { character_id: characterId, provider });
-    await renderConversationResultSequentially(result);
-  }
-  setStreamStatus('opening: completed');
-  await Promise.all([refreshPrompt(), refreshRecordStatus()]);
-}
-
-let lastStreamStatusAt = 0;
-let pendingStreamStatus = null;
-let streamStatusFrame = null;
-
-function setConversationStatus(message, { tone = '' } = {}) {
-  const status = document.querySelector('#academy-conversation-session-status');
-  if (!status) return;
-  const text = String(message ?? '').trim();
-  if (!text) {
-    status.hidden = true;
-    status.textContent = '';
-    delete status.dataset.tone;
-    return;
-  }
-  status.hidden = false;
-  status.textContent = text;
-  if (tone) status.dataset.tone = tone;
-  else delete status.dataset.tone;
-}
-
-function setStreamStatus(text, { immediate = false, tone = '' } = {}) {
-  const normalized = String(text ?? '').trim();
-  pendingStreamStatus = normalized;
-  if (immediate) {
-    lastStreamStatusAt = Date.now();
-    if (normalized) setConversationStatus(normalized, { tone });
-    return;
-  }
-  if (streamStatusFrame) cancelAnimationFrame(streamStatusFrame);
-  streamStatusFrame = requestAnimationFrame(() => {
-    streamStatusFrame = null;
-    lastStreamStatusAt = Date.now();
-  });
 }
 
 
@@ -4198,6 +4115,7 @@ function playerParameterInput({ group, key, label, value }) {
 }
 
 function renderPlayerParametersEditor(parameters = {}) {
+  if (!DEV_ENTRY) return;
   const container = document.querySelector('#player-parameters-editor');
   const magic = document.createElement('fieldset');
   const magicLegend = document.createElement('legend');
@@ -4314,25 +4232,6 @@ function createNamedAbilitySigilLabel(createSigil) {
 const nightNamedAbilitySigilLabel = createNamedAbilitySigilLabel(abilitySigilLabel);
 const dayNamedAbilitySigilLabel = createNamedAbilitySigilLabel(dayAbilitySigilLabel);
 
-function renderCharacterParametersInto(character, containerSelector) {
-  const container = document.querySelector(containerSelector);
-  if (!container) return;
-  // Sanrin creatures carry the same magic/ability stats as academy students and
-  // render identical meters; their parameters arrive on the backend creature
-  // summary, so missing values fail fast upstream rather than being zero-filled here.
-  container.replaceChildren(...buildParameterGroups(character.parameters, parameterTextLabel));
-}
-
-function renderInteractionCharacterParameters(character) {
-  renderCharacterParametersInto(character, '#academy-conversation-session-character-parameters');
-}
-
-function renderTrainingPlayerParameters(parameters = {}) {
-  renderPlayerParametersInto(parameters, '#training-player-parameters');
-  renderAcademyTrainingParameters(parameters);
-  renderPlayerParametersInto(parameters, '#academy-room-player-parameters');
-}
-
 const trainingParameterKeyByLabel = new Map([
   ...magicParameterDefinitions.map(([key, label]) => [label, key]),
   ...abilityParameterDefinitions.map(([key, label]) => [label, key])
@@ -4416,12 +4315,6 @@ function renderAcademyTrainingParameters(parameters) {
   syncAcademyTrainingParameterHighlight();
 }
 
-function renderPlayerParametersInto(parameters = {}, containerSelector) {
-  const container = document.querySelector(containerSelector);
-  if (!container) return;
-  container.replaceChildren(...buildParameterGroups(parameters, parameterTextLabel));
-}
-
 // Build the 素材メタ badges (属性ラベル + T<tier>) for a dungeon-material inventory item, or null for a
 // non-material item. decorateInventory exposes element (a 6-attr key) and tier (1..4) on dungeon materials
 // ONLY, always as a pair derived from the same catalog id; every other item exposes NEITHER. Presence of the
@@ -4452,130 +4345,6 @@ function buildInventoryMaterialMeta(item, className) {
   return meta;
 }
 
-function renderAcademyRoomInventoryItems(inventory = currentInventory) {
-  const list = document.querySelector('#academy-room-inventory-items');
-  const count = document.querySelector('#academy-room-item-count');
-  if (!list || !count) return;
-  const items = inventory.items ?? [];
-  count.textContent = `${items.length}種類`;
-  if (!items.length) {
-    const empty = document.createElement('p');
-    empty.className = 'economy-empty';
-    empty.textContent = '所持品はありません。';
-    list.replaceChildren(empty);
-    return;
-  }
-  list.replaceChildren(...items.map((item) => {
-    const row = document.createElement('article');
-    row.className = 'academy-room-item-row';
-    const title = document.createElement('strong');
-    title.textContent = item.name ?? item.item_id;
-    const quantity = document.createElement('span');
-    quantity.className = 'academy-room-item-quantity';
-    quantity.textContent = `×${Number(item.quantity ?? 0).toLocaleString('ja-JP')}`;
-    const description = document.createElement('p');
-    description.textContent = item.description ?? '';
-    row.append(title, quantity);
-    const materialMeta = buildInventoryMaterialMeta(item, 'academy-room-item-materia');
-    if (materialMeta) row.append(materialMeta);
-    row.append(description);
-    if (item.stat_effect) {
-      const use = document.createElement('button');
-      use.type = 'button';
-      use.className = 'academy-room-item-use-button';
-      use.textContent = '1個使う';
-      use.addEventListener('click', () => useInventoryItem(item.item_id, 1).catch(reportError));
-      const useAll = document.createElement('button');
-      useAll.type = 'button';
-      useAll.className = 'academy-room-item-use-button';
-      useAll.textContent = '全部使う';
-      useAll.addEventListener('click', () => useInventoryItem(item.item_id, item.quantity).catch(reportError));
-      row.append(use, useAll);
-    }
-    return row;
-  }));
-}
-
-function renderAcademyRoomBuddy() {
-  const card = document.querySelector('#academy-room-buddy-card');
-  const emptyContainer = document.querySelector('#academy-room-buddy-empty');
-  if (!card || !emptyContainer) return;
-  const buddyId = selectedAcademyBuddyCharacterId();
-  const buddy = selectableCharacters.find((character) => character.character_id === buddyId);
-  if (!buddy) {
-    const empty = document.createElement('p');
-    empty.className = 'panel-help';
-    empty.textContent = '現在のバディーはいません。';
-    card.classList.add('is-empty');
-    emptyContainer.replaceChildren();
-    card.replaceChildren(empty);
-    return;
-  }
-  card.classList.remove('is-empty');
-  emptyContainer.replaceChildren();
-  const image = document.createElement('img');
-  image.src = buddy.selection_icon_url ?? buddy.face_url ?? sourceSheetImageUrl({ characterId: buddy.character_id, view: 'face' });
-  image.alt = `${buddy.display_name ?? buddy.character_id}の顔`;
-  const body = document.createElement('div');
-  const name = document.createElement('strong');
-  name.textContent = buddy.display_name ?? buddy.character_id;
-  const meta = document.createElement('small');
-  meta.textContent = [buddy.school_year, buddy.club].filter(Boolean).join(' / ') || buddy.character_id;
-  body.append(name, meta);
-  card.replaceChildren(image, body);
-}
-
-function renderAcademyRoomEnemies() {
-  const enemyIds = selectedAcademyEnemyCharacterIds();
-  const count = document.querySelector('#academy-room-enemy-count');
-  const list = document.querySelector('#academy-room-enemy-list');
-  if (!list || !count) return;
-  const enemies = selectableCharacters.filter((character) => enemyIds.has(character.character_id));
-  count.textContent = `${enemies.length}人`;
-  if (!enemies.length) {
-    const empty = document.createElement('p');
-    empty.className = 'panel-help';
-    empty.textContent = '現在のエネミーはいません。';
-    list.replaceChildren(empty);
-    return;
-  }
-  list.replaceChildren(...enemies.map((enemy) => {
-    const row = document.createElement('div');
-    row.className = 'academy-room-enemy-row';
-    const image = document.createElement('img');
-    image.src = enemy.selection_icon_url ?? enemy.face_url ?? sourceSheetImageUrl({ characterId: enemy.character_id, view: 'face' });
-    image.alt = `${enemy.display_name ?? enemy.character_id}の顔`;
-    const body = document.createElement('div');
-    const name = document.createElement('strong');
-    name.textContent = enemy.display_name ?? enemy.character_id;
-    const meta = document.createElement('small');
-    meta.textContent = [enemy.school_year, enemy.club].filter(Boolean).join(' / ') || enemy.character_id;
-    body.append(name, meta);
-    row.append(image, body);
-    return row;
-  }));
-}
-
-// 自室は週送り前に居る場所なので、行動前の週（elapsed_weeks + 1）を出す。
-function academyRoomDisplayedWeekNumber(state = currentRuntimeState) {
-  return conversationStageWeek(state?.elapsed_weeks);
-}
-
-function academyRoomDisplayedWeekLabel(state = currentRuntimeState) {
-  return `第${academyRoomDisplayedWeekNumber(state)}週`;
-}
-
-function renderAcademyRoomScreen() {
-  const weekElement = document.querySelector('#academy-room-week');
-  if (weekElement) weekElement.textContent = academyRoomDisplayedWeekLabel(currentRuntimeState);
-  document.querySelector('#academy-room-money').textContent = moneyText(currentInventory.money);
-  renderTrainingPlayerParameters(currentWorld?.player_parameters ?? {});
-  renderAcademyRoomBuddy();
-  renderAcademyRoomEnemies();
-  renderAcademyRoomInventoryItems(currentInventory);
-  setAcademyRoomActionButtonsDisabled(academyRoomActionInFlight);
-}
-
 function trainingDayForProgress(progress = currentTrainingProgress) {
   if (progress?.next_day && Number(progress.actions_used ?? 0) > 0 && progress.completed !== true) return progress.next_day;
   const used = Number(progress?.actions_used ?? 0);
@@ -4585,12 +4354,9 @@ function trainingDayForProgress(progress = currentTrainingProgress) {
 
 function renderTrainingWeekday(day = currentTrainingDay) {
   currentTrainingDay = day ?? trainingWeekdays[0];
-  for (const selector of ['#training-weekday', '#academy-training-weekday']) {
-    const element = document.querySelector(selector);
-    if (!element) continue;
-    element.textContent = `${currentTrainingDay.name}（${currentTrainingDay.element_label}）`;
-    element.dataset.element = currentTrainingDay.element;
-  }
+  const weekday = document.querySelector('#academy-training-weekday');
+  weekday.textContent = `${currentTrainingDay.name}（${currentTrainingDay.element_label}）`;
+  weekday.dataset.element = currentTrainingDay.element;
   renderAcademyTrainingDay(currentTrainingDay);
 }
 
@@ -4620,33 +4386,29 @@ function renderTrainingProgress(progress = currentTrainingProgress) {
     completed: progress?.completed === true,
     next_day: progress?.next_day ?? null
   };
-  document.querySelectorAll('#training-progress, #academy-training-progress').forEach((element) => {
-    element.textContent = `行動 ${currentTrainingProgress.actions_used} / ${currentTrainingProgress.actions_limit}`;
-    element.classList.toggle('completed', currentTrainingProgress.completed);
-  });
+  const label = document.querySelector('#academy-training-progress');
+  label.textContent = `行動 ${currentTrainingProgress.actions_used} / ${currentTrainingProgress.actions_limit}`;
+  label.classList.toggle('completed', currentTrainingProgress.completed);
   renderTrainingWeekday(trainingDayForProgress(currentTrainingProgress));
   renderAcademyTrainingRemaining(currentTrainingProgress);
 }
 
 function triggerTrainingEffect(result) {
-  const overlays = document.querySelectorAll('#training-effect-overlay, #academy-training-effect-overlay');
-  if (!overlays.length) return Promise.resolve();
+  const overlay = document.querySelector('#academy-training-effect-overlay');
   const gains = (result.effects ?? [])
     .filter((effect) => effect.amount !== 0)
     .map((effect) => ({ name: effect.label, amount: effect.amount, ...(effect.weekday_bonus ? { note: '（曜日ボーナス）' } : {}) }));
-  overlays.forEach((overlay) => {
-    if (gains.length) overlay.replaceChildren(resultGainList(gains));
-    else overlay.textContent = '集中したけれど、今回は変化なし';
-    overlay.classList.remove('visible');
-    void overlay.offsetWidth;
-    overlay.classList.add('visible');
-  });
+  if (gains.length) overlay.replaceChildren(resultGainList(gains));
+  else overlay.textContent = '集中したけれど、今回は変化なし';
+  overlay.classList.remove('visible');
+  void overlay.offsetWidth;
+  overlay.classList.add('visible');
   trainingEffectInFlight = true;
   setTrainingButtonsDisabled(true);
   if (trainingEffectTimer) clearTimeout(trainingEffectTimer);
   return new Promise((resolve) => {
     trainingEffectTimer = setTimeout(() => {
-      overlays.forEach((overlay) => overlay.classList.remove('visible'));
+      overlay.classList.remove('visible');
       trainingEffectInFlight = false;
       setTrainingButtonsDisabled(false);
       trainingEffectTimer = null;
@@ -4655,43 +4417,22 @@ function triggerTrainingEffect(result) {
   });
 }
 
-// The 終了演出 (day-transition overlay) text. A mid-week action advances to the next weekday and shows the
-// per-day line. The week's final action has no next day (training backend: next_day is null exactly when
-// completed), so its copy follows the same canonical mode signal routeAfterCompletedAcademyTraining routes on
-// (post_content_screen): 'interaction' (routing) has no overlay at all (null) — the return path rises over the
-// training ground's art at once — and 'academy-map' (loop) passes without words. A missing/unknown signal fail-fasts.
-function trainingDayTransitionMessage(result) {
-  const day = result.training_day;
-  const nextDay = result.training_progress?.next_day;
-  if (nextDay) {
-    return `${day?.name ?? '今日'}の訓練が終わり、夜が明けて${nextDay.name}へ。`;
-  }
-  const postContentScreen = result.post_content_screen;
-  if (postContentScreen === 'interaction') {
-    return null;
-  }
-  if (postContentScreen === 'academy-map') {
-    return '';
-  }
-  throw new Error(`training day transition: unexpected post_content_screen ${JSON.stringify(postContentScreen)}`);
-}
-
+// The 終了演出 (day-transition overlay): a mid-week action advances to the next weekday and shows the per-day line. The
+// week's final action has no next day (training backend: next_day is null exactly when completed) and no overlay: the
+// return path rises over the training ground's art at once.
 function triggerTrainingDayTransition(result) {
-  const overlays = document.querySelectorAll('#training-day-transition, #academy-training-day-transition');
-  if (!overlays.length) return Promise.resolve();
-  const message = trainingDayTransitionMessage(result);
-  if (message === null) return Promise.resolve();
-  overlays.forEach((overlay) => {
-    overlay.textContent = message;
-    overlay.classList.remove('visible');
-    void overlay.offsetWidth;
-    overlay.classList.add('visible');
-  });
+  const nextDay = result.training_progress?.next_day;
+  if (!nextDay) return Promise.resolve();
+  const overlay = document.querySelector('#academy-training-day-transition');
+  overlay.textContent = `${result.training_day?.name ?? '今日'}の訓練が終わり、夜が明けて${nextDay.name}へ。`;
+  overlay.classList.remove('visible');
+  void overlay.offsetWidth;
+  overlay.classList.add('visible');
   trainingDayTransitionInFlight = true;
   setTrainingButtonsDisabled(true);
   return new Promise((resolve) => {
     setTimeout(() => {
-      overlays.forEach((overlay) => overlay.classList.remove('visible'));
+      overlay.classList.remove('visible');
       trainingDayTransitionInFlight = false;
       setTrainingButtonsDisabled(false);
       resolve();
@@ -4700,93 +4441,17 @@ function triggerTrainingDayTransition(result) {
 }
 
 function resetTrainingResultDisplay() {
-  const fallbackTextBySelector = {
-    '#training-result': 'まだトレーニングしていません。'
-  };
-  Object.entries(fallbackTextBySelector).forEach(([selector, text]) => {
-    const container = document.querySelector(selector);
-    if (container) container.textContent = text;
-  });
   renderAcademyTrainingRemaining(currentTrainingProgress);
-  document.querySelectorAll('#training-effect-overlay, #academy-training-effect-overlay, #training-day-transition, #academy-training-day-transition')
+  document.querySelectorAll('#academy-training-effect-overlay, #academy-training-day-transition')
     .forEach((overlay) => overlay.classList.remove('visible'));
 }
 
 function setTrainingButtonsDisabled(disabled) {
   const isDisabled = disabled || trainingActionInFlight || trainingEffectInFlight || trainingDayTransitionInFlight;
-  document.querySelectorAll('.training-option-card, .academy-training-drill').forEach((button) => {
+  document.querySelectorAll('.academy-training-drill').forEach((button) => {
     button.disabled = isDisabled;
   });
   if (isDisabled) clearAcademyTrainingParameterHighlight();
-}
-
-function setAcademyRoomActionButtonsDisabled(disabled) {
-  document.querySelectorAll('#academy-room-start-training, #academy-room-skip-training, #academy-room-open-load').forEach((button) => {
-    button.disabled = disabled || academyRoomActionInFlight;
-  });
-}
-
-function renderTrainingResult(result) {
-  const containers = document.querySelectorAll('#training-result');
-  if (!containers.length) return;
-  if (!result) {
-    containers.forEach((container) => {
-      container.textContent = 'まだトレーニングしていません。';
-    });
-    return;
-  }
-  const buildResultFragment = () => {
-    const fragment = document.createDocumentFragment();
-    const title = document.createElement('h4');
-    title.textContent = `${result.training.name} の結果`;
-    const list = document.createElement('div');
-    list.className = 'training-effect-list';
-    const rows = result.effects.map((effect) => {
-      const row = document.createElement('p');
-      row.className = `training-effect ${effect.direction === 'decrease' ? 'decrease' : effect.amount > 0 ? 'increase' : 'no-change'}`;
-      const chance = Math.round(Number(effect.chance ?? 0) * 100);
-      if (effect.direction === 'decrease') {
-        row.textContent = `${effect.label}: ${effect.before} → ${effect.after} (${chance}%で-1 / ${effect.amount < 0 ? '-1' : '変化なし'})`;
-      } else {
-        const bonus = effect.weekday_bonus ? ` / ${effect.bonus_multiplier}倍曜日ボーナス` : '';
-        row.textContent = `${effect.label}: ${effect.before} → ${effect.after} (${chance}%で+1${bonus} / ${effect.amount > 0 ? `+${effect.amount}` : '変化なし'})`;
-      }
-      return row;
-    });
-    list.replaceChildren(...rows);
-    fragment.append(title, list);
-    return fragment;
-  };
-  containers.forEach((container) => container.replaceChildren(buildResultFragment()));
-}
-
-function createTrainingOptionCard(training) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'training-option-card';
-  button.dataset.trainingElement = training.element;
-  const cardImage = document.createElement('img');
-  cardImage.className = 'training-card-image';
-  cardImage.src = training.cardImageUrl;
-  cardImage.alt = `${training.name}のイメージ`;
-  cardImage.loading = 'lazy';
-  const body = document.createElement('span');
-  body.className = 'training-card-body';
-  const name = document.createElement('strong');
-  name.textContent = training.name;
-  const preview = document.createElement('span');
-  preview.className = 'training-effect-preview';
-  preview.textContent = training.effectPreview;
-  const weekdayBonus = document.createElement('span');
-  weekdayBonus.className = 'training-weekday-bonus';
-  weekdayBonus.textContent = training.weekdayBonusLabel;
-  const description = document.createElement('small');
-  description.textContent = training.description;
-  body.append(name, preview, weekdayBonus, description);
-  button.append(cardImage, body);
-  button.disabled = trainingActionInFlight || trainingEffectInFlight || trainingDayTransitionInFlight;
-  button.addEventListener('click', () => runTraining(training.id).catch(reportError));
-  return button;
 }
 
 // 鍛錬場の床の板: 鍛錬の絵と右下の属性のアイコン、その下の名。板そのものが鍛錬を始めるボタン。
@@ -4828,11 +4493,9 @@ function createAcademyTrainingDrill(training) {
 
 function renderTrainingScreen() {
   clearAcademyTrainingParameterHighlight();
-  const trainingList = document.querySelector('#training-options');
-  if (trainingList) trainingList.replaceChildren(...trainingOptions.map((training) => createTrainingOptionCard(training)));
   document.querySelector('#academy-training-options').replaceChildren(...trainingOptions.map((training) => createAcademyTrainingDrill(training)));
   renderTrainingProgress(currentTrainingProgress);
-  renderTrainingPlayerParameters(currentWorld?.player_parameters ?? {});
+  renderAcademyTrainingParameters(currentWorld?.player_parameters ?? {});
 }
 
 async function runTraining(trainingId) {
@@ -4847,11 +4510,9 @@ async function runTraining(trainingId) {
     currentWorld = result.world;
     currentRuntimeState = result.state ?? currentRuntimeState;
     renderPlayerParametersEditor(currentWorld.player_parameters ?? {});
-    renderTrainingPlayerParameters(currentWorld.player_parameters ?? {});
+    renderAcademyTrainingParameters(currentWorld.player_parameters ?? {});
     renderTrainingProgress(result.training_progress);
-    renderTrainingResult(result);
     await triggerTrainingEffect(result);
-    await refreshPrompt();
     await triggerTrainingDayTransition(result);
     if (result.training_progress?.completed) {
       await routeAfterCompletedAcademyTraining(result.post_content_screen);
@@ -4950,52 +4611,6 @@ function shelfLabel(name, value) {
 
 function moneyText(value) {
   return `${Number(value ?? 0).toLocaleString('ja-JP')} G`;
-}
-
-function renderInventory(inventory = currentInventory) {
-  const hadConversationEditItem = hasConversationEditItem(currentInventory);
-  currentInventory = inventory;
-  const hasCurrentConversationEditItem = hasConversationEditItem(currentInventory);
-  if (hadConversationEditItem !== hasCurrentConversationEditItem && messageHistory.length > 0) renderMessageStream(messageHistory);
-  document.querySelector('#inventory-money').textContent = `所持金: ${moneyText(inventory.money)}`;
-  if (screens['academy-room']?.classList.contains('active')) renderAcademyRoomScreen();
-  const list = document.querySelector('#inventory-items');
-  const items = inventory.items ?? [];
-  if (!items.length) {
-    const empty = document.createElement('p');
-    empty.className = 'economy-empty';
-    empty.textContent = '所持品はありません。';
-    list.replaceChildren(empty);
-    return;
-  }
-  list.replaceChildren(...items.map((item) => {
-    const card = document.createElement('article');
-    card.className = 'economy-item-card';
-    const title = document.createElement('strong');
-    title.textContent = `${item.name ?? item.item_id} ×${item.quantity}`;
-    const description = document.createElement('p');
-    description.textContent = item.description ?? '';
-    const use = document.createElement('button');
-    use.type = 'button';
-    use.textContent = item.stat_effect ? '1個使う' : '使えません';
-    use.disabled = !item.stat_effect;
-    use.addEventListener('click', () => useInventoryItem(item.item_id, 1).catch(reportError));
-    const sell = document.createElement('button');
-    sell.type = 'button';
-    sell.textContent = `1個売る（${moneyText(item.sell_price)}）`;
-    sell.addEventListener('click', () => sellInventoryItem(item.item_id, 1).catch(reportError));
-    // 使用可能なアイテムだけ「全部使う」を出す（所持数を quantity として渡す）。
-    if (item.stat_effect) {
-      const useAll = document.createElement('button');
-      useAll.type = 'button';
-      useAll.textContent = '全部使う';
-      useAll.addEventListener('click', () => useInventoryItem(item.item_id, item.quantity).catch(reportError));
-      card.append(title, description, use, useAll, sell);
-    } else {
-      card.append(title, description, use, sell);
-    }
-    return card;
-  }));
 }
 
 // ── 購買 ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -5257,17 +4872,10 @@ function buildShopWare(item) {
   return slot;
 }
 
-async function refreshEconomy() {
-  const [inventory, shop] = await Promise.all([
-    getJson('/api/inventory'),
-    getJson('/api/shop')
-  ]);
-  currentInventory = inventory;
-  currentShop = shop;
+function renderEconomy() {
   clearShopWareHint();
-  renderInventory(inventory);
-  renderShopSatchel(inventory);
-  renderShop(shop);
+  renderShopSatchel(currentInventory);
+  renderShop(currentShop);
 }
 
 // 掘り出し物を買う（週に一品・一個）。送るのは一度に一つだけで、送っているあいだは掘り出し物が押せない。
@@ -5286,7 +4894,6 @@ async function buyShopWeeklyBargain() {
     currentInventory = result.inventory;
     currentRuntimeState = result.state;
     await refreshCraftPins();
-    renderInventory(result.inventory);
     renderShopSatchel(result.inventory);
     showEconomyMessage(`${bargain.name}を${moneyText(bargain.buy_price)}で購入しました。`);
   } finally {
@@ -5299,7 +4906,6 @@ async function buyShopItem(itemId) {
   const result = await postJson('/api/shop/buy', { item_id: itemId, quantity: 1 });
   currentInventory = result.inventory;
   await refreshCraftPins();
-  renderInventory(result.inventory);
   renderShopSatchel(result.inventory);
   renderShop(currentShop);
   showEconomyMessage(`${result.item.name ?? result.item.item_id}を${moneyText(result.item.buy_price)}で購入しました。`);
@@ -5320,11 +4926,9 @@ async function useInventoryItem(itemId, quantity) {
   await refreshCraftPins();
   renderPlayerParametersEditor(currentWorld.player_parameters ?? {});
   renderTrainingScreen();
-  renderInventory(result.inventory);
   renderShopSatchel(result.inventory);
   renderShop(currentShop);
   showEconomyMessage(economyUseMessage(result));
-  await refreshPrompt();
 }
 
 async function sellInventoryItem(itemId, quantity) {
@@ -5334,7 +4938,6 @@ async function sellInventoryItem(itemId, quantity) {
   const result = await postJson('/api/shop/sell', { item_id: itemId, quantity });
   currentInventory = result.inventory;
   await refreshCraftPins();
-  renderInventory(result.inventory);
   renderShopSatchel(result.inventory);
   renderShop(currentShop);
   const name = result.item.name ?? result.item.item_id;
@@ -5481,7 +5084,6 @@ async function collectGatheringPoint(pointId) {
   currentInventory = result.inventory;
   await refreshCraftPins();
   renderGathering(result.gathering);
-  renderInventory(result.inventory);
   renderShopSatchel(result.inventory);
   const material = result.point.material;
   const quantity = result.gathered_item.quantity;
@@ -5489,6 +5091,7 @@ async function collectGatheringPoint(pointId) {
 }
 
 function renderCharacterSelector() {
+  if (!DEV_ENTRY) return;
   const list = document.querySelector('#character-selection-list');
   const description = document.querySelector('#character-prompt-description');
   const speakingBasis = document.querySelector('#character-speaking-basis');
@@ -5499,10 +5102,7 @@ function renderCharacterSelector() {
   document.querySelector('#selected-character-name-button').textContent = selected.display_name ?? selected.character_id;
   const fieldCharacterDetailTitle = document.querySelector('#field-character-detail-title');
   fieldCharacterDetailTitle.textContent = selected.display_name ?? selected.character_id;
-  document.querySelector('#academy-conversation-session-character-name-button').textContent = selected.display_name ?? selected.character_id;
-  document.querySelector('#academy-conversation-session-character-detail-title').textContent = selected.display_name ?? selected.character_id;
-  renderInteractionCharacterParameters(selected);
-  renderCharacterDetailStandees(selected);
+  renderCharacterDetailStandee(selected);
   selectedCharacterSource.textContent = authoringEnabled ? '' : characterAuthoringMessage();
   description.value = selected.prompt_description ?? '';
   speakingBasis.value = selected.speaking_basis ?? '';
@@ -5532,7 +5132,6 @@ function renderCharacterSelector() {
       clearVisibleConversation();
       renderCharacterSelector();
       renderRelationshipDebugControls();
-      refreshPrompt().catch(reportError);
       refreshRecordStatus().catch(reportError);
       openFieldCharacterDetail();
     });
@@ -5577,8 +5176,12 @@ async function toggleCharacterDeleteFlag(characterId) {
   renderCharacterSelector();
 }
 
-async function refreshCharacters() {
-  const [result] = await Promise.all([getJson('/api/characters'), refreshCharacterDeleteFlags()]);
+async function askRoster() {
+  const [result] = await Promise.all([getJson('/api/characters'), DEV_ENTRY ? refreshCharacterDeleteFlags() : null]);
+  return result;
+}
+
+function adoptRoster(result) {
   selectableCharacters = result.characters ?? [];
   characterAuthoringCapability = result.capabilities?.character_authoring ?? { enabled: true, reason: null, message: null };
   if (!selectableCharacters.some((character) => character.character_id === activeCharacterId)) {
@@ -5592,6 +5195,10 @@ async function refreshCharacters() {
       activeCharacterId = selectableCharacters[0]?.character_id ?? activeCharacterId;
     }
   }
+}
+
+async function refreshCharacters() {
+  await playReads.roster.read();
   renderCharacterSelector();
   renderRelationshipDebugControls();
 }
@@ -5605,20 +5212,31 @@ async function saveSelectedCharacterDescription() {
     ? { ...character, prompt_description: result.profile.prompt_description, speaking_basis: result.profile.speaking_basis }
     : character);
   renderCharacterSelector();
-  await refreshPrompt();
 }
 
 function editableWorldDescription(world = currentWorld) {
   return world?.world_description_base ?? world?.world_description ?? '';
 }
 
-async function refreshWorldSettings() {
-  currentWorld = await getJson('/api/world');
+function worldSettingsFormValues() {
+  return [document.querySelector('#player-name').value, document.querySelector('#world-description').value, collectPlayerParameters()];
+}
+
+// What the form reads as when it was laid out from this world and nothing has been typed since.
+function worldSettingsFormValuesOf(world) {
+  const group = (definitions, values) => Object.fromEntries(definitions.map(([key]) => [key, Number(values?.[key]?.value ?? values?.[key] ?? 0)]));
+  const parameters = world.player_parameters ?? {};
+  return [world.player_name ?? '主人公', editableWorldDescription(world), {
+    magic: group(magicParameterDefinitions, parameters.magic),
+    abilities: group(abilityParameterDefinitions, parameters.abilities)
+  }];
+}
+
+function renderWorldSettingsForm() {
+  if (!DEV_ENTRY) return;
   document.querySelector('#player-name').value = currentWorld.player_name ?? '主人公';
   document.querySelector('#world-description').value = editableWorldDescription();
   renderPlayerParametersEditor(currentWorld.player_parameters ?? {});
-  renderTrainingScreen();
-  if (screens['academy-room']?.classList.contains('active')) renderAcademyRoomScreen();
 }
 
 async function saveWorldDescription() {
@@ -5627,77 +5245,20 @@ async function saveWorldDescription() {
     world_description: document.querySelector('#world-description').value,
     player_parameters: collectPlayerParameters()
   });
-  document.querySelector('#player-name').value = currentWorld.player_name ?? '主人公';
-  document.querySelector('#world-description').value = editableWorldDescription();
-  renderPlayerParametersEditor(currentWorld.player_parameters ?? {});
+  renderWorldSettingsForm();
   renderTrainingScreen();
-  await refreshPrompt();
 }
 
-async function startAcademyConversationSessionFromCompanion(characterId) {
+// A conversation started from the field screen: leave whatever conversation is held (the hub's id would pin its actor to the
+// turns), then start the daytime conversation at the current stage.
+async function startFieldConversation(characterId) {
   if (conversationRequestInFlight) {
     showProcessingToast();
     return;
   }
-  conversationRequestInFlight = true;
-  setConversationControlsDisabled(true);
-  let openingStreamStartedResolve = null;
-  let openingStreamStartedResolved = false;
-  const openingStreamStarted = new Promise((resolve) => {
-    openingStreamStartedResolve = resolve;
-  });
-  const markOpeningStreamStarted = () => {
-    if (openingStreamStartedResolved) return;
-    openingStreamStartedResolved = true;
-    openingStreamStartedResolve?.();
-  };
-  let openingPromise = Promise.resolve();
-  const readiness = (async () => {
-    // A field / academy-map companion conversation is a normal conversation, never the routing hub; drop any
-    // routing hub state so the chosen actor is not preserved as the routing persona and the stage is not the hub.
-    // (Migrated from the removed field-interaction start; a no-op when no hub conversation is active.)
-    clearRoutingHubConversation();
-    activeCharacterId = characterId;
-    // Drain-on-exit owns post-processing: the previous conversation's exit fully drained the queue
-    // before it transitioned here, so the session starts immediately with no entry pre-drain wait.
-    const result = await postJson('/api/interaction/start', { character_id: characterId, source_type: 'field' });
-    notifyAcademyLoadingProgress();
-    clearVisibleConversation();
-    writeDebugLog({
-      started_interaction: characterId,
-      source_type: 'field',
-      state: result.state,
-      screen: 'academy-conversation-session'
-    });
-    await refresh();
-    notifyAcademyLoadingProgress();
-    // Send the actor the player actually chose. refresh() runs refreshCharacters(), and for a
-    // creature this id is outside the academy roster; passing it explicitly keeps the opening on
-    // the creature even though the global actor is only ever reset for unknown academy ids.
-    openingPromise = ensureOpeningUtterance({ characterId, onAssistantStreamStart: markOpeningStreamStarted });
-    await Promise.race([openingStreamStarted, openingPromise]);
-  })();
-  try {
-    await showAcademyLoadingScreenUntilReady({
-      readiness,
-      nextScreen: 'academy-conversation-session',
-      refreshBeforeNextScreen: false
-    });
-    await openingPromise;
-  } catch (error) {
-    // Loading-residual defense: a failed companion conversation start must not strand the player on the
-    // academy-loading screen. A settings-redirect error already left it (reportLoadingError → settings); for any
-    // other failure still on the loader, un-strand to the conversation session (its status line carries the cause,
-    // the top bar carries the recovery path), then re-raise so the click handler's .catch(reportError) logs it once.
-    if (isAcademyLoadingScreenActive() && settingsRedirectErrorMessage(error) == null) {
-      showScreen('academy-conversation-session');
-      setConversationStatus(errorDisplayMessage(error), { tone: 'error' });
-    }
-    throw error;
-  } finally {
-    conversationRequestInFlight = false;
-    setConversationControlsDisabled(false);
-  }
+  clearRoutingHubConversation();
+  clearVisibleConversation();
+  await startConversationDay(characterId);
 }
 
 async function moveToLocation(locationId, { showDetail = false, nextScreen = 'field', selectedVisibleSituation = null } = {}) {
@@ -5705,53 +5266,15 @@ async function moveToLocation(locationId, { showDetail = false, nextScreen = 'fi
     location_id: locationId,
     selected_visible_situation: selectedVisibleSituation ?? selectedAcademyStageSituation(locationId) ?? undefined
   });
-  currentField = null;
   writeDebugLog({
     moved_to: result.location.id,
     state: result.state
   });
   clearVisibleConversation();
-  await refresh();
+  // The field held is the stage before the move, so a failed /api/field throws instead of showing it as the new one.
+  await refresh({ strictField: true });
   showScreen(nextScreen);
   if (showDetail) openFieldLocationDetail();
-}
-
-// The conversation-session stage card renderer. The old physical interaction screen's stage/detail
-// surfaces were removed, so this now targets only the session stage image, name, and detail popup.
-function renderInteractionLocation(location) {
-  const sessionImage = document.querySelector('#academy-conversation-session-location-image');
-  const sessionDetailImage = document.querySelector('#academy-conversation-session-location-detail-image');
-  const sessionName = document.querySelector('#academy-conversation-session-location-name-button');
-  const sessionDetail = document.querySelector('#academy-conversation-session-location-detail-text');
-  const sessionLocationDetailTitle = document.querySelector('#academy-conversation-session-location-detail-title');
-  // The conversation-session screen belongs to the routing hub while one is active, so its stage card
-  // shows the routing hub stage regardless of the field location the caller passed (refresh() ->
-  // renderField feeds the field location here after every turn). Outside a routing hub sessionLocation
-  // === location, so loop / normal conversation-session stage rendering is byte-equivalent.
-  const sessionLocation = isRoutingHubActive() ? ROUTING_HUB_STAGE : location;
-  const sessionLocationName = sessionLocation?.display_name ?? currentRuntimeState?.current_location_id ?? '現在地';
-  if (sessionName) sessionName.textContent = sessionLocationName;
-  if (sessionLocationDetailTitle) sessionLocationDetailTitle.textContent = sessionLocationName;
-  if (sessionDetail) sessionDetail.textContent = sessionLocation?.visible_situation ?? '舞台の説明文はまだありません。';
-  if (sessionImage) sessionImage.setAttribute('aria-label', `${sessionLocationName}の画像`);
-  if (sessionDetailImage) sessionDetailImage.setAttribute('aria-label', `${sessionLocationName}の画像`);
-  // The session stage background follows sessionLocation: the field/companion background in loop /
-  // normal conversations (byte-equivalent), and the routing hub's blank background (no art yet) while
-  // the hub is active, so the greenhouse (or any prior field stage) never bleeds into the hub card.
-  if (sessionLocation?.background_url) {
-    const sessionBackgroundImage = `linear-gradient(180deg, rgba(21,26,38,0.04), rgba(21,26,38,0.52)), url('${sessionLocation.background_url}')`;
-    for (const target of [sessionImage, sessionDetailImage]) {
-      if (!target) continue;
-      target.style.backgroundImage = sessionBackgroundImage;
-      target.dataset.backgroundSourceImageUrl = sessionLocation.background_source_image_url ?? sessionLocation.background_url ?? '';
-    }
-  } else {
-    for (const target of [sessionImage, sessionDetailImage]) {
-      if (!target) continue;
-      target.style.backgroundImage = '';
-      delete target.dataset.backgroundSourceImageUrl;
-    }
-  }
 }
 
 function openInteractionDetailDialog(selector) {
@@ -5768,30 +5291,6 @@ function openInteractionDetailDialog(selector) {
 
 function openFieldCharacterDetail() {
   openInteractionDetailDialog('#field-character-detail-dialog');
-}
-
-function openAcademyConversationSessionLocationDetail() {
-  openInteractionDetailDialog('#academy-conversation-session-location-detail-dialog');
-}
-
-function openAcademyConversationSessionCharacterDetail() {
-  openInteractionDetailDialog('#academy-conversation-session-character-detail-dialog');
-}
-
-function renderAcademyConversationSessionScreen() {
-  const selected = activeCharacter();
-  const standee = document.querySelector('#academy-conversation-session-character-standee');
-  if (standee) {
-    setActorImageSource(standee, characterSceneStandeeUrl(selected));
-    standee.alt = `${selected.display_name ?? selected.character_id}の立ち絵`;
-  }
-  document.querySelector('#academy-conversation-session-character-name-button').textContent = selected.display_name ?? selected.character_id;
-  document.querySelector('#academy-conversation-session-character-detail-title').textContent = selected.display_name ?? selected.character_id;
-  renderCharacterDetailStandees(selected);
-  renderInteractionCharacterParameters(selected);
-  const location = currentField?.current_location ?? academyMapLocationById(academyCompanionLocationId);
-  renderInteractionLocation(location);
-  renderMessageStream(messageHistory);
 }
 
 function renderFieldLocationDetail(location) {
@@ -5830,7 +5329,7 @@ const ACADEMY_MAP_EVENT_LOCATION_IDS = new Set([
 ]);
 
 const academyMapStagePinCoordinates = {
-  // 学院マップのピン座標はここを編集します。x/y は昼版俯瞰マップ（/canonical/academy_map/overview.jpg）内の
+  // 学園マップのピン座標はここを編集します。x/y は昼版俯瞰マップ（/canonical/academy_map/overview.jpg）内の
   // 左上原点パーセント位置です。33舞台は academy-map-day-art の seed（実機での最終校正はうゆりすさんが
   // ?calibrate=academy-map で行う暫定値）。academy_shop は seed 外の固定特殊ノードで、同じ校正対象。
   courtyard_fountain: { x: 50.4, y: 42.3 },
@@ -5886,10 +5385,10 @@ const MAP_PIN_CALIBRATION_COORDINATE_SOURCES = { academyMapStagePinCoordinates, 
 const ACADEMY_MAP_REGIONS = [
   {
     id: 'academy',
-    label: '学院',
-    title: '星灯魔法学院マップ',
+    label: '学園',
+    title: '星灯魔法学園マップ',
     lead: '舞台を選ぶと、そのターンの行き先が決まります。',
-    canvasLabel: '星灯魔法学院の俯瞰地図'
+    canvasLabel: '星灯魔法学園の俯瞰地図'
   },
   {
     id: 'sanrin',
@@ -6011,11 +5510,6 @@ function selectedAcademyStageSituation(locationOrId) {
   return location.visible_situation ?? '';
 }
 
-function withSelectedAcademyStageSituation(location) {
-  if (!location) return location;
-  return { ...location, visible_situation: selectedAcademyStageSituation(location) };
-}
-
 function academyMapNodeDescription(location) {
   if (!location) return '舞台の説明文はまだありません。';
   // 購買・採取のピンは名と絵だけを見せ、様子の一文を持たない（売値・在庫はそれぞれの画面が値で見せる）。
@@ -6044,6 +5538,25 @@ function rerollAcademyMapCharacterAssignments() {
   renderAcademyMap(currentField);
 }
 
+// Fit the placements to a roster or field that arrived while the map is open: everyone already placed stays where they are,
+// a student or stage no longer there is dropped, and a student not placed yet goes to one of the academy stages.
+function fitAcademyMapCharacterAssignments() {
+  const locations = academyMapLocations();
+  const stages = academyMapConversationLocations(locations).filter((location) => mapLocationRegion(location) === 'academy');
+  if (!Object.keys(academyMapCharacterAssignments).length || !stages.length || !selectableCharacters.length) {
+    rerollAcademyMapCharacterAssignments();
+    return;
+  }
+  const unplaced = new Set(selectableCharacters.map((character) => character.character_id));
+  const placements = Object.fromEntries(locations.map((location) => [
+    location.id,
+    (academyMapCharacterAssignments[location.id] ?? []).filter((characterId) => unplaced.delete(characterId))
+  ]));
+  for (const characterId of unplaced) placements[stages[Math.floor(Math.random() * stages.length)].id].push(characterId);
+  academyMapCharacterAssignments = placements;
+  renderAcademyMap(currentField);
+}
+
 function ensureAcademyMapCharacterAssignments({ force = false } = {}) {
   if (force || !Object.keys(academyMapCharacterAssignments).length) {
     rerollAcademyMapCharacterAssignments();
@@ -6061,7 +5574,7 @@ function assignedAcademyMapCharactersFor(locationId) {
   });
 }
 
-// その舞台に「いまいる会える相手」を返す唯一の機構。学院ステージは配置された学院キャラ、
+// その舞台に「いまいる会える相手」を返す唯一の機構。学園ステージは配置された学園キャラ、
 // 山林ステージは出現中のクリーチャーで、どちらも display_name を持つ候補に正規化される。
 // マップの hover ポップアップと会話相手選択画面が同じこの関数を共有する（マップ別実装を作らない）。
 // location が無効なら location.id 参照で即座に throw する（空配列で握り潰さない）。
@@ -6098,12 +5611,14 @@ function selectedAcademyEnemyCharacterIds() {
 // state, never a silent null). Each buddy category is async (loading card immediately → fetch → stale-token guard),
 // the same discipline as diary / inventory 装備欄 / 収蔵庫. A fetch failure / malformed payload surfaces through
 // reportError (never a silent empty render).
-async function fetchBuddyView() {
-  const response = await fetch(BUDDY_VIEW_REQUEST_PATH);
-  if (!response.ok) {
-    throw new Error(`buddy fetch failed: HTTP ${response.status}`);
-  }
-  return parseBuddyView(await response.json());
+function fetchBuddyView() {
+  return readOfPlaySave(async () => {
+    const response = await fetchApi(BUDDY_VIEW_REQUEST_PATH);
+    if (!response.ok) {
+      throw new Error(`buddy fetch failed: HTTP ${response.status}`);
+    }
+    return parseBuddyView(await response.json());
+  });
 }
 
 // Monotonic guard against a stale buddy fetch overwriting the current drawer body: each (re-)render of a buddy
@@ -6161,28 +5676,34 @@ function resolveInfoDrawerEnemies() {
 // response is surfaced (never a silent empty diary); parseDiaryEntries returns the entries in the received order
 // (the backend owns chronology — the client never re-sorts). Callers route the rejection to reportError, the
 // same error surfacing the other categories use.
-async function fetchDiaryIndex() {
-  const response = await fetch(diaryIndexRequestPath());
-  if (!response.ok) {
-    throw new Error(`diary index fetch failed: HTTP ${response.status}`);
-  }
-  return parseDiaryIndexEntries(await response.json());
+function fetchDiaryIndex() {
+  return readOfPlaySave(async () => {
+    const response = await fetchApi(diaryIndexRequestPath());
+    if (!response.ok) {
+      throw new Error(`diary index fetch failed: HTTP ${response.status}`);
+    }
+    return parseDiaryIndexEntries(await response.json());
+  });
 }
 
-async function fetchStageOccupantMemoryIndex() {
-  const response = await fetch(diaryIndexRequestPath());
-  if (!response.ok) {
-    throw new Error(`diary index fetch failed: HTTP ${response.status}`);
-  }
-  return parseStageOccupantMemoryIndex(await response.json());
+function fetchStageOccupantMemoryIndex() {
+  return readOfPlaySave(async () => {
+    const response = await fetchApi(diaryIndexRequestPath());
+    if (!response.ok) {
+      throw new Error(`diary index fetch failed: HTTP ${response.status}`);
+    }
+    return parseStageOccupantMemoryIndex(await response.json());
+  });
 }
 
-async function fetchCharacterDiary(characterId) {
-  const response = await fetch(diaryRequestPath(characterId));
-  if (!response.ok) {
-    throw new Error(`diary fetch failed for ${JSON.stringify(characterId)}: HTTP ${response.status}`);
-  }
-  return parseDiaryEntries(await response.json());
+function fetchCharacterDiary(characterId) {
+  return readOfPlaySave(async () => {
+    const response = await fetchApi(diaryRequestPath(characterId));
+    if (!response.ok) {
+      throw new Error(`diary fetch failed for ${JSON.stringify(characterId)}: HTTP ${response.status}`);
+    }
+    return parseDiaryEntries(await response.json());
+  });
 }
 
 // Monotonic guard against a stale diary fetch overwriting the current drawer body: each (re-)render of a diary
@@ -6280,7 +5801,9 @@ function positionAcademyMapHoverTooltip(tooltip, point) {
   tooltip.style.top = `${top}px`;
 }
 
-// 学院マップ・山林マップのピンまたは右端人物一覧から直接目的画面（購買・採取・会話相手選択）へ進む。
+const MAP_MOVE_FAILURE_LINE = '舞台の読み込みに失敗しました。もう一度、舞台を選んでください。';
+
+// 学園マップ・山林マップのピンまたは右端人物一覧から直接目的画面（購買・採取・会話相手選択）へ進む。
 async function goToAcademyMapLocation(locationId) {
   if (!locationId) {
     throw new Error(`academy map move requires a location id, got ${JSON.stringify(locationId)}`);
@@ -6306,13 +5829,16 @@ async function goToAcademyMapLocation(locationId) {
       selectedVisibleSituation: selectedAcademyStageSituation(academyCompanionLocationId)
     });
     openAcademyMapCompanionPopup(academyCompanionLocationId);
+  } catch (error) {
+    showEconomyMessage(errorDisplayMessage(error, MAP_MOVE_FAILURE_LINE));
+    throw error;
   } finally {
     academyMapMoveInFlight = false;
   }
 }
 
-// The academy-map character conversation lands on the daytime conversation screen. Routing is the official
-// mode, so there is no legacy landing choice here; the entry takes the chosen id directly.
+// The academy-map character conversation lands on the daytime conversation screen; the entry takes the chosen id
+// directly.
 function startAcademyMapCompanionConversation(characterId) {
   // A missing id means broken popup wiring or malformed candidate data — fail fast rather than a silent
   // no-op (absolute rules: no silent fallback). Every rendered candidate card carries a real character_id.
@@ -6324,7 +5850,7 @@ function startAcademyMapCompanionConversation(characterId) {
 }
 
 // 会話相手選択ポップアップ: 移動確定後、マップ上に昼スタイルで開く。候補はマップ hover と同じ
-// stageOccupantsFor（学院ステージ＝配置された学院キャラ、山林ステージ＝出現中クリーチャー）から取り、
+// stageOccupantsFor（学園ステージ＝配置された学園キャラ、山林ステージ＝出現中クリーチャー）から取り、
 // マップ別実装を作らない。顔＋名前のカードを押すと設定分岐どおりの会話が始まる。location が無効なら
 // stageOccupantsFor が location.id 参照で即 throw する（空配列で握り潰さない）。
 function renderAcademyMapCompanionPopup(locationId = academyCompanionLocationId) {
@@ -6436,9 +5962,9 @@ function renderAcademyMap(field) {
   }));
 }
 
-// ── 学院マップ「昼」層: 週グリフ・到着着地・左カテゴリ rail→情報ポップアップ ─────────────────────────
+// ── 学園マップ「昼」層: 週グリフ・到着着地・左カテゴリ rail→情報ポップアップ ─────────────────────────
 // マップ画面はハブ（形而上の月夜）と対の昼モードとして、上部に週グリフ、左に5カテゴリ rail→情報ドロワーを持つ。
-// ドロワーの情報面はハブ/昼会話と同じ（self=共有 renderPlayerParametersInto、buddy/enemy/inventory/money は
+// ドロワーの情報面はハブ/昼会話と同じ（buddy/enemy/inventory/money は
 // ハブ相当のデータ選択を共有）だが、表示はマップ専用の --am-* 昼トークン層に紐づく .academy-map-info-* で塗る
 // （昼会話が --cd-* に紐づく別実装を持つのと同じ presentation 分離）。固定集合外カテゴリ・データ欠落の
 // fail-fast はハブと同型（silent fallback / default 値 fallback をしない）。
@@ -6452,22 +5978,27 @@ const ACADEMY_MAP_INFO_CATEGORY_TITLES = Object.freeze({
   money: 'お金'
 });
 
-// 週グリフ（☀ 第N週 / 50）。マップは週の行動の中（routing の出発後・loop の週送り後）に居る場所なので、週は
+// 週グリフ（☀ 第N週 / 50）。マップは週の行動の中（routing の出発後）に居る場所なので、週は
 // 共有ヘルパ conversationStageActiveWeek で elapsed_weeks そのものを出す（正整数でなければ throw・週1捏造や silent
 // clamp はしない）。currentRuntimeState.elapsed_weeks はハブ/昼会話と同じ /api/state 経由で埋まっている。
+// 開発用の入口のタブだけは出発前のセーブ（経過 0 週）でもマップを開けるので、そのときは行動前の数え方で第1週と出す。
+function academyMapWeek(elapsedWeeks) {
+  return DEV_ENTRY && elapsedWeeks === 0 ? conversationStageWeek(elapsedWeeks) : conversationStageActiveWeek(elapsedWeeks);
+}
+
 function renderAcademyMapWeek() {
   // 週グリフ node は刷新後マップの常設要素。欠落は broken markup wiring で、静かな no-op にせず fail-fast する。
   const weekEl = document.querySelector('#academy-map-week');
   if (!weekEl) {
     throw new Error('academy map week glyph node #academy-map-week is missing (broken markup wiring)');
   }
-  const week = conversationStageActiveWeek(currentRuntimeState?.elapsed_weeks);
+  const week = academyMapWeek(currentRuntimeState?.elapsed_weeks);
   weekEl.textContent = `第${week}週 / ${ACADEMY_MAP_TOTAL_WEEKS}`;
 }
 
 // 到着着地演出: マップ表示のたびに #academy-map-screen へ is-day-arriving を ~600ms 付与して「昼へ明ける」
-// （暗→明の opacity/filter）。routing 到着経路（pre-arrival strict refresh→showScreen('academy-map')）も loop の
-// 表示も同じ showScreen 経由なので、遷移機構は変えず演出だけ重ねる。prefers-reduced-motion は CSS 側で無効化。
+// （暗→明の opacity/filter）。routing 到着経路（pre-arrival strict refresh→showScreen('academy-map')）の
+// 遷移機構は変えず演出だけ重ねる。prefers-reduced-motion は CSS 側で無効化。
 let academyMapDayArrivalTimer = null;
 function playAcademyMapDayArrival() {
   // 着地演出は表示中のマップ画面へ付与する。#academy-map-screen 欠落は broken markup で fail-fast する。
@@ -6801,8 +6332,8 @@ function closeAcademyMapInfo() {
 // encounter or current location — a debug convenience. Each entry renders only from its
 // validated, backend-driven candidate shape (no client-side default values) and starts a
 // conversation through the same field pipeline the academy roster uses
-// (startAcademyConversationSessionFromCompanion -> /api/interaction/start -> conversation session
-// screen); creatures carry no authoring/continuity surfaces, so there is no intermediate edit dialog.
+// (startFieldConversation -> /api/interaction/start -> daytime conversation screen); creatures carry no
+// authoring/continuity surfaces, so there is no intermediate edit dialog.
 // Production surfaces (academy/sanrin maps, companion screen) are unaffected: they keep
 // using the encounter-scoped sanrinCreatureCandidatesFor source, which this does not touch.
 function renderFieldCreatureSelector() {
@@ -6830,7 +6361,7 @@ function renderFieldCreatureSelector() {
     const label = document.createElement('span');
     label.innerHTML = `<strong>${creature.display_name}</strong><small>${creature.kind_label}</small>`;
     button.append(thumb, label);
-    button.addEventListener('click', () => startAcademyConversationSessionFromCompanion(creature.character_id).catch(reportError));
+    button.addEventListener('click', () => startFieldConversation(creature.character_id).catch(reportError));
 
     cell.append(button);
     return cell;
@@ -6839,11 +6370,13 @@ function renderFieldCreatureSelector() {
 
 function renderField(field) {
   currentField = field;
-  const location = field.current_location ?? field.locations.find((item) => item.id === field.state.current_location_id);
-  renderInteractionLocation(location);
-  renderFieldLocationDetail(location);
-  renderFieldCreatureSelector();
   renderAcademyMap(field);
+  if (DEV_ENTRY) renderFieldScreen(field);
+}
+
+function renderFieldScreen(field) {
+  renderFieldLocationDetail(field.current_location ?? field.locations.find((item) => item.id === field.state.current_location_id));
+  renderFieldCreatureSelector();
   const routeList = document.querySelector('#field-route-list');
   routeList.replaceChildren(...field.locations.map((candidate) => {
     const button = document.createElement('button');
@@ -6955,7 +6488,7 @@ function renderSlotCard(slot) {
   load.setAttribute('aria-disabled', String(slot.graduation_completed === true));
   load.addEventListener('click', () => {
     playSe('ui-confirm');
-    loadSpecificSlot(slot.slot_id).catch(reportError);
+    runPlayEntry(() => loadSpecificSlot(slot.slot_id), LOAD_SLOT_FAILURE_LINE);
   });
   const remove = document.createElement('button');
   remove.type = 'button';
@@ -6976,7 +6509,7 @@ function renderSlotCard(slot) {
     journey.textContent = '星の歩みを開く';
     journey.addEventListener('click', () => {
       playSe('ui-confirm');
-      openStarJourney(slot.slot_id).catch(reportError);
+      openStarJourney(slot.slot_id).catch((error) => reportJourneyFailure(error, STAR_JOURNEY_FAILURE_LINE));
     });
     actions.append(journey);
   }
@@ -7031,26 +6564,41 @@ function renderDegradedSlotCard(entry) {
   return article;
 }
 
+// The gate takes presses while the boot's read is unanswered, so a play can begin before it arrives: an answer asked for before
+// the one last shown, or before the save in play changed, is not shown. Once the save has changed, neither the answer nor the
+// failure is used, and null is returned.
+let saveSlotsAsked = 0;
+let saveSlotsShown = 0;
+
 async function refreshSaveSlots() {
-  const response = await getJson('/api/slots');
+  const save = playSaveSerial;
+  saveSlotsAsked += 1;
+  const order = saveSlotsAsked;
+  let response;
+  try {
+    response = await getJson('/api/slots');
+  } catch (error) {
+    if (save !== playSaveSerial) return null;
+    throw error;
+  }
+  if (save !== playSaveSerial) return null;
   const slots = response.slots ?? [];
   const incompatibleSlots = response.incompatible_slots ?? [];
+  if (order < saveSlotsShown) return { slots, incompatibleSlots };
+  saveSlotsShown = order;
   currentActiveSlotId = response.active_slot_id ?? null;
   // A degraded active slot reports active_slot_incompatible with the play-mode / phase-2 fields explicitly
-  // null. Resolving the route in that state would fail-fast in resolvePlayModeEntryRoute, so branch on the
-  // flag: keep the load screen open (the API is 200), null the route/phase-2 contract, and leave resume
-  // disabled. A non-degraded active slot keeps resolving the route exactly as before.
+  // null, so branch on the flag: keep the load screen open (the API is 200), null the play-mode/phase-2 contract,
+  // and leave resume disabled.
   activeSlotIncompatible = response.active_slot_incompatible === true;
   if (activeSlotIncompatible) {
-    slotLoadEntryRoute = null;
+    slotLoadActivePlayMode = null;
     slotLoadGraduationPhase2Reentry = null;
-    slotLoadArenaResume = false;
-    currentPlayMode = null;
+    slotLoadWeekResumeScreen = null;
   } else {
-    slotLoadEntryRoute = resolvePlayModeEntryRoute(response, '/api/slots');
+    slotLoadActivePlayMode = response.active_play_mode;
     slotLoadGraduationPhase2Reentry = parseGraduationPhase2Reentry(response, '/api/slots');
-    slotLoadArenaResume = parseArenaResume(response, '/api/slots');
-    currentPlayMode = slotLoadEntryRoute.mode;
+    slotLoadWeekResumeScreen = parseWeekResumeScreen(response, '/api/slots');
   }
   updateSlotLoadResumeButton();
 
@@ -7114,6 +6662,21 @@ async function refreshRecordStatus() {
   const status = await getJson(`/api/records/status?character_id=${encodeURIComponent(activeCharacterId)}`);
   renderContinuityRecords(status);
 }
+
+// The debug screen's operations run one at a time, in the order they were pressed: each starts after the one before it has
+// settled, so the last one pressed is the last one the server applies and the last one the screen shows. A failed
+// operation rejects to its own caller and the next one still runs.
+let debugOperationTail = Promise.resolve();
+
+function runDebugOperation(operation) {
+  const run = debugOperationTail.then(operation);
+  debugOperationTail = run.catch(() => {});
+  return run;
+}
+
+// How many operation answers each value has taken. A read notes the count before it asks; when the count has moved by the
+// time the read would be shown, an operation has overtaken it and its answer is not used.
+const debugOperationAnswers = { runtimeState: 0, flags: 0, eventFlags: 0 };
 
 let currentFlagStatus = { groups: [] };
 let currentFlagDetail = null;
@@ -7201,19 +6764,26 @@ function renderFlagTitleList(status) {
 }
 
 async function refreshFlagStatus() {
+  const answers = debugOperationAnswers.flags;
   const status = await getJson('/api/flags');
-  renderFlagTitleList(status);
+  if (answers === debugOperationAnswers.flags) renderFlagTitleList(status);
 }
 
-async function setFlagActive(flagId, active) {
-  const status = await postJson('/api/flags/set', { flag_id: flagId, active });
+// The answer of a flag operation: the list, and the detail dialog of whichever flag it holds now.
+function adoptFlagOperationStatus(status) {
+  debugOperationAnswers.flags += 1;
   renderFlagTitleList(status);
-  const found = findFlagStatus(flagId);
-  if (found) {
-    document.querySelector('#flag-detail-body').textContent = describeFlag(found.flag, found.group);
-    updateFlagDetailControls(found.flag);
-  }
-  writeDebugLog({ set_stage_flag: flagId, active });
+  const found = currentFlagDetail ? findFlagStatus(currentFlagDetail.flagId) : null;
+  if (!found) return;
+  document.querySelector('#flag-detail-body').textContent = describeFlag(found.flag, found.group);
+  updateFlagDetailControls(found.flag);
+}
+
+function setFlagActive(flagId, active) {
+  return runDebugOperation(async () => {
+    adoptFlagOperationStatus(await postJson('/api/flags/set', { flag_id: flagId, active }));
+    writeDebugLog({ set_stage_flag: flagId, active });
+  });
 }
 
 async function toggleCurrentFlagFromDetail() {
@@ -7223,15 +6793,11 @@ async function toggleCurrentFlagFromDetail() {
   await setFlagActive(flagId, button.dataset.nextActive === 'true');
 }
 
-async function setStageFlagJudgmentFlow(flagId, enabled) {
-  const status = await postJson('/api/flags/judgment-flow', { flag_id: flagId, enabled });
-  renderFlagTitleList(status);
-  const found = findFlagStatus(flagId);
-  if (found) {
-    document.querySelector('#flag-detail-body').textContent = describeFlag(found.flag, found.group);
-    updateFlagDetailControls(found.flag);
-  }
-  writeDebugLog({ set_stage_flag_judgment_flow: flagId, enabled });
+function setStageFlagJudgmentFlow(flagId, enabled) {
+  return runDebugOperation(async () => {
+    adoptFlagOperationStatus(await postJson('/api/flags/judgment-flow', { flag_id: flagId, enabled }));
+    writeDebugLog({ set_stage_flag_judgment_flow: flagId, enabled });
+  });
 }
 
 async function toggleCurrentFlagJudgmentFlowFromDetail() {
@@ -7241,20 +6807,19 @@ async function toggleCurrentFlagJudgmentFlowFromDetail() {
   await setStageFlagJudgmentFlow(flagId, button.dataset.nextEnabled === 'true');
 }
 
-async function setAllFlagsOn() {
-  const status = await postJson('/api/flags/all-on', {});
-  renderFlagTitleList(status);
-  if (currentFlagDetail?.flagId) {
-    const found = findFlagStatus(currentFlagDetail.flagId);
-    if (found) {
-      document.querySelector('#flag-detail-body').textContent = describeFlag(found.flag, found.group);
-      updateFlagDetailControls(found.flag);
-    }
-  }
-  writeDebugLog({ set_all_stage_flags: true });
+function setAllFlagsOn() {
+  return runDebugOperation(async () => {
+    adoptFlagOperationStatus(await postJson('/api/flags/all-on', {}));
+    writeDebugLog({ set_all_stage_flags: true });
+  });
 }
 
+// The 経過週数 the developer has typed and no operation has applied yet (null = none): a render of the controls leaves it
+// in the input. Each edit is a new object, so applying one edit never drops a later one.
+let debugWeeksDraft = null;
+
 function renderRelationshipDebugControls() {
+  if (!DEV_ENTRY) return;
   const select = document.querySelector('#relationship-character-select');
   const status = document.querySelector('#relationship-debug-status');
   const weeksInput = document.querySelector('#debug-elapsed-weeks');
@@ -7284,7 +6849,7 @@ function renderRelationshipDebugControls() {
     current_enemy_character_ids: enemies.map((character) => character.character_id),
     current_enemy_names: enemies.map((character) => character.display_name ?? character.character_id)
   }, null, 2);
-  if (weeksInput) weeksInput.value = String(currentRuntimeState?.elapsed_weeks ?? 0);
+  if (weeksInput && !debugWeeksDraft) weeksInput.value = String(currentRuntimeState?.elapsed_weeks ?? 0);
   if (weeksStatus) {
     weeksStatus.textContent = JSON.stringify({
       elapsed_weeks: currentRuntimeState?.elapsed_weeks ?? 0,
@@ -7295,19 +6860,27 @@ function renderRelationshipDebugControls() {
   }
 }
 
-async function setDebugRelationships({ buddyCharacterId = selectedAcademyBuddyCharacterId(), enemyCharacterIds = Array.from(selectedAcademyEnemyCharacterIds()) } = {}) {
-  const result = await postJson('/api/debug/relationships', {
-    buddy_character_id: buddyCharacterId,
-    enemy_character_ids: enemyCharacterIds
+// POST /api/debug/relationships replaces the buddy and the whole enemy list, so the operation reads the save's current
+// relationships when its turn comes and changes only what was pressed.
+function setDebugRelationships(change) {
+  return runDebugOperation(async () => {
+    const saved = await getJson('/api/state');
+    if (!Array.isArray(saved.current_enemy_character_ids)) throw new Error('/api/state current_enemy_character_ids must be an array');
+    const current = { buddyCharacterId: saved.current_buddy_character_id, enemyCharacterIds: saved.current_enemy_character_ids };
+    const { buddyCharacterId, enemyCharacterIds } = { ...current, ...change(current) };
+    const result = await postJson('/api/debug/relationships', {
+      buddy_character_id: buddyCharacterId,
+      enemy_character_ids: enemyCharacterIds
+    });
+    debugOperationAnswers.runtimeState += 1;
+    currentRuntimeState = result.state ?? currentRuntimeState;
+    await refreshCharacters();
+    renderRelationshipDebugControls();
+    if (screens['academy-map']?.classList.contains('active')) ensureAcademyMapCharacterAssignments({ force: true });
+    // A forced reroll can change the confirmed stage's occupants; keep an open conversation-partner popup in sync.
+    if (!document.querySelector('#academy-map-companion-popup')?.hidden) renderAcademyMapCompanionPopup();
+    writeDebugLog({ set_debug_relationships: result.relationship });
   });
-  currentRuntimeState = result.state ?? currentRuntimeState;
-  await refreshCharacters();
-  renderRelationshipDebugControls();
-  if (screens['academy-room']?.classList.contains('active')) renderAcademyRoomScreen();
-  if (screens['academy-map']?.classList.contains('active')) ensureAcademyMapCharacterAssignments({ force: true });
-  // A forced reroll can change the confirmed stage's occupants; keep an open conversation-partner popup in sync.
-  if (!document.querySelector('#academy-map-companion-popup')?.hidden) renderAcademyMapCompanionPopup();
-  writeDebugLog({ set_debug_relationships: result.relationship });
 }
 
 function selectedRelationshipDebugCharacterId() {
@@ -7317,42 +6890,48 @@ function selectedRelationshipDebugCharacterId() {
 async function setSelectedDebugBuddy() {
   const characterId = selectedRelationshipDebugCharacterId();
   if (!characterId) return;
-  await setDebugRelationships({ buddyCharacterId: characterId });
+  await setDebugRelationships(() => ({ buddyCharacterId: characterId }));
 }
 
 async function clearDebugBuddy() {
-  await setDebugRelationships({ buddyCharacterId: null });
+  await setDebugRelationships(() => ({ buddyCharacterId: null }));
 }
 
 async function addSelectedDebugEnemy() {
   const characterId = selectedRelationshipDebugCharacterId();
   if (!characterId) return;
-  const enemies = Array.from(selectedAcademyEnemyCharacterIds());
-  if (!enemies.includes(characterId)) enemies.push(characterId);
-  await setDebugRelationships({ enemyCharacterIds: enemies });
+  await setDebugRelationships(({ enemyCharacterIds }) => ({
+    enemyCharacterIds: [...enemyCharacterIds.filter((id) => id !== characterId), characterId]
+  }));
 }
 
 async function removeSelectedDebugEnemy() {
   const characterId = selectedRelationshipDebugCharacterId();
   if (!characterId) return;
-  await setDebugRelationships({ enemyCharacterIds: Array.from(selectedAcademyEnemyCharacterIds()).filter((id) => id !== characterId) });
+  await setDebugRelationships(({ enemyCharacterIds }) => ({
+    enemyCharacterIds: enemyCharacterIds.filter((id) => id !== characterId)
+  }));
 }
 
 async function clearDebugEnemies() {
-  await setDebugRelationships({ enemyCharacterIds: [] });
+  await setDebugRelationships(() => ({ enemyCharacterIds: [] }));
 }
 
 async function setDebugElapsedWeeks() {
   const input = document.querySelector('#debug-elapsed-weeks');
   if (!input) return;
+  const draft = debugWeeksDraft;
   const elapsedWeeks = Number.parseInt(input.value, 10);
-  const result = await postJson('/api/debug/weeks', {
-    elapsed_weeks: Number.isFinite(elapsedWeeks) && elapsedWeeks >= 0 ? elapsedWeeks : 0
+  await runDebugOperation(async () => {
+    const result = await postJson('/api/debug/weeks', {
+      elapsed_weeks: Number.isFinite(elapsedWeeks) && elapsedWeeks >= 0 ? elapsedWeeks : 0
+    });
+    debugOperationAnswers.runtimeState += 1;
+    currentRuntimeState = result.state ?? currentRuntimeState;
+    if (debugWeeksDraft === draft) debugWeeksDraft = null;
+    renderRelationshipDebugControls();
+    writeDebugLog({ set_debug_elapsed_weeks: result.state?.elapsed_weeks ?? null });
   });
-  currentRuntimeState = result.state ?? currentRuntimeState;
-  renderRelationshipDebugControls();
-  if (screens['academy-room']?.classList.contains('active')) renderAcademyRoomScreen();
-  writeDebugLog({ set_debug_elapsed_weeks: result.state?.elapsed_weeks ?? null });
 }
 
 async function grantDebugDungeonMaterials() {
@@ -7360,7 +6939,7 @@ async function grantDebugDungeonMaterials() {
   status.hidden = false;
   try {
     const result = await postJson('/api/debug/dungeon-materials', {});
-    renderInventory(result.inventory);
+    currentInventory = result.inventory;
     if (screens.shop?.classList.contains('active')) renderShopSatchel(result.inventory);
     const count = result.deposited_materials.length;
     status.dataset.tone = 'success';
@@ -7390,8 +6969,17 @@ function updateEventFlagDetailControls(flag) {
   completionButton.textContent = flag.completed ? '完了フラグをオフにする' : '完了フラグをオンにする';
 }
 
+// The authored event flag texts name the guide by this token (the conversation prompt fills it in the same way). The debug
+// screen shows the guide of the save in play, or says that no guide is decided.
+const EVENT_FLAG_PERSONA_NAME_TOKEN = '{{persona_name}}';
+const EVENT_FLAG_PERSONA_UNDECIDED_LABEL = '（案内人未確定）';
+
+function eventFlagDisplayText(text) {
+  return text.replaceAll(EVENT_FLAG_PERSONA_NAME_TOKEN, () => currentEventFlagStatus.persona_name ?? EVENT_FLAG_PERSONA_UNDECIDED_LABEL);
+}
+
 function describeEventFlag(flag) {
-  return JSON.stringify({
+  return eventFlagDisplayText(JSON.stringify({
     id: flag.id,
     label: flag.label,
     active: flag.active,
@@ -7409,14 +6997,14 @@ function describeEventFlag(flag) {
     completion_source: flag.completion_source,
     description: flag.description,
     interaction: flag.interaction
-  }, null, 2);
+  }, null, 2));
 }
 
 function openEventFlagDetail(flagId) {
   const flag = findEventFlagStatus(flagId);
   if (!flag) return;
   currentEventFlagDetail = { flagId };
-  document.querySelector('#event-flag-detail-title').textContent = flag.label ?? flag.id;
+  document.querySelector('#event-flag-detail-title').textContent = eventFlagDisplayText(flag.label ?? flag.id);
   document.querySelector('#event-flag-detail-body').textContent = describeEventFlag(flag);
   updateEventFlagDetailControls(flag);
   document.body.classList.add('interaction-detail-backdrop');
@@ -7439,36 +7027,33 @@ function renderEventFlagTitleList(status) {
     button.className = `flag-title-button ${flag.ready ? 'unlocked' : 'locked'}`;
     const statusLabel = flag.completed ? '完了' : flag.ready ? '発生可能' : flag.active ? 'ON' : 'OFF';
     const sourceLabel = flag.character_id ? ` / ${flag.character_id}` : '';
-    button.textContent = `${flag.label ?? flag.id} (${statusLabel}${sourceLabel})`;
+    button.textContent = `${eventFlagDisplayText(flag.label ?? flag.id)} (${statusLabel}${sourceLabel})`;
     button.addEventListener('click', () => openEventFlagDetail(flag.id));
     list.append(button);
   }
 }
 
 async function refreshEventFlagStatus() {
+  const answers = debugOperationAnswers.eventFlags;
   const status = await getJson('/api/event-flags');
-  renderEventFlagTitleList(status);
-  return status;
+  if (answers === debugOperationAnswers.eventFlags) renderEventFlagTitleList(status);
 }
 
-async function startAcademyConversationSessionFromPendingEvent(flagId, { loadingAlreadyVisible = false, allowDuringInFlight = false, partnerCharacterId = null } = {}) {
-  // Event-flag conversations land on the daytime conversation screen. Routing is the official mode, so there is
-  // no legacy session landing; startConversationDayFromPendingEvent owns the in-flight guard, the /api/event-flags
-  // /start setup, and the opening flow. allowDuringInFlight is the explicit opt-in for the one caller that starts
-  // this event session from inside a still-in-flight originating turn (the routing in-turn academy-map dispatch,
-  // arriveAtRoutingAcademyMap); every other caller leaves it false and keeps the single-flight guard.
-  await startConversationDayFromPendingEvent(flagId, { loadingAlreadyVisible, allowDuringInFlight, partnerCharacterId });
+// The answer of an event flag operation: the list, and the detail dialog of whichever flag it holds now.
+function adoptEventFlagOperationStatus(status) {
+  debugOperationAnswers.eventFlags += 1;
+  renderEventFlagTitleList(status);
+  const flag = currentEventFlagDetail ? findEventFlagStatus(currentEventFlagDetail.flagId) : null;
+  if (!flag) return;
+  document.querySelector('#event-flag-detail-body').textContent = describeEventFlag(flag);
+  updateEventFlagDetailControls(flag);
 }
 
-async function setEventFlagActive(flagId, active) {
-  const status = await postJson('/api/event-flags/set', { flag_id: flagId, active });
-  renderEventFlagTitleList(status);
-  const flag = findEventFlagStatus(flagId);
-  if (flag) {
-    document.querySelector('#event-flag-detail-body').textContent = describeEventFlag(flag);
-    updateEventFlagDetailControls(flag);
-  }
-  writeDebugLog({ set_event_flag: flagId, active });
+function setEventFlagActive(flagId, active) {
+  return runDebugOperation(async () => {
+    adoptEventFlagOperationStatus(await postJson('/api/event-flags/set', { flag_id: flagId, active }));
+    writeDebugLog({ set_event_flag: flagId, active });
+  });
 }
 
 async function toggleCurrentEventFlagFromDetail() {
@@ -7478,15 +7063,11 @@ async function toggleCurrentEventFlagFromDetail() {
   await setEventFlagActive(flagId, button.dataset.nextActive === 'true');
 }
 
-async function setEventCompletionActive(flagId, active) {
-  const status = await postJson('/api/event-flags/completion/set', { flag_id: flagId, active });
-  renderEventFlagTitleList(status);
-  const flag = findEventFlagStatus(flagId);
-  if (flag) {
-    document.querySelector('#event-flag-detail-body').textContent = describeEventFlag(flag);
-    updateEventFlagDetailControls(flag);
-  }
-  writeDebugLog({ set_event_completion_flag: flagId, active });
+function setEventCompletionActive(flagId, active) {
+  return runDebugOperation(async () => {
+    adoptEventFlagOperationStatus(await postJson('/api/event-flags/completion/set', { flag_id: flagId, active }));
+    writeDebugLog({ set_event_completion_flag: flagId, active });
+  });
 }
 
 async function toggleCurrentEventCompletionFromDetail() {
@@ -7496,30 +7077,18 @@ async function toggleCurrentEventCompletionFromDetail() {
   await setEventCompletionActive(flagId, button.dataset.nextActive === 'true');
 }
 
-async function setAllEventFlagsOn() {
-  const status = await postJson('/api/event-flags/all-on', {});
-  renderEventFlagTitleList(status);
-  if (currentEventFlagDetail?.flagId) {
-    const flag = findEventFlagStatus(currentEventFlagDetail.flagId);
-    if (flag) {
-      document.querySelector('#event-flag-detail-body').textContent = describeEventFlag(flag);
-      updateEventFlagDetailControls(flag);
-    }
-  }
-  writeDebugLog({ set_all_event_flags: true });
+function setAllEventFlagsOn() {
+  return runDebugOperation(async () => {
+    adoptEventFlagOperationStatus(await postJson('/api/event-flags/all-on', {}));
+    writeDebugLog({ set_all_event_flags: true });
+  });
 }
 
-async function setAllEventFlagsOff() {
-  const status = await postJson('/api/event-flags/all-off', {});
-  renderEventFlagTitleList(status);
-  if (currentEventFlagDetail?.flagId) {
-    const flag = findEventFlagStatus(currentEventFlagDetail.flagId);
-    if (flag) {
-      document.querySelector('#event-flag-detail-body').textContent = describeEventFlag(flag);
-      updateEventFlagDetailControls(flag);
-    }
-  }
-  writeDebugLog({ set_all_event_flags: false });
+function setAllEventFlagsOff() {
+  return runDebugOperation(async () => {
+    adoptEventFlagOperationStatus(await postJson('/api/event-flags/all-off', {}));
+    writeDebugLog({ set_all_event_flags: false });
+  });
 }
 
 let recentLlmRequests = [];
@@ -7591,72 +7160,341 @@ function withdrawRefreshTimeout(timeout) {
 }
 
 // acceptedErrorCodes names the API error codes that are a known state for this task, not a failure: the task then
-// calls onAccepted and yields fallbackValue without reporting. Every other error is reported as before.
-async function runRefreshTask(label, taskFactory, { timeoutMs = REFRESH_TASK_TIMEOUT_MS, fallbackValue = null, acceptedErrorCodes = [], onAccepted = () => {} } = {}) {
+// calls onAccepted without reporting. Every other error is reported.
+// onLate gets the task's value when it arrives after the timeout let the caller go on without it.
+// A task started under a save that has been closed since ends without a report, a timeout or an accepted state.
+async function runRefreshTask(label, taskFactory, { acceptedErrorCodes = [], onAccepted = () => {}, onLate = () => {} } = {}) {
+  const save = playSaveSerial;
   let timeout = null;
+  let late = false;
+  let settled = false;
   const taskPromise = Promise.resolve()
     .then(taskFactory)
     .then((value) => {
+      settled = true;
       if (timeout) withdrawRefreshTimeout(timeout);
-      return { status: 'fulfilled', value };
+      if (late) onLate(value);
+      return 'fulfilled';
     })
     .catch((error) => {
+      settled = true;
+      if (save !== playSaveSerial) {
+        if (timeout) withdrawRefreshTimeout(timeout);
+        return 'closed';
+      }
       if (acceptedErrorCodes.includes(error?.errorCode)) {
         if (timeout) withdrawRefreshTimeout(timeout);
         onAccepted();
-        return { status: 'accepted', value: fallbackValue };
+        return 'accepted';
       }
       reportError(error);
-      return { status: 'rejected', value: fallbackValue };
+      return 'rejected';
     });
   const result = await Promise.race([
     taskPromise,
-    new Promise((resolve) => setTimeout(() => resolve({ status: 'timeout', value: fallbackValue }), timeoutMs))
+    new Promise((resolve) => setTimeout(() => resolve('timeout'), REFRESH_TASK_TIMEOUT_MS))
   ]);
-  if (result.status === 'timeout') timeout = reportRefreshTimeout(label);
-  return result.value;
+  if (result !== 'timeout') return;
+  late = true;
+  // The server keeps a change of the save waiting for the reads at work, so a slow read can time out under one.
+  await saveChangeSettled;
+  if (settled || save !== playSaveSerial) return;
+  timeout = reportRefreshTimeout(label);
+}
+
+// The reads only the dev screens show: the field screen's character records and the debug screen's flags, event flags and
+// LM request log.
+function refreshDevScreens({ saveAbsent }) {
+  return Promise.all([
+    saveAbsent ? null : runRefreshTask('record status', () => refreshRecordStatus()),
+    runRefreshTask('flag status', () => refreshFlagStatus()),
+    runRefreshTask('event flag status', () => refreshEventFlagStatus()),
+    runRefreshTask('llm request log', () => refreshLlmRequestLog())
+  ]);
+}
+
+// ── The play values: the reads that belong to the save in play ────────────────────────────────────────────────────────────
+// playSaveSerial counts the saves entered. An answer or a failure of a read asked for under an earlier save is never used.
+let playSaveSerial = 0;
+// The values of the save in play have not all been read yet (nothing read since the boot or the save change, or that read
+// failed). No save at all is not a missing value.
+let playValuesMissing = true;
+
+// One kind of read. held() is the value the screens use now. An answer is adopted unless something newer is already there: a
+// later-asked read of the same kind, another save, or an operation that wrote the value after this read was asked — the
+// held value is then no longer the one the last read left, or operationAnswers() has moved. readAgain marks a value no
+// operation answers with as a whole, so an overtaken read asks once more instead of leaving the value partly old.
+function createPlayRead({ label, held, lacking = () => held() === null, ask, adopt, redraw, operationAnswers = () => 0, readAgain = false }) {
+  let asked = 0;
+  let adopted = 0;
+  let seen = held();
+  let writes = 0;
+  const operationCount = () => {
+    if (held() !== seen) {
+      seen = held();
+      writes += 1;
+    }
+    return writes + operationAnswers();
+  };
+  // Yields { previous } when the answer was adopted, null when it was not used.
+  async function read() {
+    const operations = operationCount();
+    const save = playSaveSerial;
+    asked += 1;
+    const order = asked;
+    let answer;
+    try {
+      answer = await ask();
+    } catch (error) {
+      if (save !== playSaveSerial) return null;
+      throw error;
+    }
+    if (save !== playSaveSerial || order < adopted) return null;
+    if (operations !== operationCount()) return readAgain && order === asked ? read() : null;
+    const previous = held();
+    adopted = order;
+    adopt(answer);
+    seen = held();
+    return { previous };
+  }
+  return { label, held, lacking, read, redraw };
+}
+
+const playReads = {
+  roster: createPlayRead({
+    label: 'characters',
+    held: () => selectableCharacters,
+    lacking: () => selectableCharacters.length === 0,
+    ask: askRoster,
+    adopt: adoptRoster,
+    redraw: redrawLateRoster,
+    operationAnswers: () => debugOperationAnswers.runtimeState,
+    readAgain: true
+  }),
+  world: createPlayRead({
+    label: 'world settings',
+    held: () => currentWorld,
+    ask: () => getJson('/api/world'),
+    adopt: (world) => { currentWorld = world; },
+    redraw: redrawLateWorld
+  }),
+  inventory: createPlayRead({
+    label: 'inventory',
+    held: () => currentInventory,
+    ask: () => getJson('/api/inventory'),
+    adopt: (inventory) => { currentInventory = inventory; },
+    redraw: redrawLateInventory
+  }),
+  shop: createPlayRead({
+    label: 'shop',
+    held: () => currentShop,
+    ask: () => getJson('/api/shop'),
+    adopt: (shop) => { currentShop = shop; },
+    redraw: renderEconomy,
+    readAgain: true
+  }),
+  state: createPlayRead({
+    label: 'state',
+    held: () => currentRuntimeState,
+    ask: () => getJson('/api/state'),
+    adopt: (state) => { currentRuntimeState = state; },
+    redraw: redrawLateState,
+    operationAnswers: () => debugOperationAnswers.runtimeState
+  }),
+  field: createPlayRead({
+    label: 'field',
+    held: () => currentField,
+    ask: () => getJson('/api/field'),
+    adopt: (field) => { currentField = field; },
+    redraw: redrawLateField
+  })
+};
+
+async function readPlayValue(playRead, { strict = false, acceptedErrorCodes = [], onAccepted = () => {} } = {}) {
+  if (strict || playRead.lacking()) {
+    try {
+      await playRead.read();
+    } catch (error) {
+      if (!acceptedErrorCodes.includes(error?.errorCode)) throw error;
+      onAccepted();
+    }
+    return;
+  }
+  await runRefreshTask(playRead.label, () => playRead.read(), {
+    acceptedErrorCodes,
+    onAccepted,
+    onLate: (adoption) => {
+      if (adoption && JSON.stringify(adoption.previous) !== JSON.stringify(playRead.held())) playRead.redraw(adoption.previous);
+    }
+  });
+}
+
+// The save in play changed on the server: nothing held or still being read belongs to it. The list of saves is read again
+// before the play can be resumed, since what it resumes to was the save before's.
+function dropPlayValues() {
+  playSaveSerial += 1;
+  playValuesMissing = true;
+  selectableCharacters = [];
+  currentWorld = null;
+  currentInventory = null;
+  currentShop = null;
+  currentRuntimeState = null;
+  currentField = null;
+  academyMapCharacterAssignments = {};
+  academyCompanionLocationId = null;
+  currentActiveSlotId = null;
+  resetCustomBgmState();
+  updateSlotLoadResumeButton();
+}
+
+function renderPlayState() {
+  renderRelationshipDebugControls();
+  const trainingState = currentRuntimeState ?? {};
+  const used = Number(trainingState.training_actions_used ?? 0);
+  const limit = Number(trainingState.training_actions_limit ?? TRAINING_ACTION_LIMIT);
+  renderTrainingProgress({ actions_used: used, actions_limit: limit, remaining_actions: Math.max(0, limit - used), completed: used >= limit });
+}
+
+// ── Drawing a value that arrived late ─────────────────────────────────────────────────────────────────────────────────────
+// The screen that is open draws the new value in place: what is typed, how far things are scrolled and which popup is open
+// all stay. A screen that is not open draws the held values when it is shown.
+const INFO_DRAWERS = {
+  'academy-map': { popup: '#academy-map-info-popup', open: openAcademyMapInfo },
+  'routing-hub': { popup: '#routing-hub-info-popup', open: (category) => routingHubStage.openInfo(category) },
+  'conversation-day': { popup: '#conversation-day-info-popup', open: (category) => conversationDayStage.openInfo(category) }
+};
+
+function redrawOpenInfoDrawer(categories) {
+  const drawer = INFO_DRAWERS[currentActiveScreenName()];
+  if (!drawer) return;
+  const popup = document.querySelector(drawer.popup);
+  const { category } = popup.dataset;
+  if (popup.hidden || !categories.includes(category)) return;
+  // The use in flight lays the list out again from its own answer.
+  if (category === 'inventory' && drawerInventoryUseInFlight) return;
+  const scrolls = [popup, ...popup.querySelectorAll('*')].filter((node) => node.scrollTop > 0).map((node) => [node, node.scrollTop]);
+  drawer.open(category);
+  const restore = () => scrolls.forEach(([node, top]) => { node.scrollTop = top; });
+  restore();
+  // Part of the content (the buddy, the equipment) is fetched and laid out after the drawer, with a wait mark in its place
+  // until then: the scroll is held until the last mark is gone.
+  const waiting = () => popup.querySelector('.screen-wait-mark') !== null;
+  if (!scrolls.length || !waiting()) return;
+  new MutationObserver((records, observer) => {
+    const open = !popup.hidden && popup.dataset.category === category;
+    if (open) restore();
+    if (!open || !waiting()) observer.disconnect();
+  }).observe(popup, { childList: true, subtree: true });
+}
+
+function redrawOpenAcademyMap() {
+  if (currentActiveScreenName() !== 'academy-map') return;
+  fitAcademyMapCharacterAssignments();
+  const popup = document.querySelector('#academy-map-companion-popup');
+  if (popup.hidden) return;
+  const shown = [...popup.querySelectorAll('.academy-map-companion-card')].map((card) => card.dataset.characterId);
+  const present = stageOccupantsFor(academyMapLocationById(academyCompanionLocationId)).map((character) => character.character_id);
+  if (shown.join() === present.join()) return;
+  renderAcademyMapCompanionPopup();
+  // The map layer lays its own popup out when this one opens.
+  popup.hidden = true;
+  popup.hidden = false;
+}
+
+function redrawLateRoster() {
+  const description = document.querySelector('#character-prompt-description');
+  const speakingBasis = document.querySelector('#character-speaking-basis');
+  const typed = document.querySelector('#field-character-detail-dialog').open ? [description.value, speakingBasis.value] : null;
+  renderCharacterSelector();
+  if (typed) [description.value, speakingBasis.value] = typed;
+  renderRelationshipDebugControls();
+  redrawOpenAcademyMap();
+  redrawOpenInfoDrawer(['buddy', 'enemy']);
+}
+
+function redrawLateWorld(previous) {
+  // An edited form keeps what is typed.
+  if (DEV_ENTRY && JSON.stringify(worldSettingsFormValues()) === JSON.stringify(worldSettingsFormValuesOf(previous))) renderWorldSettingsForm();
+  renderTrainingScreen();
+  redrawOpenInfoDrawer(['self']);
+}
+
+function redrawLateInventory(previous) {
+  renderEconomy();
+  redrawOpenInfoDrawer(['inventory', 'money']);
+  // The purse follows unless a payout has already moved it past the inventory it was read from.
+  if (currentActiveScreenName() === 'academy-auction' && auctionMoney === previous.money) {
+    auctionMoney = currentInventory.money;
+    renderAuctionPurse();
+  }
+}
+
+function redrawLateState() {
+  renderPlayState();
+  const screen = currentActiveScreenName();
+  if (screen === 'academy-map') {
+    renderAcademyMapWeek();
+    renderAcademyMap(currentField);
+  }
+  if (screen === 'routing-hub') {
+    routingHubStage.renderWeekAndMoon();
+    markTerraceGraduation(isRoutingGraduationGuideActive());
+  }
+  if (screen === 'conversation-day') conversationDayStage.renderWeekAndMoon();
+  const room = roomCardsRoomOfScreen(screen);
+  if (room) renderRoomCardsWeek(room);
+  redrawOpenInfoDrawer(['buddy', 'enemy']);
+}
+
+function redrawLateField() {
+  renderField(currentField);
+  redrawOpenAcademyMap();
+  // A turn that has announced a stage move already shows the destination, and settles the stage itself when it ends.
+  if (currentActiveScreenName() !== 'conversation-day' || conversationDayStageMoveShown) return;
+  renderConversationDayStage();
+  if (['field', 'event'].includes(screens['conversation-day'].dataset.conversationKind)) {
+    stageReturns(conversationDayResolvedStage().id).catch(reportError);
+  }
 }
 
 // noSaveYet is the boot read on a machine that may hold no save at all: /api/state and /api/field answer
 // NO_ACTIVE_SLOT there, which is the "no save yet" state (the title offers only 最初から始める), not an error to
 // write on the title. Any other failure of the boot read is reported as usual. The character records belong to the
 // save, so when /api/state answers NO_ACTIVE_SLOT the boot read does not ask for their status.
+//
+// The play values (playReads) are read in one of two ways. While this save's value is not held — the boot, and the first read
+// after the save changed — or while the caller asks for a strict field, the read is waited for until it settles and a
+// failure throws: the caller stays on the screen it came from. Once the value is held, the read is waited for only
+// REFRESH_TASK_TIMEOUT_MS, the held value is what the screens go on with, and the answer is adopted and drawn when it arrives.
 async function refresh({ strictField = false, noSaveYet = false } = {}) {
   const playStateAccepted = noSaveYet ? ['NO_ACTIVE_SLOT'] : [];
   let saveAbsent = false;
+  // A refresh still running when the save changes ends without drawing: the entry into the new save reads for itself.
+  const save = playSaveSerial;
   await Promise.all([
-    runRefreshTask('characters', () => refreshCharacters()),
-    runRefreshTask('world settings', () => refreshWorldSettings()),
-    runRefreshTask('economy', () => refreshEconomy())
+    readPlayValue(playReads.roster),
+    readPlayValue(playReads.world),
+    readPlayValue(playReads.inventory),
+    readPlayValue(playReads.shop)
   ]);
+  if (save !== playSaveSerial) return;
+  renderCharacterSelector();
+  renderWorldSettingsForm();
+  renderTrainingScreen();
+  renderEconomy();
   // strictField is the routing content-arrival contract: the map reads its stage descriptions live from
   // currentField, so a failed /api/field must fail-fast (throw) instead of falling back to the stale
-  // cached field and rendering a frozen map. The default resilient path (loop and every other caller)
-  // keeps the last-known field on a stalled fetch, so those transitions stay byte-equivalent.
-  const [state, field] = await Promise.all([
-    runRefreshTask('state', () => getJson('/api/state'), {
-      fallbackValue: currentRuntimeState,
-      acceptedErrorCodes: playStateAccepted,
-      onAccepted: () => { saveAbsent = true; }
-    }),
-    strictField
-      ? getJson('/api/field')
-      : runRefreshTask('field', () => getJson('/api/field'), { fallbackValue: currentField, acceptedErrorCodes: playStateAccepted })
-  ]);
-  currentRuntimeState = state ?? currentRuntimeState;
-  renderRelationshipDebugControls();
-  const trainingState = currentRuntimeState ?? {};
-  currentTrainingProgress = {
-    actions_used: Number(trainingState.training_actions_used ?? 0),
-    actions_limit: Number(trainingState.training_actions_limit ?? TRAINING_ACTION_LIMIT),
-    remaining_actions: Math.max(0, Number(trainingState.training_actions_limit ?? TRAINING_ACTION_LIMIT) - Number(trainingState.training_actions_used ?? 0)),
-    completed: Number(trainingState.training_actions_used ?? 0) >= Number(trainingState.training_actions_limit ?? TRAINING_ACTION_LIMIT)
-  };
-  renderTrainingProgress(currentTrainingProgress);
-  if (screens['academy-room']?.classList.contains('active')) renderAcademyRoomScreen();
-  if (field) renderField(field);
+  // held field and rendering a frozen map.
   await Promise.all([
-    saveAbsent ? null : runRefreshTask('record status', () => refreshRecordStatus()),
+    readPlayValue(playReads.state, { acceptedErrorCodes: playStateAccepted, onAccepted: () => { saveAbsent = true; } }),
+    readPlayValue(playReads.field, { strict: strictField, acceptedErrorCodes: playStateAccepted })
+  ]);
+  if (save !== playSaveSerial) return;
+  playValuesMissing = false;
+  renderPlayState();
+  if (currentField) renderField(currentField);
+  await Promise.all([
+    DEV_ENTRY ? refreshDevScreens({ saveAbsent }) : null,
     saveAbsent ? (currentQuoteBookmarks = []) : runRefreshTask('quote bookmarks', () => refreshQuoteBookmarks()),
     saveAbsent
       ? resetCraftPinsState()
@@ -7666,39 +7504,13 @@ async function refresh({ strictField = false, noSaveYet = false } = {}) {
       }),
     saveAbsent
       ? resetCustomBgmState()
-      : runRefreshTask('custom bgm', () => refreshCustomBgm(), {
-        acceptedErrorCodes: CUSTOM_BGM_UNAVAILABLE_ERROR_CODES,
-        onAccepted: () => resetCustomBgmState()
-      }),
-    runRefreshTask('flag status', () => refreshFlagStatus()),
-    runRefreshTask('event flag status', () => refreshEventFlagStatus()),
-    runRefreshTask('llm request log', () => refreshLlmRequestLog()),
+      : runRefreshTask('custom bgm', () => refreshCustomBgm()),
     runRefreshTask('save slots', () => refreshSaveSlots())
   ]);
 }
 
-async function refreshPrompt() {
-}
-
-// The chat send/receive/sequential-reveal/expression logic below is surface-neutral:
-// it is driven entirely through a `surface` so the academy conversation session and
-// the dungeon companion sidebar can mount the same controller. A surface supplies the
-// per-screen seams — its message history store, assistant identity, render target,
-// conversation→display mapping, canonical-state commit, and post-stream refresh — while
-// the reveal pacing, expression handling, and SSE parsing stay shared.
-const academyChatSurface = {
-  getHistory: () => messageHistory,
-  setHistory: (messages) => { messageHistory = messages; },
-  render: (messages, options) => renderMessageStream(messages, options),
-  mapMessages: (conversation) => messagesFromConversation(conversation),
-  assistantIdentity: () => ({ character_id: activeCharacterId, character_name: activeCharacter().display_name }),
-  commitState: (result) => commitConversationResultState(result),
-  refresh: () => refresh()
-};
-
 // Sequential (cooldown-paced) reveal of an already-complete result for any surface.
-// Used for non-streamed openings — the academy keeps its own renderConversationResultSequentially
-// so its frozen contract is untouched; the dungeon companion opening reuses this generic form.
+// Used for non-streamed openings.
 async function revealResultSequentially(surface, result) {
   const previousDisplay = displayMessages(surface.getHistory());
   const fullMessages = surface.mapMessages(result.conversation);
@@ -7729,19 +7541,49 @@ function promptPrewarmFailedTurnResult({ url, data }) {
   };
 }
 
-async function runAssistantSseStream({ surface, endpoint, body, statusPrefix = 'stream', finalAssistantMode = 'last', refreshAfter = true, onAssistantStreamStart = null, onStageMove = null, onRoutingDispatch = null, onRoutingDraining = null, onEvent = null, revealAfter = null }) {
+// Read a stream's events to its end, one block at a time. answered() tells whether its result has arrived: the result is the
+// last word of the stream, so a reception that breaks off after it is the end of the stream. signal (or null) is the caller's
+// own abort of the request, which stays a failure at any point.
+async function readSseBlocks(response, { handleBlock, answered, signal = null }) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    let chunk;
+    try {
+      chunk = await reader.read();
+    } catch (error) {
+      if (!answered() || signal?.aborted) throw error;
+      return;
+    }
+    const { value, done } = chunk;
+    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+    const blocks = buffer.split('\n\n');
+    buffer = blocks.pop() ?? '';
+    for (const block of blocks) {
+      if (block.trim()) handleBlock(block);
+    }
+    if (done) break;
+  }
+  if (buffer.trim()) handleBlock(buffer);
+}
+
+// adoptUnspokenResult takes over a stream that ended with its result and no assistant event (nothing was spoken in it, so
+// there is nothing to reveal); a caller that passes none reveals the result's assistant message like a spoken one.
+// A stream that fails, or ends without its result, stops the reveal and takes back the words it drew before the failure
+// reaches the caller, so the surface stands on the history it had before the request. signal (or null) ends it the same way
+// at any point before the result is committed.
+async function runAssistantSseStream({ surface, endpoint, body, finalAssistantMode = 'last', onAssistantStreamStart = null, onEvent = null, revealAfter = null, adoptUnspokenResult = null, signal = null }) {
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal
   });
   if (!response.ok) {
     const text = await response.text();
     throw createApiError({ url: endpoint, status: response.status, payload: parseJsonText(text), fallbackText: text });
   }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
   let assistantText = '';
   let assistantExpression = 'neutral';
   let finalResult = null;
@@ -7750,6 +7592,7 @@ async function runAssistantSseStream({ surface, endpoint, body, statusPrefix = '
   const pendingAssistantSegments = [];
   let assistantRevealPromise = Promise.resolve();
   let assistantRevealRunning = false;
+  let assistantRevealStopped = false;
   let assistantRevealFrame = null;
   // revealAfter holds the first popup until the caller's signal (the conversation screen it renders into is shown);
   // the segments keep queueing meanwhile and then reveal one per cooldown from that signal.
@@ -7757,32 +7600,7 @@ async function runAssistantSseStream({ surface, endpoint, body, statusPrefix = '
   let currentAssistantQueuedSegmentCount = 0;
   let assistantCompleteCount = 0;
   let assistantStreamStarted = false;
-  // 舞台移動: the stage_move event arrives between the cutoff (the last line at the old stage) and the new-stage
-  // opening. stageMoveAtSegment is the count of segments queued by then (the cutoff's included); the reveal runs the
-  // move choreography (onStageMove) once before revealing the segment at that index, so the stage moves after the
-  // cutoff and before the opening line.
-  // A turn that fails after the stage_move event never starts the move afterwards (streamFailed), and the session
-  // stage is put where the player is (returnStageToCurrentLocation).
-  let stageMoveEvent = null;
-  let stageMoveAtSegment = null;
-  let stageMoveShown = null;
-  let streamFailed = false;
   const noteLoadingDelta = createLoadingProgressDeltaThrottle();
-
-  function showStageMove() {
-    stageMoveShown ??= onStageMove({ stageMove: stageMoveEvent });
-    return stageMoveShown;
-  }
-
-  // The turn failed after announcing the move: the move may have painted the destination while the player is still at
-  // the old stage (the server writes the move at the end of the turn), or the turn was written while the move never
-  // showed (the stream was cut before the opening). Where the player is comes from the server, never from the screen:
-  // let a move in progress finish, then adopt the server's field (strict — a failed /api/field throws instead of
-  // keeping the stale field), which repaints the session stage.
-  async function returnStageToCurrentLocation() {
-    if (stageMoveShown) await Promise.allSettled([stageMoveShown]);
-    renderField(await getJson('/api/field'));
-  }
 
   function notifyAssistantStreamStarted() {
     if (assistantStreamStarted) return;
@@ -7827,10 +7645,7 @@ async function runAssistantSseStream({ surface, endpoint, body, statusPrefix = '
         // assistant_complete. The gate carries the remaining cooldown across loop
         // restarts so no popup ever appears sooner than the cooldown after the prior one.
         await assistantRevealCooldownGate;
-        if (visibleAssistantSegments.length === stageMoveAtSegment) {
-          if (streamFailed) break;
-          await showStageMove();
-        }
+        if (assistantRevealStopped) return;
         const previousDisplayCount = displayMessages(surface.getHistory()).length;
         visibleAssistantSegments.push(pendingAssistantSegments.shift());
         surface.render([
@@ -7857,6 +7672,15 @@ async function runAssistantSseStream({ surface, endpoint, body, statusPrefix = '
     });
   }
 
+  function takeBackAssistantReveal() {
+    assistantRevealStopped = true;
+    if (assistantRevealFrame) {
+      cancelAnimationFrame(assistantRevealFrame);
+      assistantRevealFrame = null;
+    }
+    surface.render(baseMessages);
+  }
+
   async function finishAssistantSegmentReveal() {
     const assistantMessages = surface.mapMessages(finalResult.conversation).filter((message) => message.role === 'assistant');
     const finalAssistant = finalAssistantMode === 'first' ? assistantMessages[0] : assistantMessages.at(-1);
@@ -7877,10 +7701,8 @@ async function runAssistantSseStream({ surface, endpoint, body, statusPrefix = '
     // Side-channel events the shared controller does not interpret (e.g. the dungeon enter
     // board) are handed to the caller; the academy passes no handler and is unaffected.
     if (onEvent) onEvent(event, data);
-    if (event === 'status') setStreamStatus(`${statusPrefix}: ${data.phase}`);
     if (event === 'assistant_emotion') {
       assistantExpression = data.expression ?? 'neutral';
-      setStreamStatus(`${statusPrefix}: emotion ${assistantExpression}`);
     }
     if (event === 'assistant_delta') {
       notifyAssistantStreamStarted();
@@ -7891,7 +7713,6 @@ async function runAssistantSseStream({ surface, endpoint, body, statusPrefix = '
       }
       assistantText += data.delta;
       scheduleAssistantSegmentReveal();
-      setStreamStatus(`${statusPrefix}: receiving assistant text (${assistantText.length} chars)`);
     }
     if (event === 'assistant_complete') {
       notifyAssistantStreamStarted();
@@ -7906,26 +7727,11 @@ async function runAssistantSseStream({ surface, endpoint, body, statusPrefix = '
       queueAssistantSegments(assistantText);
       assistantCompleteCount += 1;
       assistantRevealPromise = revealNextAssistantSegment();
-      setStreamStatus(`${statusPrefix}: assistant text completed`);
-    }
-    // Drain-on-exit: the decided routing turn's send-off has streamed in and the backend is now running
-    // the pending-finalization drain before the result. Show the loading screen so the post-processing
-    // runs under it (the send-off was shown while streaming; it is not hidden — the loading screen only
-    // takes over for the drain, then the result event navigates to the destination).
-    if (event === 'routing_draining') {
-      onRoutingDraining?.(data);
-      notifyAcademyLoadingProgress();
     }
     // finalization_progress: a block boundary of the post-turn drain (memory / skill / work_record /
     // state_effects / commit). While the drain runs under the loading screen, each boundary advances the
     // constellation one edge (no-op when the loader is not shown — same guard as every other notify).
     if (event === 'finalization_progress') notifyAcademyLoadingProgress();
-    if (event === 'stage_move') {
-      if (!onStageMove) throw new Error(`${endpoint}: stage_move streamed to a surface without a stage move handler`);
-      if (stageMoveEvent) throw new Error(`${endpoint}: a second stage_move in one turn`);
-      stageMoveEvent = data;
-      stageMoveAtSegment = visibleAssistantSegments.length + pendingAssistantSegments.length;
-    }
     if (event === 'result') {
       finalResult = data;
       notifyAcademyLoadingProgress();
@@ -7939,143 +7745,85 @@ async function runAssistantSseStream({ surface, endpoint, body, statusPrefix = '
   }
 
   try {
-    while (true) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
-      const blocks = buffer.split('\n\n');
-      buffer = blocks.pop() ?? '';
-      for (const block of blocks) {
-        if (block.trim()) handleBlock(block);
-      }
-      if (done) break;
-    }
-    if (buffer.trim()) handleBlock(buffer);
+    await readSseBlocks(response, { handleBlock, answered: () => finalResult !== null, signal });
     if (!finalResult) throw new Error('stream ended without final result');
-    // The streamed move and the written move are one move: a result carrying a stage_move the stream never announced
-    // (or announcing another destination) is a broken backend contract.
-    if ((finalResult.stage_move?.to_location_id ?? null) !== (stageMoveEvent?.to_location_id ?? null)) {
-      throw new Error(`${endpoint}: stage_move event / result mismatch (event=${stageMoveEvent?.to_location_id ?? null}, result=${finalResult.stage_move?.to_location_id ?? null})`);
-    }
   } catch (error) {
-    streamFailed = true;
-    if (stageMoveEvent) {
-      await returnStageToCurrentLocation().catch((failure) => {
-        reportConversationError(error);
-        throw failure;
-      });
-    }
+    takeBackAssistantReveal();
     throw error;
   }
-  const stageMove = finalResult.stage_move ?? null;
-  const routingDispatch = onRoutingDispatch ? (finalResult.routing_dispatch ?? null) : null;
-  // A field stage move and a routing dispatch are mutually exclusive: a routing hub turn bypasses the
-  // field stage-move judgment to make its destination decision. A result carrying both is a backend
-  // contract violation; fail fast rather than silently preferring one branch.
-  if (stageMove && routingDispatch) {
-    throw new Error('conversation turn result carries both stage_move and routing_dispatch (mutually exclusive)');
+  if (adoptUnspokenResult && !assistantStreamStarted) {
+    await adoptUnspokenResult(finalResult);
+    return finalResult;
   }
-  if (stageMove) {
-    // The reply and the movement cutoff revealed at the old stage, the move choreography ran (or runs now, if the
-    // opening brought no segment of its own), and the new-stage opening line reveals after it.
-    await finishAssistantSegmentReveal();
-    await showStageMove();
-    surface.commitState(finalResult);
-  } else if (routingDispatch) {
-    // A decided routing hub turn carries the send-off utterance plus the dispatch payload, exactly
-    // where a field turn carries a stage move. Unlike a stage move there is no opening line to hold
-    // back: reveal the whole send-off, adopt the post-dispatch state, then hand the dispatch to the
-    // in-turn handler so it moves on to the destination content screen.
-    await finishAssistantSegmentReveal();
-    surface.commitState(finalResult);
-    await onRoutingDispatch({ result: finalResult, dispatch: routingDispatch });
-  } else {
-    await finishAssistantSegmentReveal();
-    surface.commitState(finalResult);
-  }
-  setStreamStatus(`${statusPrefix}: completed`);
-  if (refreshAfter) await surface.refresh();
+  signal?.addEventListener('abort', takeBackAssistantReveal, { once: true });
+  await finishAssistantSegmentReveal();
+  signal?.throwIfAborted();
+  signal?.removeEventListener('abort', takeBackAssistantReveal);
+  surface.commitState(finalResult);
   return finalResult;
 }
 
-async function runOpeningConversationStream({ characterId = activeCharacterId, provider, onAssistantStreamStart = null }) {
-  return runAssistantSseStream({
-    surface: academyChatSurface,
-    endpoint: '/api/conversation/opening/stream',
-    body: { character_id: characterId, provider: provider },
-    statusPrefix: 'opening',
-    finalAssistantMode: 'first',
-    refreshAfter: false,
-    onAssistantStreamStart
-  });
+// The body of a turn on the hub or the daytime screen: the partner, the conversation the turn goes on with, and how many
+// messages of it `stage` shows. The server refuses a turn whose record has gone past that count, so the same words sent
+// again never stand in the record twice.
+function routingTurnRequestBody(stage, extra) {
+  return {
+    character_id: activeCharacterId,
+    id: isRoutingHubActive() ? routingHubConversationId : openConversationDayId(),
+    expected_message_count: stage.surface.getHistory().length,
+    ...extra
+  };
 }
 
-async function performStageMoveTransition({ stageMove }) {
-  // Reached mid-turn when the stream announces an in-session stage move (the stage_move event). The reply
-  // and the movement cutoff are already on screen and the new-stage opening line is held back; slip into
-  // the loading screen to absorb the jump and paint the destination stage (image / name / visible_situation)
-  // on the session, then return to it for the opening. Same session, same history — only the stage changes.
-  // The turn's own refresh adopts the written stage afterwards.
-  const destination = stageMoveDestination(stageMove);
-  const destinationName = destination.display_name;
-  try {
-    await showAcademyLoadingScreenUntilReady({
-      // Painting the destination stage is the observed boundary; advance the constellation when it completes so
-      // the in-session move is no longer 0-edge.
-      readiness: (async () => { renderInteractionLocation(destination); notifyAcademyLoadingProgress(); })(),
-      nextScreen: 'academy-conversation-session',
-      refreshBeforeNextScreen: false,
-      loadingCopy: {
-        title: `${destinationName}へ移動中`,
-        status: '会話を続けたまま、次の舞台へ移っています。'
-      }
-    });
-  } catch (error) {
-    // Loading-residual defense: a failed stage-move paint must not strand the player on the loading screen. The
-    // move is same-session (the conversation is still live), so un-strand back to the conversation session with the
-    // cause on its status line, then re-raise so the turn handler's reportConversationError logs it once.
-    if (isAcademyLoadingScreenActive() && settingsRedirectErrorMessage(error) == null) {
-      showScreen('academy-conversation-session');
-      setConversationStatus(errorDisplayMessage(error), { tone: 'error' });
-    }
-    throw error;
+// ── A turn whose answer did not arrive ───────────────────────────────────────────────────────────────────────────────────
+// The server goes on with a turn after its reception breaks off, so the turn may stand in the record without its words here.
+// The screen then reads where the conversation stands (GET /api/conversation/state) and goes on from there: once at the
+// break, and again at the next send or end when that read did not come through.
+
+// What is known of a turn while it is under way. heard: the history with every message received so far, revealed or not.
+// saved: the server has written it. answered: its result has arrived. read: its closing words have had their reading pause.
+function beginTurn(history) {
+  return { base: history, heard: history, saved: false, answered: false, read: false };
+}
+
+// Whether the server may hold a turn that failed here: its reception broke off, or the record is ahead of this screen.
+function turnMayStand(error) {
+  return isReceptionCut(error) || error.errorCode === 'CONVERSATION_AHEAD';
+}
+
+// The hub conversation whose record may be ahead of what the hub shows, null when none is. Its end asks the record first.
+let unsettledHubConversationId = null;
+
+const CONVERSATION_RECORD_STATUSES = new Set(['in_progress', 'exit_unfinished', 'completed']);
+
+// Where the conversation stands on the server. Nothing is generated or written for it. signal aborts once the player has left.
+async function readConversationRecord(conversationId, signal) {
+  const record = await untilAborted(getJson(`/api/conversation/state?id=${encodeURIComponent(conversationId)}`), signal);
+  if (!CONVERSATION_RECORD_STATUSES.has(record?.status) || !Array.isArray(record.conversation?.messages) || !record.state || typeof record.state !== 'object') {
+    throw new Error(`conversation state: broken answer for ${conversationId} (status ${JSON.stringify(record?.status)})`);
   }
+  return record;
 }
 
-// The per-turn conversation request body. A routing hub turn additionally carries the routing hub
-// conversation id so the backend continues the hub deterministically instead of relying on the fragile
-// last_conversation_id inference; the actor stays the preserved routing persona (activeCharacterId ===
-// lina), so the explicit id and character_id agree and never trip ROUTING_TURN_CONTEXT_MISMATCH (409).
-// An active errand turn carries the errand conversation id instead (the errand client is an ordinary
-// roster actor, so no actor pinning): the backend routes an active-errand turn through
-// matchingActiveErrandForConversation, which fail-fasts unless the turn carries the errand conversation
-// id. An active study circle turn carries the study circle conversation id the same way (the host is an
-// ordinary roster actor; the backend routes an active study circle turn by the request conversation id +
-// host actor). An active 錬成室 (homunculus) turn carries the atelier conversation id the same way (the ホムンクルス is a
-// per-slot non-roster actor; the backend routes it by the request conversation id + homunculus actor via
-// matchingActiveAtelierConversation). Hub, errand, study circle, and atelier are mutually exclusive (entering one
-// clears the others), so at most one id is set. A turn that is none of them omits id, so loop / normal interaction
-// request bodies stay byte-equivalent.
-function routingTurnRequestBody(extra) {
-  const body = { character_id: activeCharacterId, ...extra };
-  if (isRoutingHubActive()) body.id = routingHubConversationId;
-  else if (isActiveErrandConversation()) body.id = activeErrandConversationId;
-  else if (isActiveStudyCircleConversation()) body.id = activeStudyCircleConversationId;
-  else if (isActiveAtelierConversation()) body.id = activeAtelierConversationId;
-  return body;
+// Whether the messages past the first `count` hold the player's words.
+function messagesHoldWords(messages, count, words) {
+  return messages.slice(count).some((message) => message.role === 'user' && message.content === words);
 }
 
-async function runConversationStream({ playerInput, provider, refreshAfter = true }) {
-  return runAssistantSseStream({
-    surface: academyChatSurface,
-    endpoint: '/api/conversation/stream',
-    body: routingTurnRequestBody({ player_input: playerInput, provider: provider }),
-    statusPrefix: 'stream',
-    finalAssistantMode: 'last',
-    refreshAfter,
-    onStageMove: performStageMoveTransition,
-    onRoutingDispatch: ({ result, dispatch }) => performRoutingTurnDispatch({ result, dispatch, overSendoff: false }),
-    onRoutingDraining: showRoutingDrainLoadingScreen
-  });
+// Before a screen goes on from a turn that ended the conversation: all the words that arrived are shown and stay readable,
+// unless the turn has already given them their pause. The record of an ended conversation keeps no words.
+async function readHeardWords(stage, turn, signal) {
+  const texts = turn.heard.slice(turn.base.length).filter((message) => message.role === 'assistant').map((message) => message.content);
+  if (texts.length === 0) return;
+  stage.renderStream(turn.heard);
+  if (turn.read) return;
+  await holdClosingReadingPause(closingReadingPauseMs(texts), { signal });
+  signal.throwIfAborted();
+}
+
+function putComposerTextBack(input, text) {
+  input.value = text;
+  syncBottomAlignedComposerHeight(input);
 }
 
 // Drain-on-exit loading screen for the in-turn wrap-up dispatch (区切りをつける → title): shown when the 見送り読みポーズ
@@ -8084,7 +7832,7 @@ async function runConversationStream({ playerInput, provider, refreshAfter = tru
 // for the title. A dispatch to a destination waits over
 // its curtain instead (raiseSendoffPlaceVeil).
 function showRoutingDrainLoadingScreen() {
-  setAcademyLoadingDestinationCopy(null, { loadingCopy: ROUTING_EXIT_DRAIN_LOADING_COPY });
+  setAcademyLoadingCopy(ROUTING_EXIT_DRAIN_LOADING_COPY);
   showScreen('academy-loading');
 }
 
@@ -8099,8 +7847,8 @@ function raiseSendoffPlaceVeil(destinationId) {
   }
   const until = ROUTING_DISPATCH_SCREENS[destinationId];
   hubTerrace.holdCurtainForWait();
-  // 学院マップでは着いた所で出来事が始まることがあり、そのときは会話へ移るあいだが夜から満ちる。出来事が無いと分かるまで
-  // （arriveAtRoutingAcademyMap）学院マップの絵を夜に留める。
+  // 学園マップでは着いた所で出来事が始まることがあり、そのときは会話へ移るあいだが夜から満ちる。出来事が無いと分かるまで
+  // （arriveAtRoutingAcademyMap）学園マップの絵を夜に留める。
   raisePlaceVeil({ art: destinationArt(destinationId), dim: true, until, ending: 'fade', heldForArrival: SCREENS_ENTERED_UNDER_THEIR_OWN_WAIT.has(until), fromNight: true, riseHeld: until === 'academy-map' });
 }
 
@@ -8144,17 +7892,14 @@ async function startRoutingGraduationEndingFromSelection({ result, loadingAlread
 // Routing hub — the first consumer of the shared conversation stage (conversationStage.js).
 //
 // The routing hub is its own screen (#routing-hub-screen) with its own chat DOM, history, streaming,
-// status, ambient, and info drawer — deliberately NOT the shared academy conversation session chat.
-// Rather than reimplement that machinery inline, it instantiates a conversation stage bound to the
+// status, ambient, and info drawer. It instantiates a conversation stage bound to the
 // routing theme/scope (axis 1: #routing-hub-* selectors, /canonical/routing assets, a deep-night
 // starfield ambient) and the routing conversation type (axis 2: ルミ persona visual + actor identity, the
 // five info categories + renderers, the routing runtime week). The invariant mechanics — the 完成吹き出し
 // 単位・等間隔・pop-in reveal queue, the at-bottom gate (+ face-load / status-toggle re-pin), the
 // no-in-progress-status live region (error banner only), the info drawer open/switch/close + fixed-set
-// fail-fast, the week/moon fail-fast, and prefers-reduced-motion support — all come from the stage, so
-// loop / academy conversations stay byte-equivalent (the shared runConversation / runAssistantSseStream /
-// renderMessageStream / messageHistory are untouched) and the daytime 会話専用画面 can reuse the same
-// stage. The routing turn execution + in-turn dispatch / drain-on-exit seams stay in the consumer
+// fail-fast, the week/moon fail-fast, and prefers-reduced-motion support — all come from the stage, which
+// the daytime 会話専用画面 shares. The routing turn execution + in-turn dispatch / drain-on-exit seams stay in the consumer
 // functions below, driving the backend contract exactly (same /api/conversation stream / end endpoints,
 // routing turn body with the hub conversation id, the routing_draining signal, and the shared
 // performRoutingTurnDispatch / endRoutingConversation navigation).
@@ -8267,10 +8012,10 @@ const routingHubStage = createConversationStage({
   // The terrace marks the destination names in the guide's words as the rows are drawn (and watches for the send-off's
   // last piece to be lit). 依頼・研究会の達成で戻った着地は達成の報酬の行を、森のお礼の品が届いた週はその行を、言葉の列の先頭（案内人の
   // 迎えより前）にこの順で置く。
-  createMessageRows: (displayList, popFromDisplayIndex, allowEdit, options) => continueRoutingHubKindles([
+  createMessageRows: (displayList, popFromDisplayIndex, options) => continueRoutingHubKindles([
     ...routingHubAchievementRewardRows(),
     ...routingHubForestThanksRows(),
-    ...hubTerrace.markRows(createMessageRows(displayList, popFromDisplayIndex, allowEdit, options))
+    ...hubTerrace.markRows(createMessageRows(displayList, popFromDisplayIndex, options))
   ]),
   messagesFromConversation,
   conversationPopupCooldownMs,
@@ -8339,14 +8084,18 @@ function closeRoutingHubCharacterPopup() {
 // result under it, otherwise the hub stays visible for the whole pause; either way the drained result then
 // hands off to performRoutingTurnDispatch. A non-dispatch turn just commits the authoritative conversation and
 // settles the hub.
-async function runRoutingHubTurnStream({ playerInput, provider }) {
+// turn (beginTurn) is kept up to date with what has been received. The stream tells that the server has saved the turn at its
+// draining signal, at its result, or when the blocked post-processing queue refuses its exit.
+async function runRoutingHubTurnStream({ playerInput, provider, turn }) {
   const endpoint = '/api/conversation/stream';
-  const body = routingTurnRequestBody({ player_input: playerInput, provider });
+  const body = routingTurnRequestBody(routingHubStage, { player_input: playerInput, provider });
   const baseMessages = [...routingHubStage.surface.getHistory()];
   const reveal = routingHubStage.createTurnReveal(baseMessages);
   // 主人公の発話・地の文 も同じ規律に乗せる: enqueue the player's own utterance as the first 吹き出し単位 so a
   // split 発話+地の文 pops in ポンポンと順に (not both at once), matching ルミの応答 cadence.
-  reveal.enqueue(displayMessages([{ role: 'user', content: playerInput }]));
+  const turnMessages = [{ role: 'user', content: playerInput }];
+  reveal.enqueue(displayMessages(turnMessages));
+  turn.heard = [...baseMessages, ...turnMessages];
   let expression = 'neutral';
   let assistantText = '';
   let assistantSegmentCount = 0;
@@ -8355,7 +8104,7 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
   // 読みポーズの promise、drainLoadingShown はそのポーズが drain ロード画面を先に出したか (result より先にポーズが
   // 満了したか) の記録、streamFailed は error 後にそのロード画面表示を抑止するためのフラグ。
   let sendoffReadingPause = null;
-  // 見送り読みポーズ (卒業ガイドで学院の人を締めくくり相手に確定したターン, routing phase 2 hand-off) の並行制御。
+  // 見送り読みポーズ (卒業ガイドで学園の人を締めくくり相手に確定したターン, routing phase 2 hand-off) の並行制御。
   // graduation_guide_draining で1回だけ起動する読みポーズの promise。dispatch の sendoffReadingPause と同じ規律だが、遷移先が
   // (行き先ではなく) 選択キャラの卒業 event 会話で、pause 満了先着のロード画面が会話へ移るあいだの夜になる点だけ異なる。1ターン
   // につき dispatch と selection のどちらか一方だけが起動する (両方の draining が同時に来ることはない)。案内人自身を選んだ
@@ -8372,8 +8121,7 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
     ...routingHubStage.surface.assistantIdentity(),
     content,
     face_emotion_variant_id: `face_${expression}`,
-    expression,
-    __message_index: baseMessages.length + 1
+    expression
   });
 
   // Fold the accumulating assistant text into 完成した吹き出し単位 and enqueue only the newly-completed ones.
@@ -8381,7 +8129,7 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
   // completes, so a segment is only ever queued once its boundary is fixed.
   function enqueueAssistantSegments(source) {
     if (!source.trim()) return;
-    const segments = displayMessages([assistantMessage(source)]).filter((segment) => (segment.content ?? '').trim());
+    const segments = displayMessages([{ ...assistantMessage(source), __message_index: baseMessages.length + 1 }]).filter((segment) => (segment.content ?? '').trim());
     const fresh = segments.slice(assistantSegmentCount);
     assistantSegmentCount += fresh.length;
     reveal.enqueue(fresh);
@@ -8407,12 +8155,13 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
         if (sendoffDestinationId === 'title') showRoutingDrainLoadingScreen();
         else raiseSendoffPlaceVeil(sendoffDestinationId);
         drainLoadingShown = true;
+        turn.read = true;
       }
     })();
   }
 
   // 見送り読みポーズ pipeline for the graduation guide selection of an academy person (routing phase 2).
-  // graduation_guide_draining は「このターンは締めくくり相手 (学院の人) が確定し、ルミの見送りの吹き出しは全て enqueue 済み、
+  // graduation_guide_draining は「このターンは締めくくり相手 (学園の人) が確定し、ルミの見送りの吹き出しは全て enqueue 済み、
   // これから backend が hub 会話を finalize して選択キャラの卒業 event を起こす」ことを告げる (routing_draining と同層)。
   // beginSendoffReadingPause と同一の並行規律で、見送りが出揃ったら (reveal.drain) ~5秒読みポーズを backend drain と並行に
   // 取り、pause が先着したら会話へ移るあいだの夜へ hand off して result をその下で待つ。ターンにつき1回だけ。
@@ -8427,6 +8176,7 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
       if (!finalResult && !streamFailed) {
         showGraduationEventPassageLoadingScreen();
         drainLoadingShown = true;
+        turn.read = true;
       }
     })();
   }
@@ -8446,6 +8196,8 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
       expression = data.expression ?? expression;
       assistantText = data.content ?? assistantText;
       enqueueAssistantSegments(assistantText);
+      turnMessages.push(assistantMessage(assistantText));
+      turn.heard = [...baseMessages, ...turnMessages];
       // Reset per-assistant-message accounting so a second assistant_complete (e.g. a follow-up 吹き出し)
       // queues its own segments from scratch.
       assistantText = '';
@@ -8456,10 +8208,12 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
     // ポーズ NOW so the ~5s read runs concurrently with that drain instead of serially after it; the pause raises
     // the drain loading screen itself only if the drain outlasts it (backend 契約・SSE イベント順序は不変).
     if (event === 'routing_draining') {
+      turn.saved = true;
       // The terrace opens the decided destination (the drain signal's destination_id, not a name the words mentioned).
       hubTerrace.beginSendoff(data.destination_id);
       if (data.destination_id !== 'title') playSe('hub-depart');
       sendoffDestinationId = data.destination_id;
+      unfinishedExitScreen = 'routing-hub';
       beginSendoffReadingPause();
       notifyAcademyLoadingProgress();
     }
@@ -8469,6 +8223,8 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
     // drain (same concurrency as routing_draining), raising the conversation passage only if the drain outlasts the
     // read.
     if (event === 'graduation_guide_draining') {
+      turn.saved = true;
+      unfinishedExitScreen = 'routing-hub';
       beginGraduationSelectionPause(data.character_id);
       notifyAcademyLoadingProgress();
     }
@@ -8477,7 +8233,10 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
     // constellation one edge (no-op while the loader is not yet shown — same guard as every other notify).
     if (event === 'finalization_progress') notifyAcademyLoadingProgress();
     if (event === 'result') {
+      unfinishedExitScreen = null;
       finalResult = data;
+      turn.saved = true;
+      turn.answered = true;
       notifyAcademyLoadingProgress();
     }
     // PROMPT_PREWARM_FAILED arrives after the turn was written: adopt the written turn like a result (the failure
@@ -8485,6 +8244,8 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
     if (event === 'error') {
       if (data?.error_code !== PROMPT_PREWARM_FAILED_ERROR_CODE) throw createApiError({ url: endpoint, status: 503, payload: data, fallbackText: data?.error ?? '' });
       finalResult = promptPrewarmFailedTurnResult({ url: endpoint, data });
+      turn.saved = true;
+      turn.answered = true;
     }
   }
 
@@ -8498,33 +8259,21 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
       const text = await response.text();
       throw createApiError({ url: endpoint, status: response.status, payload: parseJsonText(text), fallbackText: text });
     }
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
-      const blocks = buffer.split('\n\n');
-      buffer = blocks.pop() ?? '';
-      for (const block of blocks) {
-        if (block.trim()) handleBlock(block);
-      }
-      if (done) break;
-    }
-    if (buffer.trim()) handleBlock(buffer);
+    await readSseBlocks(response, { handleBlock, answered: () => finalResult !== null });
+    if (!finalResult) throw new Error('routing hub stream ended without a final result');
   } catch (error) {
     // Stop the reveal queue so a failed send's restore (runRoutingHubConversation) is not overwritten by a
     // late paced render, and mark the stream failed so a concurrent 見送り読みポーズ (started if routing_draining
     // had already fired) does not raise the drain loading screen after the hub has been restored.
     streamFailed = true;
     reveal.cancel();
+    if (isPendingFinalizationsBlockedError(error)) turn.saved = true;
     // A wait already standing over the send-off curtain sinks into the night before the curtain lifts (a settings-redirect
     // failure leaves for the settings screen, which takes the wait down).
     if (placeVeilWaiting() && settingsRedirectErrorMessage(error) == null) await stopPlaceVeil();
     hubTerrace.abortSendoff();
     throw error;
   }
-  if (!finalResult) throw new Error('routing hub stream ended without a final result');
 
   const routingDispatch = finalResult.routing_dispatch ?? null;
   const guideSelection = finalResult.routing_graduation_guide_selection ?? null;
@@ -8546,7 +8295,7 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
   }
 
   if (academyPersonSelection) {
-    // 学院の人を締めくくり相手に確定したターン (routing phase 2). The graduation 見送り読みポーズ has been running concurrently
+    // 学園の人を締めくくり相手に確定したターン (routing phase 2). The graduation 見送り読みポーズ has been running concurrently
     // with the backend drain (hub finalize + graduation event start) since graduation_guide_draining. Await it: either
     // the result arrived within the ~5s pause (hub stayed visible) or the pause elapsed first and already began the
     // conversation passage (drainLoadingShown). Drop the hub actor/id, then open the selected character's event.
@@ -8592,12 +8341,18 @@ async function runRoutingHubTurnStream({ playerInput, provider }) {
 
 // Send a routing hub turn. Snapshots the committed history + input before the turn so a transport / API /
 // stream failure restores both instead of leaving an unsent utterance stranded on screen with a cleared
-// input. The player's utterance is not rendered optimistically here — the turn's shared reveal queue reveals
-// it as the first 吹き出し単位 on the same 統一出現規律 as ルミの応答.
+// input. A turn the server has saved before the failure stays instead, with all its words shown. The player's utterance
+// is not rendered optimistically here — the turn's shared reveal queue reveals it as the first 吹き出し単位 on the same
+// 統一出現規律 as ルミの応答.
+// A turn whose answer did not arrive is looked up in the server's record first (settleMissedHubTurn).
+// A send pressed while the guide's first words are still being revealed is taken with the text it was pressed with and goes
+// out once they have settled. If they failed, or the player left the hub or opened the settings over it meanwhile, nothing
+// is sent; the text goes back into the input of the hub that still holds the same conversation.
 async function runRoutingHubConversation() {
   // The hub-start failure landing has no conversation to send into: the send stays closed there.
-  if (routingFinalizeBlockedExit || routingHubStartFailure) return;
-  if (conversationRequestInFlight) {
+  if (routingFinalizeBlockedExit || routingHubStartFailure || closedGraduation) return;
+  const greeting = routingHubGreeting;
+  if (conversationRequestInFlight && (greeting === null || routingHubGreetingSend)) {
     showProcessingToast();
     return;
   }
@@ -8605,17 +8360,37 @@ async function runRoutingHubConversation() {
   const playerInput = (input?.value ?? '').trim();
   if (!playerInput) return;
   playSe('ui-confirm');
-  const historySnapshot = [...routingHubStage.surface.getHistory()];
-  const inputSnapshot = input ? input.value : '';
-  conversationRequestInFlight = true;
+  const inputSnapshot = input.value;
   setRoutingHubControlsDisabled(true);
+  input.value = '';
+  syncBottomAlignedComposerHeight(input);
+  if (greeting !== null) {
+    routingHubGreetingSend = true;
+    const pressedAt = screenChanges;
+    const conversationId = routingHubConversationId;
+    const arrived = await greeting.settled;
+    const stayed = screenChanges === pressedAt;
+    if (!arrived || !stayed) {
+      routingHubGreetingSend = false;
+      conversationRequestInFlight = false;
+      setRoutingHubControlsDisabled(false);
+      if (isRoutingHubScreenActive() && routingHubConversationId === conversationId) {
+        input.value = inputSnapshot;
+        syncBottomAlignedComposerHeight(input);
+      }
+      if (stayed) focusRoutingHubInputIfContinuing();
+      return;
+    }
+  }
+  const turn = beginTurn([...routingHubStage.surface.getHistory()]);
+  const conversationId = routingHubConversationId;
+  const stay = beginConversationOpeningStay(ROUTING_HUB_END_SCREENS);
+  conversationRequestInFlight = true;
+  routingHubStage.setStatus('');
   const provider = conversationProvider();
   try {
-    if (input) {
-      input.value = '';
-      syncBottomAlignedComposerHeight(input);
-    }
-    const result = await runRoutingHubTurnStream({ playerInput, provider });
+    const result = await runRoutingHubTurnStream({ playerInput, provider, turn });
+    unsettledHubConversationId = null;
     // A decided turn dispatched in-turn (performRoutingTurnDispatch already navigated to the
     // destination after the queue drained); do not refresh the closed hub.
     if (isRoutingTurnDispatch(result)) return;
@@ -8626,23 +8401,46 @@ async function runRoutingHubConversation() {
     if (await autoEndConversationAfterFinalReply(result)) return;
     await refresh();
     if (result.prompt_prewarm_error) routingHubStage.setStatus(errorDisplayMessage(result.prompt_prewarm_error), { tone: 'error' });
-  } catch (error) {
+  } catch (turnError) {
+    let error = turnError;
+    if (!turn.answered && (turnMayStand(turnError) || turnError.errorCode === 'CONVERSATION_POST_PROCESSING')) unsettledHubConversationId = conversationId;
+    if (!turn.answered && turnMayStand(turnError)) {
+      try {
+        if (await settleMissedHubTurn({ turn, playerInput, inputSnapshot, stay })) return;
+      } catch (failure) {
+        error = failure;
+      }
+      // The player has left the hub: nothing on the screens moves for this turn any more. The hub they may come back to
+      // keeps the turn like any failed one, and its next send or end asks the record.
+      if (stay.signal.aborted) {
+        unfinishedExitScreen = null;
+        if (routingHubConversationId !== conversationId) return;
+        routingHubStage.renderStream(turn.saved ? turn.heard : turn.base);
+        if (!turn.saved) putComposerTextBack(input, inputSnapshot);
+        return;
+      }
+    }
     // A send-off that fails after its curtain began lifts the curtain before the hub is restored; a wait standing over
     // the curtain first sinks into the night.
     if (placeVeilWaiting() && settingsRedirectErrorMessage(error) == null) await stopPlaceVeil();
     hubTerrace.abortSendoff();
-    routingHubStage.surface.setHistory(historySnapshot);
-    routingHubStage.renderStream(historySnapshot);
-    // A turn refused by the blocked post-processing queue is already saved, so its text does not go back into
-    // the input; every other failure restores it.
-    if (input && !isPendingFinalizationsBlockedError(error)) {
-      input.value = inputSnapshot;
-      syncBottomAlignedComposerHeight(input);
-    }
+    // A saved turn (its draining signal or its result arrived, the record holds it, or the blocked post-processing queue
+    // refused its exit) stays on the hub with all its words, and its text does not go back into the input; every other
+    // failure restores both.
+    const keptHistory = turn.saved ? turn.heard : turn.base;
+    routingHubStage.surface.setHistory(keptHistory);
+    routingHubStage.renderStream(keptHistory);
+    if (!turn.saved) putComposerTextBack(input, inputSnapshot);
     routingHubStage.setStatus('');
+    // The decided send-off waits on the hub for its exit to be run again, also while the settings screen is up. The exit of
+    // a graduation-guide partner turn is not run again: the server took it back, and the guide conversation goes on.
+    const sendoffUnfinished = unfinishedExitScreen === 'routing-hub' && !isRoutingGraduationGuideActive();
+    if (sendoffUnfinished) showRoutingExitUnfinished(error, resumeRoutingHubSendoffDispatch);
     // Invalid LLM output (and LM Studio config/connection failures) route the player to the LM settings
     // with the cause message, the same as the hub-entry path; any other failure shows the hub error banner.
-    if (handleRuntimeApiError(error, { allowSettingsRedirect: true })) return;
+    const redirected = handleRuntimeApiError(error, { allowSettingsRedirect: true });
+    if (!sendoffUnfinished) unfinishedExitScreen = null;
+    if (redirected) return;
     // Loading-residual defense line (general, NOT destination-limited): a decided turn whose 見送り読みポーズ
     // outlasted the backend drain has already handed off to the academy-loading screen
     // (showRoutingDrainLoadingScreen). If the dispatch then fails — an unknown destination, a screen/transition
@@ -8653,18 +8451,18 @@ async function runRoutingHubConversation() {
     // in-progress status text; the error banner is its only status line). General — gated only on the loading
     // screen being active, not on any destination id.
     if (isAcademyLoadingScreenActive()) showScreen('routing-hub');
-    // An exit turn (a decided send-off, or a graduation-guide partner) whose drain the blocked post-processing
-    // queue refused shows the emergency exit instead of the cause. The turn itself is already saved: after the
-    // retry a send-off resumes its dispatch; a guide turn has no server route to rebuild the selection, so it
-    // stays on the hub.
+    if (sendoffUnfinished) return;
+    // A graduation-guide partner turn whose drain the blocked post-processing queue refused shows the emergency exit
+    // instead of the cause. The turn itself is already saved, but there is no server route to rebuild the selection, so
+    // after the retry it stays on the hub.
     if (isPendingFinalizationsBlockedError(error)) {
-      showRoutingFinalizeBlockedNotice(isRoutingGraduationGuideActive()
-        ? async () => focusRoutingHubInputIfContinuing()
-        : resumeRoutingHubSendoffDispatch);
+      showRoutingFinalizeBlockedNotice(async () => focusRoutingHubInputIfContinuing());
       return;
     }
     routingHubStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
   } finally {
+    endConversationOpeningStay(stay);
+    routingHubGreetingSend = false;
     conversationRequestInFlight = false;
     setRoutingHubControlsDisabled(false);
     // Non-terminal turn refocus: after re-enabling controls, restore keyboard focus to `#routing-hub-input`
@@ -8672,6 +8470,100 @@ async function runRoutingHubConversation() {
     // re-enable→focus seam). The helper's 3-condition gate (hub screen active + hub conversation active +
     // input present + not disabled) makes this a no-op for every terminal exit (dispatch, graduation
     // selection, auto-end, settings redirect), so it never steals focus from the destination screen.
+    focusRoutingHubInputIfContinuing();
+  }
+}
+
+// Look a hub turn whose answer did not arrive up in the server's record, and go on from it. Answers false when the turn is
+// not known to stand: the record holds no more than the hub showed, or it could not be read (the server may still be at work
+// on the turn), and the turn fails as it did. A failure after the record was adopted throws, with the turn marked saved.
+async function settleMissedHubTurn({ turn, playerInput, inputSnapshot, stay }) {
+  let record;
+  try {
+    record = await readConversationRecord(routingHubConversationId, stay.signal);
+  } catch (failure) {
+    if (!isConversationOpeningLeft(failure)) console.error(failure);
+    return false;
+  }
+  unsettledHubConversationId = null;
+  if (record.status !== 'in_progress') {
+    turn.saved = true;
+    await readHeardWords(routingHubStage, turn, stay.signal);
+    endConversationOpeningStay(stay);
+    await leaveEndedHub(record);
+    return true;
+  }
+  endConversationOpeningStay(stay);
+  if (record.message_count <= turn.base.length) return false;
+  unfinishedExitScreen = null;
+  adoptHubRecord(record);
+  turn.saved = true;
+  turn.heard = routingHubStage.surface.getHistory();
+  if (!messagesHoldWords(turn.heard, turn.base.length, playerInput)) putComposerTextBack(document.querySelector('#routing-hub-input'), inputSnapshot);
+  if (isAcademyLoadingScreenActive()) showScreen('routing-hub');
+  if (await autoEndConversationAfterFinalReply(record)) return true;
+  await refresh();
+  return true;
+}
+
+// The hub conversation goes on: its history, the state and, once the 案内人 was chosen, her graduation come from the record.
+function adoptHubRecord(record) {
+  currentRuntimeState = record.state;
+  if (record.graduation_ending) markTerraceGraduation(true);
+  routingHubStage.surface.commitState(record);
+  routingHubStage.renderStream(routingHubStage.surface.getHistory());
+  routingHubStage.setStatus('');
+}
+
+// The hub conversation is over: go where its own exit was going. An exit the server has not finished is run again.
+async function leaveEndedHub(record) {
+  if (record.status === 'exit_unfinished') {
+    conversationRequestInFlight = false;
+    await (isRoutingGraduationGuideActive() ? endRoutingConversation() : resumeRoutingHubSendoffDispatch());
+    return;
+  }
+  if (record.graduation_ending) {
+    if (record.transition.next_screen === 'title') {
+      leaveEndedGraduationToTitle(record);
+      return;
+    }
+    clearRoutingHubConversation();
+    await startRoutingGraduationEndingFromSelection({ result: record, loadingAlreadyVisible: isAcademyLoadingScreenActive() });
+    return;
+  }
+  await performRoutingTurnDispatch({ result: record, dispatch: record.routing_dispatch, overSendoff: false });
+}
+
+// The end pressed on a hub whose last turn may stand in the record unseen: ask the record first. Answers true when the end
+// goes no further: the conversation was already over and the hub has gone on, the 案内人's graduation shows its missed words,
+// or the record could not be read, which the status line says and the end can be pressed again.
+async function settleHubBeforeEnd() {
+  const stay = beginConversationOpeningStay(ROUTING_HUB_END_SCREENS);
+  conversationRequestInFlight = true;
+  setRoutingHubControlsDisabled(true);
+  routingHubStage.setStatus('');
+  try {
+    const record = await readConversationRecord(routingHubConversationId, stay.signal);
+    endConversationOpeningStay(stay);
+    unsettledHubConversationId = null;
+    if (record.status !== 'in_progress') {
+      await leaveEndedHub(record);
+      return true;
+    }
+    const shown = routingHubStage.surface.getHistory().length;
+    adoptHubRecord(record);
+    if (!record.graduation_ending || record.message_count <= shown) return false;
+    const input = document.querySelector('#routing-hub-input');
+    if (messagesHoldWords(routingHubStage.surface.getHistory(), shown, input.value.trim())) putComposerTextBack(input, '');
+    if (!await autoEndConversationAfterFinalReply(record)) await refresh();
+    return true;
+  } catch (error) {
+    if (!isConversationOpeningLeft(error)) routingHubStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
+    return true;
+  } finally {
+    endConversationOpeningStay(stay);
+    conversationRequestInFlight = routingHubGreetingSend;
+    setRoutingHubControlsDisabled(false);
     focusRoutingHubInputIfContinuing();
   }
 }
@@ -9057,7 +8949,7 @@ function renderRoutingHubInventoryLedgerInto(bodyEl, feedback = null) {
 }
 
 // Quiet use icon button attached to stat-boost rows in the shared left-drawer inventory. The icon follows the surface's
-// system: 'day' (学院マップ・昼の会話) wears the day standard icon `use`, 'night' (ハブ) the night shelf sigil #sigil-use.
+// system: 'day' (学園マップ・昼の会話) wears the day standard icon `use`, 'night' (ハブ) the night shelf sigil #sigil-use.
 function drawerInventoryUseIconButton(item, className, sigilSystem, onUse) {
   const button = document.createElement('button');
   button.type = 'button';
@@ -9157,7 +9049,7 @@ async function useDrawerInventoryItem({ itemId, button, bodyEl, token, isCurrent
 // The 1会話1回 gate is keyed on the hub conversation id, so it resets by itself when the next hub conversation
 // starts. The gift response effect / reaction record shape is byte-identical to the daytime (roster) gift, so the
 // shared conversationGiftHandoverNarrationFromResponse / conversationGiftEffectMessage / conversationGiftErrorMessage
-// helpers are reused; only the reveal targets the hub stage (clean-chat: the shared academy chat is never touched).
+// helpers are reused; only the reveal targets the hub stage.
 
 // True once a gift has been delivered in the current hub conversation (client mirror of the backend
 // GIFT_ALREADY_GIVEN gate). Keyed on the hub conversation id, so it resets by itself when the next hub
@@ -9187,7 +9079,7 @@ function routingHubGiftAction(item) {
 // queue (one 吹き出し単位 at a time, the same cadence a normal hub turn uses). The two appended messages match the
 // record shape messagesFromConversation produces (a user narration + an assistant reaction with no emotion), so
 // the next turn's authoritative commitState rebuild is seamless. Reveals through the routing hub stage's own
-// surface only — the shared academy chat (messageHistory / academyChatSurface) is never touched (clean-chat).
+// surface only.
 async function revealRoutingHubGift(result) {
   const reactionText = String(result?.reaction_text ?? '').trim();
   if (!reactionText) throw new Error(`routing hub gift reveal requires reaction_text, got ${JSON.stringify(result?.reaction_text)}`);
@@ -9254,7 +9146,7 @@ async function giveRoutingHubGift(item) {
     const { result, state } = await postJson('/api/conversation/gift', { item_id: item.item_id });
     currentRuntimeState = state ?? currentRuntimeState;
     currentInventory = result.inventory;
-    giftGivenConversationId = routingHubConversationId;
+    reflectConversationGift({ conversationId: routingHubConversationId, given: true });
     await revealRoutingHubGift(result);
     showEconomyMessage(conversationGiftEffectMessage(result));
     await refresh().catch(reportError);
@@ -9881,11 +9773,11 @@ function syncRoutingHubCradleGlobeHaloFromView(view) {
   setRoutingHubCradleGlobeHalo(starCradleHasReadyYield(view));
 }
 
-// Sync the routing hub cradle globe halo from GET /api/star-cradle when the routing hub is shown in routing
-// mode with an active compatible save slot. Never fetches in loop mode or with no save.
+// Sync the routing hub cradle globe halo from GET /api/star-cradle when the routing hub is shown with an active
+// compatible save slot. Never fetches with no save.
 async function syncRoutingHubCradleGlobeHalo() {
   const token = (starCradleGlobeHaloToken += 1);
-  if (currentPlayMode !== 'routing' || !currentActiveSlotId || activeSlotIncompatible) {
+  if (!currentActiveSlotId || activeSlotIncompatible) {
     setRoutingHubCradleGlobeHalo(false);
     return;
   }
@@ -10768,12 +10660,14 @@ let routingHubLibraryView = null;
 // so a double press — or two different actions raced together — never issues a second POST.
 let libraryCollectionActionInFlight = false;
 
-async function fetchLibraryCollection() {
-  const response = await fetch(LIBRARY_COLLECTION_REQUEST_PATH);
-  if (!response.ok) {
-    throw new Error(`library collection fetch failed: HTTP ${response.status}`);
-  }
-  return parseLibraryCollectionEntries(await response.json());
+function fetchLibraryCollection() {
+  return readOfPlaySave(async () => {
+    const response = await fetchApi(LIBRARY_COLLECTION_REQUEST_PATH);
+    if (!response.ok) {
+      throw new Error(`library collection fetch failed: HTTP ${response.status}`);
+    }
+    return parseLibraryCollectionEntries(await response.json());
+  });
 }
 
 // Sync renderer: 収蔵庫 opens straight into a load (no picker — unlike diary). A loading card shows immediately,
@@ -11307,8 +11201,7 @@ function routingHubLibraryLoadingCard() {
 // conversation API (opening / turn / stream). It carries NONE of the hub-specific mechanics (destination
 // judgment, in-turn dispatch, drain-on-exit, week progression): a daytime turn just reveals the reply and
 // commits state. The invariant chat mechanics (reveal queue, at-bottom gate, info drawer, week/moon, status,
-// screen-class flashes) all come from the stage, so nothing is reimplemented and loop / academy / routing
-// stay byte-equivalent. Axis 1 (scope/theme) = the #conversation-day-* selectors + /canonical/conversation_day
+// screen-class flashes) all come from the stage. Axis 1 (scope/theme) = the #conversation-day-* selectors + /canonical/conversation_day
 // assets + a daytime light-motes ambient; axis 2 (conversation type) = the active roster character's persona
 // visual + identity, the five info categories + daytime renderers, and the runtime week.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -11553,7 +11446,7 @@ function renderConversationDayEnemiesInto(bodyEl) {
 // ── 会話中の贈与（渡す）───────────────────────────────────────────────────────
 // The daytime inventory drawer's 渡す affordance hands a gift / 仲間強化薬 to the current conversation partner
 // over POST /api/conversation/gift. It is shown only when a gift is actually possible: a routing daytime
-// conversation (currentPlayMode 'routing' — the backend 409s ROUTING_MODE_REQUIRED otherwise) whose partner is a
+// conversation whose partner is a
 // selectable roster character (lina / creature / homunculus are absent from the roster, so this excludes them
 // exactly as the backend's GIFT_ACTOR_NOT_SELECTABLE does), for a deliverable item, and only until one gift has
 // been delivered this conversation (the 1会話1回 gate; the server is the final defense).
@@ -11567,8 +11460,7 @@ function currentDaytimeConversationId() {
 // partner. This is the single actor gate; it excludes the routing persona (lina), creatures, and homunculi
 // because none of them are in the selectable roster.
 function conversationGiftEligibleActor() {
-  return currentPlayMode === 'routing'
-    && selectableCharacters.some((character) => character.character_id === activeCharacterId);
+  return selectableCharacters.some((character) => character.character_id === activeCharacterId);
 }
 
 // True once a gift has been delivered in the current conversation (client mirror of the backend GIFT_ALREADY_GIVEN
@@ -11703,7 +11595,7 @@ async function giveConversationDayGift(item) {
     const { result, state } = await postJson('/api/conversation/gift', { item_id: item.item_id });
     currentRuntimeState = state ?? currentRuntimeState;
     currentInventory = result.inventory;
-    giftGivenConversationId = currentDaytimeConversationId();
+    reflectConversationGift({ conversationId: currentDaytimeConversationId(), given: true });
     await revealConversationDayGift(result);
     reactionRevealed = true;
     showEconomyMessage(conversationGiftEffectMessage(result));
@@ -12215,9 +12107,9 @@ function conversationDayDiaryEntry(entry) {
   return block;
 }
 
-// The daytime screen's week. Its conversations run inside the week's action (after the routing dispatch / loop week
-// start), so the week is elapsed_weeks itself; a graduation ending conversation is the graduation week (routing holds
-// it in the guide week before any dispatch, loop after its week start). Missing / invalid elapsed_weeks throws.
+// The daytime screen's week. Its conversations run inside the week's action (after the routing dispatch),
+// so the week is elapsed_weeks itself; a graduation ending conversation is the graduation week (held
+// in the guide week before any dispatch). Missing / invalid elapsed_weeks throws.
 function conversationDayDisplayedWeek() {
   const elapsedWeeks = currentRuntimeState?.elapsed_weeks;
   if (isRoutingGraduationEndingConversation()) return conversationStageGraduationWeek(elapsedWeeks, CONVERSATION_DAY_TOTAL_WEEKS);
@@ -12516,8 +12408,18 @@ function stageMoveDestination(stageMove) {
   return { ...location, visible_situation: stageMove.to_visible_situation };
 }
 
-// Open the daytime stage-detail popup (same information items as the legacy screen's stage detail — 舞台名 +
-// 舞台画像 + visible_situation — in the daytime style). Toggled via the hidden attribute under the id-scoped
+// The turn that moved the stage has been written: the held field says where the player is now, so a screen drawn before
+// /api/field answers shows the destination, and an /api/field asked for before the move is not used (createPlayRead).
+function holdMovedStage(destination) {
+  currentField = {
+    ...currentField,
+    state: { ...currentField.state, current_location_id: destination.id, current_location_visible_situation: destination.visible_situation },
+    current_location: destination
+  };
+}
+
+// Open the daytime stage-detail popup (舞台名 + 舞台画像 +
+// visible_situation, in the daytime style). Toggled via the hidden attribute under the id-scoped
 // [hidden] guard, closed by its close button + backdrop, exactly like the info drawer. Fail-fast, no
 // placeholder: a missing stage / 舞台名 / background art (conversationDayResolvedStage) or a missing stage
 // description (visible_situation) is broken state, surfaced explicitly.
@@ -12604,7 +12506,7 @@ function closeConversationDayStagePopup() {
 }
 
 // The daytime speaker name (the roster conversation partner) opens a daytime-styled character popup: the
-// partner's 能力値 (magic/ability meters, via the shared renderCharacterParametersInto) + 一枚絵 (standee, via the
+// partner's 能力値 (magic/ability meters, via the shared renderParameterGroup) + 一枚絵 (standee, via the
 // shared characterSceneStandeeUrl). The partner is drawn from the selectable roster by the active character id —
 // the daytime screen is a single-partner conversation, so every 相手 bubble is that character, exactly the id the
 // bubble face/name already render. A miss is a real roster desync — fail fast, matching openDungeonCompanionDetail
@@ -12720,19 +12622,17 @@ function conversationStagePlace() {
 // backend completion drain (it raises the drain loading screen itself only if the drain outlasts the pause). A
 // daytime turn still carries no routing destination / in-turn dispatch / week progression — the ③ climax and the
 // destination dispatch of the hub are absent by design.
-async function runConversationDayTurnStream({ playerInput, provider, onStageMove }) {
+// turn (beginTurn) is kept up to date with what has been received. The stream tells that the server has saved the turn at
+// achievement_draining and at its result.
+async function runConversationDayTurnStream({ playerInput, provider, onStageMove, turn }) {
   const endpoint = '/api/conversation/stream';
-  // The daytime turn body, built through routingTurnRequestBody so its hub/errand mutual-exclusion contract
-  // reaches the daytime turn: an ACTIVE ERRAND carries the errand conversation id in body.id (the backend
-  // routes an active-errand turn by it — a missing id 409s ROUTING_ERRAND_CONTEXT_MISMATCH). The daytime screen
-  // never runs a routing hub, so the hub id is never set here; a non-errand daytime turn stays the ordinary
-  // { character_id, player_input, provider } body byte-for-byte, so loop / normal daytime conversations are
-  // unchanged. NO destination / dispatch / drain / week-progression seams (a daytime turn never dispatches).
-  const body = routingTurnRequestBody({ player_input: playerInput, provider });
+  const body = routingTurnRequestBody(conversationDayStage, { player_input: playerInput, provider });
   const baseMessages = [...conversationDayStage.surface.getHistory()];
   const reveal = conversationDayStage.createTurnReveal(baseMessages);
   // 主人公の発話・地の文 も同じ規律に乗せる: enqueue the player's utterance as the first 吹き出し単位.
-  reveal.enqueue(displayMessages([{ role: 'user', content: playerInput }]));
+  const turnMessages = [{ role: 'user', content: playerInput }];
+  reveal.enqueue(displayMessages(turnMessages));
+  turn.heard = [...baseMessages, ...turnMessages];
   let expression = 'neutral';
   let assistantText = '';
   let assistantSegmentCount = 0;
@@ -12753,7 +12653,7 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
   // person emerges again), and only then does the opening reveal. afterStageMove chains those enqueues in order.
   // onStageMove receives the move's own promise, so a failed turn can wait for the move and put the stage back where
   // the player is (runConversationDayConversation).
-  let stageMoveId = null;
+  let movedStage = null;
   let afterStageMove = null;
   const noteLoadingDelta = createLoadingProgressDeltaThrottle();
 
@@ -12765,7 +12665,7 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
   function beginStageMove(stageMove) {
     if (afterStageMove) throw new Error('conversation day stream: a second stage_move in one turn');
     const destination = stageMoveDestination(stageMove);
-    stageMoveId = destination.id;
+    movedStage = destination;
     afterStageMove = (async () => {
       await reveal.drain();
       // A turn that failed before the move began showing never shows it.
@@ -12781,13 +12681,12 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
     ...conversationDayStage.surface.assistantIdentity(),
     content,
     face_emotion_variant_id: `face_${expression}`,
-    expression,
-    __message_index: baseMessages.length + 1
+    expression
   });
 
   function enqueueAssistantSegments(source) {
     if (!source.trim()) return;
-    const segments = displayMessages([assistantMessage(source)]).filter((segment) => (segment.content ?? '').trim());
+    const segments = displayMessages([{ ...assistantMessage(source), __message_index: baseMessages.length + 1 }]).filter((segment) => (segment.content ?? '').trim());
     const fresh = segments.slice(assistantSegmentCount);
     assistantSegmentCount += fresh.length;
     enqueueReveal(fresh);
@@ -12810,6 +12709,7 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
       if (!finalResult && !streamFailed) {
         raiseAchievementDrainPlaceVeil();
         achievementLoadingShown = true;
+        turn.read = true;
       }
     })();
   }
@@ -12830,6 +12730,8 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
       expression = data.expression ?? expression;
       assistantText = data.content ?? assistantText;
       enqueueAssistantSegments(assistantText);
+      turnMessages.push(assistantMessage(assistantText));
+      turn.heard = [...baseMessages, ...turnMessages];
       turnAssistantTexts.push(assistantText);
       assistantText = '';
       assistantSegmentCount = 0;
@@ -12839,6 +12741,8 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
     // ポーズ NOW so the read runs concurrently with that drain instead of serially after the result; the pause
     // raises the drain loading screen itself only if the drain outlasts it (backend 契約・SSE イベント順序は不変).
     if (event === 'achievement_draining') {
+      turn.saved = true;
+      unfinishedExitScreen = 'conversation-day';
       beginAchievementReadingPause();
       notifyAcademyLoadingProgress();
     }
@@ -12848,7 +12752,10 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
     if (event === 'finalization_progress') notifyAcademyLoadingProgress();
     if (event === 'stage_move') beginStageMove(data);
     if (event === 'result') {
+      unfinishedExitScreen = null;
       finalResult = data;
+      turn.saved = true;
+      turn.answered = true;
       notifyAcademyLoadingProgress();
     }
     // PROMPT_PREWARM_FAILED arrives after the turn was written: adopt the written turn like a result (the failure
@@ -12856,6 +12763,8 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
     if (event === 'error') {
       if (data?.error_code !== PROMPT_PREWARM_FAILED_ERROR_CODE) throw createApiError({ url: endpoint, status: 503, payload: data, fallbackText: data?.error ?? '' });
       finalResult = promptPrewarmFailedTurnResult({ url: endpoint, data });
+      turn.saved = true;
+      turn.answered = true;
     }
   }
 
@@ -12869,27 +12778,15 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
       const text = await response.text();
       throw createApiError({ url: endpoint, status: response.status, payload: parseJsonText(text), fallbackText: text });
     }
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
-      const blocks = buffer.split('\n\n');
-      buffer = blocks.pop() ?? '';
-      for (const block of blocks) {
-        if (block.trim()) handleBlock(block);
-      }
-      if (done) break;
-    }
-    if (buffer.trim()) handleBlock(buffer);
+    await readSseBlocks(response, { handleBlock, answered: () => finalResult !== null });
     if (!finalResult) throw new Error('conversation day stream ended without a final result');
     // The streamed move and the written move are one move: a result carrying a stage_move the stream never announced
     // (or announcing another destination) is a broken backend contract.
-    if ((finalResult.stage_move?.to_location_id ?? null) !== stageMoveId) {
-      throw new Error(`conversation day stream: stage_move event / result mismatch (event=${stageMoveId}, result=${finalResult.stage_move?.to_location_id ?? null})`);
+    if ((finalResult.stage_move?.to_location_id ?? null) !== (movedStage?.id ?? null)) {
+      throw new Error(`conversation day stream: stage_move event / result mismatch (event=${movedStage?.id ?? null}, result=${finalResult.stage_move?.to_location_id ?? null})`);
     }
     await afterStageMove;
+    if (movedStage) holdMovedStage(movedStage);
   } catch (error) {
     // Stop the reveal queue so a failed send's restore is not overwritten by a late paced render, and mark the
     // stream failed so a concurrent 達成読みポーズ (started if achievement_draining had already fired) does not raise
@@ -12935,16 +12832,19 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
 // The daytime end path, shared by the end button and the character-decided cutoff auto-end so both take the
 // identical branch (the branch lives here once, not duplicated in the click handler). An ACTIVE ERRAND ends
 // through the routing drain-on-exit (endRoutingConversation → /api/conversation/end drain →
-// navigateToPostContentScreen('interaction') = hub return); a non-errand daytime conversation (a loop-mode
-// academy-map character conversation) ends through endConversation (loop finalization + 復帰先: 自室, or the
-// graduation title route). options flow to endConversation so the auto-end can end during its own still-in-flight
+// returnToRoutingHubFromContent = hub return); a non-errand daytime conversation (an
+// academy-map character conversation) ends through endConversation. options flow to endConversation so the auto-end can end during its own still-in-flight
 // turn (allowDuringInFlight); the errand drain path has no in-flight guard, matching the button's existing errand
 // end.
 function endConversationDay(options = {}) {
   concertHallPlayer.stop();
   closeConversationDayShowcasePopup();
+  conversationDayStage.setStatus('');
   if (isActiveErrandConversation()) {
     return endRoutingConversation();
+  }
+  if (isRoutingGraduationEndingConversation() && graduationOpeningFailure !== null) {
+    return endGraduationAfterFailedOpening(options);
   }
   return endConversation(options);
 }
@@ -12958,9 +12858,9 @@ function endConversationDay(options = {}) {
 // the shared screen's helper does.
 async function autoEndConversationDayAfterFinalReply(result) {
   if (!conversationShouldAutoEnd(result)) return false;
-  setStreamStatus('reflection: auto-ending after final reply');
+  noteClosedGraduation();
   await holdClosingReadingPause(cutoffReadingPauseMs(result));
-  // 学院マップから入った会話では、会話の層の人が光へ溶けて消えてから終える（終えるのボタンと同じ動き。それ以外の会話ではすぐ返る）。
+  // 学園マップから入った会話では、会話の層の人が光へ溶けて消えてから終える（終えるのボタンと同じ動き。それ以外の会話ではすぐ返る）。
   await partnerLeaves();
   await endConversationDay({ allowDuringInFlight: true });
   return true;
@@ -13093,13 +12993,19 @@ function focusConversationDayInputIfContinuing() {
 // /api/field throws instead of keeping the stale field), repaint the frame from it, and move the layer there (the
 // same choreography as an in-turn move; nothing moves if the layer already shows that stage).
 async function returnConversationDayStageToCurrentLocation() {
-  renderField(await getJson('/api/field'));
+  await playReads.field.read();
+  renderField(currentField);
   renderConversationDayStage();
   await stageReturns(conversationDayResolvedStage().id);
 }
 
-// Send a daytime turn. Snapshots history + input before the turn so a transport / API / stream failure
-// restores both instead of stranding an unsent utterance with a cleared input. A failed turn that announced a stage
+// The daytime turn in flight has announced a stage move, so the frame shows the destination before the field says so.
+let conversationDayStageMoveShown = false;
+
+// Send a daytime turn. Snapshots history + input before the turn so a transport / API / stream failure of a turn that is
+// not saved restores both instead of stranding an unsent utterance with a cleared input, and the status line says that
+// it failed (an LM settings failure goes to the settings screen instead). A turn whose answer did not arrive is looked up in
+// the server's record first (settleMissedDayTurn). A failed turn that announced a stage
 // move also puts the stage back where the player is (returnConversationDayStageToCurrentLocation). The player's
 // utterance is not rendered optimistically — the reveal queue reveals it as the first 吹き出し単位, the same 統一出現規律
 // as the partner's reply.
@@ -13114,29 +13020,43 @@ async function runConversationDayConversation() {
   playSe('ui-confirm');
   // 最初の返事を送った: 依頼・研究会の会話の左上に留めた札が退く。
   dismissHeldRoomCard().catch(reportError);
-  const historySnapshot = [...conversationDayStage.surface.getHistory()];
-  const inputSnapshot = input ? input.value : '';
+  let turn = beginTurn([...conversationDayStage.surface.getHistory()]);
+  const inputSnapshot = input.value;
+  // Going on talking after an end that failed: that exit is no longer under way.
+  unfinishedExitScreen = null;
   conversationRequestInFlight = true;
   conversationDayStage.setControlsDisabled(true);
+  conversationDayStage.setStatus('');
   const provider = conversationProvider();
+  const stay = beginConversationOpeningStay(CONVERSATION_DAY_END_SCREENS);
   let stageMoveShown = null;
   try {
-    if (input) {
-      input.value = '';
-      syncBottomAlignedComposerHeight(input);
-    }
+    putComposerTextBack(input, '');
     // ② the player spoke — flare the composer. ① the partner is now responding (glow from turn start, the
     // only in-progress cue; the daytime chat shows no in-progress status text, error banner only).
     conversationDayStage.flashPlayerSpoke();
     conversationDayStage.setResponding(true);
-    const result = await runConversationDayTurnStream({ playerInput, provider, onStageMove: (shown) => { stageMoveShown = shown; } });
+    if (openConversationDayId() === null) {
+      const opened = await readMissedDayOpening(stay.signal);
+      if (opened.status !== 'in_progress') {
+        await leaveEndedConversationDay(opened);
+        return;
+      }
+      adoptConversationDayRecord(opened);
+      graduationOpeningFailure = null;
+      turn = beginTurn([...conversationDayStage.surface.getHistory()]);
+    }
+    const result = await runConversationDayTurnStream({ playerInput, provider, onStageMove: (shown) => {
+      stageMoveShown = shown;
+      conversationDayStageMoveShown = true;
+    }, turn });
     // An achieved errand / study circle turn auto-ended server-side within the turn: consume the completion
     // contract and take the post-content transition before any refresh/repaint touches the closing stage.
     // Errand and study circle are mutually exclusive, so at most one consumes the turn.
     if (await completeErrandFromTurnResult(result)) return;
     if (await completeStudyCircleFromTurnResult(result)) return;
     // A character-decided cutoff (continue_conversation === false) auto-ends after the final reply has revealed,
-    // through the SAME shared daytime end path as the end button (errand → drain-on-exit, loop → finalization);
+    // through the SAME shared daytime end path as the end button (endConversationDay);
     // return before the normal refresh/repaint that would otherwise touch the stage this turn is closing.
     if (await autoEndConversationDayAfterFinalReply(result)) return;
     await refresh();
@@ -13144,72 +13064,370 @@ async function runConversationDayConversation() {
     // freshly-refreshed field so the shown stage always matches the current conversation stage.
     renderConversationDayStage();
     if (result.prompt_prewarm_error) conversationDayStage.setStatus(errorDisplayMessage(result.prompt_prewarm_error), { tone: 'error' });
-  } catch (error) {
+  } catch (turnError) {
+    let error = turnError;
     // The achievement auto-end's wait over the stage's art was already up: it sinks into the night before the daytime
     // screen comes back under it (a settings redirect takes it down on the way to the settings screen instead).
     if (placeVeilWaiting() && settingsRedirectErrorMessage(error) == null) await stopPlaceVeil();
     // A turn that announced a stage move: let the move finish showing before the history comes back, so a person
     // still dissolving does not race the restored stream (the move's own failure surfaces on its own path).
     if (stageMoveShown) await Promise.allSettled([stageMoveShown]);
-    conversationDayStage.surface.setHistory(historySnapshot);
-    conversationDayStage.renderStream(historySnapshot);
-    if (input) {
-      input.value = inputSnapshot;
-      syncBottomAlignedComposerHeight(input);
+    if (!turn.answered && turnMayStand(turnError)) {
+      try {
+        if (openConversationDayId() !== null && await settleMissedDayTurn({ turn, playerInput, inputSnapshot, stay })) return;
+      } catch (failure) {
+        error = failure;
+      }
+      // The player has left the conversation: nothing on the screens moves for this turn any more.
+      if (stay.signal.aborted) {
+        unfinishedExitScreen = null;
+        return;
+      }
     }
+    // A saved turn stays with all its words, and its text does not go back into the input. One that achieved the errand or
+    // the study circle is the conversation's last: only the end stays open, which finishes what this turn's own end left.
+    // Every other failure restores the history and the input.
+    const keptHistory = turn.saved ? turn.heard : turn.base;
+    conversationDayStage.surface.setHistory(keptHistory);
+    conversationDayStage.renderStream(keptHistory);
+    if (unfinishedExitScreen === 'conversation-day') conversationDayAchieved = true;
+    if (!turn.saved) putComposerTextBack(input, inputSnapshot);
     conversationDayStage.setStatus('');
     let stageReturnFailure = null;
     if (stageMoveShown) await returnConversationDayStageToCurrentLocation().catch((failure) => { stageReturnFailure = failure; });
-    if (!handleRuntimeApiError(error, { allowSettingsRedirect: true })) reportConversationError(error);
+    if (!handleRuntimeApiError(error, { allowSettingsRedirect: true })) conversationDayStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
     if (stageReturnFailure) throw stageReturnFailure;
   } finally {
-    conversationRequestInFlight = false;
-    conversationDayStage.setControlsDisabled(false);
+    endConversationOpeningStay(stay);
+    conversationDayStageMoveShown = false;
+    conversationRequestInFlight = routingHubGreetingSend;
+    reopenConversationDayControls();
     conversationDayStage.setResponding(false);
     focusConversationDayInputIfContinuing();
   }
 }
 
-// The daytime opening streams through the shared SSE reveal helper bound to the stage's own surface — the same
-// path the academy-map session opening uses (runOpeningConversationStream) — so the loading screen can hold
+// The record of a daytime conversation whose first line did not arrive here: the conversation the save stands on.
+async function readMissedDayOpening(signal) {
+  const { last_conversation_id: conversationId } = await untilAborted(getJson('/api/state'), signal);
+  if (conversationId === null) throw new Error('the daytime conversation has no first line on the server to go on from');
+  const record = await readConversationRecord(conversationId, signal);
+  if (record.conversation.character_id !== activeCharacterId) {
+    throw new Error(`the save stands on a conversation with ${record.conversation.character_id}, not with ${activeCharacterId}`);
+  }
+  return record;
+}
+
+// The daytime conversation goes on: its history, its gift and the state come from the record.
+function adoptConversationDayRecord(record) {
+  currentRuntimeState = record.state;
+  conversationDayStage.surface.commitState(record);
+  conversationDayStage.renderStream(conversationDayStage.surface.getHistory());
+  reflectConversationGift({ conversationId: record.conversation.id, given: record.conversation.gift_given != null });
+}
+
+// Look a daytime turn whose answer did not arrive up in the server's record, and go on from it: the same contract as the
+// hub's settleMissedHubTurn. The record may stand on another stage, so the stage is put where the player is.
+async function settleMissedDayTurn({ turn, playerInput, inputSnapshot, stay }) {
+  let record;
+  try {
+    record = await readConversationRecord(openConversationDayId(), stay.signal);
+  } catch (failure) {
+    if (!isConversationOpeningLeft(failure)) console.error(failure);
+    return false;
+  }
+  if (record.status !== 'in_progress') {
+    turn.saved = true;
+    conversationDayStage.setResponding(false);
+    await readHeardWords(conversationDayStage, turn, stay.signal);
+    endConversationOpeningStay(stay);
+    await leaveEndedConversationDay(record);
+    return true;
+  }
+  endConversationOpeningStay(stay);
+  if (record.message_count <= turn.base.length) return false;
+  unfinishedExitScreen = null;
+  adoptConversationDayRecord(record);
+  turn.saved = true;
+  turn.heard = conversationDayStage.surface.getHistory();
+  conversationDayStage.setResponding(false);
+  if (!messagesHoldWords(turn.heard, turn.base.length, playerInput)) putComposerTextBack(document.querySelector('#conversation-day-input'), inputSnapshot);
+  if (await autoEndConversationDayAfterFinalReply(record)) return true;
+  await refresh();
+  if (['field', 'event'].includes(screens['conversation-day'].dataset.conversationKind)) await returnConversationDayStageToCurrentLocation();
+  return true;
+}
+
+// The daytime conversation is over, or only its exit is left: the end that names it finishes the exit, or answers the
+// destination and the reward of the finished one, and the return goes on from there. A completed graduation has no end left.
+async function leaveEndedConversationDay(record) {
+  if (record.graduation_ending) {
+    leaveEndedGraduationToTitle(record);
+    return;
+  }
+  conversationDayAchieved = true;
+  await endRoutingConversation();
+}
+
+// The daytime opening streams through the shared SSE reveal helper bound to the stage's own surface, so the loading screen can hold
 // until the opening's first assistant event and release into the daytime screen at stream start.
-async function runConversationDayOpeningStream({ characterId = activeCharacterId, provider, onAssistantStreamStart = null, revealAfter = null }) {
+// An opening on a conversation already under way generates nothing: the server answers with the existing record and no
+// assistant event. That answer is what the loading screen was held for, so it releases the screen the same way, and the
+// whole history is laid out at once on the landing (the stream keeps to its newest line only while it is shown).
+async function runConversationDayOpeningStream({ characterId = activeCharacterId, provider, onAssistantStreamStart = null, revealAfter = null, signal = null }) {
   return runAssistantSseStream({
     surface: conversationDayStage.surface,
     endpoint: '/api/conversation/opening/stream',
     body: { character_id: characterId, provider },
-    statusPrefix: 'opening',
     finalAssistantMode: 'first',
-    refreshAfter: false,
     onAssistantStreamStart,
-    revealAfter
+    revealAfter,
+    signal,
+    adoptUnspokenResult: async (result) => {
+      onAssistantStreamStart?.();
+      await revealAfter;
+      signal?.throwIfAborted();
+      conversationDayStage.surface.commitState(result);
+      conversationDayStage.surface.render(conversationDayStage.surface.getHistory());
+    }
   });
 }
 
-// The daytime opening for the current partner. onAssistantStreamStart fires on the first streamed token so the
-// loading screen releases at stream start; a non-streaming provider has no first token, so it signals stream
-// start immediately and falls back to the ordinary (/api/conversation/opening) cooldown-paced reveal on the
-// stage surface (byte-equivalent to the prior non-streamed opening for that provider).
+// Only the reception of a request broke off: the server answered no failure, so what it did is still unknown here.
+function isReceptionCut(error) {
+  return !Number.isInteger(error?.statusCode);
+}
+
+// The screens a daytime opening is asked for on: the loading screen before the daytime screen, and the daytime screen.
+const CONVERSATION_DAY_OPENING_SCREENS = new Set(['academy-loading', 'conversation-day']);
+
+// How long the takeover waits before it asks for the opening again while the server is still at work on it.
+const CONVERSATION_OPENING_RETRY_MS = 1000;
+
+// The player left the screens of a conversation's opening or end before it was answered: nothing is asked or shown for it
+// any more.
+class ConversationOpeningLeft extends Error {
+  constructor() {
+    super('the screens of the conversation request were left before it was answered');
+  }
+}
+
+function isConversationOpeningLeft(error) {
+  return error instanceof ConversationOpeningLeft;
+}
+
+// Watch the screens an opening is asked for on, from the asking until endConversationOpeningStay: signal aborts with
+// ConversationOpeningLeft once showScreen shows another screen.
+function beginConversationOpeningStay(screenNames) {
+  const controller = new AbortController();
+  conversationOpeningStay = {
+    screens: screenNames,
+    signal: controller.signal,
+    abort: () => controller.abort(new ConversationOpeningLeft())
+  };
+  return conversationOpeningStay;
+}
+
+function endConversationOpeningStay(stay) {
+  if (conversationOpeningStay === stay) conversationOpeningStay = null;
+}
+
+// Settle with the promise, or reject as soon as the signal aborts.
+function untilAborted(promise, signal) {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) {
+      abort();
+      return;
+    }
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
+// Ask for an opening again (ask) after its reception broke off: at intervals while the server is still at work on it.
+async function askForCutOpeningAgain(ask, signal) {
+  while (true) {
+    try {
+      return await ask();
+    } catch (error) {
+      if (error?.errorCode !== 'CONVERSATION_POST_PROCESSING') throw error;
+    }
+    await untilAborted(sleep(CONVERSATION_OPENING_RETRY_MS), signal);
+  }
+}
+
+// Ask for the start of a room's content (ask) on screenNames. ask gets null the first time and, when it is asked again, the
+// signal that aborts once the player has left. When only the reception breaks off, the same request is sent again: the server
+// answers the start it saved, or starts it when nothing was saved. A first answer that this same start is still being
+// generated (CONVERSATION_POST_PROCESSING) is such a break too: the browser itself sends a request again when its
+// connection closed before any answer, and the page sees only the answer to the second one. A player who has left those screens gets
+// ConversationOpeningLeft instead: nothing more is asked, and a late answer is dropped. A failure after the reception broke
+// off is marked startReceptionCut: the server may still hold the start.
+async function askForStart(ask, screenNames) {
+  const stay = beginConversationOpeningStay(screenNames);
+  try {
+    return await ask(null);
+  } catch (error) {
+    if (!isReceptionCut(error) && error.errorCode !== 'CONVERSATION_POST_PROCESSING') throw error;
+    stay.signal.throwIfAborted();
+    try {
+      return await askForCutOpeningAgain(() => untilAborted(ask(stay.signal), stay.signal), stay.signal);
+    } catch (failure) {
+      throw Object.assign(failure, { startReceptionCut: true });
+    }
+  } finally {
+    endConversationOpeningStay(stay);
+  }
+}
+
+// The screens the end of a daytime conversation, of the hub and of a graduation is asked for on: the waits an end is held
+// under stand on them.
+const CONVERSATION_DAY_END_SCREENS = new Set(['conversation-day']);
+const ROUTING_HUB_END_SCREENS = new Set(['routing-hub', 'academy-loading']);
+const GRADUATION_END_SCREENS = new Set(['conversation-day', 'routing-hub']);
+
+// Ask for the end of a conversation (POST /api/conversation/end) on screenNames. As askForStart does, a reception that
+// breaks off is asked again once, and an answer that this conversation is still being post-processed
+// (CONVERSATION_POST_PROCESSING) is waited out at intervals: the server runs an end only once, and answers one it has
+// finished with the same destination and the same reward. An end sent again while the first one is being written can be refused for the read that
+// raced that write (routing_read_raced_finalize); the write is over in a moment, so a second such refusal in a row is a
+// failure. A player who has left those screens gets ConversationOpeningLeft, also from the first asking: a late answer is
+// dropped.
+async function askForConversationEnd(body, screenNames) {
+  const stay = beginConversationOpeningStay(screenNames);
+  let cut = false;
+  let raced = false;
+  try {
+    while (true) {
+      try {
+        return await untilAborted(postJson('/api/conversation/end', body), stay.signal);
+      } catch (error) {
+        stay.signal.throwIfAborted();
+        if (isReceptionCut(error)) {
+          if (cut) throw error;
+          cut = true;
+          continue;
+        }
+        const racedAgain = raced;
+        raced = error.errorCode === 'routing_read_raced_finalize';
+        if (error.errorCode !== 'CONVERSATION_POST_PROCESSING' && (!raced || racedAgain)) throw error;
+      }
+      await untilAborted(sleep(CONVERSATION_OPENING_RETRY_MS), stay.signal);
+    }
+  } finally {
+    endConversationOpeningStay(stay);
+  }
+}
+
+// Post the start of a conversation that answers its first line in the same response (the errand, the study circle, the
+// atelier), asked for on screenNames.
+async function postConversationStart(url, body, screenNames) {
+  return await askForStart(() => postJson(url, body), screenNames);
+}
+
+// Take over a daytime opening whose reception broke off (cut), from the server's own record of it.
+// A conversation that spent a week first asks for the week back. When it comes back the conversation never started: the cut
+// goes on to the caller marked weekGivenBack, which returns to the hub. When the server refuses because the conversation is
+// saved, the same opening is asked for again and answers it. The week is asked for first because an opening asked for again
+// after a failed event start would generate an ordinary conversation. Any other failure of the return leaves the cut as it is.
+// A graduation spends no week, so its opening is asked for again at once: saved, or generated as the graduation's.
+// While the server is still at work on the opening it is asked for again at intervals. streamStarted: the first words had
+// started, so the daytime screen is shown or about to be; the wait goes on there under the responding light. signal aborts
+// once the player has left, before the cut or during the takeover: nothing more is asked then.
+async function takeOverCutConversationDayOpening({ cut, streamStarted, provider, onAssistantStreamStart, revealAfter, signal }) {
+  signal.throwIfAborted();
+  const graduation = isRoutingGraduationEndingConversation();
+  try {
+    if (streamStarted) {
+      await untilAborted(Promise.resolve(revealAfter), signal);
+      conversationDayStage.setResponding(true);
+    }
+    if (!graduation) {
+      const saved = await untilAborted(givePreEntryWeekBack().then(() => false, (error) => {
+        if (error?.errorCode === 'PRE_ENTRY_RETURN_CONTENT_ENTERED') return true;
+        throw cut;
+      }), signal);
+      if (!saved) throw Object.assign(cut, { weekGivenBack: true });
+    }
+    return await askForCutOpeningAgain(() => runConversationDayOpeningStream({ provider, onAssistantStreamStart, revealAfter, signal }), signal);
+  } finally {
+    conversationDayStage.setResponding(false);
+  }
+}
+
+// The daytime opening for the current partner. onAssistantStreamStart fires on the first streamed token (or on the
+// answer of a conversation already under way) so the loading screen releases at stream start; a non-streaming provider
+// has no first token, so it signals stream start immediately and falls back to the ordinary (/api/conversation/opening)
+// cooldown-paced reveal on the stage surface (byte-equivalent to the prior non-streamed opening for that provider).
 // revealAfter (the passage entries' landing — startConversationDay / openEventConversationDay settle it right after the
 // switch to the daytime screen) holds the first popup of either branch
 // until the daytime screen is shown, so the opening reveals one per cooldown on the visible screen instead of being
 // spent on the hidden screen while the passage arrives. Reception, readiness and the passage are not held.
+// A reception that breaks off is taken over here, before the loading screen gives way to the failure.
 async function ensureConversationDayOpening({ onAssistantStreamStart = null, revealAfter = null } = {}) {
   if (conversationDayStage.surface.getHistory().length > 0) return;
   const provider = conversationProvider();
+  let result;
   if (provider === 'lmstudio') {
-    await runConversationDayOpeningStream({ provider, onAssistantStreamStart, revealAfter });
+    let streamStarted = false;
+    const markStreamStarted = () => {
+      streamStarted = true;
+      onAssistantStreamStart?.();
+    };
+    const stay = beginConversationOpeningStay(CONVERSATION_DAY_OPENING_SCREENS);
+    if (!stay.screens.has(currentActiveScreenName())) stay.abort();
+    try {
+      result = await runConversationDayOpeningStream({ provider, onAssistantStreamStart: markStreamStarted, revealAfter });
+    } catch (error) {
+      if (!isReceptionCut(error)) throw error;
+      result = await takeOverCutConversationDayOpening({ cut: error, streamStarted, provider, onAssistantStreamStart, revealAfter, signal: stay.signal });
+    } finally {
+      endConversationOpeningStay(stay);
+    }
   } else {
     onAssistantStreamStart?.();
-    const result = await postJson('/api/conversation/opening', { character_id: activeCharacterId, provider });
+    result = await postJson('/api/conversation/opening', { character_id: activeCharacterId, provider });
     await revealAfter;
     await revealResultSequentially(conversationDayStage.surface, result);
   }
+  reflectConversationGift({ conversationId: result.conversation.id, given: result.conversation.gift_given != null });
 }
 
-// 昼の会話の種別の印。#conversation-day-screen の data-conversation-kind に、入口ごとの種類を立てる: 学院マップから相手を選んで
-// 入る会話（学院の人・山林の生き物＝startConversationDay）は field、依頼は errand、研究会は study-circle、ホムンクルスは atelier、
-// 出来事は event（学院の人との routing の卒業も出来事として event）。loop の卒業の会話では下ろす。会話の見せ方の層（conversationLayer.*）は印の立った会話の見せ方を一つの形で受け持ち、
+// How the opening of the graduation on the daytime screen failed, or null; every start of a daytime conversation clears
+// it. 'refused': the server answered the failure, so the conversation has no first line and nothing can be sent into it.
+// 'cut': only the reception broke off, so the server may still hold the whole first line; the turn and the end ask the
+// server.
+let graduationOpeningFailure = null;
+
+function noteFailedGraduationOpening(error) {
+  if (!isRoutingGraduationEndingConversation()) return;
+  graduationOpeningFailure = isReceptionCut(error) ? 'cut' : 'refused';
+}
+
+// The opening failed on the daytime screen: the player stays there with the cause on the status line. An LM settings
+// failure goes on to the caller, which decides whether the settings screen opens; so does an opening whose week came back
+// (the caller returns to the hub) and one the player left.
+function settleFailedConversationDayOpening(error) {
+  if (error.weekGivenBack || isConversationOpeningLeft(error)) throw error;
+  noteFailedGraduationOpening(error);
+  conversationDayStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
+  if (settingsRedirectErrorMessage(error) != null) throw error;
+}
+
+// Reopen the daytime controls after a start or a turn. A graduation without its first line, a graduation its partner has
+// closed and an achieved conversation whose end failed keep everything but their end closed.
+function reopenConversationDayControls() {
+  conversationDayStage.setControlsDisabled(false);
+  if (graduationOpeningFailure !== 'refused' && !conversationDayAchieved && !closedGraduation) return;
+  for (const selector of ['#conversation-day-showcase-open', '#conversation-day-send', '#conversation-day-input']) {
+    document.querySelector(selector).disabled = true;
+  }
+}
+
+// 昼の会話の種別の印。#conversation-day-screen の data-conversation-kind に、入口ごとの種類を立てる: 学園マップから相手を選んで
+// 入る会話（学園の人・山林の生き物＝startConversationDay）は field、依頼は errand、研究会は study-circle、ホムンクルスは atelier、
+// 出来事は event（学園の人との routing の卒業も出来事として event）。会話の見せ方の層（conversationLayer.*）は印の立った会話の見せ方を一つの形で受け持ち、
 // 種類ごとに違うのは地にする場所の絵と場所の名だけ（academyFieldReading.conversationStage）。印の無い会話は製品の見た目と振る舞いのまま。
 const CONVERSATION_DAY_KINDS = new Set(['field', 'errand', 'study-circle', 'atelier', 'event']);
 
@@ -13228,7 +13446,8 @@ function markConversationDayKind(kind) {
 // begins, then releases into the daytime screen at the opening's first stream event (racing the full opening so
 // an opening failure surfaces through the loading error path instead of hanging the loading screen — no infinite
 // load). A start that fails on the loader returns to the hub like a failed event start under the academy-map arrival
-// (the failure notice names the academy map; the cause stays on the console). This is the daytime landing for an academy-map character/creature conversation when the persisted
+// (the failure notice names the academy map; the cause stays on the console), and so does one whose week came back after the
+// landing; any other that fails after the landing stays on the daytime screen (settleFailedConversationDayOpening). This is the daytime landing for an academy-map character/creature conversation when the persisted
 // preference is 'day' (the default), and is also the dev entry's start (?initialScreen=conversation-day).
 async function startConversationDay(characterId) {
   if (conversationRequestInFlight) {
@@ -13237,6 +13456,8 @@ async function startConversationDay(characterId) {
   }
   conversationRequestInFlight = true;
   conversationDayStage.setControlsDisabled(true);
+  conversationDayStage.setStatus('');
+  graduationOpeningFailure = null;
   markConversationDayKind('field');
   let openingStreamStartedResolve = null;
   let openingStreamStartedResolved = false;
@@ -13278,20 +13499,21 @@ async function startConversationDay(characterId) {
     // standee): paint it from the freshly-refreshed field on landing, before the opening reveal continues.
     renderConversationDayStage();
     landedOnConversationDay();
-    await openingPromise;
+    await openingPromise.catch(settleFailedConversationDayOpening);
   } catch (error) {
     // Loading-residual defense: a failed daytime conversation start must not strand the player on the loading
     // screen, nor land on a conversation screen with no partner. A non-settings failure still on the loader returns
     // to the hub — opened anew under the stopped passage, because the academy-map visit already ended the hub
     // conversation — then re-raises so the caller's .catch(reportError) logs it once.
-    if (isAcademyLoadingScreenActive() && settingsRedirectErrorMessage(error) == null) {
-      await returnToRoutingHubAfterFailure({ allowDuringInFlight: true, failedArrival: { screen: 'academy-map' }, screen: 'academy-map' });
+    if (isConversationOpeningLeft(error)) return;
+    if ((isAcademyLoadingScreenActive() || error.weekGivenBack) && settingsRedirectErrorMessage(error) == null) {
+      await returnToRoutingHubAfterFailure({ allowDuringInFlight: true, failedArrival: { screen: 'academy-map' }, screen: 'academy-map', weekGivenBack: error.weekGivenBack === true });
     }
     throw error;
   } finally {
     landedOnConversationDay();
-    conversationRequestInFlight = false;
-    conversationDayStage.setControlsDisabled(false);
+    conversationRequestInFlight = routingHubGreetingSend;
+    reopenConversationDayControls();
     focusConversationDayInputIfContinuing();
   }
 }
@@ -13302,8 +13524,8 @@ async function startConversationDay(characterId) {
 // location are preserved (only the presentation screen differs — the event semantics are driven by the backend
 // state + finalization, not by which screen is shown). The stage frame shows the event location's field stage
 // (renderConversationDayStage → the refreshed field), with no event-specific map / placeholder. This is the sole
-// event-conversation landing that the auto-start callers (post-training loop, routing map arrival, new-game intro)
-// reach, directly or through startAcademyConversationSessionFromPendingEvent.
+// event-conversation landing that the auto-start callers (routing map arrival, new-game intro)
+// reach.
 // partnerCharacterId is sent only for an event whose counterpart is chosen from its stage (interaction.partner);
 // the server refuses it on every other event.
 async function startConversationDayFromPendingEvent(flagId, { loadingAlreadyVisible = false, allowDuringInFlight = false, partnerCharacterId = null } = {}) {
@@ -13330,6 +13552,8 @@ async function openEventConversationDay(setUp, { loader }) {
   if (!['own', 'box', 'passage'].includes(loader)) throw new Error(`event conversation: unknown loader ${JSON.stringify(loader)}`);
   conversationRequestInFlight = true;
   conversationDayStage.setControlsDisabled(true);
+  conversationDayStage.setStatus('');
+  graduationOpeningFailure = null;
   markConversationDayKind('event');
   let openingStreamStartedResolve = null;
   let openingStreamStartedResolved = false;
@@ -13389,12 +13613,15 @@ async function openEventConversationDay(setUp, { loader }) {
     }
     renderConversationDayStage();
     landedOnConversationDay();
-    await openingPromise;
+    await openingPromise.catch(settleFailedConversationDayOpening);
   } catch (error) {
     // Loading-residual defense: a failed event conversation start (every loader) must not strand the player on the
     // loading screen. A non-settings failure still on the loader un-strands to conversation-day with the cause on its
-    // status line, then re-raises so the caller's reporter logs.
-    if (isAcademyLoadingScreenActive() && settingsRedirectErrorMessage(error) == null) {
+    // status line, then re-raises so the caller's reporter logs. One whose week came back has no daytime screen to show: the
+    // caller returns to the hub from where it stands.
+    if (isConversationOpeningLeft(error)) return;
+    if (isAcademyLoadingScreenActive() && !error.weekGivenBack && settingsRedirectErrorMessage(error) == null) {
+      noteFailedGraduationOpening(error);
       showScreen('conversation-day');
       conversationDayStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
     }
@@ -13402,7 +13629,7 @@ async function openEventConversationDay(setUp, { loader }) {
   } finally {
     landedOnConversationDay();
     conversationRequestInFlight = false;
-    conversationDayStage.setControlsDisabled(false);
+    reopenConversationDayControls();
     focusConversationDayInputIfContinuing();
   }
 }
@@ -13423,7 +13650,7 @@ function showConversationDayDevScreen() {
 // 三画面は同じ構造の上に、表の中身の並べ方だけを変えて置く: 地は場所の絵を画面いっぱいに敷き（場所の絵の上の待機幕と
 // 同じ destinationArt の画像を cover・center で — 待機中の絵がそのまま画面の地になる）、表の下だけを暗がりで沈め（styles/table-room.css の
 // .table-room-table::before が表の矩形から広げて置く）、左上に場所の名、右上に出るアイコンを置く。調合の分類と錬成室のボタンのアイコンは
-// tableRoomSigils.svg の symbol で、起動時に #table-room-sigil-symbols へコピーして <use> で参照する（ハブの能力アイコンと同じ作法）。
+// tableRoomSigils.svg の symbol で、#table-room-sigil-symbols へコピーして <use> で参照する（ハブの能力アイコンと同じ作法）。
 const TABLE_ROOM_DESTINATIONS = Object.freeze({ 'academy-alchemy': 'alchemy', 'academy-workshop': 'workshop', 'academy-atelier': 'homunculus' });
 for (const [screen, destination] of Object.entries(TABLE_ROOM_DESTINATIONS)) {
   const art = destinationArt(destination);
@@ -13518,7 +13745,7 @@ function tableRoomCell(className) {
 
 // ── Alchemy lab screen (academy-alchemy): the routing "alchemy" (調合) destination lands here ─────────────
 // A routing dispatch to the alchemy destination navigates to #academy-alchemy-screen through the existing
-// loading interstitial (performRoutingTurnDispatch / navigateToPostContentScreen consume the dispatch, the mirror
+// loading interstitial (performRoutingTurnDispatch / navigateToDispatchScreen consume the dispatch, the mirror
 // ROUTING_DISPATCH_SCREENS maps alchemy → academy-alchemy). showScreen fetches the full 56-recipe standing book
 // here. Like the workshop it is a STAY-and-craft screen: selecting an affordable recipe crafts it in one call
 // (POST /api/alchemy/craft — a choice-cost recipe is crafted from the element sigil the player presses in its row),
@@ -13588,7 +13815,8 @@ async function refreshAlchemyScreen({ resetFilter = false } = {}) {
   document.querySelector('#academy-alchemy-recipes').replaceChildren();
   const [payload] = await Promise.all([
     getJson('/api/alchemy'),
-    refreshCraftPins()
+    refreshCraftPins(),
+    readTableRoomSigils()
   ]);
   renderAlchemyBoard(payload);
 }
@@ -13900,7 +14128,7 @@ document.querySelector('#academy-alchemy-exit').addEventListener('click', () => 
 
 // ── Workshop arrival screen (academy-workshop): the routing "workshop" (工房) destination lands here ─────────
 // A routing dispatch to the workshop destination navigates to #academy-workshop-screen through the existing
-// loading interstitial (performRoutingTurnDispatch / navigateToPostContentScreen consume the dispatch, the mirror
+// loading interstitial (performRoutingTurnDispatch / navigateToDispatchScreen consume the dispatch, the mirror
 // ROUTING_DISPATCH_SCREENS maps workshop → academy-workshop). showScreen fetches the full 96-recipe board here.
 // Unlike the alchemy arrival (a single completion that returns to the hub), the workshop is a STAY-and-craft
 // screen: selecting an affordable recipe crafts it in one call (POST /api/workshop/craft — the LLM names the
@@ -13986,7 +14214,8 @@ async function refreshWorkshopScreen({ resetFilter = false } = {}) {
   applyWorkshopMode();
   const [payload] = await Promise.all([
     getJson('/api/workshop'),
-    refreshCraftPins()
+    refreshCraftPins(),
+    readTableRoomSigils()
   ]);
   renderWorkshopBoard(payload);
 }
@@ -14662,7 +14891,7 @@ let concertHallStartInFlight = false;
 let concertHallWayFailed = false;
 // 指南を開いているか（題の三語を押すと全文が開く。新しい語りでは畳んだ姿から始まる）。
 let concertHallGuidanceOpen = false;
-// 楽師へ託す思い出（会話の栞か学院生との記憶を1件）: null か { kind, candidate }。思い出の選び場が開いているか。
+// 楽師へ託す思い出（会話の栞か学園生との記憶を1件）: null か { kind, candidate }。思い出の選び場が開いているか。
 let concertHallPicked = null;
 let concertHallPickerOpen = false;
 
@@ -14722,23 +14951,23 @@ async function refreshConcertHallScreen() {
   concertHallInputOnRefresh.value = '';
   syncBottomAlignedComposerHeight(concertHallInputOnRefresh);
   concertHallNode('#academy-concert-hall-shelf').replaceChildren();
+  const ticket = customBgmOrder.read();
   const [payload, bgmPayload] = await Promise.all([
     getJson('/api/concert-hall'),
     getJson('/api/concert-hall/bgm')
   ]);
-  const validatedBgm = validateCustomBgmPayload(bgmPayload);
-  currentCustomBgm = validatedBgm;
-  renderConcertHallArrival(payload);
+  const selection = validateCustomBgmPayload(bgmPayload);
+  const arrival = validateConcertHallArrivalPayload(payload);
+  // The save changed meanwhile: this shelf is the save before's.
+  if (!customBgmOrder.isCurrent(ticket)) return;
+  if (customBgmOrder.answer(ticket, { selection, pieces: arrival.pieces })) adoptCustomBgm();
+  renderConcertHallArrival(arrival);
 }
 
-function renderConcertHallArrival(payload) {
-  const arrival = validateConcertHallArrivalPayload(payload);
+function renderConcertHallArrival(arrival) {
   concertHallArrival = arrival;
   concertHallExitScreen = arrival.postContentScreen;
   concertHallContentEntered = arrival.contentEntered;
-  currentConcertHallPieces = arrival.pieces;
-  customBgmAvailable = true;
-  renderCustomBgmSetting();
   concertHallNode('#academy-concert-hall-greeting').textContent = arrival.performer.greeting;
   renderConcertHallShelf();
   renderConcertHallMemoryPicker();
@@ -14746,7 +14975,7 @@ function renderConcertHallArrival(payload) {
   syncConcertHallControls();
 }
 
-// ── 託す思い出（会話の栞・学院生との記憶から1件） ──
+// ── 託す思い出（会話の栞・学園生との記憶から1件） ──
 // 書く口の上の「思い出」を押すと選び場が開き、栞と記憶が新しい順に並ぶ。1件を選ぶと「思い出」の札がその由来の名になり、
 // 外すアイコンが添う。候補が1件も無い滞在では札ごと畳む。願いの文と思い出はどちらか片方でも、両方でも奏でてもらえる。
 
@@ -14892,7 +15121,7 @@ function buildConcertHallShelfRow(piece) {
   const isCustomBgm = currentCustomBgm.custom_bgm_piece_id === piece.entry_id;
   bgmButton.dataset.active = isCustomBgm ? 'true' : 'false';
   bgmButton.setAttribute('aria-pressed', isCustomBgm ? 'true' : 'false');
-  dressDaySigilButton(bgmButton, 'bell', isCustomBgm ? '学院の調べから外す' : '学院の調べにする');
+  dressDaySigilButton(bgmButton, 'bell', isCustomBgm ? '学園の調べから外す' : '学園の調べにする');
   const toggleBgm = () => toggleConcertHallCustomBgm(piece.entry_id, bgmButton).catch((error) => reportConcertHallScreenError(error, toggleBgm));
   bgmButton.addEventListener('click', toggleBgm);
   item.append(button, bgmButton);
@@ -15060,13 +15289,12 @@ async function landConcertHallDone({ piece }) {
   concertHallContentEntered = true;
   concertHallStagePiece = piece;
   concertHallMachine.transition('narrated');
+  const ticket = customBgmOrder.read();
   const arrival = validateConcertHallArrivalPayload(await getJson('/api/concert-hall'));
   concertHallArrival = arrival;
   concertHallExitScreen = arrival.postContentScreen;
   concertHallContentEntered = arrival.contentEntered;
-  currentConcertHallPieces = arrival.pieces;
-  customBgmAvailable = true;
-  renderCustomBgmSetting();
+  if (customBgmOrder.answer(ticket, { pieces: arrival.pieces })) adoptCustomBgm();
   renderConcertHallMemoryPicker();
   renderConcertHallNarrationCards();
   concertHallNode('#academy-concert-hall-perform').hidden = false;
@@ -15911,11 +16139,14 @@ async function playStarJourneyPiece(entryId) {
     starJourneyPlaybackPhase = 'playing';
     syncStarJourneyPieceRows();
   } catch (error) {
-    if (current()) {
-      starJourneyPlaybackEntryId = null;
-      starJourneyPlaybackPhase = null;
-      syncStarJourneyPieceRows();
+    // The piece was already stopped (another page, or the screen was left): nothing on screen waits for it.
+    if (!current()) {
+      console.error(error);
+      return;
     }
+    starJourneyPlaybackEntryId = null;
+    starJourneyPlaybackPhase = null;
+    syncStarJourneyPieceRows();
     throw error;
   }
 }
@@ -15930,7 +16161,7 @@ function toggleStarJourneyPiece(entryId) {
     showProcessingToast();
     return;
   }
-  playStarJourneyPiece(entryId).catch(reportError);
+  playStarJourneyPiece(entryId).catch((error) => reportJourneyFailure(error, STAR_JOURNEY_PIECE_FAILURE_LINE));
 }
 
 function selectStarJourneyField(field) {
@@ -15983,6 +16214,7 @@ async function openStarJourney(slotId) {
     starJourneySlotId = slotId;
     renderStarJourney(journey);
     starJourneyNode('#star-journey-screen').dataset.slotId = slotId;
+    setJourneyStatus('star-journey', '');
     showScreen('star-journey');
   } finally {
     starJourneyOpenInFlight = false;
@@ -15998,12 +16230,16 @@ starJourneyNode('#star-journey-index').addEventListener('click', (event) => {
 });
 starJourneyNode('#star-journey-back').addEventListener('click', () => {
   playSe('ui-cancel');
-  openLoadScreen({ canResumePlay: slotLoadCanResumePlay }).catch(reportError);
+  openLoadScreen({ canResumePlay: slotLoadCanResumePlay }).catch((error) => {
+    // A repeated press can fail after another one already reached the 足跡の広間: the line would be untrue there.
+    if (screens['star-journey'].classList.contains('active')) reportJourneyFailure(error, STAR_JOURNEY_RETURN_FAILURE_LINE);
+    else console.error(error);
+  });
 });
 
 // ── Great Library arrival screen (academy-library): the routing "大書庫" (library) destination lands here ────────
 // A routing dispatch to the library destination navigates to #academy-library-screen through the existing loading
-// interstitial (performRoutingTurnDispatch / navigateToPostContentScreen consume the dispatch, the mirror
+// interstitial (performRoutingTurnDispatch / navigateToDispatchScreen consume the dispatch, the mirror
 // ROUTING_DISPATCH_SCREENS maps library → academy-library). The scene itself — the 請求票 on the desk, the lamp that
 // searches the aisle, the books standing in the painted bays, the 見開き with page turns and footnotes, the 蔵書票, the lamps
 // going out — is owned by libraryScreen.js. This file keeps only the destination wiring around it: the arrival GET
@@ -16122,6 +16358,9 @@ const libraryScreen = createLibraryScreen({
 // Single-flight guard for the two LLM-backed atelier actions (synthesize / farewell). A second press before the
 // flag clears hits showProcessingToast.
 let atelierActionInFlight = false;
+// True while the start of this visit's conversation has failed after its reception broke off: the server may hold a
+// conversation the player never got into, so the exit asks the server for the week (returnToRoutingHubBeforeEntry).
+let atelierStartUnanswered = false;
 // The latest validated arrival view (slots / 銘棚 / material picker / max_active / conversation_spent), read by the
 // synthesis form and the slot conversation buttons so the frontend never re-derives max_active or the material total.
 let atelierArrivalView = null;
@@ -16169,6 +16408,7 @@ function reportAtelierScreenError(error) {
 // Enter the room afresh: any standing forge and any dialog are cleared first so a re-entry never re-opens a stale form,
 // then the arrival is fetched and rendered. A failed fetch throws (surfaces on the status line).
 async function refreshAtelierScreen() {
+  atelierStartUnanswered = false;
   dismissAtelierForge();
   setAtelierScreenStatus('');
   closeAtelierSynthesisForm();
@@ -16180,7 +16420,7 @@ async function refreshAtelierScreen() {
 
 // Fetch the arrival envelope and render the slots / 銘棚 / cost / synthesize availability.
 async function loadAtelierArrival() {
-  const payload = await getJson('/api/atelier');
+  const [payload] = await Promise.all([getJson('/api/atelier'), readTableRoomSigils()]);
   const view = validateAtelierArrivalPayload(payload);
   atelierArrivalView = view;
   atelierExitScreen = view.postContentScreen;
@@ -17152,7 +17392,7 @@ async function startAtelierConversation(homunculusId) {
   markConversationDayKind('atelier');
   let payload;
   const readiness = (async () => {
-    payload = await postJson('/api/atelier/conversation/start', { homunculus_id: homunculusId });
+    payload = await postConversationStart('/api/atelier/conversation/start', { homunculus_id: homunculusId }, new Set(['academy-loading']));
     const parsed = validateAtelierConversationStart(payload);
     activeCharacterId = parsed.homunculus.homunculus_id;
     currentRuntimeState = payload.state;
@@ -17175,8 +17415,10 @@ async function startAtelierConversation(homunculusId) {
         passage: { stage: conversationPassageStage('atelier') }
       });
     } catch (error) {
+      if (isConversationOpeningLeft(error)) return;
       if (settingsRedirectErrorMessage(error) == null) {
         showScreen('academy-atelier');
+        atelierStartUnanswered = error.startReceptionCut === true;
         showAtelierFailureNotice();
       }
       throw error;
@@ -17192,13 +17434,14 @@ async function startAtelierConversation(homunculusId) {
 
 // 錬成室を出る: the shared stay-destination exit (exitStayDestination) — before this visit's first synthesis, farewell
 // or conversation the week is given back (looking at the slots and the 銘棚 writes nothing), after one it is spent; a
-// synthesis or farewell in flight, or a conversation start in flight, holds the exit.
+// synthesis or farewell in flight, or a conversation start in flight, holds the exit. After a start left unanswered the
+// server decides whether the week comes back.
 function exitAtelier() {
   return exitStayDestination({
     screen: 'academy-atelier',
     inFlight: atelierActionInFlight || conversationRequestInFlight,
     exitScreen: atelierExitScreen,
-    contentEntered: atelierContentEntered,
+    contentEntered: atelierStartUnanswered ? false : atelierContentEntered,
     beforeLeave: null
   });
 }
@@ -17328,6 +17571,7 @@ const ROOM_CARD_ROOMS = Object.freeze({
     destinationId: 'errand',
     placeName: ERRAND_SCENE_LOCATION_NAME,
     offersUrl: '/api/errand',
+    offersFailedLine: '今は、依頼を読み込めませんでした',
     offersOf: (payload) => payload.errands,
     readOffer: (room, offer) => {
       const clientId = assertRoomCardString(room, offer.client_character_id, 'client_character_id');
@@ -17350,6 +17594,7 @@ const ROOM_CARD_ROOMS = Object.freeze({
     destinationId: 'study_circle',
     placeName: '研究会',
     offersUrl: '/api/study-circle',
+    offersFailedLine: '今は、研究会を読み込めませんでした',
     offersOf: (payload) => payload.offers,
     readOffer: (room, offer) => ({
       startId: assertRoomCardString(room, offer.theme_id, 'theme_id'),
@@ -17390,9 +17635,10 @@ function clearRoomCardsTrouble(room) {
   roomCardsNode(room, 'retry').hidden = true;
 }
 
-// 失敗通知（アイコンと行き先の名）を札の場所に出す。retry は札の要求の失敗のときだけ（札が無いまま止まらないよう、もう一度のアイコンのボタン）。
-function showRoomCardsTrouble(room, { retry }) {
-  writeRoutingFailureNotice(roomCardsNode(room, 'status'), { destinationLabel: roomCardsDestinationLabel(room) });
+// 失敗通知（アイコンと行き先の名と、何ができなかったかの文 line）を出す。場所は札の有無で決まる（room-cards.css の .room-cards-trouble）。
+// retry は札の要求の失敗のときだけ（札が無いまま止まらないよう、もう一度のアイコンのボタン）。
+function showRoomCardsTrouble(room, { line, retry }) {
+  writeRoutingFailureNotice(roomCardsNode(room, 'status'), { destinationLabel: roomCardsDestinationLabel(room), line });
   roomCardsNode(room, 'retry').hidden = !retry;
 }
 
@@ -17467,7 +17713,7 @@ function renderRoomCards(room, payload) {
 }
 
 // 札の部屋に着く（showScreen）。地の絵・場所の名・舞台の光を置き、札を空にして、待機幕の層の下で今週の札を要求する。札と光が揃ったら
-// 待機幕が薄れる。失敗は待機幕が夜へ沈んでから（awaitUnderPlaceVeil が通知経路へ渡す）札の場所に失敗通知ともう一度を出す。設定の画面への
+// 待機幕が薄れる。失敗は待機幕が夜へ沈んでから（awaitUnderPlaceVeil が通知経路へ渡す）画面の中ほどに失敗通知ともう一度を出す。設定の画面への
 // 誘いは待ちごと設定の画面へ去る。
 async function enterRoomCards(room) {
   const screen = screens[room.screen];
@@ -17489,7 +17735,7 @@ async function enterRoomCards(room) {
     })(), { onFailure: 'sink' });
   } catch (error) {
     offers.replaceChildren();
-    if (settingsRedirectErrorMessage(error) == null) showRoomCardsTrouble(room, { retry: true });
+    if (settingsRedirectErrorMessage(error) == null) showRoomCardsTrouble(room, { line: room.offersFailedLine, retry: true });
     return;
   }
   placeVeilArrived();
@@ -17557,13 +17803,15 @@ async function chooseRoomCard(room, card, item) {
     try {
       result = await room.start(card);
     } catch (error) {
-      // 始まりに失敗した: 札を三枚に戻す。設定の画面への誘いはそちらへ、ほかは札の場所に失敗通知（会話の画面へは移らない）。
+      // 始まりを待つあいだに札の部屋を離れた: 札の列には触れない（部屋に着き直せば enterRoomCards が置き直す）。
+      if (isConversationOpeningLeft(error)) return;
+      // 始まりに失敗した: 札を三枚に戻す。設定の画面への誘いはそちらへ、ほかは札の列の上に失敗通知（会話の画面へは移らない）。
       delete item.dataset.chosen;
       delete offers.dataset.step;
       for (const button of offers.querySelectorAll('.room-card-button')) button.disabled = false;
       exit.hidden = false;
       place.textContent = room.placeName;
-      if (!handleRuntimeApiError(error, { allowSettingsRedirect: true })) showRoomCardsTrouble(room, { retry: false });
+      if (!handleRuntimeApiError(error, { allowSettingsRedirect: true })) showRoomCardsTrouble(room, { line: CONVERSATION_START_FAILED_LINE, retry: false });
       throw error;
     }
     // 札の列を、退いた二枚は消えたまま・選んだ札は光を帯びたまま（動きを掛け直さない段 held）会話の画面の同じ場所へ持ち込む。
@@ -17586,7 +17834,7 @@ async function chooseRoomCard(room, card, item) {
 // 状態を採る — 相手は応答の依頼主に結ぶ（id を決め打ちしない）・会話を消してから依頼の会話 id と場面を持つ（昼の会話のターンは
 // この id を運び、舞台の詳細はこの場面を読む）。形が欠けた応答は状態に触れる前に落ちる。
 async function startErrandConversation(errandId) {
-  const result = await postJson('/api/errand/start', { errand_id: errandId });
+  const result = await postConversationStart('/api/errand/start', { errand_id: errandId }, new Set(['academy-errand']));
   if (!result.conversation || typeof result.conversation !== 'object') {
     throw new Error(`errand start: response is missing the conversation (got ${JSON.stringify(result.conversation)})`);
   }
@@ -17625,7 +17873,7 @@ async function startErrandConversation(errandId) {
 // 研究会の始まり（依頼の始まりと同じ形）: POST /api/study-circle/start は会話と最初の言葉を1回で返す。相手は応答の主催に結び、
 // 会話を消してから研究会の会話 id と場面（会の種類の名・集まる所・様子）を持つ。
 async function startStudyCircleConversation(themeId) {
-  const result = await postJson('/api/study-circle/start', { theme_id: themeId });
+  const result = await postConversationStart('/api/study-circle/start', { theme_id: themeId }, new Set(['academy-study-circle']));
   if (!result.conversation || typeof result.conversation !== 'object') {
     throw new Error(`study circle start: response is missing the conversation (got ${JSON.stringify(result.conversation)})`);
   }
@@ -17685,122 +17933,13 @@ for (const room of Object.values(ROOM_CARD_ROOMS)) {
   roomCardsNode(room, 'exit').addEventListener('click', () => leaveRoomCards(room).catch(reportError));
 }
 
-async function editUserMessageAtIndex(messageIndex) {
-  if (conversationRequestInFlight) {
-    showProcessingToast();
-    return;
-  }
-  if (!hasConversationEditItem()) return;
-  const original = messageHistory[messageIndex];
-  if (!original || original.role !== 'user') return;
-  const editedContent = window.prompt('この発言を編集します。編集した発言まで会話を巻き戻し、以降の返答を再生成します。', original.content ?? '');
-  if (editedContent === null) return;
-  const content = editedContent.trim();
-  if (!content || content === (original.content ?? '').trim()) return;
-  if (!window.confirm('この発言より後の会話を破棄して、編集後の内容から再開します。よろしいですか？')) return;
-
-  conversationRequestInFlight = true;
-  setConversationControlsDisabled(true);
-  try {
-    renderMessageStream([
-      ...messageHistory.slice(0, messageIndex),
-      { ...original, content }
-    ]);
-    // The regenerated reply streams like any turn: each utterance is revealed on its assistant_complete, and the
-    // controls stay closed until the result (the end of the turn's post-processing).
-    const result = await runAssistantSseStream({
-      surface: academyChatSurface,
-      endpoint: '/api/conversation/edit-user-message/stream',
-      body: {
-        character_id: activeCharacterId,
-        message_index: messageIndex,
-        content,
-        provider: conversationProvider()
-      },
-      statusPrefix: 'edit',
-      finalAssistantMode: 'last',
-      refreshAfter: false,
-      onStageMove: performStageMoveTransition
-    });
-    await refresh();
-    if (result.prompt_prewarm_error) reportConversationError(result.prompt_prewarm_error);
-  } finally {
-    conversationRequestInFlight = false;
-    setConversationControlsDisabled(false);
-  }
-}
-
-function activeConversationInputElement() {
-  return document.querySelector('#academy-conversation-session-player-input');
-}
-
-async function runConversation() {
-  if (conversationRequestInFlight) {
-    showProcessingToast();
-    return;
-  }
-  const playerInputElement = activeConversationInputElement();
-  const playerInput = playerInputElement.value.trim();
-  if (!playerInput) return;
-  conversationRequestInFlight = true;
-  setConversationControlsDisabled(true);
-  const provider = conversationProvider();
-  try {
-    if (messageHistory.length === 0) await ensureOpeningUtterance();
-    playerInputElement.value = '';
-    renderMessageStream([
-      ...messageHistory,
-      { role: 'user', content: playerInput }
-    ]);
-    setStreamStatus(provider === 'lmstudio' ? 'stream: starting' : 'non-stream: running');
-    if (provider === 'lmstudio') {
-      const result = await runConversationStream({ playerInput, provider, refreshAfter: false });
-      // A decided routing turn was dispatched in-turn by the SSE seam (it already revealed the
-      // send-off and navigated to the destination screen after the queue drained); do not auto-end or
-      // refresh the closed hub.
-      if (isRoutingTurnDispatch(result)) return;
-      if (await autoEndConversationAfterFinalReply(result)) return;
-      await refresh();
-      if (result.prompt_prewarm_error) reportConversationError(result.prompt_prewarm_error);
-      return;
-    }
-    const result = await postJson('/api/conversation', routingTurnRequestBody({ player_input: playerInput, provider: provider }));
-    if (conversationShouldAutoEnd(result) || isRoutingTurnDispatch(result) || isRoutingGraduationHandOff(result)) {
-      await renderConversationResultSequentially(result);
-    } else {
-      renderConversationResult(result, { revealAssistant: true });
-    }
-    setStreamStatus('non-stream: completed');
-    // The non-stream turn never reaches the SSE seam, so consume the same in-turn routing dispatch
-    // here: the send-off is already on screen; dispatch to the destination before the loop auto-end.
-    if (isRoutingTurnDispatch(result)) {
-      await performRoutingTurnDispatch({ result, dispatch: result.routing_dispatch, overSendoff: false });
-      return;
-    }
-    // The non-stream mirror of the graduation guide selection of an academy person (routing phase 2): the 見送り is
-    // already on screen (rendered sequentially above), so open the selected character's graduation event before the
-    // loop auto-end — the same landing the stream path reaches on graduation_guide_draining.
-    if (isRoutingGraduationHandOff(result)) {
-      await startRoutingGraduationEndingFromSelection({ result, loadingAlreadyVisible: false });
-      return;
-    }
-    if (await autoEndConversationAfterFinalReply(result)) return;
-    await refresh();
-  } catch (error) {
-    reportConversationError(error);
-  } finally {
-    conversationRequestInFlight = false;
-    setConversationControlsDisabled(false);
-  }
-}
-
 // Routing conversation end (drain-on-exit): the backend fully drains the pending-finalization queue
 // before this request resolves, so we show the loading screen WHILE that drain runs (readiness = the
 // end request) and only then navigate to the authoritative transition.next_screen — the hub dispatch
 // screen (academy-map/academy-training/academy-dungeon) when routing_dispatch is present, or
 // 'interaction' to return to the hub. The load screen and the transition are serialized with the drain
 // (no post-processing runs in parallel with the transition, and no stall on a cleared conversation
-// screen). We do not hold the loop finalization gate (routing owns its own exit UI).
+// screen).
 async function endRoutingConversation() {
   // How the end waits, read before anything is cleared: a content conversation's end returns over the stage the
   // conversation stood on (an academy-map conversation's stage, not the map's overview) — to the terrace, or for a 錬成室
@@ -17818,8 +17957,6 @@ async function endRoutingConversation() {
   hideRoutingFinalizeBlockedNotice();
   const provider = conversationProvider();
   conversationRequestInFlight = true;
-  setConversationControlsDisabled(true);
-  setStreamStatus('reflection: running');
   // Capture the end-request identity AND the failure-path destination BEFORE clearVisibleConversation()
   // tears down the atelier conversation id / actor. The end request is built from this pre-clear snapshot,
   // never rebuilt from the post-clear mutable globals: a 錬成室 content-return end sends its own homunculus
@@ -17832,8 +17969,9 @@ async function endRoutingConversation() {
   // server-side and goes on to the title gate (the conversationless branch below). Captured pre-clear like hubActive.
   const hubStartFailure = routingHubStartFailure;
   const endingAtelierConversation = isActiveAtelierConversation();
-  const atelierConversationId = endingAtelierConversation ? activeAtelierConversationId : null;
+  const dayConversationId = hubActive || hubStartFailure ? null : openConversationDayId();
   const endActorId = endingAtelierConversation ? activeAtelierActor.character_id : activeCharacterId;
+  const putConversationBack = keepVisibleConversation();
   clearVisibleConversation();
   // endRoutingConversation is the end path for BOTH routing conversations that reach it: the routing hub
   // "今日はここまで" button AND a routing content-stage conversation (its content-return re-opens the hub). They
@@ -17854,15 +17992,17 @@ async function endRoutingConversation() {
   // on its conversation screen (see the catch below).
   const endBody = { character_id: endActorId, provider };
   if (hubActive && !isRoutingGraduationGuideActive()) endBody.wrap_up = 'title';
-  // The 錬成室 content-return end sends its captured conversation id explicitly rather than leaning on the
-  // server's last_conversation_id fallback, so the backend's active-atelier actor/id match is checked
-  // against the real homunculus conversation even if the global actor had drifted.
-  if (endingAtelierConversation) endBody.conversation_id = atelierConversationId;
+  // A content conversation's end names the conversation, so that the server knows it when the end is sent again after it
+  // has finished. A conversation whose first line never arrived here has no id to name.
+  if (dayConversationId !== null) endBody.conversation_id = dayConversationId;
   // The hub end names the hub conversation for the same reason: a conversation post-processing retry that
   // finalizes an older conversation moves the server's last_conversation_id onto it, so the end that the
   // emergency exit re-runs after 「もう一度」 would otherwise resolve to that older conversation.
   if (hubActive) endBody.conversation_id = routingHubConversationId;
-  const endRequest = postJson('/api/conversation/end', endBody);
+  // The graduation guide's hub end and the conversationless hub's end leave nothing to post-process, so neither waits.
+  const wrapsUpHub = endBody.wrap_up === 'title';
+  if (wrapsUpHub || (!hubActive && !hubStartFailure)) unfinishedExitScreen = hubActive ? 'routing-hub' : 'conversation-day';
+  const endRequest = askForConversationEnd(endBody, hubActive || hubStartFailure ? ROUTING_HUB_END_SCREENS : CONVERSATION_DAY_END_SCREENS);
   try {
     // Hold the wait up until the drain-backed request returns (the target is resolved from the response below): over
     // the place (endWait), or on the loading screen.
@@ -17883,9 +18023,10 @@ async function endRoutingConversation() {
     // The drain request resolved. Release the in-flight flag NOW — before the post-response validation +
     // navigation, whose 'interaction' content-return re-enters enterRoutingHub and needs a settled flag —
     // rather than in a finally that would run only after that navigation. The finally below is the
-    // idempotent backstop for the failure path where the request threw before reaching here.
+    // idempotent backstop for the failure path where the request threw before reaching here. The exit itself stays
+    // unfinished until its answer has been checked (clearRoutingHubConversation): an answer that fails the checks puts the
+    // conversation back like a failed request.
     conversationRequestInFlight = false;
-    setConversationControlsDisabled(false);
     writeDebugLog(result);
     if (hubStartFailure) {
       // The conversationless hub's end: the server has no conversation to end and answers with either skip reason
@@ -17955,9 +18096,8 @@ async function endRoutingConversation() {
         await showRoutingWrapUpTitleTransition();
         return;
       }
-      await navigateToPostContentScreen(result.transition?.next_screen, {
+      await navigateToDispatchScreen(dispatchScreen, {
         loadingCopy: routingDispatchLoadingCopy(dispatch),
-        copyKey: result.transition?.loading_copy_key ?? null,
         routingArrival: routingArrivalFromDispatch(dispatch)
       });
       return;
@@ -17970,25 +18110,37 @@ async function endRoutingConversation() {
     if (hubActive) {
       throw new Error(`routing hub end: the response has neither a routing_dispatch nor graduation_guide (finalization_status ${JSON.stringify(result.finalization_status)})`);
     }
-    assertDrainedRoutingFinalization(result.finalization_status);
+    // A conversation whose first line failed is not on the server (no_active_conversation): there was nothing to drain, and
+    // the week it was started in goes back before the hub opens. A week the server keeps is said on the opened hub's status
+    // line; any other failure of the week return throws, and the end can be pressed again. One whose first line only failed to
+    // arrive here is ended without its id too: sent again after it has finished, that end is answered with already_finalized.
+    const unnamedSkip = dayConversationId === null && result.skipped === true ? result.reason : null;
+    const neverOpened = unnamedSkip === 'no_active_conversation';
+    if (!neverOpened && unnamedSkip !== 'already_finalized') assertDrainedRoutingFinalization(result.finalization_status);
+    // The 錬成室 conversation returns to the 錬成室 and every other one to the hub, over the wait raised for it (endWait): a
+    // disagreeing transition fail-fasts rather than landing elsewhere under that wait.
+    const returnScreen = endingAtelierConversation ? 'academy-atelier' : 'interaction';
+    if (result.transition?.next_screen !== returnScreen) {
+      throw new Error(`routing content end: transition screen ${JSON.stringify(result.transition?.next_screen)} is not ${returnScreen}`);
+    }
+    // An achieved conversation is finished by this end when its own end failed or its answer never arrived: its reward line
+    // shows on the hub as well.
+    const achievementReward = result.errand_result?.achieved === true
+      ? readErrandAchievementReward(result.errand_result)
+      : result.study_circle_result?.achieved === true ? readStudyCircleAchievementReward(result.study_circle_result) : null;
     currentRuntimeState = result.state ?? currentRuntimeState;
+    const weekKept = neverOpened && !(await giveUnenteredWeekBack());
     clearRoutingHubConversation();
     if (endingAtelierConversation) {
-      // The 錬成室 conversation returns to the 錬成室 over the wait raised for it (endWait): a disagreeing transition
-      // fail-fasts rather than landing elsewhere under a wait raised for the 錬成室.
-      if (result.transition?.next_screen !== 'academy-atelier') {
-        throw new Error(`atelier conversation end: transition screen ${JSON.stringify(result.transition?.next_screen)} is not academy-atelier`);
-      }
       await returnToAtelierUnderPlaceVeil();
       return;
     }
-    // A content-return is a routing arrival too (strict field refresh, the academy-map arrival); it carries no
-    // dispatch, so it has no destination name.
-    await navigateToPostContentScreen(result.transition?.next_screen, {
-      loadingCopy: null,
-      copyKey: result.transition?.loading_copy_key ?? null,
-      routingArrival: { destinationLabel: null }
-    });
+    routingHubAchievementReward = achievementReward;
+    await returnToRoutingHub({ place: null });
+    // A hub that failed to start already holds its own notice.
+    if (weekKept && isRoutingHubActive()) {
+      routingHubStage.setStatus(errorDisplayMessage(new Error('routing content end: the week of a conversation that never opened was not given back')), { tone: 'error' });
+    }
   } catch (error) {
     // Single defense line over the WHOLE routing end — the drain request AND the post-response validation
     // / navigation: neither may strand the player on the academy-loading screen. A settings-redirect error
@@ -17998,6 +18150,22 @@ async function endRoutingConversation() {
     // on an already-finalized stale end — return to the hub with the cause shown so the loading screen is
     // never terminal. Fail-fast is preserved: the error is surfaced, not swallowed, and no transition is
     // fabricated on a bad response.
+    // A player who has left the screens of the end is not brought back to them.
+    if (isConversationOpeningLeft(error)) {
+      unfinishedExitScreen = null;
+      return;
+    }
+    // An exit that did not come through leaves its conversation where it was, also while the settings screen is up: the
+    // content conversation is put back with its partner, and the hub's wrap-up waits to be run again. A 4xx is a refusal
+    // with nothing written, so it leaves no wrap-up to wait for.
+    const exitUnfinished = unfinishedExitScreen !== null;
+    const wrapUpUnfinished = exitUnfinished && wrapsUpHub && !(error?.statusCode >= 400 && error.statusCode < 500);
+    if (exitUnfinished && !hubActive) {
+      putConversationBack();
+      partnerComesBack();
+    }
+    if (wrapUpUnfinished) showRoutingExitUnfinished(error, endRoutingConversation);
+    else if (hubActive) unfinishedExitScreen = null;
     if (settingsRedirectErrorMessage(error) == null) {
       // A wait over the place sinks into the night before the recovery destination comes up.
       if (placeVeilWaiting()) await stopPlaceVeil();
@@ -18005,17 +18173,17 @@ async function endRoutingConversation() {
       // returns to the routing hub with the cause on the hub status. A content-return end failure (錬成室 /
       // errand / study circle daytime) must NOT eject to the hub — that would surface the pre-content hub
       // history as if it were the live conversation — so it stays on the content conversation screen
-      // (conversation-day) with the cause shown on that screen's status line.
-      // A hub end refused by a blocked post-processing queue shows the emergency exit instead of the cause.
+      // (conversation-day) with the cause shown on that screen's status line and the partner, who left on the end press,
+      // back in it so the end can be pressed again.
+      // A wrap-up whose post-processing failed or is blocked shows the emergency exit instead of the cause.
       if (hubStartFailure) {
         // The conversationless hub's end failed: land on the same hub-start failure landing again (the cause stays on
         // the console).
         console.error(error);
         showRoutingHubStartFailure(hubStartFailure);
-      } else if (hubActive && isPendingFinalizationsBlockedError(error)) {
+      } else if (wrapUpUnfinished) {
         showScreen('routing-hub');
         routingHubStage.setStatus('');
-        showRoutingFinalizeBlockedNotice(endRoutingConversation);
       } else if (hubActive && isRoutingTurnContextMismatchError(error)) {
         leaveStaleRoutingHubToTitle(error);
       } else if (hubActive) {
@@ -18023,20 +18191,20 @@ async function endRoutingConversation() {
         routingHubStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
       } else {
         showScreen('conversation-day');
+        partnerComesBack();
         conversationDayStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
       }
     }
   } finally {
     // Idempotent backstop: if the request phase threw before the mid-try release above, clear in-flight /
     // controls here. A repeat clear after a successful release is a no-op.
-    conversationRequestInFlight = false;
-    setConversationControlsDisabled(false);
+    conversationRequestInFlight = routingHubGreetingSend;
   }
 }
 
 // The 錬成室 conversation's return to the 錬成室, under the wait over the 錬成室's stage: the routing arrival's strict field
 // refresh runs under the wait, then the 錬成室 shows (its GET /api/atelier re-renders the slots) and the wait fades into
-// it. Like navigateToPostContentScreen, a failed refresh never renders the 錬成室 on a stale field: short of a settings
+// it. A failed refresh never renders the 錬成室 on a stale field: short of a settings
 // redirect, the same wait goes on to the hub (returnToRoutingHubAfterFailure).
 async function returnToAtelierUnderPlaceVeil() {
   const routingArrival = { destinationLabel: null };
@@ -18049,11 +18217,10 @@ async function returnToAtelierUnderPlaceVeil() {
   }
 }
 
-// A routing turn result carries an in-turn dispatch when the play mode is routing and the decided hub
-// turn attached routing_dispatch. The backend only attaches it on a decided routing turn (a loop turn
-// never carries it), so this is naturally routing-gated.
+// A routing turn result carries an in-turn dispatch when the decided hub turn attached routing_dispatch. The backend
+// only attaches it on a decided routing turn.
 function isRoutingTurnDispatch(result) {
-  return currentPlayMode === 'routing' && Boolean(result?.routing_dispatch);
+  return Boolean(result?.routing_dispatch);
 }
 
 // In-turn routing dispatch: a decided routing hub turn carries the send-off utterance plus the
@@ -18063,9 +18230,9 @@ function isRoutingTurnDispatch(result) {
 // (the queue was drained / week progressed server-side, so we never re-apply it), and move to the
 // destination screen. overSendoff (the hub terrace's in-turn send-off) waits over the send-off curtain's night, the
 // destination's art rising from it (raiseSendoffPlaceVeil — already raised when the 見送り読みポーズ outlasted the drain);
-// the other dispatches (the send-off resumed after the blocked post-processing, the non-streamed send-off, the legacy
-// conversation surfaces) wait on the loading interstitial, and one leaving the terrace first sinks it into the night. This is NOT the conversation-end / content-return path
-// (navigateToPostContentScreen): a content destination (academy-map/academy-training/academy-dungeon) never re-opens
+// the other dispatches (the send-off resumed after the blocked post-processing, the non-streamed send-off)
+// wait on the loading interstitial, and one leaving the terrace first sinks it into the night. This is NOT the conversation-end / content-return path:
+// a content destination (academy-map/academy-training/academy-dungeon) never re-opens
 // the hub, and the wrap-up destination ('title') leaves play mode for the title screen.
 async function performRoutingTurnDispatch({ result, dispatch, overSendoff }) {
   if (typeof overSendoff !== 'boolean') throw new Error(`routing dispatch: overSendoff must be a boolean, got ${JSON.stringify(overSendoff)}`);
@@ -18098,8 +18265,8 @@ async function performRoutingTurnDispatch({ result, dispatch, overSendoff }) {
   if (!overSendoff && currentActiveScreenName() === 'routing-hub') await hubTerrace.sinkForLoadingBox();
   if (dispatchScreen === 'academy-map') {
     // A map dispatch satisfies the routing arrival's strict field refresh + placement reroll contract, then
-    // auto-starts a pending event (学院マップを経ずにイベント直行) when one is startable — the same
-    // loading-covered event route the loop 鍛錬→学院マップ path uses.
+    // auto-starts a pending event (学園マップを経ずにイベント直行) when one is startable, under the
+    // loading screen.
     // The originating hub turn is still in-flight, so the event start opts into allowDuringInFlight (the
     // errand achievement auto-end 流儀).
     await arriveAtRoutingAcademyMap({ loadingCopy: routingDispatchLoadingCopy(dispatch), allowDuringInFlight: true, routingArrival: routingArrivalFromDispatch(dispatch), overSendoff });
@@ -18137,121 +18304,153 @@ async function performRoutingTurnDispatch({ result, dispatch, overSendoff }) {
   }
 }
 
+async function autoEndConversationAfterFinalReply(result) {
+  if (!conversationShouldAutoEnd(result)) return false;
+  noteClosedGraduation();
+  await holdClosingReadingPause(cutoffReadingPauseMs(result));
+  await endConversation({ allowDuringInFlight: true });
+  return true;
+}
+
+// Whether the server holds the first line of a graduation whose opening failed here.
+async function graduationOpeningStands() {
+  if (graduationOpeningFailure === 'refused') return false;
+  const { last_conversation_id: conversationId } = await getJson('/api/state');
+  return conversationId !== null;
+}
+
+// End the daytime graduation whose opening failed: one that stands on the server walks its road like any other, one that
+// has no first line is left for the title. The failure belongs to the conversation on the daytime screen, so only that
+// screen's end (endConversationDay) comes here; the terrace's graduation never reads it.
+async function endGraduationAfterFailedOpening({ allowDuringInFlight = false } = {}) {
+  if (conversationRequestInFlight && !allowDuringInFlight) {
+    showProcessingToast();
+    return;
+  }
+  let stands;
+  try {
+    stands = await graduationOpeningStands();
+  } catch (error) {
+    conversationDayStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
+    return;
+  }
+  if (!stands) {
+    leaveUnopenedGraduationToTitle();
+    return;
+  }
+  await endConversation({ allowDuringInFlight });
+}
+
+// The graduation the partner has closed and whose end has not come through: { road }, null otherwise. Only its end is left, so
+// nothing can be said in it, and a failed end leaves it on its screen to be ended again. road is what the graduation road is
+// drawn from, held from its first read: it cannot be read again once the end is done.
+let closedGraduation = null;
+
+function noteClosedGraduation() {
+  if (isRoutingGraduationEndingConversation()) closedGraduation = { road: null };
+}
+
+function dropClosedGraduation() {
+  if (closedGraduation === null) return;
+  closedGraduation = null;
+  document.querySelector('#routing-hub-input').disabled = false;
+}
+
+// The end of a closed graduation failed: its words stay, the failure shows, and the end can be asked for again — by the
+// notice's 「もう一度」 or the end button on the terrace, by the end button on the daytime screen.
+function showClosedGraduationFailure(error, from) {
+  if (from === 'hub') {
+    showRoutingExitUnfinished(error, () => walkGraduationRoadToTitle({ allowDuringInFlight: false }));
+    setRoutingHubControlsDisabled(false);
+    return;
+  }
+  console.error(error);
+  partnerComesBack();
+  reopenConversationDayControls();
+  conversationDayStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
+}
+
+// Leave a graduation the server has already completed for the title.
+function leaveEndedGraduationToTitle(record) {
+  currentRuntimeState = record.state;
+  clearVisibleConversation();
+  clearRoutingHubConversation();
+  document.body.classList.remove('play-mode');
+  showScreen('title');
+}
+
+// Leave a graduation that has no first line for the title. The save stays in its graduation, so loading it begins the
+// opening again.
+function leaveUnopenedGraduationToTitle() {
+  graduationOpeningFailure = null;
+  clearVisibleConversation();
+  document.body.classList.remove('play-mode');
+  showScreen('title');
+}
+
 async function endConversation({ allowDuringInFlight = false } = {}) {
   if (conversationRequestInFlight && !allowDuringInFlight) {
     showProcessingToast();
     return;
   }
-  // Routing conversations end through the hub drain-on-exit, EXCEPT the graduation conversation (routing phase 2:
-  // an academy person's event on the daytime screen, or the 案内人's on the terrace — its end button 今日はここまで and
-  // its auto-end both come here): it takes the shared graduation title route below (graduation-ending-complete →
-  // title, leaving play mode) rather than the hub drain-on-exit. The rest of routing (hub end, content-return end)
-  // still routes to endRoutingConversation.
-  if (currentPlayMode === 'routing' && !isRoutingGraduationEndingConversation()) {
-    await endRoutingConversation();
-    return;
-  }
-  if (currentPlayMode === 'routing') {
+  if (unsettledHubConversationId !== null && unsettledHubConversationId === routingHubConversationId && !routingFinalizeBlockedExit && await settleHubBeforeEnd()) return;
+  // The graduation conversation (routing phase 2: an academy person's event on the daytime screen, or the 案内人's on the
+  // terrace — its end button 今日はここまで and its auto-end both come here) walks the graduation road to the title. Every
+  // other conversation (the hub end, a content conversation's return) ends through the drain-on-exit.
+  if (closedGraduation || isRoutingGraduationEndingConversation()) {
     await walkGraduationRoadToTitle({ allowDuringInFlight });
     return;
   }
-  const provider = conversationProvider();
-  conversationRequestInFlight = true;
-  setConversationControlsDisabled(true);
-  conversationFinalizationInFlight = true;
-  setAcademyMapNavigationDisabled(true);
-  setStreamStatus('reflection: running');
-  clearVisibleConversation();
-  const runningLog = {
-    finalization_status: 'running',
-    character_id: activeCharacterId,
-    state: { ...(currentRuntimeState ?? {}), current_screen: 'academy-room', current_interaction_character_id: null, pending_interaction_context: null }
-  };
-  writeDebugLog(runningLog);
-  const endingConversation = currentRuntimeState?.pending_interaction_context?.event_flag_id === 'event.graduation_ending.ready';
-  let transition = endingConversation
-    ? { next_screen: 'title', loading_copy_key: 'graduation-ending-complete' }
-    : { next_screen: 'academy-room', loading_copy_key: 'academy-room' };
-  const finalization = (async () => {
-    try {
-      const result = await postJson('/api/conversation/end', { character_id: activeCharacterId, provider });
-      // The graduation ending end keeps the loading screen up on this finalization (loadingReadiness = finalization)
-      // while it drains + refreshes, so its two await boundaries (the end POST and the refresh) are observable and
-      // are advanced here. The non-graduation end runs this drain in the background under a resolved-readiness
-      // loader that has already switched away, so it stays deliberately unwired (endingConversation guard) — the
-      // single-JSON manual end is not given fabricated progress.
-      if (endingConversation) notifyAcademyLoadingProgress();
-      writeDebugLog(result);
-      transition = result.transition ?? transition;
-      currentRuntimeState = result.state ?? currentRuntimeState;
-      await refresh();
-      if (endingConversation) notifyAcademyLoadingProgress();
-      if (transition.next_screen === 'title') {
-        document.body.classList.remove('play-mode');
-        // The 案内人's graduation ran on the terrace with the hub conversation id held; the title terminal drops it.
-        clearRoutingHubConversation();
-      } else {
-        ensureAcademyMapCharacterAssignments({ force: true });
-      }
-      setStreamStatus('reflection: completed');
-    } catch (error) {
-      reportError(error);
-    } finally {
-      conversationFinalizationInFlight = false;
-      if (activeConversationFinalizationPromise === finalization) {
-        activeConversationFinalizationPromise = null;
-      }
-      setAcademyMapNavigationDisabled(false);
-    }
-  })();
-  activeConversationFinalizationPromise = finalization;
-  const loadingReadiness = endingConversation ? finalization : Promise.resolve();
-  try {
-    await showAcademyLoadingScreenUntilReady({
-      readiness: loadingReadiness,
-      nextScreen: transition.next_screen,
-      refreshBeforeNextScreen: false,
-      copyKey: transition.loading_copy_key
-    });
-  } finally {
-    conversationRequestInFlight = false;
-    setConversationControlsDisabled(false);
+  // A hub whose exit waits to be run again has one way on: 「今日はここまで」 takes it like 「もう一度」, to where the
+  // exit was going (the graduation guide stays on the hub either way, so its end goes on below).
+  if (isRoutingHubActive() && routingFinalizeBlockedExit && !isRoutingGraduationGuideActive()) {
+    await retryBlockedRoutingFinalizations();
+    return;
   }
+  await endRoutingConversation();
 }
-
 
 // 卒業の会話を終える（POST /api/conversation/end）。卒業の会話は締めず（LM を呼ばず記録も作らない）、サーバはこの要求で卒業の印を
-// 立てる。卒業の終わりで終える要求を送るのはここ一箇所で、会話が終わった時点（星路の材料を読んだ直後）に送る。返す約束は要求が済む
-// （失敗は reportError で通知して済む）と解ける。
+// 立てる。卒業の終わりで終える要求を送るのはここ一箇所で、会話が終わった時点（星路の材料を読んだ直後）に送る。返す accepted は要求の
+// 応答で解けて失敗で棄却され、settled は後の読み直しまで済む（失敗は reportError で通知して済む）と解ける。
 function endGraduationConversation() {
-  const characterId = activeCharacterId;
+  const conversationId = routingHubConversationId ?? openConversationDayId();
+  const endBody = {
+    character_id: activeCharacterId,
+    provider: conversationProvider(),
+    graduation_ending: true,
+    ...(conversationId === null ? {} : { conversation_id: conversationId })
+  };
   conversationFinalizationInFlight = true;
   setAcademyMapNavigationDisabled(true);
-  const finalization = (async () => {
+  const accepted = (async () => {
+    const result = await askForConversationEnd(endBody, GRADUATION_END_SCREENS);
+    writeDebugLog(result);
+    if (result.transition?.next_screen !== 'title') {
+      throw new Error(`graduation end: expected the title transition, got ${JSON.stringify(result.transition)}`);
+    }
+    currentRuntimeState = result.state ?? currentRuntimeState;
+  })();
+  const settled = (async () => {
     try {
-      const result = await postJson('/api/conversation/end', { character_id: characterId, provider: conversationProvider() });
-      writeDebugLog(result);
-      if (result.transition?.next_screen !== 'title') {
-        throw new Error(`graduation end: expected the title transition, got ${JSON.stringify(result.transition)}`);
-      }
-      currentRuntimeState = result.state ?? currentRuntimeState;
+      await accepted;
       await refresh();
     } catch (error) {
-      reportError(error);
+      if (!isConversationOpeningLeft(error)) reportError(error);
     } finally {
       conversationFinalizationInFlight = false;
-      if (activeConversationFinalizationPromise === finalization) activeConversationFinalizationPromise = null;
       setAcademyMapNavigationDisabled(false);
     }
   })();
-  activeConversationFinalizationPromise = finalization;
-  return finalization;
+  return { accepted, settled };
 }
 
-// routing の卒業の終わり（学院の人の昼の会話・案内人のハブ。終えるのボタンと相手が切り上げた自動の終わりの両方がここへ来る）:
+// routing の卒業の終わり（学園の人の昼の会話・案内人のハブ。終えるのボタンと相手が切り上げた自動の終わりの両方がここへ来る）:
 // 最後の一言が残り、場所が暮れて（ハブは沈んで）星路になり、一年に出会った人が現れて終端で相手が迎え、タイトルへ戻る
 // （夜の道行きの層の walkGraduationRoad）。星路の人と最後の一言を読んでから会話を終える（終えたあとは星路を読めない）。星路も終える要求も
 // LM を呼ばない。終える要求は星路と並行して走り、終端の場面で、それが済むのを待ってからタイトルへ移る。「卒業しました。」の箱は出さない。
+// 相手が切り上げた卒業（closedGraduation）は、終える要求の応答を受けてから星路へ入る。材料の読み取りか終える要求が失敗したら、会話の
+// 画面に言葉を残したまま失敗を出し、終わりだけをやり直せるようにする。
 async function walkGraduationRoadToTitle({ allowDuringInFlight }) {
   if (conversationRequestInFlight && !allowDuringInFlight) {
     showProcessingToast();
@@ -18260,14 +18459,31 @@ async function walkGraduationRoadToTitle({ allowDuringInFlight }) {
   const from = screens['routing-hub'].classList.contains('active') ? 'hub' : screens['conversation-day'].classList.contains('active') ? 'day' : null;
   if (from === null) throw new Error(`graduation road: the graduation conversation must be on the daytime screen or the terrace, got ${currentActiveScreenName()}`);
   conversationRequestInFlight = true;
-  setConversationControlsDisabled(true);
+  if (closedGraduation) {
+    if (from === 'hub') {
+      hideRoutingFinalizeBlockedNotice();
+      setRoutingHubControlsDisabled(true);
+    } else {
+      conversationDayStage.setStatus('');
+    }
+  }
   try {
-    const road = await getJson('/api/graduation/road');
-    const ended = endGraduationConversation();
+    let road;
+    let end;
+    try {
+      road = closedGraduation?.road ?? await getJson('/api/graduation/road');
+      if (closedGraduation) closedGraduation.road = road;
+      end = endGraduationConversation();
+      if (closedGraduation) await end.accepted;
+    } catch (error) {
+      if (!closedGraduation) throw error;
+      if (!isConversationOpeningLeft(error)) showClosedGraduationFailure(error, from);
+      return;
+    }
     await metaJourney.walkGraduationRoad({
       road,
       from,
-      ending: () => ended,
+      ending: () => end.settled,
       onDusk: () => {
         graduationRoadMusic = true;
         syncBgmForUiState();
@@ -18277,41 +18493,22 @@ async function walkGraduationRoadToTitle({ allowDuringInFlight }) {
     document.body.classList.remove('play-mode');
     // 案内人の卒業はハブの会話の id を持ったまま進んだので、タイトルの終わりで外す。
     clearRoutingHubConversation();
+    dropClosedGraduation();
     graduationRoadMusic = false;
     showScreen('title');
   } finally {
     graduationRoadMusic = false;
     conversationRequestInFlight = false;
-    setConversationControlsDisabled(false);
   }
 }
 
-// Read the backend-resolved play mode + entry screen from a new-game / load / slots response.
-// The mode wiring is explicit on both sides: an absent field or an unrecognized mode is a
-// fail-fast, never a silent fall-through to the loop route (the backend already fail-fasts on a
-// corrupt/unknown sidecar, so a successful response is loop or routing).
-function resolvePlayModeEntryRoute(result, source) {
-  const mode = result?.active_play_mode?.mode;
-  if (mode !== 'loop' && mode !== 'routing') {
-    throw new Error(`${source}: unexpected active_play_mode.mode ${JSON.stringify(mode)}`);
-  }
-  const postContentScreen = result?.post_content_screen;
-  if (typeof postContentScreen !== 'string' || postContentScreen === '') {
-    throw new Error(`${source}: missing post_content_screen`);
-  }
-  return { mode, postContentScreen };
-}
-
-// Routing entry: open the hub conversation (the routing guide on the lina slot) on the conversation
-// session screen (academy-conversation-session), which shares its stream/renderer with the interaction
-// screen. POST /api/routing/hub/start sets the interaction session and returns the opening (迎え)
-// utterance in one call; it is rendered through the existing conversation UI. The hub-return screen is
-// the conversation session screen too, so every routing-hub entry (the 3 play entries and content
-// return) lands there rather than on the field interaction screen. Routing requires LM Studio, so an
-// LM-config error is surfaced to the settings screen rather than silently degrading to loop.
+// Routing entry: open the hub conversation (the routing guide on the lina slot) on the hub
+// terrace (#routing-hub-screen). POST /api/routing/hub/start sets the interaction session and returns the opening (迎え)
+// utterance in one call. Every routing-hub entry (the 3 play entries and content return) lands there.
+// Routing requires LM Studio, so an LM-config error is surfaced to the settings screen.
 // allowDuringInFlight is the explicit opt-in for the one caller that re-opens the hub from inside a
 // still-in-flight originating turn — the errand achievement auto-end (completeErrandFromTurnResult →
-// navigateToPostContentScreen('interaction')), which runs before its turn's finally clears the flag. It
+// returnToRoutingHubFromContent), which runs before its turn's finally clears the flag. It
 // mirrors endConversationDay({ allowDuringInFlight: true }) for the cutoff auto-end: the transition is
 // permitted by an explicit flag, never by clearing conversationRequestInFlight early. Every other caller
 // (the 3 play entries, training / content return) omits it and keeps the in-flight guard as a re-entry block.
@@ -18451,7 +18648,7 @@ async function enterRoutingHub({ allowDuringInFlight = false, failedArrivalScree
     return null;
   }
   conversationRequestInFlight = true;
-  setConversationControlsDisabled(true);
+  let greeted = false;
   hideRoutingFinalizeBlockedNotice();
   try {
     if (failedArrivalScreen === null) {
@@ -18498,20 +18695,24 @@ async function enterRoutingHub({ allowDuringInFlight = false, failedArrivalScree
     // A return wait shows the hub only once it has held its minimum (and its rise has settled).
     await placeVeilReturnHeld();
     showScreen('routing-hub');
+    routingHubGreeting = createSendGate();
+    unenteredNewGameSlotId = null;
     // 達成の報酬・森のお礼の品の行がある着地は、ハブを出した描画（空の履歴の列）でその行が先にフェードイン表示され、一拍の間を置いて
     // 案内人の迎えが続く。
     if (routingHubAchievementReward !== null || routingHubForestThanks !== null) {
       await sleep(conversationPopupCooldownMs());
     }
     await revealResultSequentially(routingHubStage.surface, result);
-    await Promise.all([refreshPrompt(), refreshRecordStatus()]);
+    if (DEV_ENTRY) await refreshRecordStatus();
+    greeted = true;
     return failedArrivalLabel;
   } catch (error) {
-    if (handleRuntimeApiError(error, { allowSettingsRedirect: true })) return null;
+    if (handleRuntimeApiError(error, { allowSettingsRedirect: true, hubStart: true })) return null;
     throw error;
   } finally {
-    conversationRequestInFlight = false;
-    setConversationControlsDisabled(false);
+    conversationRequestInFlight = routingHubGreetingSend;
+    routingHubGreeting?.settle(greeted);
+    routingHubGreeting = null;
   }
 }
 
@@ -18527,30 +18728,32 @@ const ROUTING_HUB_ENTRY_LOADING_COPY = Object.freeze({
 // Requested routing entry flow (押下→ロード画面→hub 表示): the three routing play entries (new game /
 // slot load / resume) show the academy loading screen while the non-streaming hub start runs, then
 // enterRoutingHub switches to the routing hub screen and reveals the 迎え opening the moment the start
-// resolves — so the entry never looks unresponsive under the still-visible previous screen. This entry
-// wrapper is routing-only; the loop entries keep their direct academy-map/academy-room landing (no
-// loading screen) and stay byte-equivalent. The failure contract is unchanged and the loading screen is
+// resolves — so the entry never looks unresponsive under the still-visible previous screen. The loading screen is
 // never terminal: a settings-redirect hub-start error (LM unset) already left the loading screen for the
 // settings screen inside enterRoutingHub; any other error threw before the hub switch (so the loading
 // screen is still active), so un-strand back to the entry's origin screen — the existing error path —
-// and rethrow. A post-switch failure (already on the hub) leaves the hub screen up, matching the
+// and rethrow. A start skipped because a conversation request is still running (enterRoutingHub shows its toast and
+// returns) goes back to the origin screen too. A post-switch failure (already on the hub) leaves the hub screen up, matching the
 // pre-loading-screen behavior.
 async function enterRoutingHubFromPlayEntry(originScreen) {
-  setAcademyLoadingDestinationCopy(null, { loadingCopy: ROUTING_HUB_ENTRY_LOADING_COPY });
+  setAcademyLoadingCopy(ROUTING_HUB_ENTRY_LOADING_COPY);
   showScreen('academy-loading');
   try {
-    await enterRoutingHub();
-  } catch (error) {
-    if (isPendingFinalizationsBlockedError(error)) {
+    try {
+      await enterRoutingHub();
+    } catch (error) {
+      if (!isPendingFinalizationsBlockedError(error)) throw error;
       console.error(error);
-      showRoutingHubStartFinalizeBlocked({ destinationLabel: null }, () => enterRoutingHubFromPlayEntry(originScreen));
+      // A refused hub start never came to its read of the save, and the hub without a conversation shows the week from it.
+      if (playValuesMissing) await refresh();
+      showRoutingHubStartFinalizeBlocked({ destinationLabel: null, giveWeekBack: null }, () => enterRoutingHubFromPlayEntry(originScreen));
       return;
     }
-    if (document.querySelector('#academy-loading-screen')?.classList.contains('active')) {
-      showScreen(originScreen);
-    }
+  } catch (error) {
+    if (isAcademyLoadingScreenActive()) showScreen(originScreen);
     throw error;
   }
+  if (isAcademyLoadingScreenActive()) showScreen(originScreen);
 }
 
 // ── 帰りの入り口: 行き先から帰る経路（ハブへ・錬成室の会話から錬成室へ）は、どれもここから待機幕に入る ─────────────────────────────
@@ -18587,7 +18790,8 @@ function destinationScreenPlace(screen) {
 // 違う絵のハブへ暗がりを掛けたまま薄れる。failedArrival（routingFailedArrival の { destinationLabel } か { screen }）は着けなかった行き先で、
 // ハブが開けたら失敗通知がその名を出す（{ screen } はハブの開始が答える名で）。ハブの開始が失敗したら会話の無いハブへ着く
 // （openRoutingHubUnderCover）。allowDuringInFlight は依頼・研究会の達成の自動の帰り道が、まだ終わっていない昼のターンの中から渡す。
-async function returnToRoutingHub({ place, allowDuringInFlight = false, failedArrival = null }) {
+// giveWeekBack は失敗からの帰り道が渡す、ハブの開始の前に待機幕の下で週を返す関数（無ければ null）。
+async function returnToRoutingHub({ place, allowDuringInFlight = false, failedArrival = null, giveWeekBack = null }) {
   if (failedArrival !== null && (typeof failedArrival !== 'object' || (!Object.hasOwn(failedArrival, 'screen') && !Object.hasOwn(failedArrival, 'destinationLabel')))) {
     throw new Error(`routing hub return: failedArrival must be null, { screen } or { destinationLabel }, got ${JSON.stringify(failedArrival)}`);
   }
@@ -18596,7 +18800,7 @@ async function returnToRoutingHub({ place, allowDuringInFlight = false, failedAr
   const { opened, failedArrivalLabel } = await openRoutingHubUnderCover({
     allowDuringInFlight,
     failedArrivalScreen,
-    startFailure: { destinationLabel: failedArrival === null || failedArrivalScreen !== null ? null : failedArrival.destinationLabel }
+    startFailure: { destinationLabel: failedArrival === null || failedArrivalScreen !== null ? null : failedArrival.destinationLabel, giveWeekBack }
   });
   if (opened && failedArrival !== null) {
     showRoutingHubFailureNotice({ destinationLabel: failedArrivalScreen === null ? failedArrival.destinationLabel : failedArrivalLabel });
@@ -18612,20 +18816,60 @@ async function returnToRoutingHubFromPlace({ allowDuringInFlight = false } = {})
 }
 
 // The server gives back the week the dispatch spent on a destination whose content was not entered yet, and answers the
-// state it wrote (current_screen 'interaction').
+// state it wrote (current_screen 'interaction'). An answer that arrives after another save was entered is not adopted.
 async function givePreEntryWeekBack() {
+  const save = playSaveSerial;
   const result = await postJson('/api/routing/pre-entry/return', {});
   if (result === null || typeof result !== 'object' || result.state === null || typeof result.state !== 'object') {
     throw new Error(`pre-entry return answered no state: ${JSON.stringify(result)}`);
   }
-  currentRuntimeState = result.state;
+  if (save === playSaveSerial) currentRuntimeState = result.state;
+}
+
+// The refusals of the pre-entry return that leave the week as it is: the content was entered, the next hub already stands on
+// the week, or no departure stands on it.
+const ROUTING_WEEK_KEPT_ERROR_CODES = new Set([
+  'PRE_ENTRY_RETURN_CONTENT_ENTERED',
+  'PRE_ENTRY_RETURN_HUB_STARTED',
+  'PRE_ENTRY_RETURN_PROGRESSION_MISMATCH'
+]);
+
+// Give back the week if its content was not entered, and answer whether it came back. Any refusal but the ones above, and
+// any other failure, throws.
+async function giveUnenteredWeekBack() {
+  try {
+    await givePreEntryWeekBack();
+    return true;
+  } catch (error) {
+    if (ROUTING_WEEK_KEPT_ERROR_CODES.has(error?.errorCode)) return false;
+    throw error;
+  }
+}
+
+// The rooms whose content is one conversation started by its own request (postConversationStart).
+const CONVERSATION_START_ROOM_SCREENS = new Set(['academy-errand', 'academy-study-circle', 'academy-atelier']);
+
+// Break off the conversation the server started but the player never got into, by loading the save in play again: the load
+// clears what the conversation left in progress and keeps its week spent. Left in progress, it would have the next hub's
+// turns and the next visit to the same room refused.
+async function breakOffSavedConversationStart() {
+  if (currentActiveSlotId === null) throw new Error('breaking off a saved conversation start: no save slot is in play');
+  const save = playSaveSerial;
+  const result = await postJson('/api/slots/load', { slot_id: currentActiveSlotId });
+  if (result === null || typeof result !== 'object' || result.state === null || typeof result.state !== 'object') {
+    throw new Error(`/api/slots/load answered no state: ${JSON.stringify(result)}`);
+  }
+  if (save === playSaveSerial) currentRuntimeState = result.state;
 }
 
 // Return to the routing hub from a destination screen before its content was entered (the academy map, the dungeon's
 // preparation, the arena's participate-form selection, the errand / study circle card rooms before a card is taken, the
 // stay destinations before this week's content through exitStayDestination; the lounge's invitation entrance goes through
 // leaveLoungeInvite):
-// the week is given back, then the return entry stands on the destination screen's art while the hub start runs.
+// the week is given back, then the return entry stands on the destination screen's art while the hub start runs. The rooms
+// that start a conversation return all the same when the server refuses because it saved a start whose answer never arrived
+// (breakOffSavedConversationStart): the week stays spent. On the same refusal the dungeon's preparation goes into the run
+// the server saved, and the way back is the run's own.
 async function returnToRoutingHubBeforeEntry(screen) {
   if (routingContentReturnInFlight) {
     showProcessingToast();
@@ -18633,7 +18877,18 @@ async function returnToRoutingHubBeforeEntry(screen) {
   }
   routingContentReturnInFlight = true;
   try {
-    await givePreEntryWeekBack();
+    try {
+      await givePreEntryWeekBack();
+    } catch (error) {
+      if (error?.errorCode !== 'PRE_ENTRY_RETURN_CONTENT_ENTERED') throw error;
+      if (screen === 'academy-dungeon') {
+        await refreshDungeonScreen();
+        if (dungeonRoot.dataset.scene === 'entry') throw error;
+        return;
+      }
+      if (!CONVERSATION_START_ROOM_SCREENS.has(screen)) throw error;
+      await breakOffSavedConversationStart();
+    }
     await returnToRoutingHub({ place: () => destinationScreenPlace(screen) });
   } finally {
     routingContentReturnInFlight = false;
@@ -18675,12 +18930,18 @@ async function exitStayDestination({ screen, inFlight, exitScreen, contentEntere
 
 // Return to the routing hub after a destination's arrival / entry / exit failed: the same return entry, over the art of the
 // destination screen that failed (screen) — or continuing the wait that is up (the send-off's wait the arrival failed under, an
-// entry's wait) — with the failure notice naming the destination (failedArrival).
-async function returnToRoutingHubAfterFailure({ failedArrival, screen, allowDuringInFlight = false }) {
+// entry's wait) — with the failure notice naming the destination (failedArrival). A week whose content was not entered is given
+// back before the hub starts (giveUnenteredWeekBack), unless the failure already brought it back (weekGivenBack).
+async function returnToRoutingHubAfterFailure({ failedArrival, screen, allowDuringInFlight = false, weekGivenBack = false }) {
   if (failedArrival === null || typeof failedArrival !== 'object') {
     throw new Error(`routing hub return after a failure: failedArrival is required, got ${JSON.stringify(failedArrival)}`);
   }
-  await returnToRoutingHub({ place: () => destinationScreenPlace(screen), allowDuringInFlight, failedArrival });
+  await returnToRoutingHub({
+    place: () => destinationScreenPlace(screen),
+    allowDuringInFlight,
+    failedArrival,
+    giveWeekBack: weekGivenBack ? null : giveUnenteredWeekBack
+  });
 }
 
 // Open the hub under the place veil the caller has already raised. A settings-redirect hub-start error already left the veil for
@@ -18688,9 +18949,16 @@ async function returnToRoutingHubAfterFailure({ failedArrival, screen, allowDuri
 // veil is still up), so it lands on the hub without a conversation (showRoutingHubStartFailure) instead of stranding the player
 // under the veil: a return wait holds its minimum and fades into that hub the way it fades into an opened one; the terrace's own
 // retry wait (not a return) first sinks into the night. A post-switch failure (already on the hub) is rethrown to the caller.
+// startFailure.giveWeekBack runs before the hub start; while it has not succeeded the landing keeps it, so the retry never
+// starts the hub on a week that was not given back.
 async function openRoutingHubUnderCover({ allowDuringInFlight, failedArrivalScreen, startFailure }) {
   let failedArrivalLabel;
+  let landing = startFailure;
   try {
+    if (landing.giveWeekBack !== null) {
+      await landing.giveWeekBack();
+      landing = { ...landing, giveWeekBack: null };
+    }
     failedArrivalLabel = await enterRoutingHub({ allowDuringInFlight, failedArrivalScreen });
   } catch (error) {
     if (!placeVeilWaiting()) throw error;
@@ -18698,10 +18966,10 @@ async function openRoutingHubUnderCover({ allowDuringInFlight, failedArrivalScre
     else await placeVeilReturnHeld();
     console.error(error);
     if (isPendingFinalizationsBlockedError(error)) {
-      showRoutingHubStartFinalizeBlocked(startFailure, retryRoutingHubStart);
+      showRoutingHubStartFinalizeBlocked(landing, retryRoutingHubStart);
       return { opened: false, failedArrivalLabel: null };
     }
-    showRoutingHubStartFailure(startFailure);
+    showRoutingHubStartFailure(landing);
     return { opened: false, failedArrivalLabel: null };
   }
   return { opened: isRoutingHubActive(), failedArrivalLabel };
@@ -18787,14 +19055,15 @@ function showRoutingHubFailureNotice(notice) {
 // 工房の「出る」). The landing holds the failure notice with its line, the glyph button that asks for the hub
 // start again (retryRoutingHubStart), a closed send (there is no conversation to send into), and a
 // 「今日はここまで」 that goes on to the title gate (endRoutingConversation's conversationless branch).
-// routingHubStartFailure is the landing's { destinationLabel } while it is up, null otherwise.
-const ROUTING_HUB_START_FAILED_LINE = '今は、会話を始められませんでした';
+// routingHubStartFailure is the landing's { destinationLabel, giveWeekBack } while it is up, null otherwise (giveWeekBack: the
+// week return the hub start still waits for, or null).
+const CONVERSATION_START_FAILED_LINE = '今は、会話を始められませんでした';
 let routingHubStartFailure = null;
 
 function showRoutingHubStartFailure(startFailure) {
   routingHubStartFailure = startFailure;
   showScreen('routing-hub');
-  showRoutingHubFailureNotice({ destinationLabel: startFailure.destinationLabel, line: ROUTING_HUB_START_FAILED_LINE });
+  showRoutingHubFailureNotice({ destinationLabel: startFailure.destinationLabel, line: CONVERSATION_START_FAILED_LINE });
   const retry = document.querySelector('#routing-hub-start-retry');
   retry.hidden = false;
   retry.disabled = false;
@@ -18907,70 +19176,45 @@ function routingDispatchLoadingCopy(dispatch) {
   return { title: `${label}へ向かいます`, status: `見送りを受けて、${label}へ移動しています。` };
 }
 
-// Navigate to a backend-resolved post-content/dispatch screen. The backend's mode-resolved next
-// screen is authoritative: 'interaction' re-opens the hub conversation (the hub-and-spoke return),
-// any other screen is shown through the loading interstitial. A missing/empty next screen
-// fail-fasts rather than falling back to a default screen. allowDuringInFlight is forwarded to the
-// 'interaction' hub re-open for the errand achievement auto-end — the one content-return that runs inside
-// its still-in-flight originating turn; every other caller leaves it false and keeps the in-flight guard.
-// routingArrival ({ destinationLabel } from the dispatch) marks the routing hub dispatch's arrival; null for the
-// loop navigation.
-async function navigateToPostContentScreen(nextScreen, { loadingCopy = null, copyKey = null, routingArrival = null, allowDuringInFlight = false } = {}) {
-  if (typeof nextScreen !== 'string' || nextScreen === '') {
-    throw new Error('post-content navigation: missing next screen');
-  }
-  if (nextScreen === 'interaction') {
-    // The hub return of a content conversation's end continues the return wait its end raised over the stage.
-    await returnToRoutingHub({ place: null, allowDuringInFlight });
+// Land the hub end's dispatch on its destination screen through the loading interstitial. A dispatch is the routing
+// content-arrival contract: it progressed the week server-side, so the server-evaluated field (/api/field) is strictly
+// refreshed under the loading screen before the destination renders (a failed /api/field fail-fasts instead of rendering
+// a stale field). routingArrival ({ destinationLabel }) names the destination for a failed arrival.
+async function navigateToDispatchScreen(nextScreen, { loadingCopy, routingArrival }) {
+  if (nextScreen === 'academy-map') {
+    // The end-button arrival at the academy map: the sibling of the in-turn map dispatch (both funnel a map arrival
+    // into the shared placement-reroll + pending-event-scan helper). The originating turn already released its
+    // in-flight flag before navigating (endRoutingConversation), so the event auto-start needs no allowDuringInFlight
+    // opt-in here.
+    await arriveAtRoutingAcademyMap({ loadingCopy, routingArrival });
     return;
   }
-  if (routingArrival && nextScreen === 'academy-map') {
-    // The routing end-button arrival at the academy map: the sibling of the in-turn map dispatch (both
-    // funnel a map arrival into the shared placement-reroll + pending-event-scan helper). The originating
-    // turn already released its in-flight flag before navigating (endRoutingConversation), so the event
-    // auto-start needs no allowDuringInFlight opt-in here.
-    await arriveAtRoutingAcademyMap({ loadingCopy, copyKey, routingArrival });
-    return;
-  }
-  // The routing arrival is the routing content-arrival contract: a routing dispatch progressed the week
-  // server-side, so strictly refresh the server-evaluated field (/api/field) under the loading screen
-  // before the destination renders (a failed /api/field fail-fasts instead of rendering a stale field). The
-  // loop dungeon exit reuses this navigation for academy-room with no routing arrival, so its transition
-  // stays byte-equivalent (no added refresh, resilient); the routing return to 'interaction' already
-  // refreshes through enterRoutingHub above, and the routing academy-map arrival (placement reroll + pending
-  // event scan) is handled above.
-  const refreshField = routingArrival !== null;
   try {
     await showAcademyLoadingScreenUntilReady({
       readiness: Promise.resolve(),
       nextScreen,
-      refreshBeforeNextScreen: refreshField,
-      strictFieldRefresh: refreshField,
+      refreshBeforeNextScreen: true,
+      strictFieldRefresh: true,
       routingArrival,
-      loadingCopy,
-      copyKey
+      loadingCopy
     });
   } catch (error) {
-    // Only the routing arrival fail-fasts here; the loop/non-routing navigation keeps its original propagation (its
-    // refresh is resilient and never throws). A failed routing field refresh must not render the destination on a
-    // stale field and must not strand the player on the loading screen: reportLoadingError already surfaced it (LM
-    // config errors → settings); otherwise return to the hub with the failure notice naming the destination, opened
-    // anew because the dispatch already ended the hub conversation.
-    if (!refreshField) throw error;
-    if (settingsRedirectErrorMessage(error) == null) await returnToRoutingHubAfterFailure({ allowDuringInFlight, failedArrival: routingArrival, screen: nextScreen });
+    // A failed field refresh must not render the destination on a stale field and must not strand the player on the
+    // loading screen: reportLoadingError already surfaced it (LM config errors → settings); otherwise return to the hub
+    // with the failure notice naming the destination, opened anew because the dispatch already ended the hub conversation.
+    if (settingsRedirectErrorMessage(error) == null) await returnToRoutingHubAfterFailure({ failedArrival: routingArrival, screen: nextScreen });
   }
 }
 
 // Routing academy-map arrival with pending-event auto-start. Both routing dispatch paths funnel a map destination
-// here: the in-turn performRoutingTurnDispatch and the end-button navigateToPostContentScreen. The dispatch already
+// here: the in-turn performRoutingTurnDispatch and the end-button navigateToDispatchScreen. The dispatch already
 // validated the drained finalization and adopted the post-dispatch state upstream; this keeps the loading screen up
 // while it (1) holds the minimum display and STRICTLY refreshes the week-progressed server field (the routing
 // content-arrival contract — a failed /api/field fail-fasts, returns to the hub, never renders a stale
 // field), then (2) fresh-scans pending events over GET /api/event-flags (never from stale client state). A
-// startable pending event — an event flag carrying an interaction location + source character (the predicate the
-// loop 鍛錬→学院マップ route uses), or an interaction location + interaction.partner 'stage_occupant', whose
+// startable pending event — an event flag carrying an interaction location + source character, or an interaction location + interaction.partner 'stage_occupant', whose
 // counterpart is taken from this arrival's rerolled line-up at its stage — keeps the loading screen up and hands off to the loading-aware
-// event start (academy-conversation-session); the academy map is never shown, and its end returns to the hub
+// event start (the daytime conversation screen); the academy map is never shown, and its end returns to the hub
 // through the unchanged routing content-return contract. With no pending event the reroll'd academy map is
 // shown, byte-equivalent to the plain routing arrival. The event scan runs AFTER the strict field refresh so
 // the routing arrival contract is fully satisfied before any divert. A failed field refresh / event scan /
@@ -18981,9 +19225,9 @@ async function navigateToPostContentScreen(nextScreen, { loadingCopy = null, cop
 // leaves it false. overSendoff: the in-turn caller's wait already stands over the send-off curtain (raiseSendoffPlaceVeil),
 // so no loading screen is raised here; a failure goes on to the hub under that wait (the return entry continues it), and a
 // pending event takes over from it with the conversation passage on its own loading screen.
-async function arriveAtRoutingAcademyMap({ loadingCopy = null, copyKey = null, allowDuringInFlight = false, routingArrival, overSendoff = false }) {
+async function arriveAtRoutingAcademyMap({ loadingCopy, allowDuringInFlight = false, routingArrival, overSendoff = false }) {
   if (!overSendoff) {
-    setAcademyLoadingDestinationCopy('academy-map', { copyKey, loadingCopy });
+    setAcademyLoadingCopy(loadingCopy);
     showScreen('academy-loading');
   }
   const minimumDisplay = new Promise((resolve) => setTimeout(resolve, ACADEMY_LOADING_MINIMUM_MS));
@@ -18998,7 +19242,7 @@ async function arriveAtRoutingAcademyMap({ loadingCopy = null, copyKey = null, a
     await minimumDisplay;
     await refresh({ strictField: true });
     notifyAcademyLoadingProgress();
-    const status = await refreshEventFlagStatus();
+    const status = await getJson('/api/event-flags');
     notifyAcademyLoadingProgress();
     autoStartFlag = (status.pending_events ?? []).find((flag) => flag.interaction?.location_id && (flag.character_id || flag.interaction.partner === 'stage_occupant'));
     if (autoStartFlag?.interaction.partner === 'stage_occupant') {
@@ -19038,17 +19282,16 @@ async function arriveAtRoutingAcademyMap({ loadingCopy = null, copyKey = null, a
     // A startable pending event: hand off to the loading-aware event start (opening stream 開始まで loading で覆う) — it
     // takes over the loading screen that is up, or raises its own conversation passage over the wait on the send-off
     // curtain; the academy map is never shown.
-    await startAcademyConversationSessionFromPendingEvent(autoStartFlag.id, { loadingAlreadyVisible: !overSendoff, allowDuringInFlight, partnerCharacterId });
+    await startConversationDayFromPendingEvent(autoStartFlag.id, { loadingAlreadyVisible: !overSendoff, allowDuringInFlight, partnerCharacterId });
   } catch (error) {
     // The event start already surfaced the cause through its own reportLoadingError; for a non-settings-redirect
     // failure return to the hub, opened anew like the failures above (never a silent map drop).
-    if (settingsRedirectErrorMessage(error) == null) await returnToRoutingHubAfterFailure({ allowDuringInFlight, failedArrival: routingArrival, screen: 'academy-map' });
+    if (settingsRedirectErrorMessage(error) == null) await returnToRoutingHubAfterFailure({ allowDuringInFlight, failedArrival: routingArrival, screen: 'academy-map', weekGivenBack: error.weekGivenBack === true });
   }
 }
 
 // ---- routing-mode finalize queue + persona settings (Stage 9b) ----
-// Every function here is routing-only and additive; loop-mode play paths never reach them, so the
-// loop frontend is unchanged. Post-processing is drain-on-exit: every routing exit fully drains the
+// Post-processing is drain-on-exit: every routing exit fully drains the
 // pending-finalization queue server-side before it transitions, so there is no entry pre-drain wait
 // and no background idle drain — only the failed-retry UI (below) touches the queue after an exit.
 
@@ -19080,7 +19323,8 @@ function routingFinalizeNoticeElements() {
 
 function setRoutingHubControlsDisabled(disabled) {
   routingHubStage.setControlsDisabled(disabled);
-  if (routingFinalizeBlockedExit || routingHubStartFailure) document.querySelector('#routing-hub-send').disabled = true;
+  if (routingFinalizeBlockedExit || routingHubStartFailure || closedGraduation) document.querySelector('#routing-hub-send').disabled = true;
+  if (closedGraduation) document.querySelector('#routing-hub-input').disabled = true;
 }
 
 function setRoutingFinalizeNoticeReason(text) {
@@ -19097,6 +19341,15 @@ function showRoutingFinalizeBlockedNotice(resumeExit) {
   retry.disabled = false;
   notice.hidden = false;
   document.querySelector('#routing-hub-send').disabled = true;
+}
+
+// A hub exit that began and did not come through: the notice waits with the exit to run again, and names the reason unless
+// the notice's own line (a blocked queue) or the settings screen (an LM error) already tells it.
+function showRoutingExitUnfinished(error, resumeExit) {
+  console.error(error);
+  showRoutingFinalizeBlockedNotice(resumeExit);
+  if (isPendingFinalizationsBlockedError(error) || settingsRedirectErrorMessage(error) != null) return;
+  setRoutingFinalizeNoticeReason(routingFinalizeRetryFailureMessage(error));
 }
 
 function hideRoutingFinalizeBlockedNotice() {
@@ -19167,10 +19420,11 @@ async function resumeRoutingHubSendoffDispatch() {
   if (!isRoutingHubActive()) throw new Error('routing send-off resume requires the hub conversation');
   const endBody = { character_id: activeCharacterId, conversation_id: routingHubConversationId, provider: conversationProvider() };
   conversationRequestInFlight = true;
+  unfinishedExitScreen = 'routing-hub';
   setRoutingHubControlsDisabled(true);
   try {
     await hubTerrace.sinkForLoadingBox();
-    const endRequest = postJson('/api/conversation/end', endBody);
+    const endRequest = askForConversationEnd(endBody, ROUTING_HUB_END_SCREENS);
     await showAcademyLoadingScreenUntilReady({
       readiness: endRequest,
       nextScreen: null,
@@ -19186,17 +19440,20 @@ async function resumeRoutingHubSendoffDispatch() {
   } catch (error) {
     // A failure before the loading box came up leaves the terrace sunk under the curtain: lift it with the hub.
     hubTerrace.abortSendoff();
-    if (settingsRedirectErrorMessage(error) == null) {
-      if (isRoutingTurnContextMismatchError(error)) {
-        leaveStaleRoutingHubToTitle(error);
-      } else {
+    if (isConversationOpeningLeft(error)) {
+      unfinishedExitScreen = null;
+    } else if (isRoutingTurnContextMismatchError(error)) {
+      leaveStaleRoutingHubToTitle(error);
+    } else if (unfinishedExitScreen === null) {
+      if (settingsRedirectErrorMessage(error) == null) {
         showScreen('routing-hub');
-        if (isPendingFinalizationsBlockedError(error)) {
-          routingHubStage.setStatus('');
-          showRoutingFinalizeBlockedNotice(resumeRoutingHubSendoffDispatch);
-        } else {
-          routingHubStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
-        }
+        routingHubStage.setStatus(errorDisplayMessage(error), { tone: 'error' });
+      }
+    } else {
+      showRoutingExitUnfinished(error, resumeRoutingHubSendoffDispatch);
+      if (settingsRedirectErrorMessage(error) == null) {
+        showScreen('routing-hub');
+        routingHubStage.setStatus('');
       }
     }
   } finally {
@@ -19205,31 +19462,41 @@ async function resumeRoutingHubSendoffDispatch() {
   }
 }
 
+// A save this game can play answers the routing play mode (new game / load / slots). Any other mode is an unsupported
+// save and stops here.
+function assertRoutingPlayMode(result, source) {
+  const mode = result.active_play_mode?.mode;
+  if (mode !== 'routing') throw new Error(`${source}: unsupported play mode ${JSON.stringify(mode)}`);
+}
+
+// The save 「最初から始める」 made whose hub has not been reached yet: pressing it again goes on into this save instead of making
+// another. Deleting it or loading another save forgets it.
+let unenteredNewGameSlotId = null;
+
 async function startNewGame() {
   const startButton = document.querySelector('#start-new-game');
   showTitleActionStatusWait();
   if (startButton) startButton.disabled = true;
   try {
-    const result = await postJson('/api/new-game', {});
-    const route = resolvePlayModeEntryRoute(result, '/api/new-game');
+    await playPartsSettled();
+    const source = unenteredNewGameSlotId === null ? '/api/new-game' : '/api/slots/load';
+    const result = await changePlaySave(async () => {
+      const answer = await postJson(source, unenteredNewGameSlotId === null ? {} : { slot_id: unenteredNewGameSlotId });
+      dropPlayValues();
+      return answer;
+    });
+    if (typeof result.slot?.slot_id !== 'string') throw new Error(`${source}: the answer names no save slot`);
+    unenteredNewGameSlotId = result.slot.slot_id;
+    assertRoutingPlayMode(result, source);
     writeDebugLog(result);
-    academyCompanionLocationId = null;
-    academyMapCharacterAssignments = {};
-    // Entering play resets the routing hub state before refresh()/mode branch: a routing entry
-    // re-adopts it via enterRoutingHub, a loop entry must not inherit a stale hub id (and its actor /
-    // stage / turn-id behavior) from a prior in-run routing session.
+    // Entering play resets the routing hub state: the entry re-adopts it via enterRoutingHub, which also reads the
+    // play values, so a stale hub id (and its actor / stage / turn-id behavior) from a prior in-run session never
+    // carries over.
     clearRoutingHubConversation();
-    await refresh();
     await refreshSaveSlots();
     document.body.classList.add('play-mode');
     setTitleActionStatus('');
-    if (route.mode === 'routing') {
-      await enterRoutingHubFromPlayEntry('title');
-      return;
-    }
-    if (await routeNewGameIntroFromTitle()) return;
-    showScreen('academy-map', { rerollAcademyMap: true });
-    await routePendingEventFromAcademyMap();
+    await enterRoutingHubFromPlayEntry('title');
   } finally {
     if (startButton) startButton.disabled = false;
   }
@@ -19245,11 +19512,18 @@ async function openLoadScreen({ canResumePlay = false } = {}) {
   showScreen('slot-load');
 }
 
-function parseArenaResume(payload, source) {
-  if (typeof payload?.arena_resume !== 'boolean') {
-    throw new Error(`${source}: arena_resume must be a boolean`);
+// The destination screen that resumes this week, from the arena_resume / dungeon_resume pair of a POST /api/slots/load or
+// GET /api/slots response: 'academy-arena', 'academy-dungeon', or null. The screen draws where the week stands by itself when
+// it is shown (refreshArenaScreen / refreshDungeonScreen). At most one of the pair is true.
+function parseWeekResumeScreen(payload, source) {
+  for (const key of ['arena_resume', 'dungeon_resume']) {
+    if (typeof payload?.[key] !== 'boolean') throw new Error(`${source}: ${key} must be a boolean`);
   }
-  return payload.arena_resume;
+  if (payload.arena_resume && payload.dungeon_resume) {
+    throw new Error(`${source}: arena_resume and dungeon_resume must not both be true`);
+  }
+  if (payload.arena_resume) return 'academy-arena';
+  return payload.dungeon_resume ? 'academy-dungeon' : null;
 }
 
 async function loadSpecificSlot(slotId) {
@@ -19257,78 +19531,102 @@ async function loadSpecificSlot(slotId) {
     showProcessingToast();
     return;
   }
-  const result = await postJson('/api/slots/load', { slot_id: slotId });
-  const route = resolvePlayModeEntryRoute(result, '/api/slots/load');
-  const arenaResume = parseArenaResume(result, '/api/slots/load');
+  await playPartsSettled();
+  const result = await changePlaySave(async () => {
+    const answer = await postJson('/api/slots/load', { slot_id: slotId });
+    dropPlayValues();
+    return answer;
+  });
+  if (slotId !== unenteredNewGameSlotId) unenteredNewGameSlotId = null;
+  assertRoutingPlayMode(result, '/api/slots/load');
+  const weekResumeScreen = parseWeekResumeScreen(result, '/api/slots/load');
   writeDebugLog(result);
-  // Loading a slot resets the routing hub state before refresh()/mode branch: a routing slot opens a new
-  // hub conversation and its 迎え through enterRoutingHub (POST /api/routing/hub/start), a loop slot must
-  // not inherit a stale hub id from a prior in-run routing session.
+  // Loading a slot resets the routing hub state: the slot opens a new hub conversation and its
+  // 迎え through enterRoutingHub (POST /api/routing/hub/start), never on a stale hub id from a prior in-run session.
   clearRoutingHubConversation();
-  // A mid-phase-2 graduation slot re-enters the phase-2 conversation in place (the routing 案内人 on the terrace, a
-  // routing / loop candidate in the daytime conversation, never the hub start / academy-room). This never calls
+  // A mid-phase-2 graduation slot re-enters the phase-2 conversation in place (the 案内人 on the terrace, an
+  // academy person in the daytime conversation, never the hub start). This never calls
   // /api/routing/hub/start (the backend 409s an in-flight phase 2 as a defense — the normal path does not reach it).
   const graduationPhase2Reentry = parseGraduationPhase2Reentry(result, '/api/slots/load');
   if (graduationPhase2Reentry) {
     document.body.classList.add('play-mode');
-    await reenterGraduationPhase2(graduationPhase2Reentry, { mode: route.mode });
+    await reenterGraduationPhase2(graduationPhase2Reentry);
     return;
   }
-  await refresh();
+  // The hub entry reads the play values itself, after the hub start has written the week's; the screen of a week to resume
+  // is shown on values read here.
+  if (weekResumeScreen !== null) await refresh();
   await refreshSaveSlots();
   document.body.classList.add('play-mode');
-  if (route.mode === 'routing') {
-    if (arenaResume) {
-      showScreen('academy-arena');
-      return;
-    }
-    await enterRoutingHubFromPlayEntry('slot-load');
+  if (weekResumeScreen !== null) {
+    showScreen(weekResumeScreen);
     return;
   }
-  showScreen('academy-room');
+  await enterRoutingHubFromPlayEntry('slot-load');
 }
 
 async function resumePlayFromSlotLoad() {
   if (!canResumeFromSlotLoad()) return;
+  await playPartsSettled();
+  // Resume does not re-load a slot: the play mode it holds is the one the latest GET /api/slots answered.
+  assertRoutingPlayMode({ active_play_mode: slotLoadActivePlayMode }, '/api/slots');
   document.body.classList.add('play-mode');
-  // Resume does not re-load a slot, so it uses the route stored by the most recent
-  // refreshSaveSlots() (the same call that sets currentActiveSlotId, which canResumeFromSlotLoad
-  // already requires). An absent route is an unexpected state, not loop — fail fast rather than
-  // silently degrading to the loop landing.
-  if (!slotLoadEntryRoute) {
-    throw new Error('resume play: no resolved /api/slots route is available');
-  }
-  // Resuming resets the routing hub state before the mode branch: a routing resume re-adopts it via
-  // enterRoutingHub, a loop resume must not inherit a stale hub id from a prior in-run routing session.
+  // Resuming resets the routing hub state; the resume re-adopts it via enterRoutingHub.
   clearRoutingHubConversation();
   // Resume re-enters an in-flight phase-2 graduation slot the same way an explicit load does, reading the
   // re-entry contract stored from the most recent GET /api/slots (resume has no load response of its own). It
   // re-enters the phase-2 conversation in place and never calls /api/routing/hub/start (the backend 409 defense).
   if (slotLoadGraduationPhase2Reentry) {
-    await reenterGraduationPhase2(slotLoadGraduationPhase2Reentry, { mode: slotLoadEntryRoute.mode });
+    await reenterGraduationPhase2(slotLoadGraduationPhase2Reentry);
     return;
   }
-  if (slotLoadEntryRoute.mode === 'routing') {
-    if (slotLoadArenaResume) {
-      await refresh();
-      showScreen('academy-arena');
-      return;
-    }
-    await enterRoutingHubFromPlayEntry('slot-load');
+  if (slotLoadWeekResumeScreen !== null) {
+    await refresh();
+    showScreen(slotLoadWeekResumeScreen);
     return;
   }
-  showScreen('academy-room');
+  await enterRoutingHubFromPlayEntry('slot-load');
 }
 
+// From the request of a deletion until the list after it has settled, the hall takes nothing else: a press on it is refused
+// before it reaches a button (the hall of the journey layer walks on by itself once its button is pressed), and the memos
+// cannot be written.
+let slotDeletionInFlight = false;
+
+function holdSaveHall(held) {
+  slotDeletionInFlight = held;
+  document.querySelector('#slot-load-list').inert = held;
+}
+
+window.addEventListener('click', (event) => {
+  if (!slotDeletionInFlight || !event.target.closest('#slot-load-screen, .journey-hall')) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
+
 async function deleteSpecificSlot(slotId) {
-  const response = await fetch(`/api/slots/${encodeURIComponent(slotId)}`, { method: 'DELETE' });
-  if (!response.ok) throw new Error(await response.text());
-  const result = await response.json();
-  writeDebugLog(result);
-  // Return to title only when NOTHING is left to act on — no compatible slot AND no degraded card. While a
-  // degraded slot remains, stay on the load screen so consecutive incompatible deletions complete in the UI.
-  const { slots, incompatibleSlots } = await refreshSaveSlots();
-  if (!slots.length && !incompatibleSlots.length) showScreen('title');
+  let failureLine = DELETE_SLOT_FAILURE_LINE;
+  holdSaveHall(true);
+  try {
+    const response = await changePlaySave(async () => {
+      const answer = await fetch(`/api/slots/${encodeURIComponent(slotId)}`, { method: 'DELETE' });
+      if (!answer.ok) throw new Error(await answer.text());
+      if (slotId === currentActiveSlotId) dropPlayValues();
+      return answer;
+    });
+    if (slotId === unenteredNewGameSlotId) unenteredNewGameSlotId = null;
+    failureLine = DELETED_SLOT_LIST_FAILURE_LINE;
+    const result = await response.json();
+    writeDebugLog(result);
+    // Return to title only when NOTHING is left to act on — no compatible slot AND no degraded card. While a
+    // degraded slot remains, stay on the load screen so consecutive incompatible deletions complete in the UI.
+    const list = await refreshSaveSlots();
+    if (list !== null && !list.slots.length && !list.incompatibleSlots.length) showScreen('title');
+  } catch (error) {
+    reportJourneyFailure(error, failureLine);
+  } finally {
+    holdSaveHall(false);
+  }
 }
 
 function isLmStudioRuntimeError(error) {
@@ -19352,24 +19650,78 @@ function settingsRedirectErrorMessage(error) {
   return null;
 }
 
-function handleRuntimeApiError(error, { allowSettingsRedirect = false } = {}) {
+// Settle, the moment an LM error goes to the settings screen, what its 「戻る」 does: open this week's hub when the failed
+// destination's week came back or the error is the hub's own, otherwise the title (the content was entered). An exit that did
+// not come through (unfinishedExitScreen) goes back to its own screen, where it can be run again; its week stays spent. One
+// error can be reported twice on its way out, so the first redirect stands until the settings screen is left. A week return
+// that failed is asked for again by 「戻る」 (leaveSettingsScreen).
+function holdSettingsRedirect({ hubStart }) {
+  if (!currentActiveSlotId || activeSlotIncompatible || settingsRedirect !== null) return;
+  const redirect = { hubOwn: hubStart || isRoutingHubActive(), exitScreen: hubStart ? null : unfinishedExitScreen, opensHub: null, leaving: false };
+  settingsRedirect = redirect;
+  if (redirect.exitScreen !== null) return;
+  redirect.opensHub = settingsRedirectOpensHub(redirect);
+  redirect.opensHub.catch((error) => console.error(error));
+}
+
+// A graduation phase-2 conversation is never left for the hub: its 「戻る」 goes to the title, and the load re-enters it.
+async function settingsRedirectOpensHub({ hubOwn }) {
+  try {
+    return await giveUnenteredWeekBack() || hubOwn;
+  } catch (error) {
+    if (error?.errorCode === 'GRADUATION_PHASE2_IN_FLIGHT') return false;
+    throw error;
+  }
+}
+
+// 設定画面の「戻る」: the title, or, when an LM error brought the player here, what holdSettingsRedirect settled: the screen of the
+// exit that did not come through, or this week's hub.
+async function leaveSettingsScreen() {
+  const redirect = settingsRedirect;
+  if (redirect === null) {
+    showScreen('title');
+    return;
+  }
+  if (redirect.leaving || conversationRequestInFlight) {
+    showProcessingToast();
+    return;
+  }
+  if (redirect.exitScreen !== null) {
+    showScreen(redirect.exitScreen);
+    return;
+  }
+  redirect.leaving = true;
+  let opensHub;
+  try {
+    opensHub = await redirect.opensHub.catch(() => settingsRedirectOpensHub(redirect));
+  } catch (error) {
+    if (settingsRedirect === redirect) showScreen('title');
+    throw error;
+  }
+  if (settingsRedirect !== redirect) return;
+  if (!opensHub) {
+    showScreen('title');
+    return;
+  }
+  // A hub conversation the error interrupted is over; a hub start that failed keeps the rows its landing still has to show.
+  if (isRoutingHubActive()) clearRoutingHubConversation();
+  await enterRoutingHubFromPlayEntry('title');
+}
+
+function handleRuntimeApiError(error, { allowSettingsRedirect = false, hubStart = false } = {}) {
   const message = settingsRedirectErrorMessage(error);
   if (message == null) return false;
-  setStreamStatus(message, { immediate: true, tone: 'error' });
   if (!allowSettingsRedirect) return false;
   showScreen('settings');
+  holdSettingsRedirect({ hubStart });
   selectSettingsCategory('lmstudio');
-  setLmStudioSettingsStatus(message);
-  loadLmStudioSettings()
-    .then(() => setLmStudioSettingsStatus(message))
-    .catch((settingsError) => {
-      setLmStudioSettingsStatus(message);
-      console.error(settingsError);
-    });
+  lmStudioStatusLine.write(message);
+  loadLmStudioSettings({ closingLine: message }).catch((settingsError) => console.error(settingsError));
   return true;
 }
 
 function reportLoadingError(error) {
+  if (isConversationOpeningLeft(error)) return;
   if (handleRuntimeApiError(error, { allowSettingsRedirect: true })) return;
   reportError(error);
 }
@@ -19402,23 +19754,54 @@ function setTitleActionStatus(message, options = {}) {
   else delete status.dataset.tone;
 }
 
+// 広間（セーブを選ぶ）と『星の歩み』の状態の行。広間の行は、夜の道行きの層が広間の場面に写す。
+const JOURNEY_STATUS_LINES = {
+  'slot-load': document.querySelector('#slot-load-status'),
+  'star-journey': starJourneyNode('#star-journey-status')
+};
+
+function setJourneyStatus(screen, message) {
+  const status = JOURNEY_STATUS_LINES[screen];
+  status.textContent = message;
+  status.hidden = message === '';
+}
+
 // The on-screen line for a failure: the player copy of a classified error (the LM settings-redirect codes),
 // otherwise the caller's context line, with the error logged (playerErrorDisplay.js).
 function errorDisplayMessage(error, failureLine) {
   return settingsRedirectErrorMessage(error) ?? playerFailureLine(error, failureLine);
 }
 
-function reportConversationError(error) {
-  const message = errorDisplayMessage(error);
-  setConversationStatus(message, { tone: 'error' });
-  setStreamStatus(message, { immediate: true, tone: 'error' });
-  console.error(error);
+// 門・広間・『星の歩み』の操作の失敗を、いま出ている画面の状態の行に failureLine で出す。
+function reportJourneyFailure(error, failureLine) {
+  reportError(error, { titleFailureLine: failureLine });
+  for (const screen of Object.keys(JOURNEY_STATUS_LINES)) {
+    if (screens[screen].classList.contains('active')) setJourneyStatus(screen, failureLine);
+  }
+}
+
+// 門・広間の入口を一つ走らせる: 失敗は reportJourneyFailure で画面に出し、どう終わっても夜の道行きの層を着いた画面の場面へ戻す。
+function runJourneyEntry(enter, failureLine) {
+  const endEntry = metaJourney.beginEntry();
+  enter().catch((error) => reportJourneyFailure(error, failureLine)).finally(endEntry);
+}
+
+// An entry into play (a new game, a save, the resume) can wait long for its reads, so one started over it is refused.
+let playEntryInFlight = false;
+
+function runPlayEntry(enter, failureLine) {
+  if (playEntryInFlight) {
+    showProcessingToast();
+    return;
+  }
+  playEntryInFlight = true;
+  runJourneyEntry(() => enter().finally(() => { playEntryInFlight = false; }), failureLine);
 }
 
 const TITLE_FAILURE_LINE = '読み込みに失敗しました。';
 
 function reportError(error, { titleFailureLine = TITLE_FAILURE_LINE } = {}) {
-  setStreamStatus('error');
+  if (closedSaveFailures.has(error)) return;
   if (handleRuntimeApiError(error)) return;
   if (document.querySelector('#title-screen')?.classList.contains('active')) {
     setTitleActionStatus(errorDisplayMessage(error, titleFailureLine), { tone: 'error' });
@@ -19430,18 +19813,16 @@ function reportError(error, { titleFailureLine = TITLE_FAILURE_LINE } = {}) {
 document.querySelector('#save-character-description').addEventListener('click', () => saveSelectedCharacterDescription().catch(reportError));
 document.querySelector('#save-world-description').addEventListener('click', () => saveWorldDescription().catch(reportError));
 document.querySelector('#grant-dungeon-materials').addEventListener('click', () => grantDebugDungeonMaterials().catch(reportError));
-document.querySelector('#start-selected-character').addEventListener('click', () => startAcademyConversationSessionFromCompanion(activeCharacterId).catch(reportError));
+document.querySelector('#start-selected-character').addEventListener('click', () => startFieldConversation(activeCharacterId).catch(reportError));
 document.querySelector('#start-field-character-from-detail').addEventListener('click', () => {
   document.querySelector('#field-character-detail-dialog').close();
-  startAcademyConversationSessionFromCompanion(activeCharacterId).catch(reportError);
+  startFieldConversation(activeCharacterId).catch(reportError);
 });
 wirePlayerParameterPresets();
 document.querySelector('#field-current-location-button').addEventListener('click', openFieldLocationDetail);
 document.querySelector('#selected-character-name-button').addEventListener('click', openFieldCharacterDetail);
 document.querySelector('#field-location-detail-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
 document.querySelector('#field-character-detail-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
-document.querySelector('#academy-conversation-session-location-detail-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
-document.querySelector('#academy-conversation-session-character-detail-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
 document.querySelector('#llm-request-detail-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
 document.querySelector('#flag-detail-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
 document.querySelector('#event-flag-detail-dialog').addEventListener('close', () => document.body.classList.remove('interaction-detail-backdrop'));
@@ -19455,6 +19836,7 @@ document.querySelector('#clear-debug-buddy').addEventListener('click', () => cle
 document.querySelector('#add-debug-enemy').addEventListener('click', () => addSelectedDebugEnemy().catch(reportError));
 document.querySelector('#remove-debug-enemy').addEventListener('click', () => removeSelectedDebugEnemy().catch(reportError));
 document.querySelector('#clear-debug-enemies').addEventListener('click', () => clearDebugEnemies().catch(reportError));
+document.querySelector('#debug-elapsed-weeks').addEventListener('input', () => { debugWeeksDraft = {}; });
 document.querySelector('#set-debug-weeks').addEventListener('click', () => setDebugElapsedWeeks().catch(reportError));
 document.querySelector('#set-all-event-flags-on').addEventListener('click', () => setAllEventFlagsOn().catch(reportError));
 document.querySelector('#set-all-event-flags-off').addEventListener('click', () => setAllEventFlagsOff().catch(reportError));
@@ -19476,7 +19858,7 @@ for (const closer of document.querySelectorAll('#academy-map-info-popup [data-am
 for (const closer of document.querySelectorAll('#academy-map-companion-popup [data-am-companion-close]')) {
   closer.addEventListener('click', () => closeAcademyMapCompanionPopup());
 }
-// 棚の画面の地は、入口と同じ絵を一か所から取る（購買は学院マップの購買の絵、採取は山林マップの採取の絵、鍛錬は行き先の絵 = destinationArt）。
+// 棚の画面の地は、入口と同じ絵を一か所から取る（購買は学園マップの購買の絵、採取は山林マップの採取の絵、鍛錬は行き先の絵 = destinationArt）。
 document.querySelector('#shop-screen .shelf-ground').src = ACADEMY_SHOP_BACKGROUND_URL;
 document.querySelector('#gathering-screen .shelf-ground').src = SANRIN_GATHERING_BACKGROUND_URL;
 document.querySelector('#academy-training-screen .shelf-ground').src = destinationArt('training');
@@ -19487,15 +19869,12 @@ document.querySelector('#shop-back-to-map')
   .addEventListener('click', () => showScreen('academy-map', { rerollAcademyMap: false }));
 document.querySelector('#gathering-back-to-map')
   .addEventListener('click', () => showScreen('academy-map', { rerollAcademyMap: false }));
-document.querySelector('#academy-conversation-session-location-name-button').addEventListener('click', () => openAcademyConversationSessionLocationDetail());
-document.querySelector('#academy-conversation-session-character-name-button').addEventListener('click', () => openAcademyConversationSessionCharacterDetail());
 document.querySelector('#toggle-flag-active').addEventListener('click', () => toggleCurrentFlagFromDetail().catch(reportError));
 document.querySelector('#toggle-flag-judgment-flow').addEventListener('click', () => toggleCurrentFlagJudgmentFlowFromDetail().catch(reportError));
 document.querySelector('#toggle-event-flag-active').addEventListener('click', () => toggleCurrentEventFlagFromDetail().catch(reportError));
 document.querySelector('#toggle-event-completion-active').addEventListener('click', () => toggleCurrentEventCompletionFromDetail().catch(reportError));
-document.querySelector('#academy-conversation-session-run-conversation').addEventListener('click', () => runConversation().catch(reportError));
 // Enter submits, but never while an IME composition is in progress (event.isComposing, the
-// tracked composing flag, or the legacy keyCode 229 some IMEs emit) and never with Shift held.
+// tracked composing flag, or the keyCode 229 some IMEs emit) and never with Shift held.
 function enterShouldSubmit(event, composing) {
   if (event.key !== 'Enter') return false;
   if (event.shiftKey) return false;
@@ -19570,26 +19949,6 @@ function bindStageAutogrowTextareas() {
 
 bindStageAutogrowTextareas();
 
-const academyConversationSessionInputElement = document.querySelector('#academy-conversation-session-player-input');
-for (const inputElement of [academyConversationSessionInputElement]) {
-  inputElement.addEventListener('compositionstart', () => {
-    playerInputIsComposing = true;
-  });
-  inputElement.addEventListener('compositionend', () => {
-    playerInputIsComposing = false;
-  });
-  inputElement.addEventListener('keydown', (event) => {
-    if (shouldSubmitPlayerInput(event)) {
-      event.preventDefault();
-      if (conversationRequestInFlight) {
-        showProcessingToast();
-        return;
-      }
-      runConversation().catch(reportError);
-    }
-  });
-}
-document.querySelector('#academy-conversation-session-end-conversation').addEventListener('click', () => endConversation().catch(reportError));
 // Routing hub dedicated chat controls (separate from the academy session chat).
 dressSigilButton(document.querySelector('#routing-hub-send'), 'go', '送信');
 document.querySelector('#routing-hub-send').addEventListener('click', () => runRoutingHubConversation().catch(reportError));
@@ -19602,10 +19961,6 @@ routingHubInputElement.addEventListener('compositionend', () => { playerInputIsC
 routingHubInputElement.addEventListener('keydown', (event) => {
   if (shouldSubmitPlayerInput(event)) {
     event.preventDefault();
-    if (conversationRequestInFlight) {
-      showProcessingToast();
-      return;
-    }
     runRoutingHubConversation().catch(reportError);
   }
 });
@@ -19690,10 +20045,8 @@ document.querySelector('#conversation-day-send').addEventListener('click', () =>
 // The daytime end button ends through the shared daytime end path (endConversationDay), the same path the
 // character-decided cutoff auto-end takes so button end and auto-end behave identically. endConversationDay
 // branches on whether an errand conversation is active: an ACTIVE ERRAND ends through the routing drain-on-exit
-// path (endRoutingConversation → errand_result / drained → navigateToPostContentScreen('interaction') = hub
-// return), matching the errand's routing-mode content-return contract; a non-errand daytime conversation (a
-// loop-mode academy-map character conversation) ends through endConversation — the same loop finalization + 復帰先
-// (academy-room, or the title graduation route) as the legacy conversation-session screen. No errand-specific end
+// path (endRoutingConversation → errand_result / drained → hub return); a non-errand
+// daytime conversation (an academy-map character conversation) ends through endConversation. No errand-specific end
 // API or transition function is invented.
 document.querySelector('#conversation-day-end').addEventListener('click', () => {
   endConversationDay().catch(reportError);
@@ -19803,17 +20156,13 @@ for (const closer of document.querySelectorAll('#arena-actor-detail [data-arena-
     if (shouldPlay) playSe('ui-close');
   });
 }
-document.querySelector('#academy-room-start-training').addEventListener('click', () => openAcademyRoomTraining().catch(reportError));
-document.querySelector('#academy-room-skip-training').addEventListener('click', () => openAcademyRoomSkipTraining().catch(reportError));
-document.querySelector('#academy-room-open-load').addEventListener('click', () => openLoadScreen({ canResumePlay: true }).catch(reportError));
-
 document.querySelector('#start-new-game').addEventListener('click', () => {
   playSe('ui-confirm');
-  startNewGame().catch((error) => reportError(error, { titleFailureLine: '最初から始められませんでした。' }));
+  runPlayEntry(startNewGame, NEW_GAME_FAILURE_LINE);
 });
 document.querySelector('#open-load-screen').addEventListener('click', () => {
   playSe('ui-confirm');
-  openLoadScreen({ canResumePlay: false }).catch((error) => reportError(error, { titleFailureLine: 'セーブを開けませんでした。' }));
+  runJourneyEntry(() => openLoadScreen({ canResumePlay: false }), OPEN_SLOTS_FAILURE_LINE);
 });
 document.querySelector('#open-settings-screen').addEventListener('click', () => {
   playSe('ui-confirm');
@@ -19838,41 +20187,46 @@ new MutationObserver(() => {
 // Audio (BGM + SE) settings apply on change like the other categories (no save button): each toggle/slider PATCHes
 // its single key; the persisted response is applied to the controller without restarting playing sources. Changing
 // SE settings plays a single confirmation click when SE is enabled with non-zero volume.
-document.querySelector('#audio-bgm-enabled').addEventListener('change', (event) => saveAudioSettings({ bgm_enabled: event.target.checked }).catch(reportError));
-document.querySelector('#audio-bgm-volume').addEventListener('input', (event) => {
-  renderAudioVolumeValue(audioSettingsElements().bgmVolumeValue, Number(event.target.value));
-});
-document.querySelector('#audio-bgm-volume').addEventListener('change', (event) => {
-  const volume = Number(event.target.value);
-  renderAudioVolumeValue(audioSettingsElements().bgmVolumeValue, volume);
-  saveAudioSettings({ bgm_volume: volume }).catch(reportError);
-});
+function playSeSettingSample() {
+  if (audioInUse.se_enabled && audioInUse.se_volume > 0) playSe('ui-select');
+}
+document.querySelector('#audio-bgm-enabled').addEventListener('change', (event) => saveAudioSetting('bgm_enabled', event.target.checked).catch(reportError));
 document.querySelector('#audio-se-enabled').addEventListener('change', (event) => {
-  saveAudioSettings({ se_enabled: event.target.checked })
-    .then((saved) => {
-      if (saved.se_enabled && saved.se_volume > 0) playSe('ui-select');
-    })
-    .catch(reportError);
+  saveAudioSetting('se_enabled', event.target.checked).then(playSeSettingSample).catch(reportError);
 });
-document.querySelector('#audio-se-volume').addEventListener('input', (event) => {
-  renderAudioVolumeValue(audioSettingsElements().seVolumeValue, Number(event.target.value));
-});
-document.querySelector('#audio-se-volume').addEventListener('change', (event) => {
-  const volume = Number(event.target.value);
-  renderAudioVolumeValue(audioSettingsElements().seVolumeValue, volume);
-  saveAudioSettings({ se_volume: volume })
-    .then((saved) => {
-      if (saved.se_enabled && saved.se_volume > 0) playSe('ui-select');
-    })
-    .catch(reportError);
-});
+for (const [key, selector, output, onSaved] of [
+  ['bgm_volume', '#audio-bgm-volume', '#audio-bgm-volume-value', () => {}],
+  ['se_volume', '#audio-se-volume', '#audio-se-volume-value', playSeSettingSample]
+]) {
+  const slider = document.querySelector(selector);
+  slider.addEventListener('input', () => {
+    audioSlidersMoving.add(key);
+    renderAudioVolumeValue(document.querySelector(output), Number(slider.value));
+  });
+  slider.addEventListener('change', () => {
+    audioSlidersMoving.delete(key);
+    saveAudioSetting(key, Number(slider.value)).then(onSaved).catch(reportError);
+  });
+}
+// A slider let go where it was picked up fires no change event: it goes back to following the value in use. The change
+// event of a slider that did move comes before this timer.
+for (const type of ['pointerup', 'pointercancel']) {
+  window.addEventListener(type, () => {
+    if (audioSlidersMoving.size === 0) return;
+    setTimeout(() => {
+      if (audioSlidersMoving.size === 0) return;
+      audioSlidersMoving.clear();
+      renderAudioSettings();
+    }, 0);
+  });
+}
 document.querySelector('#audio-custom-bgm').addEventListener('change', (event) => {
   const value = event.target.value;
   saveCustomBgmSetting(value === '' ? null : value).catch(reportError);
 });
 document.querySelector('#settings-back-to-title').addEventListener('click', () => {
   playSe('ui-cancel');
-  showScreen('title');
+  leaveSettingsScreen().catch(reportError);
 });
 for (const tab of document.querySelectorAll('.settings-category-tab')) {
   tab.addEventListener('click', () => {
@@ -19881,6 +20235,9 @@ for (const tab of document.querySelectorAll('.settings-category-tab')) {
   });
 }
 document.querySelector('#lmstudio-settings-form').addEventListener('submit', (event) => event.preventDefault());
+for (const name of ['host', 'port', 'model', 'thinkingEffort', 'geminiApiKey', 'geminiModel']) {
+  lmStudioSettingsElements()[name].addEventListener('input', () => lmStudioEdits.add(name));
+}
 for (const button of document.querySelectorAll('.settings-provider-option')) {
   button.addEventListener('click', () => {
     playSe('ui-select');
@@ -19910,7 +20267,18 @@ geminiApiKeyInput.addEventListener('keydown', (event) => {
 });
 document.querySelector('#gemini-model').addEventListener('change', () => saveGeminiSettings().catch(reportError));
 document.querySelector('#fetch-gemini-models').addEventListener('click', () => fetchGeminiModels().catch(reportError));
-document.querySelector('#slot-load-resume-play').addEventListener('click', () => resumePlayFromSlotLoad().catch(reportError));
+document.querySelector('#slot-load-resume-play').addEventListener('click', () => {
+  runPlayEntry(resumePlayFromSlotLoad, RESUME_PLAY_FAILURE_LINE);
+});
+// 門・広間・『星の歩み』の操作はどれも、この三つの画面のボタンを押す。次の操作が始まったら、前の失敗の文を消す。
+screens.title.addEventListener('click', (event) => {
+  if (event.target.closest('button')) setTitleActionStatus('');
+}, true);
+for (const screen of Object.keys(JOURNEY_STATUS_LINES)) {
+  screens[screen].addEventListener('click', (event) => {
+    if (event.target.closest('button')) setJourneyStatus(screen, '');
+  }, true);
+}
 document.querySelector('#back-to-title-screen').addEventListener('click', () => {
   playSe('ui-cancel');
   showScreen('title');
@@ -19933,6 +20301,11 @@ document.querySelector('#delete-character-work-records').addEventListener('click
 // 手番の入れ替わりで畳んだ演出の数（撮影ツールが読む）。
 let currentDungeonView = null;
 let dungeonActionInFlight = false;
+// What a line to the companion can be sent into and follows (createSendGate): the companion's opening on the board, or a
+// turn in flight. null when there is neither.
+let dungeonSendGate = null;
+// A line to the companion was sent into dungeonSendGate and has not gone out yet. No further turn starts meanwhile.
+let dungeonTalkHeld = false;
 // A companion run end defers its finalize -> bank -> clear so the exit returns to the room at once; the finalize runs in
 // the background while this flag holds (mirrors the conversation post-flow's conversationFinalizationInFlight).
 let dungeonFinalizationInFlight = false;
@@ -20015,19 +20388,6 @@ const DUNGEON_EFFECT_ELEMENTS = ['light', 'dark', 'fire', 'water', 'earth', 'win
 const DUNGEON_ENDED_ANIM_MS = 520;
 // How long the board stays fully dark after the lower floor is drawn under the veil, before it lifts.
 const DUNGEON_DESCENT_DARK_HOLD_MS = 200;
-const DUNGEON_EXIT_LOADING_COPY = { title: '自室へ戻ります', status: '探索の後片付けを続けながら自室を開いています。' };
-// Where the prep screen was reached from, by global play mode: routing reaches it from the hub (a hub dispatch), loop
-// from the academy map. A failed enter lands where the player can act again — routing back on the prep screen, loop in
-// the room. The way back leads to the origin: loop to the academy map; routing to the hub without spending the week (no
-// run is held on the prep screen, so the dispatch's week is given back).
-const DUNGEON_ENTRY_ORIGINS = {
-  loop: { backLabel: '学院マップへ戻る', back: async () => showScreen('academy-map'), enterFailedScreen: 'academy-room' },
-  routing: { backLabel: '案内人の部屋へ戻る', back: () => returnToRoutingHubBeforeEntry('academy-dungeon'), enterFailedScreen: 'academy-dungeon' }
-};
-function dungeonEntryOrigin() {
-  if (!Object.hasOwn(DUNGEON_ENTRY_ORIGINS, currentPlayMode)) throw new Error(`dungeon entry: unknown play mode ${JSON.stringify(currentPlayMode)}`);
-  return DUNGEON_ENTRY_ORIGINS[currentPlayMode];
-}
 // The closed set of turn-non-consuming action_error codes the engine returns. An unknown code is a client/server
 // desync and throws.
 const DUNGEON_ACTION_ERROR_MESSAGES = {
@@ -20192,21 +20552,29 @@ function dungeonEffectAssetUrl(element, part) {
 }
 
 async function refreshDungeonScreen() {
+  setDungeonEntryStatus('');
+  setDungeonTalkStatus('');
   // The companion faces resolve from the loaded character roster. Boot loads the roster before the dungeon is
   // reachable, so this is a no-op in the normal flow; ensuring it here makes the screen self-sufficient. A fetch
   // failure throws (fail-fast) — an explicit precondition load, not a silent fallback.
   if (!selectableCharacters.length) await refreshCharacters();
   const view = await getJson('/api/dungeon/state');
+  // The screen returns to the board: the server's run is what it draws, so whatever the column held (this run at another
+  // point, or another save's run) is dropped and the companion's talk so far is laid out from the response.
+  if (view && (view.pending_finalize || view.active)) {
+    currentDungeonView = null;
+    clearDungeonJournal();
+  }
   if (view && view.pending_finalize) {
     // A run is held awaiting its deferred finalize (reloaded mid-exit, or a prior background finalize failed). Resume
     // it the way the run ended: draw its last board, then show the result the run-ending action returned (held_result),
     // run the finalize, and offer the way back.
-    renderDungeonPlay(view);
+    renderDungeonPlay(view, { restoredTalk: requiredDungeonField(view, 'companion_talk', 'dungeon held view') });
     await showDungeonResult(requiredDungeonField(view, 'held_result', 'dungeon held view'));
     return;
   }
   if (view && view.active) {
-    renderDungeonPlay(view);
+    renderDungeonPlay(view, { restoredTalk: requiredDungeonField(view, 'companion_talk', 'dungeon view') });
     return;
   }
   await renderDungeonEntry();
@@ -20238,8 +20606,7 @@ async function renderDungeonEntry() {
   dungeonPartyCast = null;
   dn.dive.disabled = true;
   dn.diveFloor6.disabled = true;
-  const origin = dungeonEntryOrigin();
-  dn.entryBack.setAttribute('aria-label', origin.backLabel);
+  dn.entryBack.setAttribute('aria-label', '案内人の部屋へ戻る');
   dn.entryBack.hidden = false;
   dungeonEquipmentTarget = 'player';
   setDungeonEquipmentStatus('');
@@ -22147,11 +22514,14 @@ function appendDungeonPassage(lines) {
   if (stick) dn.journal.scrollTop = dn.journal.scrollHeight;
 }
 
-// 階が変わるたびに、対話の領域と戦況の帯の両方に階の区切りを置く（遡るときの目印）。
-function appendDungeonFloorMark(floor) {
-  const stick = dungeonScrollAtEnd(dn.journal);
-  dn.journal.append(dungeonFloorMarkNode(floor));
-  if (stick) dn.journal.scrollTop = dn.journal.scrollHeight;
+// 階が変わるたびに、対話の領域と戦況の帯の両方に階の区切りを置く（遡るときの目印）。会話の記録には階が残らないので、会話を復元する
+// 描画では対話の領域に置かない（前の階の会話が、いまの階のものに見えるため）。
+function appendDungeonFloorMark(floor, { inJournal }) {
+  if (inJournal) {
+    const stick = dungeonScrollAtEnd(dn.journal);
+    dn.journal.append(dungeonFloorMarkNode(floor));
+    if (stick) dn.journal.scrollTop = dn.journal.scrollHeight;
+  }
   appendDungeonBattleRows([dungeonFloorMarkNode(floor)]);
 }
 
@@ -22198,7 +22568,7 @@ function dungeonMessagesFromConversation(conversation) {
 function renderDungeonTalkLog(messages, { popFromDisplayIndex = -1, settle = false } = {}) {
   dungeonChatMessages = messages;
   const displayList = displayMessages(messages);
-  const rows = createMessageRows(displayList, popFromDisplayIndex, false).slice(dungeonJournal.talkCommitted);
+  const rows = createMessageRows(displayList, popFromDisplayIndex).slice(dungeonJournal.talkCommitted);
   // A homunculus companion is absent from the selectable roster, so the shared rows cannot resolve its face; the run
   // view companion's face_url overrides each of its rows here (the shared createMessageRows stays untouched).
   const companion = currentDungeonView?.companion;
@@ -22255,7 +22625,7 @@ function beginDungeonTalk() {
 }
 
 function renderDungeonTalkAvailability(view) {
-  const disabled = !view.companion || view.companion.down;
+  const disabled = dungeonTalkHeld || !view.companion || view.companion.down;
   dn.talkInput.disabled = disabled;
   dn.talkSend.disabled = disabled;
 }
@@ -22275,11 +22645,18 @@ function focusDungeonTalkInputIfContinuing() {
   dn.talkInput.focus({ preventScroll: true });
 }
 
-// The talk's error line: a failure the turn survived (its utterances stay shown) is reported here; the next send
-// clears it.
-function setDungeonTalkStatus(message, { tone = null } = {}) {
-  const status = document.querySelector('#dungeon-talk-status');
-  if (!status) throw new Error('dungeon talk status line (#dungeon-talk-status) is missing (broken markup wiring)');
+// The talk's error line: a failed send, a failed opening whose run the server kept, and a failure the turn survived (its
+// utterances stay shown) are reported here; the next send clears it.
+function setDungeonTalkStatus(message, options) {
+  writeDungeonStatusLine(dungeonNode('#dungeon-talk-status'), message, options);
+}
+
+// The entrance's error line: a failed opening that left no run is reported here; the next dive clears it.
+function setDungeonEntryStatus(message, options) {
+  writeDungeonStatusLine(dungeonNode('#dungeon-entry-status'), message, options);
+}
+
+function writeDungeonStatusLine(status, message, { tone = null } = {}) {
   const text = String(message ?? '').trim();
   status.hidden = !text;
   status.textContent = text;
@@ -22287,22 +22664,48 @@ function setDungeonTalkStatus(message, { tone = null } = {}) {
   else delete status.dataset.tone;
 }
 
+// Send a line to the companion. A line sent while the companion's opening or a turn is in flight is taken as it stands and
+// goes out once that has settled. If that failed, the run or the companion is no longer there, or the player left the
+// screen meanwhile, nothing is sent; on the same board the text goes back into the input.
+// A line whose answer did not arrive is looked up in the run's talk on the server (readMissedDungeonTalk): when it stands
+// there the talk goes on from it, and a line refused only because a callout never arrived here follows that callout.
 async function dungeonTalk() {
   const text = dn.talkInput.value.trim();
-  if (!text || dungeonActionInFlight || !currentDungeonView?.companion || currentDungeonView.companion.down) return;
+  if (!text || dungeonTalkHeld || (dungeonActionInFlight && !dungeonSendGate) || !currentDungeonView?.companion || currentDungeonView.companion.down) return;
   setDungeonTalkStatus('');
-  dungeonActionInFlight = true;
   dungeonBoardKeyPressedSinceTalk = false;
   dn.talkInput.disabled = true;
   dn.talkSend.disabled = true;
-  // A milestone callout in flight holds the companion conversation; the player's line follows it, so the callout lands
-  // in the history first and this turn continues from it.
-  if (dungeonCalloutInFlight) await dungeonCalloutInFlight;
-  // Snapshot the committed history so a failed send can roll the optimistic line back out.
-  const previousMessages = dungeonChatMessages;
-  try {
+  const pressedAt = screenChanges;
+  const runId = currentDungeonView.run_id;
+  const onSameBoard = () => screenChanges === pressedAt && currentDungeonView?.run_id === runId;
+  let arrived = true;
+  if (dungeonSendGate) {
+    dungeonTalkHeld = true;
     dn.talkInput.value = '';
     syncBottomAlignedComposerHeight(dn.talkInput);
+    // A turn pressed before the line follows the one in flight, and the line follows both.
+    while (arrived && dungeonSendGate) arrived = await dungeonSendGate.settled;
+    dungeonTalkHeld = false;
+  }
+  if (arrived) {
+    dungeonActionInFlight = true;
+    // A milestone callout in flight holds the companion conversation; the player's line follows it, so the callout lands
+    // in the history first and this turn continues from it.
+    if (dungeonCalloutInFlight) await dungeonCalloutInFlight;
+  }
+  if (!arrived || !onSameBoard() || !currentDungeonView.companion || currentDungeonView.companion.down) {
+    if (arrived) dungeonActionInFlight = false;
+    dn.talkInput.value = onSameBoard() ? text : '';
+    syncBottomAlignedComposerHeight(dn.talkInput);
+    if (currentDungeonView) renderDungeonTalkAvailability(currentDungeonView);
+    focusDungeonTalkInputIfContinuing();
+    return;
+  }
+  // Snapshot the committed history so a failed send can roll the optimistic line back out.
+  let previousMessages = dungeonChatMessages;
+  const stay = beginConversationOpeningStay(DUNGEON_TALK_SCREENS);
+  const send = async () => {
     beginDungeonTalk();
     // Show the player's line immediately, then stream the companion reply through the shared controller (tokens,
     // per-message expression, cooldown-paced reveal).
@@ -22310,25 +22713,69 @@ async function dungeonTalk() {
     const result = await runAssistantSseStream({
       surface: dungeonChatSurface,
       endpoint: '/api/dungeon/companion/talk/stream',
-      body: { player_input: text },
-      statusPrefix: 'companion',
-      finalAssistantMode: 'last',
-      refreshAfter: false
+      body: { player_input: text, expected_message_count: previousMessages.length },
+      finalAssistantMode: 'last'
     });
     if (result.prompt_prewarm_error) setDungeonTalkStatus(errorDisplayMessage(result.prompt_prewarm_error), { tone: 'error' });
+  };
+  // Answers true when the line stands on the server and the talk shows it.
+  const catchUp = async (error) => {
+    if (!turnMayStand(error)) return false;
+    const talk = await readMissedDungeonTalk({ runId, signal: stay.signal });
+    if (talk === null || talk.length <= previousMessages.length) return false;
+    const missed = talk.slice(previousMessages.length);
+    dungeonChatSurface.commitState({ conversation: { messages: talk } });
+    const stands = messagesHoldWords(talk, previousMessages.length, text);
+    previousMessages = dungeonChatMessages;
+    if (stands) return true;
+    if (error.errorCode !== 'CONVERSATION_AHEAD' || missed.some((message) => message.role === 'user')) return false;
+    await deliver();
+    return true;
+  };
+  const deliver = async () => {
+    try {
+      await send();
+    } catch (error) {
+      if (!await catchUp(error)) throw error;
+    }
+  };
+  try {
+    dn.talkInput.value = '';
+    syncBottomAlignedComposerHeight(dn.talkInput);
+    await deliver();
   } catch (error) {
-    // Roll the optimistic (and any partially revealed) line out by restoring the pre-send history, and put the text
-    // back in the input so the player can retry.
     dungeonTalkPending = false;
     syncDungeonSpeaking();
-    dn.talkInput.value = text;
-    syncBottomAlignedComposerHeight(dn.talkInput);
+    // The board the player came back to was laid out from the server, and another run's board has nothing of this line.
+    if (currentDungeonView?.run_id === runId) {
+      dn.talkInput.value = text;
+      syncBottomAlignedComposerHeight(dn.talkInput);
+    }
+    if (!onSameBoard()) return;
+    // Roll the optimistic (and any partially revealed) line out by restoring the pre-send history, and put the text
+    // back in the input so the player can retry.
     renderDungeonTalkLog(previousMessages, { settle: true });
-    reportError(error);
+    setDungeonTalkStatus(errorDisplayMessage(error), { tone: 'error' });
   } finally {
+    endConversationOpeningStay(stay);
     dungeonActionInFlight = false;
     if (currentDungeonView) renderDungeonTalkAvailability(currentDungeonView);
     focusDungeonTalkInputIfContinuing();
+  }
+}
+
+// The screen a line to the companion is answered on.
+const DUNGEON_TALK_SCREENS = new Set(['academy-dungeon']);
+
+// The run's talk as the server holds it, or null when it could not be read, the player has left the board, or the board is
+// another run's.
+async function readMissedDungeonTalk({ runId, signal }) {
+  try {
+    const view = await untilAborted(getJson('/api/dungeon/state'), signal);
+    return view.run_id === runId ? requiredDungeonField(view, 'companion_talk', 'dungeon view') : null;
+  } catch (error) {
+    if (!isConversationOpeningLeft(error)) console.error(error);
+    return null;
   }
 }
 
@@ -22636,7 +23083,8 @@ function dressCharacterFigure(image, kind) {
 }
 
 // ── 手番 ─────────────────────────────────────────────────────────────────────────────────────────────────
-function renderDungeonPlay(next) {
+// restoredTalk は、盤へ戻った最初の描画だけが渡す、これまでの同行者との会話（GET /api/dungeon/state の companion_talk）。
+function renderDungeonPlay(next, { restoredTalk = null } = {}) {
   const prev = currentDungeonView;
   currentDungeonView = next;
   // A fresh view invalidates any in-progress consumable targeting (its tile coords / armed item may no longer hold).
@@ -22660,10 +23108,11 @@ function renderDungeonPlay(next) {
   if (!dungeonCompanionSpeaking()) clearDungeonVoice();
   const lines = newDungeonLogLines(prev?.run_id === next.run_id ? prev.log : null, next.log);
   const runArrived = !prev || prev.run_id !== next.run_id;
-  if (runArrived || prev.floor !== next.floor) appendDungeonFloorMark(next.floor);
+  if (runArrived || prev.floor !== next.floor) appendDungeonFloorMark(next.floor, { inJournal: !restoredTalk });
   // 同行者と探索を始めた手番 0 の記録は始まりの地の文だけなので、対話の領域へ置く。ひとりのときは対話の領域が無く、帯に残す。
   if (runArrived && next.turn === 0 && next.companion) appendDungeonPassage(lines);
   else appendDungeonRecord(lines, next.action_error ? dungeonActionErrorText(next.action_error) : null);
+  if (restoredTalk) renderDungeonTalkLog(dungeonMessagesFromConversation({ messages: restoredTalk }), { settle: true });
   renderDungeonBoard(next);
   renderDungeonMinimap(next);
   // 回避の魔法がかかっている間は、主人公の駒に静かな印が残る（view から描く状態で、演出の畳みでは消えない）。
@@ -22693,14 +23142,18 @@ function darkenDungeonForDescent() {
 
 // 手番を一つ送り、応答（盤の view か、探索の終わりの結果）を返す。ほかの要求（会話・入場・前の手番）が飛んでいる間は送らずに null を
 // 返す。下の階へ降りる手は押した瞬間に盤を暗くし、応答と暗くなりきるのを両方待ってから下の階を描く。要求が失敗したら、暗いまま
-// 止めずにいまの階へ明ける。手番が飛んでいる間に来た次の一手（dungeonBufferedAction）は、応答が同じ階の進んだ手番で、ダイアログが開いて
+// 止めずにいまの階へ明ける。手番の間に同行者へ送られた言葉（dungeonTalkHeld）があれば新しい手番は送らず、送る前に持った次の一手だけを
+// 言葉より先に撃つ（beforeHeldTalk）。手番が飛んでいる間に来た次の一手（dungeonBufferedAction）は、応答が同じ階の進んだ手番で、ダイアログが開いて
 // おらず、歩きの途中でもないときだけ、応答のすぐ後に撃つ。それ以外（失敗・action_error・階が替わった・探索の終わり）では捨てる。
-async function dungeonDo(action) {
-  if (dungeonActionInFlight || !currentDungeonView) return null;
+async function dungeonDo(action, { beforeHeldTalk = false } = {}) {
+  if (dungeonActionInFlight || !currentDungeonView || (dungeonTalkHeld && !beforeHeldTalk)) return null;
   clearDungeonDirectHover();
   if (dungeonOverview) setDungeonOverview(false, { snap: true });
   dungeonActionInFlight = true;
   dungeonTurnInFlight = true;
+  const gate = createSendGate();
+  dungeonSendGate = gate;
+  let arrived = false;
   const before = currentDungeonView;
   const veiled = action.type === 'descend' && dungeonDescentLeadsDown(currentDungeonView) ? darkenDungeonForDescent() : null;
   let keepBuffered = false;
@@ -22723,6 +23176,7 @@ async function dungeonDo(action) {
       if (result.milestone_callout) startDungeonMilestoneCallout(result.milestone_callout);
       keepBuffered = result.action_error === undefined && result.floor === before.floor;
     }
+    arrived = true;
     return result;
   } catch (error) {
     if (veiled) dn.veil.classList.remove('is-dark');
@@ -22730,15 +23184,18 @@ async function dungeonDo(action) {
   } finally {
     dungeonActionInFlight = false;
     dungeonTurnInFlight = false;
+    dungeonSendGate = null;
+    gate.settle(arrived);
     const buffered = dungeonBufferedAction;
     dungeonBufferedAction = null;
-    if (buffered && keepBuffered && !isDungeonModalOpen() && !dungeonAutoMove) dungeonDo(buffered).catch(reportError);
+    if (buffered && keepBuffered && !isDungeonModalOpen() && !dungeonAutoMove) dungeonDo(buffered, { beforeHeldTalk: true }).catch(reportError);
   }
 }
 
 // 盤のキーと魔法の札からの一手。手番が飛んでいる間に来たら、最後の一つだけを持って応答のすぐ後に撃つ（溜めない）。
 function requestDungeonAction(action) {
   dungeonBoardKeyPressedSinceTalk = true;
+  if (dungeonTalkHeld) return;
   if (dungeonTurnInFlight) {
     dungeonBufferedAction = action;
     return;
@@ -23036,7 +23493,7 @@ function buildDungeonDetailAcquisition(view) {
   return wrap;
 }
 
-// 同行者の絵: ホムンクルスは入場のときに写した顔（1:1）、学院の人は roster から引いた一枚絵（縦長）。roster に居なければ throw。
+// 同行者の絵: ホムンクルスは入場のときに写した顔（1:1）、学園の人は roster から引いた一枚絵（縦長）。roster に居なければ throw。
 function dungeonCompanionDetailImage(companion) {
   if (dungeonCompanionIsHomunculus(companion)) return buildActorDetailImage({ src: companion.face_url, alt: `${companion.name}の顔`, shape: 'face' });
   const character = selectableCharacters.find((entry) => entry.character_id === companion.character_id);
@@ -23455,6 +23912,9 @@ dn.minimap.addEventListener('click', (event) => {
   startDungeonAutoMove(x, y).catch(reportError);
 });
 
+// The screen a dive is asked for on.
+const DUNGEON_ENTRY_SCREENS = new Set(['academy-dungeon']);
+
 // ── 探索開始: 入場は入る前の画面と同じ場所の絵（destinationArt・置き方は画面の宣言）を地にした待機幕（raisePlaceVeil）の下で進み、
 // 盤は入場の盤が届いて同行者の第一声が流れ始めた瞬間（ひとりなら待機幕の最短時間のあと）に出て、待機幕は薄れて終わる ─────────────────
 // startFloor: 1（単一入口／1 階から開始）か 6（6 階から開始）。enter の要求の start_floor にそのまま載せる。
@@ -23466,57 +23926,94 @@ async function enterDungeon(startFloor) {
     return;
   }
   dungeonActionInFlight = true;
+  setDungeonEntryStatus('');
+  setDungeonTalkStatus('');
   dungeonChatMessages = [];
-  let bufferedView = null;
-  let boardShown = false;
-  const showPlay = () => {
-    if (boardShown || !bufferedView) return;
-    boardShown = true;
-    // End the wait: show the dungeon screen again (without its auto state-refetch, since the board is already held) and
-    // reveal the buffered board as the wait fades.
-    showScreen('academy-dungeon', { skipDungeonRefresh: true });
-    renderDungeonPlay(bufferedView);
-    frameDungeonSpeaker();
-  };
+  let opened = false;
+  const body = { with_companion: dungeonWithCompanion, start_floor: startFloor };
   try {
     raisePlaceVeil({ art: destinationArt('dungeon'), dim: true, until: 'academy-dungeon', ending: 'fade' });
     const minimumDisplay = sleep(ACADEMY_LOADING_MINIMUM_MS);
-    beginDungeonTalk();
-    // Enter streams: the board arrives on a dungeon_enter event, then the companion opening streams token by token
-    // into the journal. The first token ends the wait and reveals the board.
-    await runAssistantSseStream({
-      surface: dungeonChatSurface,
-      endpoint: '/api/dungeon/enter',
-      body: { with_companion: dungeonWithCompanion, start_floor: startFloor },
-      statusPrefix: 'dungeon-enter',
-      finalAssistantMode: 'first',
-      refreshAfter: false,
-      onEvent: (event, data) => { if (event === 'dungeon_enter') bufferedView = data.view; },
-      onAssistantStreamStart: () => showPlay()
-    });
-    // Solo / no-companion enter has no opening token: hold the wait its usual minimum, then reveal the board.
-    await minimumDisplay;
-    showPlay();
+    // One asking of the entry. signal is null the first time; asked again after a cut reception, it is askForStart's.
+    const enter = async (signal) => {
+      let bufferedView = null;
+      let boardShown = false;
+      const showPlay = () => {
+        if (boardShown || !bufferedView) return;
+        boardShown = true;
+        // The cut asking may have shown the board of a run the server did not keep.
+        if (signal !== null) {
+          currentDungeonView = null;
+          clearDungeonJournal();
+        }
+        dungeonSendGate ??= createSendGate();
+        // End the wait: show the dungeon screen again (without its auto state-refetch, since the board is already held) and
+        // reveal the buffered board as the wait fades.
+        showScreen('academy-dungeon', { skipDungeonRefresh: true });
+        renderDungeonPlay(bufferedView);
+        frameDungeonSpeaker();
+      };
+      beginDungeonTalk();
+      // Enter streams: the board arrives on a dungeon_enter event, then the companion opening streams token by token
+      // into the journal. The first token ends the wait and reveals the board.
+      await runAssistantSseStream({
+        surface: dungeonChatSurface,
+        endpoint: '/api/dungeon/enter',
+        body,
+        finalAssistantMode: 'first',
+        onEvent: (event, data) => { if (event === 'dungeon_enter') bufferedView = data.view; },
+        onAssistantStreamStart: () => showPlay(),
+        signal
+      });
+      // Solo / no-companion enter has no opening token: hold the wait its usual minimum, then reveal the board.
+      await minimumDisplay;
+      signal?.throwIfAborted();
+      showPlay();
+    };
+    await askForStart(enter, DUNGEON_ENTRY_SCREENS);
+    opened = true;
   } catch (error) {
-    // Enter / opening failure sinks the wait into the night, then goes to the mode's landing (routing: the prep screen,
-    // whose refresh resumes a held run or renders the entry to retry or go back; loop: the room) and surfaces the
-    // error — never a silent drop into a solo run under the wait.
+    // The player left while the cut reception was being taken over: nothing of this dive is shown on the later screen.
+    if (isConversationOpeningLeft(error)) {
+      dungeonTalkPending = false;
+      syncDungeonSpeaking();
+      return;
+    }
+    // Enter / opening failure sinks the wait into the night, then goes to the prep screen
+    // (whose refresh resumes a held run or renders the entry to retry or go back) and shows the
+    // error on the status line of the scene it came to — never a silent drop into a solo run under the wait.
+    const failedAt = screenChanges;
     if (placeVeilWaiting()) await stopPlaceVeil();
     dungeonTalkPending = false;
-    showScreen(dungeonEntryOrigin().enterFailedScreen);
-    reportError(error);
+    if (error.startReceptionCut && screenChanges !== failedAt) return;
+    showScreen('academy-dungeon', { skipDungeonRefresh: true });
+    const refreshed = await refreshDungeonScreen().then(() => true, (failure) => {
+      reportError(failure);
+      return false;
+    });
+    // The run stands on the server and the refresh has just resumed it: this dive's, when the reception of its stream broke
+    // off (asked again, the server answers `active` for a run it saved), or (`active`) an earlier dive's.
+    const resumedCut = refreshed && error.startReceptionCut && dungeonRoot.dataset.scene !== 'entry';
+    if (resumedCut || error?.errorCode === 'active') {
+      console.error(error);
+      return;
+    }
+    const showFailure = dungeonRoot.dataset.scene === 'entry' ? setDungeonEntryStatus : setDungeonTalkStatus;
+    showFailure(errorDisplayMessage(error), { tone: 'error' });
   } finally {
     dungeonActionInFlight = false;
+    dungeonSendGate?.settle(opened);
+    dungeonSendGate = null;
   }
 }
 
 dn.dive.addEventListener('click', () => enterDungeon(1).catch(reportError));
 dn.diveFloor6.addEventListener('click', () => enterDungeon(6).catch(reportError));
 document.querySelector('#academy-training-open-dungeon').addEventListener('click', () => showScreen('academy-dungeon'));
-dn.entryBack.addEventListener('click', () => dungeonEntryOrigin().back().catch(reportError));
+dn.entryBack.addEventListener('click', () => returnToRoutingHubBeforeEntry('academy-dungeon').catch(reportError));
 
 // ── 終わり: 持ち帰って終わる探索（踏破・撤退）は光が戻る中に持ち帰るものが並び、力尽きた探索は光が落ちた中に失ったものが薄く
-// 並ぶ。一覧が出揃ってから「戻る」が出て、押すとこの画面の戻り先（loop は自室・routing は案内人）へ進む。能力上昇の列・品の行・
+// 並ぶ。一覧が出揃ってから「戻る」が出て、押すと案内人のもとへ進む。能力上昇の列・品の行・
 // ゆかりの品の段の字の組みは結果の部品（resultType.js）が持つ ────────────────────
 function dungeonResultLine(text, className = '') {
   const p = document.createElement('p');
@@ -23659,7 +24156,7 @@ async function showDungeonResult(result) {
   // (started now, the same moment the result shows), so it carries no world yet.
   if (result.world?.player_parameters) {
     currentWorld = { ...(currentWorld ?? {}), player_parameters: result.world.player_parameters };
-    renderTrainingPlayerParameters(result.world.player_parameters);
+    renderAcademyTrainingParameters(result.world.player_parameters);
     renderPlayerParametersEditor(result.world.player_parameters);
   }
   if (currentRuntimeState) currentRuntimeState = result.state ?? currentRuntimeState;
@@ -23684,23 +24181,11 @@ async function showDungeonResult(result) {
   dn.resultBack.hidden = false;
 }
 
-// The way back: the action-ended result carries the mode-resolved next screen (loop -> academy-room, routing ->
-// interaction). A run resumed from a held-finalize state (the held view's held_result) has no transition — the dungeon
-// state view does not expose it — so the global play mode resolves the return screen for that recovery case, mirroring
-// the backend's post-dungeon screen.
-async function dungeonExitToRoom(result) {
-  let nextScreen = result.transition?.next_screen ?? null;
-  if (nextScreen == null) {
-    if (currentPlayMode !== 'loop' && currentPlayMode !== 'routing') {
-      throw new Error(`dungeon resume: unknown play mode ${JSON.stringify(currentPlayMode)}`);
-    }
-    nextScreen = currentPlayMode === 'routing' ? 'interaction' : 'academy-room';
-  }
-  // Loop returns to academy-room and never enters the hub, so it keeps the un-awaited background finalize (its room is
-  // reached without waiting on the LLM).
-  if (nextScreen !== 'interaction') {
-    await navigateToPostContentScreen(nextScreen, { loadingCopy: DUNGEON_EXIT_LOADING_COPY });
-    return;
+// The way back to the hub: the action-ended result carries the next screen. A run resumed from a held-finalize state (the
+// held view's held_result) has no transition — the dungeon state view does not expose it — and returns the same way.
+async function dungeonExitToHub(result) {
+  if (result.transition && result.transition.next_screen !== 'interaction') {
+    throw new Error(`dungeon exit: unexpected next screen ${JSON.stringify(result.transition.next_screen)}`);
   }
   // The routing dungeon return enters the return entry over the dungeon's art (the art the dungeon's screens stand on),
   // rising over the result board, and the hub fades in under it. Drain-on-exit: the companion dungeon finalize (POST
@@ -23723,7 +24208,7 @@ dn.resultBack.addEventListener('click', () => {
   dn.resultBack.blur();
   if (!dungeonEndedResult) throw new Error('dungeon: the way back needs the ended result');
   dn.resultBack.hidden = true;
-  dungeonExitToRoom(dungeonEndedResult).catch(reportError);
+  dungeonExitToHub(dungeonEndedResult).catch(reportError);
 });
 
 // Runs the deferred companion finalize -> bank -> clear in the background. The server holds the
@@ -23744,7 +24229,6 @@ function startDungeonBackgroundFinalize({ keepsakePending }) {
       }
       currentRuntimeState = result.state ?? currentRuntimeState;
       await refresh();
-      if (screens['academy-room']?.classList.contains('active')) renderAcademyRoomScreen();
       const { keepsake } = dungeonResultKeepsake(result);
       if (keepsake && !keepsakePending) throw new Error(`dungeon finalize brought back a keepsake the held result did not foresee: ${keepsake.item_id}`);
       return keepsake;
@@ -23759,12 +24243,6 @@ function startDungeonBackgroundFinalize({ keepsakePending }) {
   activeDungeonFinalizationPromise = finalization;
 }
 
-renderMessageStream();
-updateViewportMetrics();
-window.addEventListener('resize', updateViewportMetrics);
-if ('ResizeObserver' in window) {
-  new ResizeObserver(updateViewportMetrics).observe(document.querySelector('.topbar'));
-}
 // ===== 闘技会 (arena) screen =====
 // A routing destination screen: the participate-form selection, the weekly 16-slot single-elimination bracket,
 // the player's interactive matches (the dungeon combat grammar over a fixed all-visible board), and spectator
@@ -23817,7 +24295,7 @@ const ARENA_ENTRANCE_MS = Object.freeze({ firstRing: 120, ring: 260, rise: 260, 
 // 開き（各 handoff）、その手の出来事は区切りの始まりから strike（輪が移らない区切りは firstStrike）で流れ出す。区切りの長さは、輪が
 // 移らない区切り first・輪が移る区切り slot・出来事の無い区切り（動いただけ）quiet。番が主人公へ戻ると呪文の欄の光の筋が一度走る（streak）。
 const ARENA_TURN_MS = Object.freeze({ handoff: 160, firstStrike: 100, strike: 220, first: 600, slot: 400, quiet: 400, streak: 520 });
-// 決着（ms・決める一撃が着いた時から）: 倒れた学院生が沈み（sinkAfter）、会場の灯と勝った側の足もとの輪（light）、印（mark）、
+// 決着（ms・決める一撃が着いた時から）: 倒れた学園生が沈み（sinkAfter）、会場の灯と勝った側の足もとの輪（light）、印（mark）、
 // 印のすぐ上の決着の一声（voice）。主人公の試合は hold で盤が薄れ（fade）、表へ移る — hold は、決着の一声が追い詰めの一声と同じ長さ
 // （ARENA_VOICE_MS.edge）だけ読める所。決める一撃の着弾は ARENA_DECISIVE_IMPACT_SCALE 倍に大きく、盤は flash の間白む。
 const ARENA_DECISIVE_MS = Object.freeze({ sinkAfter: 200, light: 600, mark: 900, voice: 950, hold: 4400, fade: 300, flash: 260 });
@@ -24191,7 +24669,7 @@ async function refreshArenaScreen() {
   resetArenaBoardScale();
   resetArenaResultFlavor();
   arenaSpectate = null;
-  const payload = await getJson('/api/arena/state');
+  const [payload] = await Promise.all([getJson('/api/arena/state'), readVenueSigils()]);
   renderArenaState(validateArenaState(payload));
 }
 
@@ -27526,8 +28004,10 @@ function reportAuctionScreenError(error, retry = retryAuctionEntry) {
   });
 }
 
+// While the exit is on its way to the hub, entering again would start the auction on the week the exit is giving back.
 function retryAuctionEntry() {
-  enterOrResumeAuctionScreen({ routingArrival: null }).catch((error) => reportAuctionScreenError(error));
+  if (routingContentReturnInFlight) { showProcessingToast(); return; }
+  enterOrResumeAuctionScreen({ routingArrival: null, retrying: true }).catch((error) => reportAuctionScreenError(error));
 }
 
 function clearAuctionWayFailure() {
@@ -28205,6 +28685,15 @@ function primeAuctionRaise(lot) {
   auctionBidAmountShown = null; // a new lot's amount is set, not counted from the last lot's
 }
 
+// The hand while a lot has no bidding yet (its 口上 and murmur): no raise, no floor, 入札 without an amount.
+function clearAuctionRaise() {
+  const input = document.querySelector('#academy-auction-bid-input');
+  input.min = '0';
+  input.value = '';
+  document.querySelector('#academy-auction-raise-floor').textContent = '';
+  renderAuctionBidAmount(null);
+}
+
 // The player's turn opens the hand: the stage falls quiet (the spotlight band is emptied — nothing floats over the
 // turn) and the raise starts at the lot's minimum increment.
 function setAuctionBidBarActive(active, lot = null) {
@@ -28227,8 +28716,12 @@ function auctionRaiseAmount() {
 
 // The bid button carries the amount it would bid (the current price + the raise). On the player's turn a bid over
 // the purse is told before any press: the note stands over the hand and the bid button is shut, the drop stays open.
+// Before a lot's bidding starts there is nothing to bid on, whichever way the lot was reached: the hand stands empty.
 function renderAuctionBidAffordance() {
-  if (!auctionBidState) return;
+  if (!auctionBidState) {
+    clearAuctionRaise();
+    return;
+  }
   const add = auctionRaiseAmount();
   const next = add === null ? null : auctionBidState.current + add;
   renderAuctionBidAmount(next);
@@ -28828,26 +29321,31 @@ function resetAuctionScreenView() {
 // re-entry (so the reset runs once per genuine entry, never mid-session). A failed state GET leaves the screen with
 // nothing to go on with, so it returns to the hub whatever the entrance (the hub dispatch's arrival, the dev
 // ?initialScreen entry, the reload resume of an auction in progress), the return entry continuing a carried wait.
-async function enterOrResumeAuctionScreen({ routingArrival }) {
+// retrying: the player is already at the auction and pressed もう一度 (runAuctionSession).
+async function enterOrResumeAuctionScreen({ routingArrival, retrying = false }) {
   if (auctionFlowInFlight) return;
-  resetAuctionScreenView();
-  let state;
+  auctionFlowInFlight = true;
   try {
-    state = await getJson('/api/auction/state');
-  } catch (error) {
-    returnToRoutingHubAfterArrivalFailure(error, routingFailedArrival(routingArrival, 'academy-auction'), 'academy-auction');
-    return;
+    resetAuctionScreenView();
+    let state;
+    try {
+      [state] = await Promise.all([getJson('/api/auction/state'), readVenueSigils()]);
+    } catch (error) {
+      returnToRoutingHubAfterArrivalFailure(error, routingFailedArrival(routingArrival, 'academy-auction'), 'academy-auction');
+      return;
+    }
+    if (state.phase === 'closed') {
+      if (placeVeilWaiting()) placeVeilArrived();
+      renderAuctionClosed(state);
+      return;
+    }
+    await runAuctionSession({ routingArrival, retrying });
+  } finally {
+    auctionFlowInFlight = false;
   }
-  if (state.phase === 'closed') {
-    if (placeVeilWaiting()) placeVeilArrived();
-    renderAuctionClosed(state);
-    return;
-  }
-  await runAuctionSession({ routingArrival });
 }
 
-async function runAuctionSession({ routingArrival }) {
-  auctionFlowInFlight = true;
+async function runAuctionSession({ routingArrival, retrying }) {
   auctionVisitAbort = new AbortController();
   const visitSignal = auctionVisitAbort.signal;
   auctionMoney = Number.isInteger(currentInventory?.money) ? currentInventory.money : null;
@@ -28922,12 +29420,16 @@ async function runAuctionSession({ routingArrival }) {
     // the same return a failed routing arrival takes, continuing the wait, with the failure notice naming the destination —
     // then re-raise so the caller's reportAuctionScreenError logs it once. A settings-redirect error already left for the
     // settings screen (reportLoadingError), so the guard skips.
-    if (!arrived && settingsRedirectErrorMessage(error) == null) {
+    // One failure of a もう一度 stays on the auction: the server is still speaking the 口上 whose stream was cut and refuses the
+    // same one until it is done, so the wait ends on the lot and もう一度 stands again.
+    if (!arrived && retrying && error?.errorCode === 'CONVERSATION_POST_PROCESSING') {
+      if (auctionPhase === 'house') renderAuctionBoardFromState();
+      placeVeilArrived();
+    } else if (!arrived && settingsRedirectErrorMessage(error) == null) {
       await returnToRoutingHubAfterFailure({ failedArrival: routingFailedArrival(routingArrival, 'academy-auction'), screen: 'academy-auction' });
     }
     throw error;
   } finally {
-    auctionFlowInFlight = false;
     setAuctionBidBarActive(false);
   }
 }
@@ -28994,10 +29496,12 @@ document.querySelector('#academy-auction-bid').addEventListener('click', () => s
 document.querySelector('#academy-auction-drop').addEventListener('click', () => submitAuctionPlayerPass().catch((error) => reportAuctionScreenError(error, clearAuctionWayFailure)));
 // 途中退席 (the exit sigil pressed mid-visit: 出品 picker / 出品 lot / house lot): abort the visit at once — the speech
 // stream / NPC bid in flight is cut, every reveal and pause stops, the pending player turn / 出品 choice rejects, so
-// no further lot is generated — then, once any settling request already sent has landed, close the week's auction
-// early (POST /api/auction/leave) and take the shared content return to the hub. The 環境音 (the screen's BGM) gives
-// way as the hub screen comes up. A settlement that closed the auction normally while the leave waited (the third
-// lot's resolve) makes the leave answer AUCTION_CLOSED: the week is already closed, so the return goes on.
+// no further lot is generated — then, once any settling request already sent has landed, read from the server whether
+// the week's auction has started. One that has is closed early (POST /api/auction/leave) and the shared content return
+// goes to the hub; one that has not (a first 口上 that failed leaves nothing started) gives the week back and returns
+// over the auction's art. The 環境音 (the screen's BGM) gives way as the hub screen comes up. A settlement that closed
+// the auction normally while the leave waited (the third lot's resolve) makes the leave answer AUCTION_CLOSED: there is
+// nothing left to close, so the return goes on.
 async function leaveAuctionEarly() {
   if (routingContentReturnInFlight) { showProcessingToast(); return; }
   routingContentReturnInFlight = true;
@@ -29011,6 +29515,12 @@ async function leaveAuctionEarly() {
     // The settlement's own failure surfaces through the visit's unwinding (runAuctionSession logs it); here it only
     // has to have landed before the close reads the state.
     if (settlement) await settlement.catch(() => {});
+    const { phase } = await getJson('/api/auction/state');
+    if (phase === 'selection') {
+      await givePreEntryWeekBack();
+      await returnToRoutingHub({ place: () => destinationScreenPlace('academy-auction') });
+      return;
+    }
     try {
       await postJson('/api/auction/leave', {});
     } catch (error) {
@@ -29136,7 +29646,8 @@ const loungeDeparted = new Set();
 let loungeConversation = null;     // last authoritative conversation view (enter / utterance result / player-turn)
 let loungeFlowInFlight = false;    // guards the re-entrant showScreen during the entry loading transition
 let loungeActionInFlight = false;  // single-flight guard for a player round-closing turn submission
-let loungePlayerResolve = null;    // resolves the pending player-turn promise when 送信 / 退出 is pressed
+let loungePlayerResolve = null;    // resolves the promise the talk waits on the player with when 送信 / もう一度 / 退出 is pressed
+let loungeStop = null;             // where a failure stopped the talk (setLoungeStop): null | 'resume' | 'leave'
 
 // Group-aware conversation → chat-message mapper: keeps each assistant message's OWN speaker identity + emotion
 // (the fix for the 1:1 messagesFromConversation re-label). User messages are the player's words. The server group
@@ -29522,12 +30033,62 @@ function focusLoungeInputIfContinuing() {
   input.focus({ preventScroll: true });
 }
 
-// The suspended player round-closing turn: opens the input at the round boundary and resolves when 送信
-// (submitLoungePlayerTurn → { ended:false, conversation }) or 退出 (exitLounge → { ended:true }) is pressed.
+// The refusals that say the server is ahead of this screen: it recorded an utterance or a player turn (or ended the talk)
+// whose answer never arrived here. The screen catches up with the server's record (catchUpWithLoungeRecord).
+const LOUNGE_SERVER_AHEAD_ERROR_CODES = new Set(['LOUNGE_CURSOR_MISMATCH', 'LOUNGE_NOT_ACTIVE']);
+
+// Bring the screen up to the server's record of the talk: the words that never arrived here, the seats left empty, and the
+// cursor and next speaker the talk goes on from. The player's own missed words go up at once, as when their turn is answered;
+// the missed NPC words come one at a time through the reveal queue. Answers null, or the completion payload when the talk has
+// already ended on the server (its transcript is gone, so only the return to the hub is left). When everyone has left but the
+// talk is still open (its finalization failed), only 退出 is left, which ends it.
+async function catchUpWithLoungeRecord() {
+  const record = await getJson(`/api/lounge/state?id=${encodeURIComponent(loungeConversation.id)}`);
+  if ('finalization_status' in record) return record;
+  const { conversation, participant_lifecycle: lifecycle } = record;
+  const messages = loungeMessagesFromConversation(conversation);
+  const shownCount = loungeStage.surface.getHistory().length;
+  const firstMissedNpc = messages.findIndex((message, index) => index >= shownCount && message.role === 'assistant');
+  if (firstMissedNpc >= 0) {
+    const base = messages.slice(0, firstMissedNpc);
+    loungeStage.renderStream(base);
+    const reveal = loungeStage.createTurnReveal(base);
+    reveal.enqueue(loungeDisplayMessages(messages.slice(firstMissedNpc)));
+    await reveal.drain();
+  }
+  for (const { character_id: characterId, status } of lifecycle) {
+    if (status === 'exited') loungeDeparted.add(characterId);
+  }
+  loungeStage.renderStream(messages);
+  loungeConversation = conversation;
+  if (loungeDeparted.size === lifecycle.length) setLoungeStop('leave');
+  return null;
+}
+
+// Where a failure stopped the talk: null (it is not stopped), 'resume' (an NPC utterance failed: the send button is
+// 「もう一度」 and asks for the same utterance again) or 'leave' (the talk cannot go on: only 退出 is left).
+function setLoungeStop(stop) {
+  if (loungeStop === stop) return;
+  loungeStop = stop;
+  const send = document.querySelector('#academy-lounge-send');
+  if (stop === 'resume') dressDaySigilButton(send, 'retry', VENUE_RETRY_LABEL);
+  else dressDaySigilButton(send, 'go', '送信');
+}
+
+// Opens what the player can press while the talk waits on them. 退出 is always one of them.
+function openLoungeControls() {
+  loungeStage.setControlsDisabled(false);
+  document.querySelector('#academy-lounge-input').disabled = loungeStop !== null;
+  document.querySelector('#academy-lounge-send').disabled = loungeStop === 'leave';
+}
+
+// The talk waits on the player, at the round boundary (their round-closing turn) or where an utterance failed: opens the
+// controls and resolves when 送信 / もう一度 (submitLoungePlayerTurn → { ended:false, conversation, completion }; completion is
+// null unless the talk turned out to have ended on the server) or 退出 (exitLounge → { ended:true }) is pressed.
 function runLoungePlayerTurn() {
   return new Promise((resolve) => {
     loungePlayerResolve = resolve;
-    loungeStage.setControlsDisabled(false);
+    openLoungeControls();
     focusLoungeInputIfContinuing();
   });
 }
@@ -29543,6 +30104,11 @@ function runLoungePlayerTurn() {
 // `runLoungeAutoCompletion(result)` に handoff して routing hub へ帰す（明示退出ボタン導線は並存）。terminal
 // result の `finalization_status` フィールドが未定義なら通常の round loop（次 NPC or player turn）を続ける — strict
 // check（フィールドの存在を明示的に見る）で決定し、silent fallback にしない。
+//
+// A failed NPC utterance stops the talk on the lounge with the failure on the status line and waits on the player: もう一度
+// asks for the same utterance again, 退出 ends the talk. When the server turns out to be ahead, the screen catches up with its
+// record and the talk goes on from there. Two failures are thrown instead: one before the first utterance began
+// (the entry has not arrived, so the session returns to the hub) and an LM config / connection failure (settings screen).
 async function runLoungeConversation({ onFirstStreamStart = null } = {}) {
   let firstStreamPending = Boolean(onFirstStreamStart);
   while (true) {
@@ -29550,12 +30116,38 @@ async function runLoungeConversation({ onFirstStreamStart = null } = {}) {
       loungeStage.setControlsDisabled(true);
       loungeStage.setResponding(true);
       const onStreamStart = firstStreamPending ? () => { firstStreamPending = false; onFirstStreamStart(); } : null;
-      const result = await revealLoungeUtterance({
-        speaker: loungeConversation.next_speaker,
-        id: loungeConversation.id,
-        cursor: loungeConversation.cursor,
-        onStreamStart
-      });
+      let result;
+      try {
+        result = await revealLoungeUtterance({
+          speaker: loungeConversation.next_speaker,
+          id: loungeConversation.id,
+          cursor: loungeConversation.cursor,
+          onStreamStart
+        });
+      } catch (error) {
+        if (firstStreamPending || settingsRedirectErrorMessage(error) != null) throw error;
+        let failure = error;
+        if (LOUNGE_SERVER_AHEAD_ERROR_CODES.has(error?.errorCode)) {
+          let completion;
+          try {
+            completion = await catchUpWithLoungeRecord();
+            failure = null;
+          } catch (readError) {
+            failure = readError;
+          }
+          if (failure === null) {
+            if (completion === null) continue;
+            await runLoungeAutoCompletion(completion);
+            return;
+          }
+        }
+        setLoungeStop(failure?.errorCode === 'LOUNGE_NOT_ACTIVE' ? 'leave' : 'resume');
+        loungeStage.setResponding(false);
+        reportLoungeScreenError(failure);
+        const outcome = await runLoungePlayerTurn();
+        if (outcome.ended) return;
+        continue;
+      }
       // Auto completion detection: the terminal `result` event carries `finalization_status` ONLY when the backend
       // ran the shared completion helper (Stage 2). Strict presence check — silent fallback (推測) にしない: the
       // field's absence means "continue the round"; its presence means "hand off to the hub return".
@@ -29569,6 +30161,10 @@ async function runLoungeConversation({ onFirstStreamStart = null } = {}) {
     loungeStage.setResponding(false);
     const outcome = await runLoungePlayerTurn();
     if (outcome.ended) return;
+    if (outcome.completion !== null) {
+      await runLoungeAutoCompletion(outcome.completion);
+      return;
+    }
     loungeConversation = outcome.conversation;
   }
 }
@@ -29605,7 +30201,8 @@ async function promoteLoungeCompletion(completion) {
 }
 
 // Auto completion handoff: reached when a terminal utterance SSE `result` carries the same completion fields the
-// explicit `/api/lounge/end` returns (Stage 2 backend merge). Raises the wait over the lounge's art (the backend
+// explicit `/api/lounge/end` returns (Stage 2 backend merge), or when catchUpWithLoungeRecord finds the talk already ended.
+// Raises the wait over the lounge's art (the backend
 // has already promoted by the time this terminal result arrives — the completion payload IS the proof of promote,
 // so readiness is pre-resolved), then delegates to promoteLoungeCompletion for the strict-validate + adopt + hub
 // return. returnToRoutingHubFromContent continues the same wait through the hub start (M-2026-07-06-001).
@@ -29613,13 +30210,12 @@ async function promoteLoungeCompletion(completion) {
 // Failure branches: this path is entered ONLY after the backend has already promoted the atomic finalization, so a
 // validation throw here is post-promote — the wait sinks into the night and the shared failed-arrival hub return
 // takes the player to the routing hub with the failure notice (same discipline as exitLounge's post-promote branch). A pre-promote failure
-// surfaces as an SSE `error` event inside readLoungeUtteranceSse, which throws up through revealLoungeUtterance /
-// runLoungeConversation / runLoungeSession and is un-stranded to the lounge chrome for retry (matches Stage 2 SSE
-// error contract: pre-promote = retry-able, the record was not promoted).
+// surfaces as an SSE `error` event inside readLoungeUtteranceSse and stops the talk in runLoungeConversation like any failed
+// utterance; the departure is already recorded by then, so 退出 is what completes it.
 //
 // Race guard with the explicit exit button: sets routingContentReturnInFlight (the same single-flight guard
-// exitLounge uses) so a concurrent 退出 press does not double-start the hub return. The auto path never opens the
-// player turn (the round loop returns immediately after this handoff), so loungePlayerResolve is null throughout —
+// exitLounge uses) so a concurrent 退出 press does not double-start the hub return. The auto path is
+// entered with no player turn open (one that found the talk ended has resolved), so loungePlayerResolve is null throughout —
 // asserted so a future refactor that opens the player turn first fails loud instead of stranding a resolver.
 async function runLoungeAutoCompletion(result) {
   if (routingContentReturnInFlight) {
@@ -29662,7 +30258,7 @@ async function runLoungeAutoCompletion(result) {
   }
 }
 
-// ── The entrance: inviting 縁のある学院生 to the table ───────────────────────────────────────────────────────────────
+// ── The entrance: inviting 縁のある学園生 to the table ───────────────────────────────────────────────────────────────
 // Before the talk starts the player may invite 0〜max_invites students they already have a bond with (buddy, enemy,
 // talked with, affinity moved); the server seats them for sure and fills the rest of the three seats with the week's
 // draw. With no bonded student yet the entrance is skipped and the lounge opens on the plain draw. The entrance is the
@@ -29834,6 +30430,7 @@ function resetLoungeScreenView() {
   loungeConversation = null;
   loungePlayerResolve = null;
   loungeActionInFlight = false;
+  setLoungeStop(null);
   loungeSeats.clear();
   loungeDeparted.clear();
   document.querySelector('#academy-lounge-seats').replaceChildren();
@@ -29936,14 +30533,25 @@ async function runLoungeSession({ routingArrival }) {
 
 // 送信: the player's round-closing turn. Appends the utterance server-side (cursor re-validated) and adopts the
 // authoritative view (the player bubble + the next round's cursor), then resolves the suspended player turn so the
-// round loop continues into the next round.
+// round loop continues into the next round. When the server already holds an earlier send of this turn, the screen catches up
+// with its record instead and nothing is recorded twice. Where an NPC utterance failed the button is もう一度: it sends nothing of the
+// player's and lets the round loop ask for that utterance again.
 async function submitLoungePlayerTurn() {
   if (!loungePlayerResolve) return; // not the player's turn (NPCs are still speaking)
   if (loungeActionInFlight) { showProcessingToast(); return; }
+  if (loungeStop === 'resume') {
+    const resolve = loungePlayerResolve;
+    loungePlayerResolve = null;
+    setLoungeStop(null);
+    loungeStage.setStatus('');
+    resolve({ ended: false, conversation: loungeConversation, completion: null });
+    return;
+  }
   const input = document.querySelector('#academy-lounge-input');
   const content = (input?.value ?? '').trim();
   if (!content) return;
   loungeActionInFlight = true;
+  loungeStage.setStatus('');
   loungeStage.setControlsDisabled(true);
   const historySnapshot = [...loungeStage.surface.getHistory()];
   const inputSnapshot = input ? input.value : '';
@@ -29963,24 +30571,51 @@ async function submitLoungePlayerTurn() {
     loungeStage.renderStream(loungeStage.surface.getHistory());
     const resolve = loungePlayerResolve;
     loungePlayerResolve = null;
-    resolve({ ended: false, conversation: result.conversation });
+    resolve({ ended: false, conversation: result.conversation, completion: null });
   } catch (error) {
+    let failure = error;
+    if (LOUNGE_SERVER_AHEAD_ERROR_CODES.has(error?.errorCode)) {
+      try {
+        const completion = await catchUpWithLoungeRecord();
+        const resolve = loungePlayerResolve;
+        loungePlayerResolve = null;
+        resolve({ ended: false, conversation: loungeConversation, completion });
+        return;
+      } catch (readError) {
+        failure = readError;
+      }
+    }
     // The player turn is still pending (loungePlayerResolve stays set): restore the display + input and re-open
-    // the controls so the round can be retried.
+    // the controls so the round can be retried (only 退出 when the talk is gone from the server).
     loungeStage.surface.setHistory(historySnapshot);
     loungeStage.renderStream(historySnapshot);
     if (input) {
       input.value = inputSnapshot;
       syncBottomAlignedComposerHeight(input);
     }
-    loungeStage.setControlsDisabled(false);
-    reportLoungeScreenError(error);
+    if (failure?.errorCode === 'LOUNGE_NOT_ACTIVE') setLoungeStop('leave');
+    openLoungeControls();
+    reportLoungeScreenError(failure);
   } finally {
     loungeActionInFlight = false;
   }
 }
 
-// 退出: the player's explicit end (offered only at a round boundary, when the input is open). Mirrors the 1:1
+// The end request of 退出. Answers the completion payload, or null when there is nothing to complete: nobody has spoken yet
+// (the first utterance failed), so the week goes back as from any destination that was not entered; or the talk already
+// ended on the server and its answer never arrived here.
+async function requestLoungeEnd() {
+  if (loungeConversation.messages.length === 0 && await giveUnenteredWeekBack()) return null;
+  try {
+    return await postJson('/api/lounge/end', { id: loungeConversation.id });
+  } catch (error) {
+    if (error?.errorCode !== 'LOUNGE_NOT_ACTIVE') throw error;
+    return null;
+  }
+}
+
+// 退出: the player's explicit end (offered while the talk waits on the player: at a round boundary, or where an utterance
+// failed, whoever was speaking). Mirrors the 1:1
 // routing end (endRoutingConversation): the /api/lounge/end request — which drains the 3-participant aggregate
 // finalization server-side — runs under the return wait over the lounge's art (beginPlaceReturn, M-2026-07-06-001) instead of
 // stranding the player on a live lounge screen while the longest post-processing block runs. Once the wait is up we
@@ -29995,13 +30630,14 @@ async function submitLoungePlayerTurn() {
 //   lounge. A failed hub start lands on the hub without a conversation inside the shared return. A settings-redirect
 //   error (LM unset) is owned by the shared wait helper / enterRoutingHub and is skipped here.
 async function exitLounge() {
-  if (!loungePlayerResolve) { showProcessingToast(); return; } // only endable at a round boundary (player turn)
+  if (!loungePlayerResolve) { showProcessingToast(); return; } // only endable while the talk waits on the player
   if (loungeActionInFlight) { showProcessingToast(); return; }
   if (routingContentReturnInFlight) { showProcessingToast(); return; }
   const loungePlace = thisWeeksPlace();
   routingContentReturnInFlight = true;
+  loungeStage.setStatus('');
   loungeStage.setControlsDisabled(true);
-  const endRequest = postJson('/api/lounge/end', { id: loungeConversation.id });
+  const endRequest = requestLoungeEnd();
   let endResolved = false;
   try {
     // The return wait stands on the lounge's art from the moment the player pressed 退出.
@@ -30018,7 +30654,8 @@ async function exitLounge() {
     // Strict validation + adopt + hub return: delegated to the shared completion helper so the frontend has a
     // SINGLE hub-return path for lounge completion (both explicit 退出 and auto-exit go through
     // promoteLoungeCompletion — no duplicated completion path per Stage 3 acceptance).
-    await promoteLoungeCompletion(result);
+    if (result === null) await returnToRoutingHubFromPlace();
+    else await promoteLoungeCompletion(result);
   } catch (error) {
     if (settingsRedirectErrorMessage(error) != null) {
       // The shared wait helper (reportLoadingError) already redirected to the settings screen for an LM-config
@@ -30027,8 +30664,8 @@ async function exitLounge() {
     } else if (!endResolved) {
       // Pre-atomic-promote failure: the group finalizer discarded its staging workspace, so nothing has been
       // written. The wait has sunk and gone; the lounge screen stayed under it, and the suspended
-      // player-turn resolver is still held, so re-enabling the controls re-opens the round.
-      if (loungePlayerResolve) loungeStage.setControlsDisabled(false);
+      // resolver is still held, so re-opening the controls puts the talk back where it waited.
+      if (loungePlayerResolve) openLoungeControls();
       reportLoungeScreenError(error);
     } else {
       // Post-atomic-promote failure: the marker was written and the finalizer would reject a re-finalization, so
@@ -30161,23 +30798,23 @@ workshopInscriptionElement.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !playerInputIsComposing) event.preventDefault();
 });
 
-// Boot loads persisted state and the hub's ability sigils (hubTerrace.js) then applies the initial-screen
-// override. The state is read after the sigils are in: the shop, gathering and training screens draw them while rendering it. Dev calibration (?calibrate=<screen>) chains AFTER (so the target screen has its runtime state), and
-// runs whether or not the refresh above succeeded because the reportError catch resolves the chain. Its
-// fail-fasts (invalid registry / unknown screen / missing target selector / undefined offset custom property)
-// are intentionally NOT caught: a broken calibration registration must propagate and abort calibration setup,
-// never be swallowed into a degraded dev mode that keeps running.
 // Apply the persisted audio settings to the BGM controller once at boot (its own chain so it never gates the
 // initial-screen override, and its failure is handled inside initAudioSettings by dropping to silence).
 initAudioSettings();
 
 // The night journey layer over the title / slot-load / settings / loading screens and the arrival at the hub. It
-// takes the gate choices only once the boot below has run applyInitialScreenOverride.
-const metaJourney = startMetaJourney({ refreshSettings: refreshSettingsScreen, onPlaySe: playSe });
+// takes the gate choices once the boot below opens the gate.
+const metaJourney = startMetaJourney({
+  refreshSettings: () => {
+    screenChanges += 1;
+    refreshSettingsScreen();
+  },
+  onPlaySe: playSe
+});
 
-// 学院マップと昼の会話の見せ方の層（academyMapLayer.js・conversationLayer.js）の読み口。舞台の順序は renderAcademyMap がピンを
+// 学園マップと昼の会話の見せ方の層（academyMapLayer.js・conversationLayer.js）の読み口。舞台の順序は renderAcademyMap がピンを
 // 置くのと同じ academyMapRegionRenderableNodes の順で、ピンのボタンの順序と1対1に対応する。そこにいる人はマップの hover と会話相手
-// 選びが使う stageOccupantsFor そのもの。名・顔・絵は欠けたら名指しで throw する（別の値で埋めない）。顔は学院の人が
+// 選びが使う stageOccupantsFor そのもの。名・顔・絵は欠けたら名指しで throw する（別の値で埋めない）。顔は学園の人が
 // selection_icon_url、クリーチャーが face_url（creatureCandidateFromSummary が必須にしている欄）。
 const academyFieldReadingRequired = (value, label) => {
   if (typeof value !== 'string' || value === '') throw new Error('academy field reading: missing ' + label);
@@ -30212,7 +30849,7 @@ const academyFieldReading = Object.freeze({
     };
   },
   // いまの会話の地にする舞台（会話の種類の印ごと）。依頼・研究会・ホムンクルスは種類ごとに決まった場所の絵（正方形の stage.jpg）と、
-  // 舞台の詳細の小窓と同じ場所の名。学院の会話と出来事はいま居る舞台そのもの（出来事はイベントの場所）。
+  // 舞台の詳細の小窓と同じ場所の名。学園の会話と出来事はいま居る舞台そのもの（出来事はイベントの場所）。
   // いまの会話が卒業の会話か（会話を終えても相手は消えず、星の道へ続く）。
   isGraduationConversation() {
     return isRoutingGraduationEndingConversation();
@@ -30266,7 +30903,7 @@ const academyFieldReading = Object.freeze({
   }
 });
 // 昼の画面の markup に置いた印のボタンに、昼の標準アイコン（daySigils.js の dressDaySigilButton）を着せる。昼の印の格納先が満ちて
-// から（起動の loadDaySigils の後）一度だけ呼ぶ。色の役は格納先の画面の CSS が写す。
+// から（readDaySigils の読み込みの後）一度だけ呼ぶ。色の役は格納先の画面の CSS が写す。
 function dressDayScreenSigils() {
   const dress = (selector, sigil, name) => {
     const button = document.querySelector(selector);
@@ -30288,7 +30925,7 @@ function dressDayScreenSigils() {
   dress('#academy-errand-exit', 'hub-return', '案内人の部屋へ戻る');
   dress('#academy-study-circle-exit', 'hub-return', '案内人の部屋へ戻る');
   // 1 段手前へ戻る。
-  dress('#shop-back-to-map', 'step-back', '学院マップへ戻る');
+  dress('#shop-back-to-map', 'step-back', '学園マップへ戻る');
   dress('#gathering-back-to-map', 'step-back', '山林マップへ戻る');
   dress('#arena-match-back', 'step-back', '対戦表へ戻る');
   dress('.academy-library-close', 'step-back', '本を閉じる');
@@ -30327,14 +30964,81 @@ function dressNightScreenSigils() {
 startAcademyMapLayer(academyFieldReading);
 startConversationLayer(academyFieldReading);
 
-Promise.all([
-  refreshSaveSlots(),
-  Promise.all([loadAbilitySigils(), loadDaySigils()]).then(() => {
-    dressDayScreenSigils();
-    dressNightScreenSigils();
-    return refresh({ noSaveYet: true });
-  }),
-  loadConversationPopupSettings(),
-  loadTableRoomSigils(),
-  loadVenueSigils()
-]).then(() => applyInitialScreenOverride()).catch(reportError).then(() => metaJourney.bootFinished()).then(() => applyFrameDecorationCalibrationOverride());
+// ── The boot ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// A file read once: whoever needs it waits for the same read. A failed read is asked for again by the next one who needs it.
+function readOnce(load) {
+  let reading = null;
+  return () => {
+    reading ??= load().catch((error) => {
+      reading = null;
+      throw error;
+    });
+    return reading;
+  };
+}
+
+const readAbilitySigils = readOnce(loadAbilitySigils);
+const readDaySigils = readOnce(() => loadDaySigils().then(dressDayScreenSigils));
+const readTableRoomSigils = readOnce(loadTableRoomSigils);
+const readVenueSigils = readOnce(loadVenueSigils);
+
+// A boot read that failed is shown on the title, except under an entry into play: the entry shows how it ends itself.
+function reportBootReadFailure(error) {
+  if (playEntryInFlight) console.error(error);
+  else reportError(error);
+}
+
+// Every way into play waits here for what the play screens draw with: the ability and day sigils, and the boot's read of the
+// popup interval, which goes on at the standard interval when that read failed. The table room and venue sigils are waited
+// for by the screens that draw them.
+let bootPopupSettingsSettled = null;
+
+async function playPartsSettled() {
+  await Promise.all([readAbilitySigils(), readDaySigils(), bootPopupSettingsSettled]);
+}
+
+// The title gate opens before anything is read, and nothing after this switches the screen. ロード opens once the first list
+// of saves has settled (whether there is a save decides it); after a failed read it opens too, and pressing it reads the list
+// again. The play values are read by the way into play that is pressed.
+function bootTitleGate() {
+  applyInitialScreenOverride();
+  settleTabReads();
+  metaJourney.openGate();
+  bootPopupSettingsSettled = loadConversationPopupSettings().catch(reportBootReadFailure);
+  for (const read of [readAbilitySigils, readDaySigils, readTableRoomSigils, readVenueSigils]) read().catch(reportBootReadFailure);
+  refreshSaveSlots().catch(reportBootReadFailure).then(openLoadWay);
+}
+
+// A dev entry (?initialScreen=) opens its screen on the play values, and so does the calibration (?calibrate=<screen>), so both
+// read everything first. The play values are read after the sigils are in: the shop, gathering and training screens draw them
+// while rendering. The tabs stay held until every read has settled, also when one of them failed early. The calibration
+// runs whether or not the reads succeeded, and its fail-fasts (invalid registry / unknown screen / missing target selector /
+// undefined offset custom property) are intentionally NOT caught: a broken calibration registration must propagate, never be
+// swallowed into a degraded dev mode that keeps running.
+async function bootDevEntry() {
+  const popupSettings = loadConversationPopupSettings();
+  // The boot's own chain below reports the failure.
+  bootPopupSettingsSettled = popupSettings.catch(() => {});
+  const reads = [
+    refreshSaveSlots(),
+    // A failed read of the play values is reported and the first screen still opens: every way into play from it reads again.
+    Promise.all([readAbilitySigils(), readDaySigils()]).then(() => refresh({ noSaveYet: true }).catch(reportError)),
+    popupSettings,
+    readTableRoomSigils(),
+    readVenueSigils()
+  ];
+  await Promise.all(reads).then(applyInitialScreenOverride).catch(reportError);
+  await Promise.allSettled(reads);
+  openLoadWay();
+  settleTabReads();
+  metaJourney.openGate();
+  applyFrameDecorationCalibrationOverride();
+}
+
+function openLoadWay() {
+  document.querySelector('#open-load-screen').inert = false;
+}
+
+dressNightScreenSigils();
+if (DEV_ENTRY || readCalibrationScreen(window.location.search) !== null) bootDevEntry();
+else bootTitleGate();

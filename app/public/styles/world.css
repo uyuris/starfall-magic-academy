@@ -1,7 +1,7 @@
 /* ── ワールド画面（#world-screen）＝形而上の月夜（メタ層） ─────────────────────────────────────────────
    タイトル/ロード/セーブ選択/設定/デバッグと同族の meta-moonlight 層。ワールド設定はデバッグ用サーフェスなので
    topbar（タブ）は残したまま、画面全体が深夜銀の地になり、その上にワールド設定パネルが直接載る（背景の上に
-   大ウィンドウを置く shell 外殻＝旧 .world-settings-panel app-card は無い・全画面直接）。#world-screen スコープの
+   大ウィンドウを置く shell 外殻は無い・全画面直接）。#world-screen スコープの
    CSS は var(--meta-*) のみ消費（literal 色 pin なし・test-by-token）。--meta-* は共有トークンブロックで宣言済み。
    recolor は #world-screen スコープに限定し、共有コントロール base には波及しない。 */
 .layout:has(#world-screen.active) {
@@ -48,7 +48,7 @@
 }
 
 /* 深夜銀パネル: the world settings panel is a deep-night silver panel with a starlight hairline sitting directly on
-   the night ground (no shell / app-card wrapper), owning the screen scroll so the tall parameter editor stays
+   the night ground (no shell wrapper), owning the screen scroll so the tall parameter editor stays
    inside the bounded viewport. */
 .world-settings-panel {
   margin-top: 0;

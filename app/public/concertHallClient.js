@@ -199,7 +199,7 @@ export function concertHallScoreHeadline(score) {
 
 // ---------- 由来 (inspiration) ----------
 
-// The 由来 kinds a piece can be composed from: a 会話の栞 or a 学院生との記憶.
+// The 由来 kinds a piece can be composed from: a 会話の栞 or a 学園生との記憶.
 export const CONCERT_HALL_INSPIRATION_KINDS = Object.freeze(['bookmark', 'memory']);
 
 // The stored 由来 of a piece: null (free text only) or { kind, character_id, character_name, summary, week, source_id }

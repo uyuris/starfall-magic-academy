@@ -2,13 +2,15 @@
 // - POST /api/routing/forest-thanks/check: ハブに入る前に 1 回呼ぶ、当週の判定（同じ週は記録をそのまま返し、引き直さない）。
 //   届く週は ① 情景の一文を生成 → ② granted: false で今週の記録と水位を書く → ③ 持ち物へ入れる → ④ granted: true。
 //   同じ週にまた呼ばれたとき、granted: false なら ③④ だけを行い、true なら何もしない。
+//   判定と ①の前まで、②〜④ は、それぞれ 1 つの保存の区間で行う（① は区間の外）。② の前に state を読み直し、待つ間に
+//   当週の記録ができていれば、その記録に従う。判定が走っている間に届いた同じ要求は 409 CONVERSATION_POST_PROCESSING。
 //   body は { provider?: 'lmstudio' | 'mock' }（無ければ 'lmstudio'＝保存済みの LM 設定。ほかの値は 400）。
 //   応答は { forest_thanks, state }。forest_thanks は届いた週なら記録に品の名を添えたもの、届かない週は null。
 // 走査: 引く週だけ、クリーチャー C 体の記憶の dir を 1 回ずつ readdir する（file の中身は読まない）。
 // 届く週は、選ばれた 1 体のいちばん新しい記憶 1 件・profile・場所と採取点の定義を読む。
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { createStorageApi } from '../storage.mjs';
+import { captureSave, runExclusiveGeneration } from './conversationTurnExclusion.mjs';
 import { creatureCount, creatureIdForIndex } from '../creatureCatalog.mjs';
 import { consumeInventoryItems, loadGatheringDefinitions } from '../economy.mjs';
 import { slotSeedIdentity } from '../weeklyShopBargain.mjs';
@@ -111,9 +113,10 @@ function itemDefinitionFrom(gatheringDefinitions, itemId) {
 }
 
 // ③ 持ち物へ入れる。品 id を持ち物の定義と照らす経路（consumeInventoryItems）を経由する。
-async function grantForestThanksItem(root, record) {
+async function grantForestThanksItem({ root, storage, record }) {
   await consumeInventoryItems({
     root,
+    storage,
     itemCosts: [],
     moneyCost: 0,
     rewards: [{ item_id: record.item_id, quantity: record.quantity }]
@@ -121,9 +124,6 @@ async function grantForestThanksItem(root, record) {
 }
 
 function requireRequestedProvider(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    throw statusError('forest thanks request body must be an object', 400, { errorCode: 'FOREST_THANKS_REQUEST_INVALID' });
-  }
   if (body.provider === undefined) return LM_PROVIDER;
   if (!FOREST_THANKS_PROVIDERS.has(body.provider)) {
     throw statusError(`forest thanks provider must be one of: ${[...FOREST_THANKS_PROVIDERS].join(', ')}`, 400, { errorCode: 'FOREST_THANKS_PROVIDER_INVALID' });
@@ -148,6 +148,68 @@ async function deliveredPayload(root, record) {
   return { ...record, item_name: itemDefinition.name, item_icon: itemDefinition.icon };
 }
 
+// 当週の記録に従う。granted: false の記録からは ③④ だけを行う。保存の区間の中で呼ぶ。
+async function settleRecordedWeek({ root, storage, state, record }) {
+  if (record.status === 'none') return { forest_thanks: null, state };
+  if (record.granted) return { forest_thanks: await deliveredPayload(root, record), state };
+  await grantForestThanksItem({ root, storage, record });
+  const grantedState = completeForestThanksGrant(state);
+  await storage.writeJson(RUNTIME_STATE_PATH, grantedState);
+  return {
+    forest_thanks: await deliveredPayload(root, grantedState[ROUTING_FOREST_THANKS_STATE_KEY]),
+    state: grantedState
+  };
+}
+
+// 当週を判定する。生成の要らない週はここで終わりまで書いて { payload }、届く週は生成の材料 { delivery } を返す。
+// 保存の区間の中で呼ぶ。
+async function judgeWeek({ root, storage }) {
+  const state = await storage.readJson(RUNTIME_STATE_PATH);
+  const assessment = assessForestThanksWeek(state);
+  // 同じ週: 引き直さない。
+  if (assessment.current) return { payload: await settleRecordedWeek({ root, storage, state, record: assessment.current }) };
+
+  const memoryIndex = assessment.drawable ? await loadCreatureMemoryIndex(storage) : [];
+  const draw = drawWeeklyForestThanks({ state, slotIdentity: slotSeedIdentity(storage), memoryIndex });
+  if (draw.outcome === 'none') {
+    await storage.writeJson(RUNTIME_STATE_PATH, draw.state);
+    return { payload: { forest_thanks: null, state: draw.state } };
+  }
+  if (draw.outcome !== 'deliver') throw new Error(`unexpected forest thanks draw outcome: ${draw.outcome}`);
+
+  const [profile, encounterLocations, gatheringDefinitions, memoryText] = await Promise.all([
+    readCreatureProfile(storage, draw.creature_id),
+    readEncounterLocations(storage),
+    loadGatheringDefinitions({ root }),
+    readNewestMemoryText(storage, draw.creature_id, draw.newest_memory_file)
+  ]);
+  const item = selectForestThanksItem({
+    week: draw.week,
+    magic: profile.parameters?.magic,
+    cradleItemIds: forestThanksCradleItemIds({
+      creatureId: draw.creature_id,
+      encounterLocations,
+      gatheringPoints: gatheringDefinitions.points
+    }),
+    itemRolls: draw.item_rolls
+  });
+  const itemName = itemDefinitionFrom(gatheringDefinitions, item.item_id).name;
+  const material = buildForestThanksSceneMaterial({ creature: profile, memoryText, itemName });
+  return {
+    delivery: {
+      material,
+      record: {
+        week: draw.week,
+        creature_id: draw.creature_id,
+        creature_name: material.display_name,
+        item_id: item.item_id,
+        quantity: item.quantity,
+        newest_memory_file: draw.newest_memory_file
+      }
+    }
+  };
+}
+
 export async function handleForestThanksApi({
   req,
   res,
@@ -161,77 +223,28 @@ export async function handleForestThanksApi({
   if (!canHandleForestThanksApiRoute(req.method, url.pathname)) return false;
   assertRoutingMode(activePlayMode);
   const root = context.activeRoot ?? context.root;
-  const storage = createStorageApi({ root });
+  const save = captureSave({ root });
+  const { storage } = save;
 
   if (req.method === 'POST' && url.pathname === '/api/routing/forest-thanks/check') {
     if (typeof resolveLmStudioConfig !== 'function') throw new Error('resolveLmStudioConfig is required');
-    const requestedProvider = requireRequestedProvider(await readBody(req));
-    const state = await storage.readJson(RUNTIME_STATE_PATH);
-    const assessment = assessForestThanksWeek(state);
+    const requestedProvider = requireRequestedProvider(await readBody(req, { notObjectErrorCode: 'FOREST_THANKS_REQUEST_INVALID' }));
+    return await runExclusiveGeneration({ save, name: 'forest-thanks-check' }, async () => {
+      const { payload, delivery } = await save.commit(() => judgeWeek({ root, storage }));
+      if (payload) return sendJson(res, payload);
 
-    // 同じ週: 引き直さない。granted: false の記録からは ③④ だけを行う。
-    if (assessment.current) {
-      const record = assessment.current;
-      if (record.status === 'none') return sendJson(res, { forest_thanks: null, state });
-      if (record.granted) return sendJson(res, { forest_thanks: await deliveredPayload(root, record), state });
-      await grantForestThanksItem(root, record);
-      const grantedState = completeForestThanksGrant(state);
-      await storage.writeJson(RUNTIME_STATE_PATH, grantedState);
-      return sendJson(res, {
-        forest_thanks: await deliveredPayload(root, grantedState[ROUTING_FOREST_THANKS_STATE_KEY]),
-        state: grantedState
-      });
-    }
+      // ① 一文を生成する。失敗はここで止まり、記録も持ち物も書かない。
+      const scene = await resolveSceneText({ requestedProvider, resolveLmStudioConfig, material: delivery.material });
 
-    const memoryIndex = assessment.drawable ? await loadCreatureMemoryIndex(storage) : [];
-    const draw = drawWeeklyForestThanks({ state, slotIdentity: slotSeedIdentity(storage), memoryIndex });
-    if (draw.outcome === 'none') {
-      await storage.writeJson(RUNTIME_STATE_PATH, draw.state);
-      return sendJson(res, { forest_thanks: null, state: draw.state });
-    }
-    if (draw.outcome !== 'deliver') throw new Error(`unexpected forest thanks draw outcome: ${draw.outcome}`);
-
-    const [profile, encounterLocations, gatheringDefinitions, memoryText] = await Promise.all([
-      readCreatureProfile(storage, draw.creature_id),
-      readEncounterLocations(storage),
-      loadGatheringDefinitions({ root }),
-      readNewestMemoryText(storage, draw.creature_id, draw.newest_memory_file)
-    ]);
-    const item = selectForestThanksItem({
-      week: draw.week,
-      magic: profile.parameters?.magic,
-      cradleItemIds: forestThanksCradleItemIds({
-        creatureId: draw.creature_id,
-        encounterLocations,
-        gatheringPoints: gatheringDefinitions.points
-      }),
-      itemRolls: draw.item_rolls
-    });
-    const itemDefinition = itemDefinitionFrom(gatheringDefinitions, item.item_id);
-    const itemName = itemDefinition.name;
-
-    // ① 一文を生成する。失敗はここで止まり、記録も持ち物も書かない。
-    const material = buildForestThanksSceneMaterial({ creature: profile, memoryText, itemName });
-    const scene = await resolveSceneText({ requestedProvider, resolveLmStudioConfig, material });
-
-    // ② granted: false で今週の記録と水位を書く。
-    const recordedState = beginForestThanksDelivery(state, {
-      week: draw.week,
-      creature_id: draw.creature_id,
-      creature_name: material.display_name,
-      item_id: item.item_id,
-      quantity: item.quantity,
-      scene,
-      newest_memory_file: draw.newest_memory_file
-    });
-    await storage.writeJson(RUNTIME_STATE_PATH, recordedState);
-    // ③ 持ち物へ入れる → ④ granted: true。
-    await grantForestThanksItem(root, recordedState[ROUTING_FOREST_THANKS_STATE_KEY]);
-    const grantedState = completeForestThanksGrant(recordedState);
-    await storage.writeJson(RUNTIME_STATE_PATH, grantedState);
-    return sendJson(res, {
-      forest_thanks: { ...grantedState[ROUTING_FOREST_THANKS_STATE_KEY], item_name: itemName, item_icon: itemDefinition.icon },
-      state: grantedState
+      return sendJson(res, await save.commit(async () => {
+        const state = await storage.readJson(RUNTIME_STATE_PATH);
+        const { current } = assessForestThanksWeek(state);
+        if (current) return await settleRecordedWeek({ root, storage, state, record: current });
+        // ② granted: false で今週の記録と水位を書く → ③ 持ち物へ入れる → ④ granted: true。
+        const recordedState = beginForestThanksDelivery(state, { ...delivery.record, scene });
+        await storage.writeJson(RUNTIME_STATE_PATH, recordedState);
+        return await settleRecordedWeek({ root, storage, state: recordedState, record: recordedState[ROUTING_FOREST_THANKS_STATE_KEY] });
+      }));
     });
   }
 

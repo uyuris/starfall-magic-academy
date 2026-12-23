@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog } from 'electron';
 
 import { createServer, shutdownServer } from '../app/src/server.mjs';
-import { loadLmStudioConfig } from '../app/src/llm/lmStudioClient.mjs';
+import { loadStartupLmStudioConfig } from '../app/src/llm/lmStudioClient.mjs';
 import { ensureElectronRuntimeWorkspace, resolveElectronUserDataRoot } from '../app/src/electron/runtimeWorkspace.mjs';
 import { listenInternalServer } from '../app/src/electron/runtimeServer.mjs';
 import {
@@ -60,10 +60,8 @@ async function bootElectronRuntime() {
     resourceRoot: resolveResourceRoot(),
     userDataRoot: app.getPath('userData')
   });
-  const lmStudioConfig = await loadLmStudioConfig(workspace.lmStudioConfigPath).catch((error) => {
-    if (error?.code === 'ENOENT') return null;
-    throw error;
-  });
+  const { config: lmStudioConfig, unavailableReason } = await loadStartupLmStudioConfig(workspace.lmStudioConfigPath);
+  if (unavailableReason) console.error(unavailableReason);
   const started = await listenInternalServer({
     server: createServer({
       root: workspace.projectRoot,

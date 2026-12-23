@@ -8,9 +8,9 @@ const worldSettingsPath = 'game_data/world/settings.json';
 const playerParametersPath = 'game_data/runtime/player_parameters.json';
 const runtimeStatePath = 'game_data/runtime_state.json';
 
-const defaultWorldDescription = '星灯魔法学院は、星明かりを魔力へ変換する塔を中心にした全寮制の魔法学院。古書、薬草、天体観測、精霊との契約が日常の授業と事件に結びついている。';
+const defaultWorldDescription = '星灯魔法学園は、星明かりを魔力へ変換する塔を中心にした全寮制の魔法学園。古書、薬草、天体観測、精霊との契約が日常の授業と事件に結びついている。';
 const defaultPlayerName = '主人公';
-const defaultAcademyName = '星灯魔法学院';
+const defaultAcademyName = '星灯魔法学園';
 
 function normalizePlayerName(value) {
   const name = String(value ?? '').trim();

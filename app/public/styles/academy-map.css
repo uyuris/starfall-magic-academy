@@ -19,11 +19,6 @@
   box-shadow: var(--shadow-map-shell);
 }
 
-.academy-map-shell.academy-training-shell {
-  grid-template-rows: minmax(0, 1fr);
-  padding: 12px;
-}
-
 .academy-map-shell:not(.academy-training-shell) {
   border: 1px solid var(--border-warm);
   border-radius: var(--radius-frame);
@@ -41,11 +36,6 @@
   margin-bottom: 10px;
 }
 
-.status-hero {
-  grid-template-columns: minmax(0, 1fr) minmax(360px, 0.38fr);
-  margin-bottom: 20px;
-}
-
 .academy-map-hero h2 {
   font-size: var(--fs-place);
   line-height: 1.35;
@@ -59,7 +49,7 @@
   line-height: 1.75;
 }
 
-/* Map screen reserves a right-edge column for the 学院/山林 region toggle. Scoped to the map
+/* Map screen reserves a right-edge column for the 学園/山林 region toggle. Scoped to the map
    screen so the shared hero (companion/room/shop/settings) layout stays untouched. */
 #academy-map-screen .academy-map-hero {
   grid-template-columns: minmax(0, 1fr) auto;
@@ -137,37 +127,6 @@
   box-shadow: 0 0 16px rgb(var(--c-gold) / 0.20);
 }
 
-.academy-map-status-card {
-  display: grid;
-  gap: 7px;
-  box-sizing: border-box;
-  min-width: 360px;
-  min-height: 132px;
-  height: 132px;
-  overflow: hidden;
-  align-content: start;
-  border: 1px solid var(--border-warm);
-  border-radius: var(--radius-panel-compact);
-  padding: 16px;
-  background: var(--surface-map-status-card);
-  box-shadow: var(--shadow-map-status-card);
-}
-
-.academy-map-status-card span,
-.academy-map-status-card small {
-  color: var(--text-cool);
-  font-size: var(--fs-xs);
-  letter-spacing: 0.11em;
-}
-.academy-map-status-card strong {
-  color: var(--text-strong);
-  font-size: var(--fs-place);
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .academy-map-canvas {
   position: relative;
   width: min(100%, calc((var(--stage-h) - 164px) * 1672 / 941));
@@ -189,7 +148,7 @@
   transition: opacity 0.28s ease, filter 0.28s ease;
 }
 
-/* 山林（など学院以外）の地域に切り替えたときだけ俯瞰マップ画像を差し替える。
+/* 山林（など学園以外）の地域に切り替えたときだけ俯瞰マップ画像を差し替える。
    画像が未生成でもオーバーレイ／ベース層が残るのでレイアウトは破綻しない。 */
 .academy-map-canvas[data-map-region="sanrin"] {
   background-image:
@@ -375,32 +334,8 @@
   z-index: 5;
 }
 
-.academy-map-location-card {
-  background: var(--surface-map-location-card);
-}
-
-.academy-map-action-button {
-  min-width: 132px;
-  padding: 11px 18px;
-  border-radius: var(--radius-pill);
-  border: var(--border-academy-action-button);
-  background: var(--btn-secondary-bg);
-  color: var(--text-strong);
-  box-shadow: var(--shadow-map-button);
-  backdrop-filter: blur(12px);
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
-}
-
-.academy-map-action-button:hover:not(:disabled) {
-  transform: translateY(-2px) scale(1.02);
-  border-color: rgb(var(--c-gold) / 0.74);
-  box-shadow: var(--shadow-map-button-hover);
-}
-
-/* ── 学院マップ画面「昼の学院」層（#academy-map-screen 専用） ─────────────────────────────────────────
-   陽射しを浴びた石造りの学院に調和する温墨・象牙色・アンティークゴールド・陽光の色調。画面全体が直接その画面で、
+/* ── 学園マップ画面「昼の学園」層（#academy-map-screen 専用） ─────────────────────────────────────────
+   陽射しを浴びた石造りの学園に調和する温墨・象牙色・アンティークゴールド・陽光の色調。画面全体が直接その画面で、
    マップ・左カテゴリ rail→ドロワー・上部の週グリフ・到着演出が載る（青背景画像＋大ウィンドウの外殻は無い）。
    他画面の --routing-* / --cd-* や共有シェル共有トークンには一切触れない。 */
 #academy-map-screen {
@@ -432,8 +367,8 @@
   --am-corner-br-dy: 0px;
 }
 
-/* 外殻の廃止: 共有シェル（.academy-map-shell / :not(.academy-training-shell)＝会話セッション・購買と共有）の
-   「金枠＋大枠 fill＋角丸の大ウィンドウ」chrome を、この画面だけ打ち消す。学院マップは routing hub と同じ
+/* 外殻を持たない: 枠（.academy-map-shell / :not(.academy-training-shell)）の
+   「金枠＋大枠 fill＋角丸の大ウィンドウ」chrome を、この画面だけ打ち消す。学園マップは routing hub と同じ
    「画面全体が直接その画面」構成にする — 深夜地（scrim/グラデーション＋星明かりグロウ）を shell に直接敷き、
    マップ・rail・ドロワーがその上に載る。共有の base ルール（grid / rows / overflow / position）は温存する。 */
 #academy-map-screen .academy-map-shell {
@@ -625,7 +560,7 @@
 
 /* 到着着地演出: showScreen('academy-map') 時に #academy-map-screen へ is-day-arriving を~600ms 付与し、
    マップが沈黙から立ち上がる（暗→通常の opacity/filter の settle-in）。class 名は app.js 側の behavior hook
-   なので温存する。routing 到着経路も loop 表示も同じ show 経由なので害はない。 */
+   なので温存する。 */
 @keyframes academy-map-day-arrive {
   0% { opacity: 0.55; filter: brightness(0.82) saturate(0.9); }
   100% { opacity: 1; filter: brightness(1) saturate(1); }
@@ -895,4 +830,3 @@
     animation: none;
   }
 }
-

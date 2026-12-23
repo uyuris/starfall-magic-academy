@@ -5,9 +5,9 @@
 // The response shapes here are the upstream contract for the frontend task: the GET state view (pots / creatures
 // / caged items with their derived stages and rewards-ready flags) and the per-action results.
 
-import { createStorageApi } from '../storage.mjs';
 import { requireRoutingContentWeek } from '../routingContentResult.mjs';
 import { loadStarCradleCatalog } from '../starCradleCatalog.mjs';
+import { captureSave } from './conversationTurnExclusion.mjs';
 import { annotateInventoryItemActions, loadInventoryItemActionSources } from './inventoryUsability.mjs';
 import {
   buildStarCradleView,
@@ -75,56 +75,45 @@ async function annotateResultInventory({ root, result }) {
   return { ...result, inventory: annotateInventoryItemActions(result.inventory, sources) };
 }
 
+// One garden action of a POST route: writes, and returns the route's own result. `annotated` marks the routes whose result
+// carries an `inventory`.
+const ACTIONS = {
+  '/api/star-cradle/plant': { annotated: true, run: ({ body, ...garden }) => plantStarCradleSeed({ ...garden, itemId: body.item_id }) },
+  '/api/star-cradle/feed': { annotated: true, run: ({ body, ...garden }) => feedStarCradleIndividual({ ...garden, kind: body.kind, slotIndex: body.slot_index, materialItemId: body.material_item_id }) },
+  '/api/star-cradle/harvest': { annotated: true, run: ({ body, ...garden }) => harvestStarCradlePlant({ ...garden, slotIndex: body.slot_index }) },
+  '/api/star-cradle/byproduct': { annotated: true, run: ({ body, ...garden }) => claimStarCradleByproduct({ ...garden, slotIndex: body.slot_index }) },
+  '/api/star-cradle/name': { annotated: false, run: ({ body, ...garden }) => nameStarCradleCreature({ ...garden, slotIndex: body.slot_index, name: body.name }) },
+  '/api/star-cradle/cage': { annotated: false, run: ({ body, ...garden }) => cageStarCradleCreature({ ...garden, slotIndex: body.slot_index }) },
+  '/api/star-cradle/release': { annotated: false, run: ({ body, ...garden }) => releaseStarCradleCreature({ ...garden, instanceId: body.instance_id }) }
+};
+
 export async function handleStarCradleApi({ req, res, url, context, sendJson, readBody, activePlayMode }) {
   if (!canHandleStarCradleApiRoute(req.method, url.pathname)) return false;
   assertRoutingMode(activePlayMode);
   const root = context.activeRoot ?? context.root;
-  const storage = createStorageApi({ root });
+  const save = captureSave({ root });
+  const { storage } = save;
   const catalog = await loadStarCradleCatalog({ storage });
-  const state = await storage.readJson(RUNTIME_STATE_PATH);
-  const currentWeek = requireRoutingContentWeek(state);
+  const readCurrentWeek = async () => requireRoutingContentWeek(await storage.readJson(RUNTIME_STATE_PATH));
 
   try {
-    if (req.method === 'GET' && url.pathname === '/api/star-cradle') {
-      return sendJson(res, await buildStarCradleView({ storage, catalog, currentWeek }));
+    if (req.method === 'GET') {
+      return sendJson(res, await buildStarCradleView({ storage, catalog, currentWeek: await readCurrentWeek() }));
     }
-    if (req.method === 'POST' && url.pathname === '/api/star-cradle/plant') {
-      const body = await readBody(req);
-      const result = await plantStarCradleSeed({ root, storage, catalog, itemId: body.item_id, currentWeek });
-      return sendJson(res, { ...await annotateResultInventory({ root, result }), view: await buildStarCradleView({ storage, catalog, currentWeek }) });
-    }
-    if (req.method === 'POST' && url.pathname === '/api/star-cradle/feed') {
-      const body = await readBody(req);
-      const result = await feedStarCradleIndividual({ root, storage, catalog, kind: body.kind, slotIndex: body.slot_index, materialItemId: body.material_item_id, currentWeek });
-      return sendJson(res, { ...await annotateResultInventory({ root, result }), view: await buildStarCradleView({ storage, catalog, currentWeek }) });
-    }
-    if (req.method === 'POST' && url.pathname === '/api/star-cradle/harvest') {
-      const body = await readBody(req);
-      const result = await harvestStarCradlePlant({ root, storage, catalog, slotIndex: body.slot_index, currentWeek });
-      return sendJson(res, { ...await annotateResultInventory({ root, result }), view: await buildStarCradleView({ storage, catalog, currentWeek }) });
-    }
-    if (req.method === 'POST' && url.pathname === '/api/star-cradle/byproduct') {
-      const body = await readBody(req);
-      const result = await claimStarCradleByproduct({ root, storage, catalog, slotIndex: body.slot_index, currentWeek });
-      return sendJson(res, { ...await annotateResultInventory({ root, result }), view: await buildStarCradleView({ storage, catalog, currentWeek }) });
-    }
-    if (req.method === 'POST' && url.pathname === '/api/star-cradle/name') {
-      const body = await readBody(req);
-      const result = await nameStarCradleCreature({ storage, catalog, slotIndex: body.slot_index, name: body.name, currentWeek });
-      return sendJson(res, { ...result, view: await buildStarCradleView({ storage, catalog, currentWeek }) });
-    }
-    if (req.method === 'POST' && url.pathname === '/api/star-cradle/cage') {
-      const body = await readBody(req);
-      const result = await cageStarCradleCreature({ storage, catalog, slotIndex: body.slot_index, currentWeek });
-      return sendJson(res, { ...result, view: await buildStarCradleView({ storage, catalog, currentWeek }) });
-    }
-    if (req.method === 'POST' && url.pathname === '/api/star-cradle/release') {
-      const body = await readBody(req);
-      const result = await releaseStarCradleCreature({ storage, catalog, instanceId: body.instance_id, currentWeek });
-      return sendJson(res, { ...result, view: await buildStarCradleView({ storage, catalog, currentWeek }) });
-    }
+    const action = ACTIONS[url.pathname];
+    const body = await readBody(req);
+    // The week, the garden and the inventory are read, judged and written in one save section, and the view it answers
+    // with is the garden this action left.
+    const answer = await save.commit(async () => {
+      const currentWeek = await readCurrentWeek();
+      const result = await action.run({ root, storage, catalog, currentWeek, body });
+      return {
+        ...(action.annotated ? await annotateResultInventory({ root, result }) : result),
+        view: await buildStarCradleView({ storage, catalog, currentWeek })
+      };
+    });
+    return sendJson(res, answer);
   } catch (error) {
     return sendStarCradleError(res, sendJson, error);
   }
-  return sendJson(res, { error: 'not found' }, 404);
 }

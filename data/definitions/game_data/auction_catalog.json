@@ -58,7 +58,7 @@
     { "item_id": "auction_flavor_09", "category": "flavor", "name": "地脈聞きの聴診筒", "band": "B", "appeal_seed": "地面に当てると遠い水音のような音がする真鍮の筒" },
     { "item_id": "auction_flavor_10", "category": "flavor", "name": "忘れ潮の貝殻", "band": "C", "appeal_seed": "耳に当てると知らない浜辺の波音がする" },
     { "item_id": "auction_flavor_11", "category": "flavor", "name": "星降り祭の初代提灯", "band": "B", "appeal_seed": "第1回星降り祭で軒先に下がっていたと伝わる紙提灯" },
-    { "item_id": "auction_flavor_12", "category": "flavor", "name": "学院創立期の制帽", "band": "B", "appeal_seed": "今とは意匠がまるで違う。被ると少し埃っぽい匂いがする" },
+    { "item_id": "auction_flavor_12", "category": "flavor", "name": "学園創立期の制帽", "band": "B", "appeal_seed": "今とは意匠がまるで違う。被ると少し埃っぽい匂いがする" },
     { "item_id": "auction_flavor_13", "category": "flavor", "name": "双子星の砂時計", "band": "A", "appeal_seed": "上下どちらに置いても同じ速さで落ちる砂" },
     { "item_id": "auction_flavor_14", "category": "flavor", "name": "誰も解けない絡繰り箱", "band": "A", "appeal_seed": "開けた者がいないので中身は不明。振ると軽い音がする" },
     { "item_id": "auction_flavor_15", "category": "flavor", "name": "空の額縁", "band": "C", "appeal_seed": "「絵は失われたが額が本体」と言い張る出品者から流れてきた" },

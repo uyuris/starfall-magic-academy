@@ -334,6 +334,7 @@ export async function completeCraft({ root, storage, recipe_id, name, flavor } =
   const instanceJson = JSON.stringify(instance);
   const transaction = await consumeInventoryItems({
     root: api.paths.projectRoot,
+    storage: api,
     itemCosts: resolved.recipe.material_costs,
     moneyCost: resolved.recipe.money_cost,
     rewards: [],
@@ -490,6 +491,7 @@ export async function completeReforge({ root, storage, instance_id } = {}) {
   const reforgedJson = JSON.stringify(resolved.reforged);
   const transaction = await consumeInventoryItems({
     root: api.paths.projectRoot,
+    storage: api,
     itemCosts: resolved.recipe.material_costs,
     moneyCost: resolved.recipe.money_cost,
     rewards: [],

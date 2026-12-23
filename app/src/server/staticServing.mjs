@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
-import { sendText } from './httpHelpers.mjs';
+import { decodeUrlPart, sendText } from './httpHelpers.mjs';
 
 async function serveFile(res, fullPath, allowedRoot) {
   const relative = path.relative(allowedRoot, fullPath);
@@ -71,7 +71,7 @@ function applyInitialScreenHtml(html, initialScreen) {
   return [
     ['<body>', '<body class="title-screen-active">'],
     ['data-screen="title">タイトル</button>', 'data-screen="title" class="active">タイトル</button>'],
-    ['data-screen="academy-map" class="active">学院マップ</button>', 'data-screen="academy-map">学院マップ</button>'],
+    ['data-screen="academy-map" class="active">学園マップ</button>', 'data-screen="academy-map">学園マップ</button>'],
     ['id="title-screen" class="screen title-hero-screen"', 'id="title-screen" class="screen title-hero-screen active"'],
     ['id="academy-map-screen" class="screen active"', 'id="academy-map-screen" class="screen"']
   ].reduce((updatedHtml, [from, to]) => replaceRequired(updatedHtml, from, to), html);
@@ -130,13 +130,13 @@ async function serveGeneratedCompatibilityFile(res, filename, canonicalAssetsRoo
 export async function serveStatic(req, res, url, context) {
   const { publicRoot, canonicalAssetsRoot } = context;
   if (url.pathname.startsWith('/canonical/')) {
-    const filename = decodeURIComponent(url.pathname.replace(/^\/canonical\//, ''));
+    const filename = decodeUrlPart(url.pathname.replace(/^\/canonical\//, ''));
     return serveCanonicalAssetFile(res, filename, canonicalAssetsRoot);
   }
   if (url.pathname.startsWith('/generated/')) {
-    const filename = decodeURIComponent(url.pathname.replace(/^\/generated\//, ''));
+    const filename = decodeUrlPart(url.pathname.replace(/^\/generated\//, ''));
     return serveGeneratedCompatibilityFile(res, filename, canonicalAssetsRoot);
   }
-  const target = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
+  const target = url.pathname === '/' ? 'index.html' : decodeUrlPart(url.pathname.slice(1));
   return servePublicFile(res, target, { publicRoot, initialScreen: url.searchParams.get('initialScreen') });
 }

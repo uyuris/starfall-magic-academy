@@ -5,6 +5,7 @@ import { createStorageApi } from './storage.mjs';
 import { ERRAND_SOURCE_TYPE } from './routingMetaContext.mjs';
 
 export const ROUTING_ACTIVE_ERRAND_STATE_KEY = 'routing_active_errand';
+export const ROUTING_ERRAND_INTERRUPTED_WEEK_STATE_KEY = 'routing_errand_interrupted_week';
 export const ROUTING_WEEKLY_ERRAND_OFFERS_STATE_KEY = 'routing_weekly_errand_offers';
 
 const ERRAND_TYPES_PATH = 'data/definitions/errand_types.json';
@@ -413,10 +414,31 @@ export function readActiveRoutingErrand(state) {
   return validateActiveRoutingErrand(value);
 }
 
+// The week whose errand conversation a slot load broke off, or null. It keeps that week told as used once the active
+// errand is gone.
+export function readErrandInterruptedWeek(state) {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) {
+    throw new Error('runtime state is required to read the errand interrupted week');
+  }
+  const week = state[ROUTING_ERRAND_INTERRUPTED_WEEK_STATE_KEY];
+  if (week === undefined) return null;
+  return nonNegativeInteger(week, 'routing errand interrupted week');
+}
+
+// The state with this week's active errand broken off unachieved: the active errand is gone (no reward, no content
+// result) and its week is recorded as interrupted. A state without an active errand of this week comes back as it is.
+export function withActiveErrandInterrupted(state) {
+  const active = readActiveRoutingErrand(state);
+  if (active?.week !== state.elapsed_weeks) return state;
+  const { [ROUTING_ACTIVE_ERRAND_STATE_KEY]: _interrupted, ...rest } = state;
+  return { ...rest, [ROUTING_ERRAND_INTERRUPTED_WEEK_STATE_KEY]: active.week };
+}
+
 // source_type marks this as an errand record so the conversation record stamps the errand 舞台
 // (location_name / visible_situation) instead of the residual field location, and finalization reads it back.
 //
-// The prompt_tail_context is an errand statement: a framing block (framing + title + motivation)
+// The prompt_tail_context is an errand statement: a framing block (framing + title + motivation +
+// the fact that the protagonist read this errand's card and came to take it on + the client opens)
 // so the client knows it is the one presenting an errand and speaks the specific request from its
 // own side (without the framing, terse or soft-request personas read the motivation as a passive
 // "current situation" and open reactively without ever issuing the request — measured), followed
@@ -438,6 +460,7 @@ export function buildRoutingErrandSceneContext(activeErrand) {
       'あなたは今、目の前の主人公にひとつの依頼を持ちかけている。この会話はその依頼を相談して進めるための場である。',
       `あなたが持ちかけている依頼: ${errand.title}`,
       `あなたがこの依頼を持ちかける事情: ${errand.prompt_tail_context}`,
+      '目の前の主人公は、あなたが出したこの依頼の札を読み、引き受けるつもりでここへ来ている。',
       'この依頼で主人公に何をしてほしいのかを、あなた自身が分かった上で、あなたの方から話を切り出す。',
       `この依頼が果たされたと言えるのは、次のことが会話の中で実際に起きたときである: ${errand.condition_text}`,
       'ただし「達成条件」といった言葉やこの文面そのものは決して口に出さず、会話の内容として自然にそこへ向かう。',

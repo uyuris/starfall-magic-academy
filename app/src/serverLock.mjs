@@ -10,7 +10,7 @@ export function serverLockPath(projectRoot) {
 
 export class ServerLockHeldError extends Error {
   constructor(holder) {
-    super(`スターフォールはすでに別のサーバー（pid ${holder.pid}・${holder.owner}）がこのセーブで動いているため起こせません`);
+    super(`星灯魔法学園はすでに別のサーバー（pid ${holder.pid}・${holder.owner}）がこのセーブで動いているため起こせません`);
     this.name = 'ServerLockHeldError';
     this.holder = holder;
   }

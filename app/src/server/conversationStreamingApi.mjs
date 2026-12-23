@@ -1,68 +1,16 @@
 import { academyPostTurnStatePolicy, companionPostTurnStatePolicy } from '../llm/conversationPipeline.mjs';
-import { buildRoutingErrandSceneContext, readActiveRoutingErrand } from '../routingErrands.mjs';
-import { buildRoutingStudyCircleSceneContext, readActiveRoutingStudyCircle } from '../routingStudyCircle.mjs';
-import { matchingActiveAtelierConversation } from '../homunculusAtelierVisit.mjs';
+import { buildRoutingErrandSceneContext } from '../routingErrands.mjs';
+import { buildRoutingStudyCircleSceneContext } from '../routingStudyCircle.mjs';
 import { atelierInjectedSceneContext } from '../homunculusScene.mjs';
-import { attachRoutingErrandCompletion, attachRoutingGraduationGuideSelection, attachRoutingStudyCircleCompletion, attachRoutingTurnDispatch, graduationPersonaVariantForActivePlayMode, guideGraduationSceneContextForTurn, resolveConversationLifecycleRoot, resolveConversationTurnRequest, resolveRoutingGraduationGuideContext } from './conversationLifecycleApi.mjs';
+import { academyOpeningName, assertOpeningAllowed, attachRoutingErrandCompletion, attachRoutingGraduationGuideSelection, attachRoutingStudyCircleCompletion, attachRoutingTurnDispatch, requestedOpening, requestedTurn, resolveConversationLifecycleRoot, resolveConversationTurnRequest, resolveRoutingGraduationGuideContext } from './conversationLifecycleApi.mjs';
 import { ROUTING_PERSONA_CHARACTER_ID } from '../routingPersona.mjs';
-import { runExclusiveConversationWork } from './conversationTurnExclusion.mjs';
+import { captureSave, runExclusiveConversationOpening, runExclusiveConversationWork } from './conversationTurnExclusion.mjs';
+import { openAcademyMapConversation } from '../routingUnstartedWeek.mjs';
 
 const CONVERSATION_STREAMING_ROUTES = new Set([
   'POST /api/conversation/opening/stream',
-  'POST /api/conversation/stream',
-  'POST /api/conversation/edit-user-message/stream'
+  'POST /api/conversation/stream'
 ]);
-
-const CONVERSATION_ID_PATTERN = /^conv_[A-Za-z0-9_-]+$/;
-
-function assertValidConversationIdForApi(value, fieldName = 'id') {
-  if (value == null || value === '') return null;
-  const normalized = String(value).trim();
-  if (CONVERSATION_ID_PATTERN.test(normalized)) return normalized;
-  const error = new Error(`invalid ${fieldName}: ${value}`);
-  error.code = 'INVALID_CONVERSATION_ID';
-  error.errorCode = 'invalid_conversation_id';
-  error.statusCode = 400;
-  throw error;
-}
-
-function routingErrandContextMismatch(message) {
-  const error = new Error(message);
-  error.statusCode = 409;
-  error.errorCode = 'ROUTING_ERRAND_CONTEXT_MISMATCH';
-  return error;
-}
-
-function routingStudyCircleContextMismatch(message) {
-  const error = new Error(message);
-  error.statusCode = 409;
-  error.errorCode = 'ROUTING_STUDY_CIRCLE_CONTEXT_MISMATCH';
-  return error;
-}
-
-function matchingActiveErrandForConversation({ state, conversationId, characterId }) {
-  const activeErrand = readActiveRoutingErrand(state);
-  if (!activeErrand) return null;
-  if (conversationId !== activeErrand.conversation_id) {
-    throw routingErrandContextMismatch('active routing errand conversation mismatch');
-  }
-  if (characterId !== activeErrand.client_character_id) {
-    throw routingErrandContextMismatch('active routing errand actor mismatch');
-  }
-  return activeErrand;
-}
-
-function matchingActiveStudyCircleForConversation({ state, conversationId, characterId }) {
-  const activeStudyCircle = readActiveRoutingStudyCircle(state);
-  if (!activeStudyCircle) return null;
-  if (conversationId !== activeStudyCircle.conversation_id) {
-    throw routingStudyCircleContextMismatch('active routing study circle conversation mismatch');
-  }
-  if (characterId !== activeStudyCircle.host_character_id) {
-    throw routingStudyCircleContextMismatch('active routing study circle actor mismatch');
-  }
-  return activeStudyCircle;
-}
 
 export function canHandleConversationStreamingApiRoute(method, pathname) {
   return CONVERSATION_STREAMING_ROUTES.has(`${method} ${pathname}`);
@@ -231,11 +179,9 @@ export async function handleConversationStreamingApi({
   readBody,
   readJson,
   readJsonIfExists,
-  writeJson,
   resolveRuntimeProviders,
   runConversationOpening,
   runConversationTurn,
-  editConversationUserMessage,
   runConversationFinalization,
   markGraduationEndingComplete,
   isGraduationEndingContext,
@@ -243,64 +189,33 @@ export async function handleConversationStreamingApi({
   sendSseEvent,
   activePlayMode
 }) {
-  const root = context.activeRoot ?? context.root;
+  const root = resolveConversationLifecycleRoot(context, activePlayMode);
 
   if (req.method === 'POST' && url.pathname === '/api/conversation/opening/stream') {
+    const save = captureSave({ root }).forConversationOpening();
     const body = await readBody(req);
-    const conversationId = assertValidConversationIdForApi(body.id, 'id');
-    openSse(res);
-    try {
-      sendSseEvent(res, 'status', { phase: 'opening_started' });
-      const providers = await resolveRuntimeProviders({
-        requestedProvider: body.provider,
-        context,
-        onChatDelta: (delta) => sendSseEvent(res, 'assistant_delta', { delta })
-      });
-      const characterId = body.character_id ?? 'lina';
-      const result = await runConversationOpening({
-        root,
-        id: conversationId,
-        characterId,
-        now: new Date().toISOString(),
-        graduationPersonaVariant: graduationPersonaVariantForActivePlayMode(activePlayMode),
-        onAssistantComplete: ({ content }) => sendSseEvent(res, 'assistant_complete', { content }),
-        ...providers
-      });
-      sendSseEvent(res, 'result', result);
-    } catch (error) {
-      sendSseEvent(res, 'error', serializeStreamError(error));
-    } finally {
-      res.end();
-    }
-    return true;
-  }
-
-  if (req.method === 'POST' && url.pathname === '/api/conversation/edit-user-message/stream') {
-    const editRoot = resolveConversationLifecycleRoot(context, activePlayMode);
-    const body = await readBody(req);
-    // The edit rewinds and re-runs the active conversation (last_conversation_id), so that is the one it holds.
-    const { last_conversation_id: activeConversationId } = await readJson(editRoot, 'game_data/runtime_state.json');
-    const conversationId = assertValidConversationIdForApi(activeConversationId, 'last_conversation_id');
-    return await runExclusiveConversationWork({ root: editRoot, conversationId }, async () => {
+    const { conversationId, characterId } = await requestedOpening({ root, body });
+    return await runExclusiveConversationOpening({ save, name: academyOpeningName(characterId), conversationId }, async ({ opened }) => {
+      await assertOpeningAllowed({ save, conversationId });
       openSse(res);
       try {
-        sendSseEvent(res, 'status', { phase: 'chat_started' });
-        const providers = await resolveRuntimeProviders({
-          requestedProvider: body.provider,
-          context,
-          onChatDelta: (delta) => sendSseEvent(res, 'assistant_delta', { delta })
-        });
-        const result = await editConversationUserMessage({
-          root: editRoot,
-          characterId: body.character_id ?? 'lina',
-          messageIndex: body.message_index,
-          content: body.content,
+        sendSseEvent(res, 'status', { phase: 'opening_started' });
+        const open = async () => runConversationOpening({
+          root,
+          save,
+          id: conversationId,
+          characterId,
           now: new Date().toISOString(),
-          ...providers,
-          onEmotion: (emotion) => sendSseEvent(res, 'assistant_emotion', emotion),
-          onAssistantComplete: ({ content, emotion }) => sendSseEvent(res, 'assistant_complete', { content, ...emotion }),
-          onStageMove: (stageMove) => sendSseEvent(res, 'stage_move', stageMove)
+          graduationPersonaVariant: activePlayMode.routing_persona_variant,
+          onAssistantComplete: ({ content }) => sendSseEvent(res, 'assistant_complete', { content }),
+          ...await resolveRuntimeProviders({
+            requestedProvider: body.provider,
+            context,
+            onChatDelta: (delta) => sendSseEvent(res, 'assistant_delta', { delta })
+          })
         });
+        const result = await openAcademyMapConversation({ save, open });
+        opened();
         sendSseEvent(res, 'result', result);
       } catch (error) {
         sendSseEvent(res, 'error', serializeStreamError(error));
@@ -313,200 +228,99 @@ export async function handleConversationStreamingApi({
 
   if (req.method === 'POST' && url.pathname === '/api/conversation/stream') {
     const body = await readBody(req);
-    const conversationId = assertValidConversationIdForApi(body.id, 'id');
-    // A turn holds the conversation it continues: the explicit id, else the active conversation the turn resolves to.
-    const { last_conversation_id: activeConversationId } = await readJson(root, 'game_data/runtime_state.json');
-    const heldConversationId = conversationId ?? assertValidConversationIdForApi(activeConversationId, 'last_conversation_id');
-    return await runExclusiveConversationWork({ root, conversationId: heldConversationId }, async () => {
-      let turnRequest = null;
-      let activeErrand = undefined;
-      let activeStudyCircle = undefined;
-      let activeAtelier = undefined;
-      let guideGraduationScene = undefined;
-      const getTurnRequest = async () => {
-        turnRequest ??= await resolveConversationTurnRequest({
-          root,
-          body,
-          activePlayMode,
-          readJson,
-          readJsonIfExists
-        });
-        return turnRequest;
-      };
-      const getActiveErrand = async () => {
-        if (activeErrand !== undefined) return activeErrand;
-        const request = await getTurnRequest();
-        const state = await readJson(root, 'game_data/runtime_state.json');
-        activeErrand = activePlayMode?.mode === 'routing'
-          ? matchingActiveErrandForConversation({
-              state,
-              conversationId: request.conversationId,
-              characterId: request.characterId
-            })
-          : null;
-        return activeErrand;
-      };
-      const getActiveStudyCircle = async () => {
-        if (activeStudyCircle !== undefined) return activeStudyCircle;
-        const request = await getTurnRequest();
-        const state = await readJson(root, 'game_data/runtime_state.json');
-        activeStudyCircle = activePlayMode?.mode === 'routing'
-          ? matchingActiveStudyCircleForConversation({
-              state,
-              conversationId: request.conversationId,
-              characterId: request.characterId
-            })
-          : null;
-        return activeStudyCircle;
-      };
-      // The atelier conversation (錬成室のうちの子) is the third injected-scene companion conversation: its 舞台 (the
-      // authored atelier scene) must be re-supplied each streamed turn like errand/study, or the streamed record
-      // inherits source_type 'homunculus' while dropping location_name/visible_situation and finalization
-      // fail-fasts. It carries no achievement judgment and takes the companion post-turn policy.
-      const getActiveAtelier = async () => {
-        if (activeAtelier !== undefined) return activeAtelier;
-        const request = await getTurnRequest();
-        const state = await readJson(root, 'game_data/runtime_state.json');
-        activeAtelier = activePlayMode?.mode === 'routing'
-          ? matchingActiveAtelierConversation({
-              state,
-              conversationId: request.conversationId,
-              characterId: request.characterId
-            })
-          : null;
-        return activeAtelier;
-      };
-      // The 案内人's graduation conversation on the terrace takes the terrace scene as its injected 舞台 every turn.
-      const getGuideGraduationScene = async () => {
-        if (guideGraduationScene !== undefined) return guideGraduationScene;
-        const request = await getTurnRequest();
-        const state = await readJson(root, 'game_data/runtime_state.json');
-        guideGraduationScene = guideGraduationSceneContextForTurn({
-          activePlayMode,
-          state,
-          conversationId: request.conversationId,
-          characterId: request.characterId
-        });
-        return guideGraduationScene;
-      };
+    const turn = await requestedTurn({ root, body });
+    return await runExclusiveConversationWork({ root, conversationId: turn.conversationId }, async () => {
+      const turnRequest = await resolveConversationTurnRequest({ root, turn, readJson, readJsonIfExists });
+      // An injected-scene conversation takes its 舞台 anew every turn, as on the non-stream route.
+      const { activeErrand, activeStudyCircle, activeAtelierConversation, guideGraduationScene } = turnRequest;
+      const injectedScene = activeErrand
+        ? buildRoutingErrandSceneContext(activeErrand)
+        : activeStudyCircle
+          ? buildRoutingStudyCircleSceneContext(activeStudyCircle)
+          : activeAtelierConversation
+            ? atelierInjectedSceneContext()
+            : guideGraduationScene;
       openSse(res);
-      try {
-        const errandForStream = await getActiveErrand();
-        const studyCircleForStream = await getActiveStudyCircle();
-        const atelierForStream = await getActiveAtelier();
-        // Mirrors the non-stream /api/conversation guard: errand and study circle cannot both be active. The
-        // atelier matcher keys on the same conversation id + actor as errand/study, so it cannot co-match with
-        // either for one conversation; scene selection below prefers errand > study > atelier, matching the
-        // non-stream lifecycle handler exactly.
-        if (errandForStream && studyCircleForStream) {
-          throw routingStudyCircleContextMismatch('routing errand and study circle are both active');
+      await streamConversationTurnSse({
+        res,
+        root,
+        context,
+        body,
+        resolveConversationId: async () => turnRequest.conversationId,
+        resolveCharacterId: async () => turnRequest.characterId,
+        resolveRoutingHubContext: async () => turnRequest.routingHubContext,
+        resolveRoutingGraduationGuideContext: async () => (turnRequest.routingHubContext === undefined
+          ? undefined
+          : await resolveRoutingGraduationGuideContext({ root, authoringRoot: context.root, state: turnRequest.state })),
+        ...(injectedScene ? { resolveDungeonSceneContext: async () => injectedScene } : {}),
+        ...(activeErrand ? {
+          resolveErrandJudgmentContext: async () => ({ condition_text: activeErrand.condition_text })
+        } : {}),
+        ...(activeStudyCircle ? {
+          resolveStudyCircleJudgmentContext: async () => ({ condition_text: activeStudyCircle.condition_text })
+        } : {}),
+        postTurnStatePolicy: injectedScene ? companionPostTurnStatePolicy : academyPostTurnStatePolicy,
+        graduationPersonaVariant: activePlayMode.routing_persona_variant,
+        resolveRuntimeProviders,
+        runConversationTurn,
+        sendSseEvent,
+        // A streaming turn is finalized through all in-turn seams: a decided routing hub sendoff drains via
+        // attachRoutingTurnDispatch, an achieved errand auto-ends via attachRoutingErrandCompletion, and an
+        // achieved study circle auto-ends via attachRoutingStudyCircleCompletion. Each is a no-op unless its own
+        // signal (routing_destination / errand_achievement / study_circle_achievement) is on the turn, and hub /
+        // errand / study circle are mutually exclusive, so chaining them returns the right completion contract.
+        finalizeTurnResult: async (turnResult, progressReporter) => {
+          const dispatched = await attachRoutingTurnDispatch({
+            root,
+            context,
+            body,
+            turnResult,
+            resolveRuntimeProviders,
+            readJson,
+            readJsonIfExists,
+            runConversationFinalization,
+            markGraduationEndingComplete,
+            isGraduationEndingContext,
+            progressReporter
+          });
+          const completedErrand = await attachRoutingErrandCompletion({
+            root,
+            context,
+            body,
+            turnResult: dispatched,
+            resolveRuntimeProviders,
+            readJson,
+            readJsonIfExists,
+            runConversationFinalization,
+            markGraduationEndingComplete,
+            isGraduationEndingContext,
+            progressReporter
+          });
+          const completedStudyCircle = await attachRoutingStudyCircleCompletion({
+            root,
+            context,
+            body,
+            turnResult: completedErrand,
+            resolveRuntimeProviders,
+            readJson,
+            readJsonIfExists,
+            runConversationFinalization,
+            markGraduationEndingComplete,
+            isGraduationEndingContext,
+            progressReporter
+          });
+          return attachRoutingGraduationGuideSelection({
+            root,
+            context,
+            body,
+            turnResult: completedStudyCircle,
+            resolveRuntimeProviders,
+            readJson,
+            runConversationFinalization,
+            progressReporter
+          });
         }
-        const guideGraduationSceneForStream = await getGuideGraduationScene();
-        const injectedSceneForStream = errandForStream || studyCircleForStream || atelierForStream || guideGraduationSceneForStream;
-        await streamConversationTurnSse({
-          res,
-          root,
-          context,
-          body,
-          resolveConversationId: async () => (await getTurnRequest()).conversationId ?? conversationId,
-          resolveCharacterId: async () => (await getTurnRequest()).characterId,
-          resolveRoutingHubContext: async () => (await getTurnRequest()).routingHubContext,
-          resolveRoutingGraduationGuideContext: async () => {
-            const request = await getTurnRequest();
-            if (activePlayMode?.mode !== 'routing' || request.routingHubContext === undefined) return undefined;
-            const state = await readJson(root, 'game_data/runtime_state.json');
-            return resolveRoutingGraduationGuideContext({ root, authoringRoot: context.root, state });
-          },
-          ...(injectedSceneForStream ? {
-            resolveDungeonSceneContext: async () => errandForStream
-              ? buildRoutingErrandSceneContext(errandForStream)
-              : studyCircleForStream
-                ? buildRoutingStudyCircleSceneContext(studyCircleForStream)
-                : atelierForStream
-                  ? atelierInjectedSceneContext()
-                  : guideGraduationSceneForStream
-          } : {}),
-          ...(errandForStream ? {
-            resolveErrandJudgmentContext: async () => ({ condition_text: errandForStream.condition_text })
-          } : {}),
-          ...(studyCircleForStream ? {
-            resolveStudyCircleJudgmentContext: async () => ({ condition_text: studyCircleForStream.condition_text })
-          } : {}),
-          postTurnStatePolicy: injectedSceneForStream ? companionPostTurnStatePolicy : academyPostTurnStatePolicy,
-          graduationPersonaVariant: graduationPersonaVariantForActivePlayMode(activePlayMode),
-          resolveRuntimeProviders,
-          runConversationTurn,
-          sendSseEvent,
-          // A streaming turn is finalized through all in-turn seams: a decided routing hub sendoff drains via
-          // attachRoutingTurnDispatch, an achieved errand auto-ends via attachRoutingErrandCompletion, and an
-          // achieved study circle auto-ends via attachRoutingStudyCircleCompletion. Each is a no-op unless its own
-          // signal (routing_destination / errand_achievement / study_circle_achievement) is on the turn, and hub /
-          // errand / study circle are mutually exclusive, so chaining them returns the right completion contract.
-          finalizeTurnResult: async (turnResult, progressReporter) => {
-            const dispatched = await attachRoutingTurnDispatch({
-              root,
-              context,
-              body,
-              turnResult,
-              resolveRuntimeProviders,
-              readJson,
-              readJsonIfExists,
-              writeJson,
-              runConversationFinalization,
-              markGraduationEndingComplete,
-              isGraduationEndingContext,
-              activePlayMode,
-              progressReporter
-            });
-            const completedErrand = await attachRoutingErrandCompletion({
-              root,
-              context,
-              body,
-              turnResult: dispatched,
-              resolveRuntimeProviders,
-              readJson,
-              readJsonIfExists,
-              writeJson,
-              runConversationFinalization,
-              markGraduationEndingComplete,
-              isGraduationEndingContext,
-              activePlayMode,
-              progressReporter
-            });
-            const completedStudyCircle = await attachRoutingStudyCircleCompletion({
-              root,
-              context,
-              body,
-              turnResult: completedErrand,
-              resolveRuntimeProviders,
-              readJson,
-              readJsonIfExists,
-              writeJson,
-              runConversationFinalization,
-              markGraduationEndingComplete,
-              isGraduationEndingContext,
-              activePlayMode,
-              progressReporter
-            });
-            return attachRoutingGraduationGuideSelection({
-              root,
-              context,
-              body,
-              turnResult: completedStudyCircle,
-              resolveRuntimeProviders,
-              readJson,
-              writeJson,
-              runConversationFinalization,
-              activePlayMode,
-              progressReporter
-            });
-          }
-        });
-      } catch (error) {
-        sendSseEvent(res, 'status', { phase: 'chat_started' });
-        sendSseEvent(res, 'error', serializeStreamError(error));
-        res.end();
-      }
+      });
       return true;
     });
   }

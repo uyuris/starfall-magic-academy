@@ -427,32 +427,6 @@ body.journey-room-lit #settings-screen {
   justify-content: space-between;
 }
 
-/* 押す項目（モデル一覧を取得）も箱を持たない銀の字。 */
-#settings-screen .settings-content .academy-map-action-button {
-  min-width: 0;
-  padding: 6px 4px 8px;
-  border: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--night-accent) 40%, transparent);
-  border-radius: 0;
-  background: none;
-  color: var(--meta-silver);
-  font: inherit;
-  font-size: var(--fs-sm);
-  letter-spacing: 0.16em;
-  box-shadow: none;
-  cursor: pointer;
-}
-
-#settings-screen .settings-content .academy-map-action-button:hover:not(:disabled),
-#settings-screen .settings-content .academy-map-action-button:focus-visible {
-  outline: none;
-  border-bottom-color: var(--meta-starlight);
-  background: none;
-  color: var(--meta-silver-strong);
-  box-shadow: none;
-  text-shadow: 0 0 12px var(--meta-glow);
-}
-
 /* セリフの出かた見本プレビュー（月夜トークン --meta-* のみ消費）。 */
 #settings-screen .settings-speech-preview {
   display: grid;
@@ -511,4 +485,3 @@ body.journey-room-lit #settings-screen {
   z-index: 2;
   --terrace-sigil-size: 30px;
 }
-

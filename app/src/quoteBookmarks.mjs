@@ -3,9 +3,10 @@
 // - 栞の形は { id, character_id, character_name, text, location_name, week, conversation_id, turn_index, created_at } で、
 //   読むときも書くときも全項目を厳格に検証する。欠けた項目・型の違う項目・知らない項目は throw する。
 // - 同じ一言（conversation_id・turn_index・text が同じ）をもう一度挟んでも栞は増えない（既にある栞を返す）。外すのは deleteQuoteBookmark。
+// - 挟む・外すは、読んでから書き終わるまでを、要求を受けたセーブ（save）の保存の区間で行う。root だけを渡すと、いま開いているセーブになる。
 // - 一人に栞が複数あるときの代表は、いちばん新しい週の、同じ週なら後に挟んだ一枚（selectLatestQuoteBookmarkForCharacter）。
 import { randomUUID } from 'node:crypto';
-import path from 'node:path';
+import { captureSave } from './server/conversationTurnExclusion.mjs';
 import { createStorageApi } from './storage.mjs';
 
 export const QUOTE_BOOKMARKS_PATH = 'game_data/quote_bookmarks.json';
@@ -14,9 +15,6 @@ const CONVERSATION_ID_PATTERN = /^conv_[A-Za-z0-9_-]+$/;
 const BOOKMARK_ID_PATTERN = /^qb_[0-9a-f-]{36}$/;
 const ENTRY_KEYS = ['character_id', 'character_name', 'text', 'location_name', 'week', 'conversation_id', 'turn_index'];
 const RECORD_KEYS = ['id', ...ENTRY_KEYS, 'created_at'];
-
-// 同じスロットの栞の読み書きを一本に並べる（読んで足して書くあいだに別の要求が割り込んで栞を落とさないため）。
-const writeChains = new Map();
 
 function quoteBookmarkError(message, statusCode, errorCode) {
   const error = new Error(`quote bookmarks: ${message}`);
@@ -96,26 +94,16 @@ async function readBookmarks(storage) {
   return raw === null ? [] : normalizeQuoteBookmarks(raw);
 }
 
-function serialized(storage, operation) {
-  const key = path.resolve(storage.resolveWritePath(QUOTE_BOOKMARKS_PATH));
-  const previous = writeChains.get(key) ?? Promise.resolve();
-  const run = previous.then(operation, operation);
-  const tail = run.catch(() => {});
-  writeChains.set(key, tail);
-  tail.then(() => { if (writeChains.get(key) === tail) writeChains.delete(key); });
-  return run;
-}
-
 // ファイルが無ければ []。あるのに JSON・配列・栞の形が不正なら throw。
-export async function loadQuoteBookmarks({ root }) {
-  return readBookmarks(storageFor(root));
+export async function loadQuoteBookmarks({ root, storage = storageFor(root) }) {
+  return readBookmarks(storage);
 }
 
 // 栞を挟む。同じ一言の栞が既にあれば書かずにそれを返す（created: false）。
-export async function saveQuoteBookmark({ root, entry, now = () => new Date() }) {
+export async function saveQuoteBookmark({ root, save = captureSave({ root }), entry, now = () => new Date() }) {
   const normalized = normalizeQuoteBookmarkEntry(entry);
-  const storage = storageFor(root);
-  return serialized(storage, async () => {
+  const { storage } = save;
+  return save.commit(async () => {
     const bookmarks = await readBookmarks(storage);
     const existing = bookmarks.find((bookmark) => bookmark.conversation_id === normalized.conversation_id
       && bookmark.turn_index === normalized.turn_index
@@ -133,9 +121,9 @@ export async function saveQuoteBookmark({ root, entry, now = () => new Date() })
 }
 
 // 栞を外す。無い id は 404。
-export async function deleteQuoteBookmark({ root, id }) {
-  const storage = storageFor(root);
-  return serialized(storage, async () => {
+export async function deleteQuoteBookmark({ root, save = captureSave({ root }), id }) {
+  const { storage } = save;
+  return save.commit(async () => {
     const bookmarks = await readBookmarks(storage);
     if (!bookmarks.some((bookmark) => bookmark.id === id)) {
       throw quoteBookmarkError(`no bookmark has the id ${id}`, 404, 'QUOTE_BOOKMARK_NOT_FOUND');

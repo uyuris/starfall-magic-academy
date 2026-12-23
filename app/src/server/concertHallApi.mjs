@@ -10,8 +10,9 @@
 // are checked and resolved, so a malformed / unknown 由来 is refused before any LM config or call — reads
 // every input before the first byte, and once the stream is open every failure closes it with an `error` event (HTTP stays 200).
 
-import { resolvePostContentScreen } from '../playMode.mjs';
-import { createStorageApi } from '../storage.mjs';
+import { ROUTING_HUB_SCREEN } from '../playMode.mjs';
+import { captureSave, runExclusiveGeneration } from './conversationTurnExclusion.mjs';
+import { decodeUrlPart } from './httpHelpers.mjs';
 import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
 import { loadConcertHallCatalog, resolveConcertHallGuidance } from '../concertHallCatalog.mjs';
 import { findConcertHallPiece, loadConcertHallCustomBgm, setConcertHallCustomBgm } from '../concertHallPieces.mjs';
@@ -52,17 +53,17 @@ function assertRoutingMode(activePlayMode) {
   }
 }
 
-// The piece route addresses one entry_id verbatim: exactly one non-empty segment after the prefix.
-function pieceRouteEntryId(pathname) {
+// The piece route addresses one entry_id verbatim: exactly one non-empty segment after the prefix, still percent-encoded.
+function pieceRouteEncodedEntryId(pathname) {
   if (!pathname.startsWith(PIECE_ROUTE_PREFIX)) return null;
   const rest = pathname.slice(PIECE_ROUTE_PREFIX.length);
   if (!rest || rest.includes('/')) return null;
-  return decodeURIComponent(rest);
+  return rest;
 }
 
 export function canHandleConcertHallApiRoute(method, pathname) {
   if (ROUTES.has(`${method} ${pathname}`)) return true;
-  return method === 'GET' && pieceRouteEntryId(pathname) !== null;
+  return method === 'GET' && pieceRouteEncodedEntryId(pathname) !== null;
 }
 
 const COMPOSE_BODY_KEYS = ['free_text', 'inspiration'];
@@ -74,9 +75,6 @@ const COMPOSE_BODY_KEYS = ['free_text', 'inspiration'];
 // ('' when absent) and the reference (null when absent). The provider seam is the query string only
 // (?provider=mock).
 function assertComposeBody(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    throw statusError('request body must be an object', 400, { errorCode: 'CONCERT_HALL_BODY_INVALID' });
-  }
   const unexpected = Object.keys(body).filter((key) => !COMPOSE_BODY_KEYS.includes(key));
   if (unexpected.length > 0) {
     throw statusError(
@@ -99,9 +97,6 @@ function assertComposeBody(body) {
 // The BGM body is closed: exactly { piece_id } with piece_id a non-empty string (an entry_id) or null
 // (back to the default BGM).
 function assertBgmBody(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    throw statusError('request body must be an object', 400, { errorCode: 'CONCERT_HALL_BODY_INVALID' });
-  }
   const unexpected = Object.keys(body).filter((key) => key !== 'piece_id');
   if (unexpected.length > 0) {
     throw statusError(
@@ -211,7 +206,8 @@ export async function handleConcertHallApi({
   if (!canHandleConcertHallApiRoute(req.method, url.pathname)) return false;
   assertRoutingMode(activePlayMode);
   const root = context.activeRoot ?? context.root;
-  const storage = createStorageApi({ root });
+  const save = captureSave({ root });
+  const { storage } = save;
 
   if (req.method === 'GET' && url.pathname === '/api/concert-hall') {
     // Arrival view for the stay-type concert hall screen: the week (display header), the
@@ -219,7 +215,7 @@ export async function handleConcertHallApi({
     const catalog = await loadConcertHallCatalog({ root });
     const state = await storage.readJson(RUNTIME_STATE_PATH);
     const arrival = await buildConcertHallArrival({ state, storage, root, catalog });
-    const postContentScreen = resolvePostContentScreen({ mode: activePlayMode.mode, loopScreen: 'academy-map' });
+    const postContentScreen = ROUTING_HUB_SCREEN;
     // content_entered: this week's concert hall content result is on the save (a piece was composed this week), so the
     // exit spends the week; until then the exit gives the week back (POST /api/routing/pre-entry/return). 再演 and the
     // custom BGM choice write no content result.
@@ -235,47 +231,50 @@ export async function handleConcertHallApi({
 
   if (url.pathname === BGM_ROUTE) {
     if (req.method === 'GET') return sendJson(res, await loadConcertHallCustomBgm({ storage }));
-    const pieceId = assertBgmBody(await readBody(req));
-    return sendJson(res, await setConcertHallCustomBgm({ storage, pieceId }));
+    const pieceId = assertBgmBody(await readBody(req, { notObjectErrorCode: 'CONCERT_HALL_BODY_INVALID' }));
+    return sendJson(res, await save.commit(() => setConcertHallCustomBgm({ storage, pieceId })));
   }
 
   if (req.method === 'GET') {
-    const entryId = pieceRouteEntryId(url.pathname);
+    const entryId = decodeUrlPart(pieceRouteEncodedEntryId(url.pathname));
     return sendJson(res, await findConcertHallPiece({ storage, entryId }));
   }
 
   // POST /api/concert-hall/compose
-  const { freeText, inspiration: inspirationRequest } = assertComposeBody(await readBody(req));
-  const inspiration = await resolveConcertHallInspiration({ root, storage, request: inspirationRequest });
-  const requestedProvider = assertRecognizedRoutingProvider(url.searchParams.get('provider'));
-  // The LM config is settled before the stream opens: an unconfigured LM is a clean JSON 503, never an
-  // in-stream error. The mock provider touches no LM config.
-  const generators = requestedProvider === 'mock'
-    ? mockConcertHallGenerators()
-    : realConcertHallGenerators(await resolveLmStudioConfig());
-  const catalog = await loadConcertHallCatalog({ root });
-  // The visit this piece is asked in: the commit keeps the piece only if the save still stands on it once the
-  // composition is done (a week given back while the piece is written ends the visit).
-  const visit = await readConcertHallComposeVisit({ storage });
-  const state = await storage.readJson(RUNTIME_STATE_PATH);
-  const candidates = await buildConcertHallCandidates({ state, storage, root });
+  const { freeText, inspiration: inspirationRequest } = assertComposeBody(await readBody(req, { notObjectErrorCode: 'CONCERT_HALL_BODY_INVALID' }));
+  // The same piece asked for again while it is being composed is refused, as a JSON 409, before anything is read.
+  return await runExclusiveGeneration({ save, name: `concert-hall-compose:${JSON.stringify([freeText, inspirationRequest])}` }, async () => {
+    const inspiration = await resolveConcertHallInspiration({ root, storage, request: inspirationRequest });
+    const requestedProvider = assertRecognizedRoutingProvider(url.searchParams.get('provider'));
+    // The LM config is settled before the stream opens: an unconfigured LM is a clean JSON 503, never an
+    // in-stream error. The mock provider touches no LM config.
+    const generators = requestedProvider === 'mock'
+      ? mockConcertHallGenerators()
+      : realConcertHallGenerators(await resolveLmStudioConfig());
+    const catalog = await loadConcertHallCatalog({ root });
+    // The visit this piece is asked in: the commit keeps the piece only if the save still stands on it once the
+    // composition is done (a week given back while the piece is written ends the visit).
+    const visit = await readConcertHallComposeVisit({ storage });
+    const state = await storage.readJson(RUNTIME_STATE_PATH);
+    const candidates = await buildConcertHallCandidates({ state, storage, root });
 
-  openSse(res);
-  try {
-    const piece = await composeConcertHallPiece({
-      freeText,
-      inspiration,
-      candidates,
-      catalog,
-      generators,
-      onStage: async (stage) => sendSseEvent(res, 'stage', stage)
-    });
-    const commit = await commitConcertHallPiece({ storage, visit, catalog, piece, inspiration, now: new Date().toISOString() });
-    sendSseEvent(res, 'done', { entry_id: commit.entry.entry_id, piece: commit.entry });
-  } catch (error) {
-    sendSseEvent(res, 'error', errorPayload(error));
-  } finally {
-    res.end();
-  }
-  return true;
+    openSse(res);
+    try {
+      const piece = await composeConcertHallPiece({
+        freeText,
+        inspiration,
+        candidates,
+        catalog,
+        generators,
+        onStage: async (stage) => sendSseEvent(res, 'stage', stage)
+      });
+      const commit = await commitConcertHallPiece({ save, visit, catalog, piece, inspiration, now: new Date().toISOString() });
+      sendSseEvent(res, 'done', { entry_id: commit.entry.entry_id, piece: commit.entry });
+    } catch (error) {
+      sendSseEvent(res, 'error', errorPayload(error));
+    } finally {
+      res.end();
+    }
+    return true;
+  });
 }

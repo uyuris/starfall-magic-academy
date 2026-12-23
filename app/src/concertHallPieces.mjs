@@ -2,7 +2,7 @@
 // performer composed for the hero, point-in-time — the score itself (the player's input on 再演)
 // plus the three chosen axis ids, the selected materials and the stage narration that was spoken
 // before the first performance, plus the piece's 由来 (`inspiration`): `null` for a piece composed from
-// free text alone, else the conversation bookmark (会話の栞) or academy-student memory (学院生との記憶)
+// free text alone, else the conversation bookmark (会話の栞) or academy-student memory (学園生との記憶)
 // the hero entrusted to the performer, frozen at composition time as
 // `{ kind: 'bookmark' | 'memory', character_id, character_name, summary, week, source_id }`
 // (week: the bookmark's week for a bookmark, null for a memory — a memory record carries no week).

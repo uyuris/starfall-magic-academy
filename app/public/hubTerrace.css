@@ -324,7 +324,7 @@
   box-shadow: 0 0 12px color-mix(in srgb, var(--night-bg-0) 85%, transparent);
 }
 
-/* The face shows the same source center crop as the conversation-session icon (the closeup scale token). */
+/* The face shows the source center crop (the closeup scale token). */
 #routing-hub-screen .routing-hub-message-stream .message-face img {
   object-fit: cover;
   transform: scale(var(--conversation-face-closeup-scale));
@@ -394,8 +394,6 @@
 #routing-hub-screen .routing-hub-message-stream .player-message .message-bubble p {
   color: var(--player-word);
 }
-
-#routing-hub-screen .routing-hub-message-stream .message-edit-button { display: none; }
 
 /* 言葉が表示される: 跳ねず、ゆっくり明るむだけ。 */
 @keyframes terrace-kindle {
@@ -703,22 +701,24 @@
   filter: drop-shadow(0 0 2px color-mix(in srgb, var(--night-bg-0) 90%, transparent)) drop-shadow(0 0 6px color-mix(in srgb, var(--night-bg-0) 70%, transparent));
 }
 
-/* 会話後処理の非常口: ハブの上、週の帯の空いた中ほどに浮かぶ一行。理由の行が出ても言葉の欄より上に収まる高さに詰める。 */
+/* 会話後処理の非常口: ハブの上、週と作りたい印の灯の右端から設定のボタンまでの間に浮かぶ一行。理由の行は折り返しても言葉の欄より
+   上に収まり、入りきらない長さの理由はその行の中でスクロールする。 */
 #routing-hub-screen .routing-hub-finalize-notice {
   position: absolute;
   top: 2px;
-  left: 50%;
+  right: calc(var(--terrace-words-right) + 40px);
   z-index: 4;
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 0;
   width: max-content;
-  max-width: min(760px, calc(100% - 360px));
+  max-width: 484px;
+  max-height: 84px;
   padding: 2px 8px 2px 18px;
   border: 1px solid var(--routing-line-strong);
   border-radius: 14px;
   background: color-mix(in srgb, var(--night-bg-1) 82%, transparent);
   box-shadow: 0 0 18px var(--routing-glow);
-  transform: translateX(-50%);
 }
 
 #routing-hub-screen .routing-hub-finalize-notice-row {
@@ -741,6 +741,7 @@
   font-size: var(--fs-quiet);
   letter-spacing: 0.04em;
   overflow-wrap: anywhere;
+  overflow-y: auto;
 }
 
 /* ── 送り出しの幕: 絵を持たない夜が画面を満たし、ハブを夜へ沈める（暗くなる向きにしか動かない）。満ちきるのは見送り読みポーズの

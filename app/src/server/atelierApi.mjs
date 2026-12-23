@@ -8,10 +8,14 @@
 // The atelier is fail-closed gated: even a direct API call re-checks the parameter unlock (403 otherwise),
 // so the destination gate cannot be bypassed by hitting the endpoint directly.
 
-import { resolvePostContentScreen } from '../playMode.mjs';
-import { createStorageApi } from '../storage.mjs';
+import { ROUTING_HUB_SCREEN } from '../playMode.mjs';
+import { assertNoDungeonExploration } from '../dungeonExploration.mjs';
+import { captureSave, runExclusiveConversationOpening, runExclusiveGeneration } from './conversationTurnExclusion.mjs';
+import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
+import { readStartedConversation } from './startedConversationReplay.mjs';
+import { openStartedConversation } from '../routingUnstartedWeek.mjs';
 import { isRoutingContentResultOfThisWeek } from '../graduationEnding.mjs';
-import { ROUTING_CONTENT_RESULT_STATE_KEY, requireRoutingContentWeek } from '../routingContentResult.mjs';
+import { requireRoutingContentWeek } from '../routingContentResult.mjs';
 import { atelierInjectedSceneContext } from '../homunculusScene.mjs';
 import { isAtelierUnlocked } from '../homunculusUnlock.mjs';
 import {
@@ -23,7 +27,8 @@ import {
 import { loadHomunculiSurface } from '../homunculusSurface.mjs';
 import {
   ROUTING_ATELIER_ACTIVE_CONVERSATION_STATE_KEY,
-  isAtelierConversationSpent
+  isAtelierConversationSpent,
+  readActiveAtelierConversation
 } from '../homunculusAtelierVisit.mjs';
 
 const PLAYER_PARAMETERS_PATH = 'game_data/runtime/player_parameters.json';
@@ -99,9 +104,10 @@ export async function handleAtelierApi({
   if (!canHandleAtelierApiRoute(req.method, url.pathname)) return false;
   assertRoutingMode(activePlayMode);
   const root = context.activeRoot ?? context.root;
-  const storage = createStorageApi({ root });
+  const save = captureSave({ root });
+  const { storage } = save;
   await assertAtelierUnlocked(storage);
-  const postContentScreen = resolvePostContentScreen({ mode: activePlayMode.mode, loopScreen: 'academy-map' });
+  const postContentScreen = ROUTING_HUB_SCREEN;
 
   if (req.method === 'GET' && url.pathname === '/api/atelier') {
     const arrivalView = await buildAtelierArrivalView({ storage });
@@ -121,50 +127,40 @@ export async function handleAtelierApi({
 
   if (req.method === 'POST' && url.pathname === '/api/atelier/synthesize') {
     const body = await readBody(req);
-    const config = await resolveLmStudioConfig();
-    let result;
-    try {
-      result = await synthesizeHomunculus({
-        root,
-        storage,
-        config,
-        mode: body.mode,
-        name: body.name,
-        skeleton: body.skeleton,
-        materials: body.materials,
-        rng: Math.random,
-        now: new Date().toISOString()
-      });
-    } catch (error) {
-      return sendAtelierError(res, sendJson, error);
-    }
-    // Record the `created` content result (destructively replacing any earlier result this visit); the
-    // player stays in the atelier, so the screen is unchanged.
-    const state = await storage.readJson('game_data/runtime_state.json');
-    const nextState = { ...state, [ROUTING_CONTENT_RESULT_STATE_KEY]: result.content_result };
-    await storage.writeJson('game_data/runtime_state.json', nextState);
-    return sendJson(res, { result, state: nextState, post_content_screen: postContentScreen });
+    // One synthesis at a time on a save: each one takes a roster slot, an id and a face of its own.
+    return await runExclusiveGeneration({ save, name: 'atelier-synthesize' }, async () => {
+      const config = await resolveLmStudioConfig();
+      let synthesized;
+      try {
+        synthesized = await synthesizeHomunculus({
+          save,
+          config,
+          mode: body.mode,
+          name: body.name,
+          skeleton: body.skeleton,
+          materials: body.materials,
+          rng: Math.random,
+          now: new Date().toISOString()
+        });
+      } catch (error) {
+        return sendAtelierError(res, sendJson, error);
+      }
+      return sendJson(res, { result: synthesized.result, state: synthesized.state, post_content_screen: postContentScreen });
+    });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/atelier/farewell') {
     const body = await readBody(req);
-    const config = await resolveLmStudioConfig();
-    let result;
-    try {
-      result = await farewellHomunculus({
-        root,
-        storage,
-        config,
-        homunculusId: body.homunculus_id,
-        now: new Date().toISOString()
-      });
-    } catch (error) {
-      return sendAtelierError(res, sendJson, error);
-    }
-    const state = await storage.readJson('game_data/runtime_state.json');
-    const nextState = { ...state, [ROUTING_CONTENT_RESULT_STATE_KEY]: result.content_result };
-    await storage.writeJson('game_data/runtime_state.json', nextState);
-    return sendJson(res, { result, state: nextState, post_content_screen: postContentScreen });
+    return await runExclusiveGeneration({ save, name: `atelier-farewell:${String(body.homunculus_id ?? '').trim()}` }, async () => {
+      const config = await resolveLmStudioConfig();
+      let farewelled;
+      try {
+        farewelled = await farewellHomunculus({ save, config, homunculusId: body.homunculus_id, now: new Date().toISOString() });
+      } catch (error) {
+        return sendAtelierError(res, sendJson, error);
+      }
+      return sendJson(res, { result: farewelled.result, state: farewelled.state, post_content_screen: postContentScreen });
+    });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/atelier/conversation/start') {
@@ -172,66 +168,113 @@ export async function handleAtelierApi({
     if (typeof runConversationOpening !== 'function') throw new Error('runConversationOpening is required');
     if (typeof startInteractionSession !== 'function') throw new Error('startInteractionSession is required');
     const body = await readBody(req);
+    const requestedProvider = assertRecognizedRoutingProvider(body.provider);
     const config = await resolveLmStudioConfig();
 
-    try {
-      const homunculusId = String(body.homunculus_id ?? '').trim();
-      const state = await storage.readJson('game_data/runtime_state.json');
-      const week = requireRoutingContentWeek(state);
-      // 1 visit = 1 conversation: refuse if one is active or already completed this visit.
-      if (isAtelierConversationSpent(state, week)) {
-        throw statusError('this atelier visit has already used its one conversation', 409, {
-          errorCode: 'HOMUNCULUS_CONVERSATION_ALREADY_SPENT'
+    const homunculusId = String(body.homunculus_id ?? '').trim();
+    const openingSave = save.forConversationOpening();
+    return await runExclusiveConversationOpening({ save: openingSave, name: `atelier-conversation:${homunculusId}` }, async ({ opened }) => {
+      const { storage: openingStorage } = openingSave;
+      try {
+        const { week, started } = await openingSave.commit(async () => {
+          const currentState = await openingStorage.readJson('game_data/runtime_state.json');
+          assertNoDungeonExploration(currentState);
+          const currentWeek = requireRoutingContentWeek(currentState);
+          // 1 visit = 1 conversation: refuse if one is active or already completed this visit.
+          if (!isAtelierConversationSpent(currentState, currentWeek)) return { week: currentWeek, started: null };
+          const active = readActiveAtelierConversation(currentState);
+          const conversation = active && await readStartedConversation({
+            storage: openingStorage,
+            state: currentState,
+            active,
+            characterId: active.homunculus_id,
+            sameStart: active.homunculus_id === homunculusId
+          });
+          if (!conversation) {
+            throw statusError('this atelier visit has already used its one conversation', 409, {
+              errorCode: 'HOMUNCULUS_CONVERSATION_ALREADY_SPENT'
+            });
+          }
+          return {
+            week: currentWeek,
+            started: {
+              conversation,
+              state: currentState,
+              homunculus: homunculusVisualSummary({
+                homunculusId: active.homunculus_id,
+                displayName: active.display_name,
+                faceId: active.face_id
+              })
+            }
+          };
         });
-      }
-      const surface = await loadHomunculiSurface({ storage });
-      const activeEntry = surface.active.find((entry) => entry.homunculus_id === homunculusId);
-      if (!activeEntry) {
-        throw statusError(`homunculus is not active in the atelier: ${homunculusId}`, 404, {
-          errorCode: 'HOMUNCULUS_NOT_ACTIVE'
-        });
-      }
-
-      const now = new Date().toISOString();
-      const conversationId = makeAtelierConversationId({ now, week, homunculusId });
-      await startInteractionSession({ root, characterId: homunculusId });
-      const providers = await resolveRuntimeProviders({ requestedProvider: body.provider, context });
-      const opening = await runConversationOpening({
-        root,
-        id: conversationId,
-        characterId: homunculusId,
-        now,
-        dungeonSceneContext: atelierInjectedSceneContext(),
-        ...providers
-      });
-
-      const stateAfterOpening = await storage.readJson('game_data/runtime_state.json');
-      const nextState = {
-        ...stateAfterOpening,
-        current_screen: 'interaction',
-        current_interaction_character_id: homunculusId,
-        last_conversation_id: conversationId,
-        [ROUTING_ATELIER_ACTIVE_CONVERSATION_STATE_KEY]: {
-          conversation_id: conversationId,
-          homunculus_id: homunculusId,
-          display_name: activeEntry.display_name,
-          face_id: activeEntry.face_id,
-          week
+        if (started) return sendJson(res, started);
+        const surface = await loadHomunculiSurface({ storage });
+        const activeEntry = surface.active.find((entry) => entry.homunculus_id === homunculusId);
+        if (!activeEntry) {
+          throw statusError(`homunculus is not active in the atelier: ${homunculusId}`, 404, {
+            errorCode: 'HOMUNCULUS_NOT_ACTIVE'
+          });
         }
-      };
-      await storage.writeJson('game_data/runtime_state.json', nextState);
-      return sendJson(res, {
-        ...opening,
-        state: nextState,
-        homunculus: homunculusVisualSummary({
-          homunculusId,
-          displayName: activeEntry.display_name,
-          faceId: activeEntry.face_id
-        })
-      });
-    } catch (error) {
-      return sendAtelierError(res, sendJson, error);
-    }
+
+        const now = new Date().toISOString();
+        const conversationId = makeAtelierConversationId({ now, week, homunculusId });
+        let stateBeforeStart = null;
+        const { state: startedState } = await startInteractionSession({
+          root,
+          save: openingSave,
+          characterId: homunculusId,
+          withinCommit: async () => {
+            stateBeforeStart = await openingStorage.readJson('game_data/runtime_state.json');
+            assertNoDungeonExploration(stateBeforeStart);
+          }
+        });
+        let nextState = null;
+        const opening = await openStartedConversation({
+          save: openingSave,
+          before: stateBeforeStart,
+          after: startedState,
+          open: async () => runConversationOpening({
+            root,
+            save: openingSave,
+            id: conversationId,
+            characterId: homunculusId,
+            now,
+            withinCommit: async () => {
+              nextState = {
+                ...await openingStorage.readJson('game_data/runtime_state.json'),
+                current_screen: 'interaction',
+                current_interaction_character_id: homunculusId,
+                last_conversation_id: conversationId,
+                [ROUTING_ATELIER_ACTIVE_CONVERSATION_STATE_KEY]: {
+                  conversation_id: conversationId,
+                  homunculus_id: homunculusId,
+                  display_name: activeEntry.display_name,
+                  face_id: activeEntry.face_id,
+                  week
+                }
+              };
+              await openingStorage.writeJson('game_data/runtime_state.json', nextState);
+            },
+            dungeonSceneContext: atelierInjectedSceneContext(),
+            ...await resolveRuntimeProviders({ requestedProvider, context })
+          })
+        });
+
+        opened();
+        return sendJson(res, {
+          ...opening,
+          state: nextState,
+          homunculus: homunculusVisualSummary({
+            homunculusId,
+            displayName: activeEntry.display_name,
+            faceId: activeEntry.face_id
+          })
+        });
+      } catch (error) {
+        return sendAtelierError(res, sendJson, error);
+      }
+    });
   }
 
   return sendJson(res, { error: 'not found' }, 404);

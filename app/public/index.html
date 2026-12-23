@@ -23,10 +23,6 @@
     <link rel="stylesheet" href="/styles/world.css" />
     <link rel="stylesheet" href="/styles/field.css" />
     <link rel="stylesheet" href="/styles/academy-map.css" />
-    <link rel="stylesheet" href="/styles/conversation-session.css" />
-    <link rel="stylesheet" href="/styles/academy-room.css" />
-    <link rel="stylesheet" href="/styles/academy-room-refinements.css" />
-    <link rel="stylesheet" href="/styles/conversation-session-chat.css" />
     <link rel="stylesheet" href="/styles/dungeon.css" />
     <link rel="stylesheet" href="/styles/combat-exchange.css" />
     <link rel="stylesheet" href="/styles/dungeon-play.css" />
@@ -85,11 +81,9 @@
         <button data-screen="gathering">採取</button>
         <button data-screen="debug">デバッグ</button>
         <button data-screen="title">タイトル</button>
-        <button data-screen="academy-map" class="active">学院マップ</button>
-        <button data-screen="academy-conversation-session">会話セッション</button>
+        <button data-screen="academy-map" class="active">学園マップ</button>
         <button data-screen="academy-training">鍛錬</button>
         <button data-screen="academy-dungeon">ダンジョン</button>
-        <button data-screen="academy-room">自室</button>
         <button data-screen="slot-load">ロード</button>
         <button data-screen="settings">設定</button>
       </nav>
@@ -103,7 +97,7 @@
           <div class="title-action-layout">
             <div class="title-primary-actions">
               <button id="start-new-game" type="button" class="stage-text-button title-action-button">最初から始める</button>
-              <button id="open-load-screen" type="button" class="stage-text-button title-action-button">ロード</button>
+              <button id="open-load-screen" type="button" class="stage-text-button title-action-button" inert>ロード</button>
             </div>
             <div class="title-settings-action">
               <button id="open-settings-screen" type="button" class="stage-text-button title-action-button">設定</button>
@@ -117,6 +111,7 @@
         <div class="slot-load-content">
           <div class="screen-heading slot-load-screen-heading">
             <h2 id="slot-load-title">ロードするデータを選ぶ</h2>
+            <p id="slot-load-status" hidden></p>
             <p>各セーブデータは独立しています。ここで選んだスロットだけを読み込みます。</p>
           </div>
           <div class="slot-load-board" aria-labelledby="slot-load-list-title">
@@ -151,6 +146,7 @@
         <div class="star-journey-shell">
           <header class="star-journey-head">
             <h2 id="star-journey-title">星の歩み</h2>
+            <p id="star-journey-status" class="star-journey-status" role="status" aria-live="polite" hidden></p>
             <button id="star-journey-back" type="button" class="terrace-sigil-button" aria-label="足跡の広間へ戻る"></button>
           </header>
           <nav id="star-journey-index" class="star-journey-index" aria-label="星の歩み">
@@ -194,12 +190,12 @@
       <section id="world-screen" class="screen" aria-labelledby="world-title">
         <div class="screen-heading">
           <p class="eyebrow">World</p>
-          <h2 id="world-title">星灯魔法学院について</h2>
-          <p>学院全体の設定を編集します。この文章は会話プロンプトのワールド設定として、舞台情報より上に入ります。</p>
+          <h2 id="world-title">星灯魔法学園について</h2>
+          <p>学園全体の設定を編集します。この文章は会話プロンプトのワールド設定として、舞台情報より上に入ります。</p>
         </div>
         <section class="world-settings-panel" aria-labelledby="world-settings-title">
           <p class="eyebrow">World Prompt</p>
-          <h3 id="world-settings-title">星灯魔法学院について</h3>
+          <h3 id="world-settings-title">星灯魔法学園について</h3>
           <label class="character-description-editor">
             ユーザー名（会話プロンプト上のプレイヤー名）
             <input id="player-name" type="text" autocomplete="name" placeholder="主人公" />
@@ -396,7 +392,7 @@
                     </span>
                   </label>
                   <label id="audio-custom-bgm-field" class="character-description-editor settings-field settings-custom-bgm-field" for="audio-custom-bgm" hidden>
-                    学院の調べ
+                    学園の調べ
                     <select id="audio-custom-bgm">
                       <option value="">既定の調べ</option>
                     </select>
@@ -419,13 +415,13 @@
           </header>
           <div class="academy-map-hero">
             <div class="academy-map-heading">
-              <h2 id="academy-map-title">星灯魔法学院マップ</h2>
+              <h2 id="academy-map-title">星灯魔法学園マップ</h2>
               <p id="academy-map-lead">舞台を選ぶと、そのターンの行き先が決まります。</p>
             </div>
             <div class="academy-map-hero-actions">
               <button id="academy-map-return-hub" type="button" class="academy-map-return-button day-sigil-button" aria-label="案内人の部屋へ戻る"></button>
               <div class="academy-map-region-toggle" role="group" aria-label="マップの地域を切り替え">
-                <button id="academy-map-region-academy" type="button" class="academy-map-region-button is-active" data-map-region="academy" aria-pressed="true">学院</button>
+                <button id="academy-map-region-academy" type="button" class="academy-map-region-button is-active" data-map-region="academy" aria-pressed="true">学園</button>
                 <button id="academy-map-region-sanrin" type="button" class="academy-map-region-button" data-map-region="sanrin" aria-pressed="false">山林</button>
               </div>
             </div>
@@ -453,11 +449,11 @@
                 <span class="academy-map-category-label">お金</span>
               </button>
             </nav>
-            <div class="academy-map-canvas" role="img" aria-label="星灯魔法学院の俯瞰地図">
+            <div class="academy-map-canvas" role="img" aria-label="星灯魔法学園の俯瞰地図">
               <div class="academy-map-grid"></div>
               <div class="academy-map-spine"></div>
               <div class="academy-map-frame" aria-hidden="true"></div>
-              <div id="academy-map-stage-layer" class="academy-map-stage-layer" aria-label="学院マップ上の舞台"></div>
+              <div id="academy-map-stage-layer" class="academy-map-stage-layer" aria-label="学園マップ上の舞台"></div>
               <div id="academy-map-hover-tooltip" class="academy-map-hover-tooltip" aria-live="polite">
                 <strong id="academy-map-hover-stage">舞台</strong>
                 <small id="academy-map-hover-description">舞台の説明文はまだありません。</small>
@@ -607,70 +603,6 @@
             <p class="panel-help">この場に現れているクリーチャーを選ぶと、そのまま会話が始まります。</p>
             <div id="creature-selection-list" class="character-selection-list" role="listbox" aria-label="creature list"></div>
           </section>
-          </div>
-        </div>
-      </section>
-
-      <section id="academy-conversation-session-screen" class="screen" aria-label="会話セッション">
-        <div class="academy-map-shell academy-conversation-session-shell">
-          <div class="academy-conversation-session-grid">
-            <figure class="standee-frame app-card academy-conversation-session-standee-frame">
-              <section class="academy-conversation-session-stage-card" aria-label="現在の場所">
-                <div id="academy-conversation-session-location-image" class="interaction-location-image" role="img" aria-label="現在の場所画像"></div>
-                <figcaption>
-                  <button id="academy-conversation-session-location-name-button" type="button" class="interaction-name-button interaction-location-name-button">現在地</button>
-                </figcaption>
-              </section>
-              <section class="interaction-character-block" aria-label="選択キャラ">
-                <img id="academy-conversation-session-character-standee" alt="選択キャラの立ち絵プレビュー" />
-                <figcaption class="interaction-character-name">
-                  <button id="academy-conversation-session-character-name-button" class="interaction-name-button interaction-character-name-button" type="button">選択中のキャラ</button>
-                </figcaption>
-              </section>
-            </figure>
-            <dialog id="academy-conversation-session-location-detail-dialog" class="interaction-detail-dialog field-location-detail-dialog" aria-labelledby="academy-conversation-session-location-detail-title">
-              <form method="dialog" class="interaction-detail-card academy-map-location-card">
-                <div class="panel-title-row">
-                  <div>
-                    <h3 id="academy-conversation-session-location-detail-title">現在地</h3>
-                  </div>
-                  <button type="submit" class="academy-map-action-button secondary" aria-label="舞台詳細を閉じる">閉じる</button>
-                </div>
-                <div id="academy-conversation-session-location-detail-image" class="field-location-detail-image" role="img" aria-label="現在地画像"></div>
-                <p id="academy-conversation-session-location-detail-text" class="interaction-detail-text academy-conversation-session-location-detail-text"></p>
-              </form>
-            </dialog>
-            <dialog id="academy-conversation-session-character-detail-dialog" class="interaction-detail-dialog academy-companion-character-detail-dialog" aria-labelledby="academy-conversation-session-character-detail-title">
-              <form method="dialog" class="interaction-detail-card academy-map-location-card">
-                <div class="panel-title-row">
-                  <div>
-                    <p class="eyebrow">Conversation Partner</p>
-                    <h3 id="academy-conversation-session-character-detail-title">選択中のキャラ</h3>
-                  </div>
-                  <button type="submit" class="academy-map-action-button secondary" aria-label="キャラ詳細を閉じる">閉じる</button>
-                </div>
-                <div class="character-detail-layout academy-companion-character-detail-layout">
-                  <figure class="character-detail-standee-frame academy-companion-standee-frame">
-                    <img id="academy-conversation-session-character-detail-standee" class="character-detail-standee" alt="選択中のキャラの一枚絵" />
-                  </figure>
-                  <div class="character-detail-info academy-companion-character-detail-info">
-                    <section id="academy-conversation-session-character-parameters" class="interaction-character-parameters" aria-label="選択キャラのパラメーター"></section>
-                  </div>
-                </div>
-              </form>
-            </dialog>
-            <div class="conversation-panel chat-panel app-card academy-conversation-session-chat-panel">
-              <div id="academy-conversation-session-message-stream" class="message-stream" aria-live="polite"></div>
-              <p id="academy-conversation-session-status" class="conversation-status academy-conversation-session-status" aria-live="polite" hidden></p>
-              <label class="chat-composer">
-                あなた
-                <textarea id="academy-conversation-session-player-input" placeholder="話しかける内容を入力。Enterで送信、Shift+Enterで改行"></textarea>
-              </label>
-              <div class="button-row academy-conversation-session-button-row">
-                <button id="academy-conversation-session-run-conversation" class="academy-map-action-button secondary">送信</button>
-                <button id="academy-conversation-session-end-conversation" class="academy-map-action-button secondary">会話を終える</button>
-              </div>
-            </div>
           </div>
         </div>
       </section>
@@ -864,6 +796,7 @@
             <button type="button" class="dn-entry-back day-sigil-button" id="dungeon-back-to-map" aria-label="案内人の部屋へ戻る" hidden></button>
             <button type="button" class="dn-entry-dive" id="dungeon-dive" aria-label="潜る" disabled></button>
             <button type="button" class="dn-entry-dive dn-entry-dive--floor6" id="dungeon-dive-floor6" aria-label="6 階から潜る" hidden disabled></button>
+            <p id="dungeon-entry-status" class="dn-entry-status dn-entry-ellipse" role="status" aria-live="polite" hidden></p>
             <div class="dn-entry-party" id="dungeon-entry-party">
               <figure class="dn-entry-member dn-entry-member--hero">
                 <span class="dn-entry-token dn-entry-token--hero" role="img" aria-label="主人公" data-crest></span>
@@ -1060,8 +993,8 @@
             <canvas id="academy-loading-constellation" class="academy-loading-constellation"></canvas>
           </div>
           <div class="academy-loading-copy">
-            <h2 id="academy-loading-title">学院マップへ移動中</h2>
-            <p id="academy-loading-status">会話セッションの整理と学院マップの準備を待っています。</p>
+            <h2 id="academy-loading-title">学園マップへ移動中</h2>
+            <p id="academy-loading-status">会話セッションの整理と学園マップの準備を待っています。</p>
           </div>
           <div class="cl-passage" aria-hidden="true">
             <div class="cl-passage-stage"></div>
@@ -1077,129 +1010,6 @@
         </div>
       </section>
 
-      <section id="academy-room-screen" class="screen" aria-labelledby="academy-room-title">
-        <div class="academy-map-shell academy-room-shell">
-          <div class="academy-map-hero academy-room-hero">
-            <div class="academy-room-hero-copy">
-              <p class="eyebrow">My Room</p>
-              <h2 id="academy-room-title">自室</h2>
-              <p>一週間の終わりに主人公の能力、現在のバディー、所持金と所持品を確認できます。</p>
-            </div>
-            <div class="academy-map-status-card academy-room-action-card">
-              <div class="academy-room-action-header-row">
-                <div class="academy-room-action-copy">
-                  <span>Actions</span>
-                  <small>次の行動を選びます</small>
-                </div>
-                <div class="academy-room-week-row" aria-label="現在の週数">
-                  <p class="eyebrow">Current Week</p>
-                  <strong id="academy-room-week">第1週</strong>
-                </div>
-              </div>
-              <button id="academy-room-start-training" type="button" class="stage-text-button">次の一週間に進む</button>
-              <button id="academy-room-skip-training" type="button" class="stage-text-button">鍛錬をサボる</button>
-              <button id="academy-room-open-load" type="button" class="stage-text-button">ロード</button>
-            </div>
-          </div>
-          <div class="academy-room-grid">
-            <section class="academy-room-panel app-card academy-room-player-panel" aria-labelledby="academy-room-player-title">
-              <div class="panel-title-row academy-room-player-title-row">
-                <div>
-                  <p class="eyebrow">Player</p>
-                  <h3 id="academy-room-player-title">主人公の能力</h3>
-                </div>
-              </div>
-              <section id="academy-room-player-parameters" class="academy-training-player-parameters training-player-parameters" aria-label="主人公のパラメーター"></section>
-            </section>
-            <section class="academy-room-panel app-card academy-room-relationship-panel" aria-labelledby="academy-room-buddy-title">
-              <div class="panel-title-row academy-room-buddy-title-row">
-                <div>
-                  <p class="eyebrow">Buddy</p>
-                  <h3 id="academy-room-buddy-title">現在のバディー</h3>
-                </div>
-              </div>
-              <div class="academy-room-relationship-list" aria-label="バディーとエネミーの関係一覧">
-                <div id="academy-room-buddy-card" class="academy-room-buddy-card" aria-live="polite"></div>
-                <div id="academy-room-buddy-empty" class="academy-room-buddy-empty" aria-live="polite"></div>
-                <div class="panel-title-row academy-room-enemy-title-row">
-                  <div>
-                    <p class="eyebrow">Enemy</p>
-                    <h3 id="academy-room-enemy-title">エネミー</h3>
-                  </div>
-                  <p id="academy-room-enemy-count" class="academy-room-item-count">0人</p>
-                </div>
-                <div id="academy-room-enemy-list" class="academy-room-enemy-list" aria-label="現在のエネミーリスト"></div>
-              </div>
-            </section>
-            <section class="academy-room-panel app-card academy-room-inventory-panel" aria-label="所持金と所持品">
-              <div class="academy-room-inventory-stack">
-                <div class="academy-room-money-section">
-                  <div class="panel-title-row academy-room-inventory-subtitle-row academy-room-money-row">
-                    <div>
-                      <p class="eyebrow">Money</p>
-                      <h4>所持金</h4>
-                    </div>
-                    <strong id="academy-room-money"><span class="screen-wait-mark" aria-hidden="true"></span></strong>
-                  </div>
-                </div>
-                <div class="academy-room-items-section">
-                  <div class="panel-title-row academy-room-inventory-subtitle-row">
-                    <div>
-                      <p class="eyebrow">Items</p>
-                      <h4>所持品</h4>
-                    </div>
-                    <p id="academy-room-item-count" class="academy-room-item-count">0種類</p>
-                  </div>
-                  <div id="academy-room-inventory-items" class="academy-room-inventory-items" aria-label="自室の所持品リスト"></div>
-                </div>
-              </div>
-            </section>
-          </div>
-        </div>
-      </section>
-
-      <section id="training-screen" class="screen" aria-labelledby="training-title">
-        <div class="screen-heading">
-          <p class="eyebrow">Training</p>
-          <h2 id="training-title">トレーニング</h2>
-          <p>従来のトレーニング確認画面です。学院向けの新しい演出付き画面は、会話セッションの右隣にある「鍛錬」から開きます。</p>
-        </div>
-        <div class="training-legacy-layout">
-          <section class="training-panel app-card" aria-labelledby="training-options-title">
-            <div class="panel-title-row training-title-row">
-              <div>
-                <p class="eyebrow">Training Menu</p>
-                <h3 id="training-options-title">トレーニングを選択</h3>
-              </div>
-            </div>
-            <p class="training-progress"><span id="training-weekday" class="training-weekday">光曜</span> / <span id="training-progress">行動 0 / 6</span></p>
-            <div id="training-options" class="training-options" aria-label="training options"></div>
-          </section>
-          <section class="training-panel app-card training-status-panel" aria-labelledby="training-status-title">
-            <p class="eyebrow">Player Parameters</p>
-            <h3 id="training-status-title">現在の主人公パラメーター</h3>
-            <section id="training-player-parameters" class="training-player-parameters" aria-label="主人公パラメーター"></section>
-            <section id="training-result" class="training-result" aria-live="polite">まだトレーニングしていません。</section>
-          </section>
-        </div>
-        <div id="training-effect-overlay" class="training-effect-overlay" role="status" aria-live="polite"></div>
-        <div id="training-day-transition" class="training-day-transition" role="status" aria-live="polite"></div>
-      </section>
-
-      <section id="inventory-screen" class="screen" aria-labelledby="inventory-title">
-        <div class="screen-heading">
-          <p class="eyebrow">Inventory</p>
-          <h2 id="inventory-title">所持品・所持金</h2>
-          <p>主人公の所持金と所持品を確認します。売却できるものはここから購買へ売れます。</p>
-        </div>
-        <section class="economy-panel app-card" aria-labelledby="inventory-money-title">
-          <p class="eyebrow">Money</p>
-          <h3 id="inventory-money-title">現在の所持金</h3>
-          <p id="inventory-money" class="money-display"><span class="screen-wait-mark" aria-hidden="true"></span></p>
-          <div id="inventory-items" class="economy-item-list" aria-label="inventory items"></div>
-        </section>
-      </section>
-
       <section id="shop-screen" class="screen shelf-screen shop-screen" aria-labelledby="shop-title">
         <img class="shelf-ground" alt="" aria-hidden="true" draggable="false" />
         <div class="shelf-grade shop-grade" aria-hidden="true"></div>
@@ -1209,7 +1019,7 @@
             <img class="shop-coin" src="/canonical/academy_map/icons/money.png" alt="" aria-hidden="true" draggable="false" />
             <span id="shop-inventory-money"></span>
           </span>
-          <button id="shop-back-to-map" type="button" class="day-sigil-button" aria-label="学院マップへ戻る"></button>
+          <button id="shop-back-to-map" type="button" class="day-sigil-button" aria-label="学園マップへ戻る"></button>
         </div>
         <div id="shop-items" class="shop-shelves" role="group" aria-label="購買の品"></div>
         <p id="shop-ware-hint" class="shop-ware-hint shelf-ellipse" aria-hidden="true"></p>
@@ -1881,9 +1691,9 @@
               <button id="academy-lounge-send" type="button"></button>
             </div>
           </div>
-          <!-- 入口: 縁のある学院生から卓へ誘う人を 0〜2 名選ぶ（誰も選ばなくても入れる）。顔と名は app.js が候補から描く。 -->
+          <!-- 入口: 縁のある学園生から卓へ誘う人を 0〜2 名選ぶ（誰も選ばなくても入れる）。顔と名は app.js が候補から描く。 -->
           <div id="academy-lounge-invite" class="lounge-invite" hidden>
-            <div id="academy-lounge-invite-faces" class="lounge-invite-faces" role="group" aria-label="卓へ誘う学院生"></div>
+            <div id="academy-lounge-invite-faces" class="lounge-invite-faces" role="group" aria-label="卓へ誘う学園生"></div>
             <button id="academy-lounge-invite-enter" type="button" class="lounge-invite-enter"></button>
           </div>
         </div>
@@ -1928,7 +1738,7 @@
       <canvas id="journey-constellation" class="journey-constellation" aria-hidden="true"></canvas>
       <div class="journey-flash" aria-hidden="true"></div>
 
-      <section class="journey-scene journey-gate" data-scene-panel="gate" aria-labelledby="journey-title">
+      <section class="journey-scene journey-gate" data-scene-panel="gate" aria-labelledby="journey-title" inert>
         <h1 id="journey-title" class="journey-title">STARFALL MAGIC ACADEMY</h1>
         <nav class="journey-gate-paths" aria-label="はじまり">
           <button type="button" class="journey-path" data-journey-action="new-game">最初から始める</button>
@@ -1947,6 +1757,7 @@
           <button type="button" class="journey-way terrace-sigil-button" data-journey-action="hall-back" aria-label="門へ戻る"></button>
           <button type="button" class="journey-way terrace-sigil-button" data-journey-action="hall-resume" aria-label="プレイに戻る" hidden></button>
         </div>
+        <p class="journey-hall-status" role="status" aria-live="polite" hidden></p>
       </section>
 
       <section class="journey-scene journey-road" data-scene-panel="road" aria-live="polite">
@@ -2022,10 +1833,10 @@
     <!-- ハブの送り出しの幕: 遷移先が決まると背景のない夜が画面を満たしてハブを沈め、製品はその下で遷移先へ進む（hubTerrace.js）。 -->
     <div id="terrace-opened" class="terrace-opened" aria-hidden="true" hidden></div>
 
-    <!-- 学院マップの見せ方の層（academyMapLayer.*）: 製品の学院マップの上に置き、押された所は製品のピン・相手のカード・
+    <!-- 学園マップの見せ方の層（academyMapLayer.*）: 製品の学園マップの上に置き、押された所は製品のピン・相手のカード・
          閉じるを押す。 -->
     <div id="ap" class="ap" data-ap-ready="false">
-      <!-- 人物一覧からの選択経路: いまその地域にいる人の顔を、ピンの上から下への舞台の順にまとめて右端に並べる。学院では右端の外側に名前の頭
+      <!-- 人物一覧からの選択経路: いまその地域にいる人の顔を、ピンの上から下への舞台の順にまとめて右端に並べる。学園では右端の外側に名前の頭
            音の行（ア〜ワ）を並べ、押すとその行の人だけが名の順に名を添えて並ぶ。 -->
       <aside class="ap-people" aria-label="いまここにいる人">
         <nav class="ap-people-index" aria-label="名の頭の音"></nav>
@@ -2088,13 +1899,13 @@
       </form>
     </dialog>
 
-    <!-- 昼レイヤ共通の単色線画アイコン格納先: daySigils.svg の symbol を起動時にコピーし、昼の学院系画面が <use> で参照する（daySigils.js）。 -->
+    <!-- 昼レイヤ共通の単色線画アイコン格納先: daySigils.svg の symbol を起動時にコピーし、昼の学園系画面が <use> で参照する（daySigils.js）。 -->
     <svg id="day-sigil-symbols" class="day-sigil-symbols" aria-hidden="true" focusable="false"></svg>
 
-    <!-- 表の部屋のアイコン格納先: tableRoomSigils.svg の symbol を起動時にコピーし、調合・錬成室のアイコンが <use> で参照する（app.js の loadTableRoomSigils）。 -->
+    <!-- 表の部屋のアイコン格納先: tableRoomSigils.svg の symbol をコピーし、調合・錬成室のアイコンが <use> で参照する（app.js の loadTableRoomSigils）。 -->
     <svg id="table-room-sigil-symbols" class="table-room-sigil-symbols" aria-hidden="true" focusable="false"></svg>
 
-    <!-- 昼の会話の見せ方の層（conversationLayer.*）の部品: 学院マップから相手を選んで入る会話の間だけ、conversationLayer.js が
+    <!-- 昼の会話の見せ方の層（conversationLayer.*）の部品: 学園マップから相手を選んで入る会話の間だけ、conversationLayer.js が
          相手の顔を言葉の欄の中へ、いま居る舞台の名（押すと製品の舞台の詳細の小窓が開く）を週の字の脇へ移す。 -->
     <template id="cl-parts">
       <figure id="cl-face" class="cl-face">

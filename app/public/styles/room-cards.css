@@ -301,13 +301,16 @@ body:has(.room-cards-screen.active) .layout {
   z-index: 3;
 }
 
-/* 失敗の通知ともう一度のアイコンのボタン: 札の場所（札の列の下）に、絵の上の字として出す。 */
+/* 失敗の通知ともう一度のアイコンのボタン: 明るい絵の上でも読めるよう、会話の言葉と同じ影を敷いた
+   字で出す。札が出ているときは、左上の週と場所の名の行と札の列のあいだに一行で置く
+   （札の列の高さは文の長さで変わるので、下端は基準にしない。傾きと指を乗せた持ち上がりで札の上端は 110px まで上がる）。札が無いときは
+   通知ともう一度をまとめて画面の中ほどに置く。 */
 .room-cards-trouble {
   --room-card-retry-bg: var(--night-shadow);
   --room-card-retry-glow: color-mix(in srgb, var(--night-accent) 45%, transparent);
   position: absolute;
   z-index: 3;
-  top: 468px;
+  top: 64px;
   left: 0;
   right: 0;
   display: flex;
@@ -317,11 +320,32 @@ body:has(.room-cards-screen.active) .layout {
   pointer-events: none;
 }
 
+.room-cards-screen:has(.room-cards:empty) .room-cards-trouble {
+  top: 0;
+  bottom: 0;
+  justify-content: center;
+}
+
 .room-cards-status {
   margin: 0;
   color: var(--cl-word);
   text-shadow: var(--cl-halo);
   letter-spacing: 0.08em;
+}
+
+.room-cards-trouble .room-cards-status:has(.routing-failure-glyph) {
+  flex-direction: row;
+  align-items: center;
+  gap: 1.2em;
+  border-image: var(--cl-word-ground);
+}
+
+.room-cards-status .routing-failure-glyph {
+  filter: var(--cl-icon-shadow);
+}
+
+.room-cards-status .routing-failure-line {
+  color: var(--cl-word);
 }
 
 .room-cards-retry {

@@ -46,7 +46,7 @@ import { WORLD_CANON_GUARD_CLAUSE, WORLD_CANON_ANCHOR_LINE } from './worldCanonG
 
 // The world backbone block, prepended to the fragment prompt of a backbone-flagged catalog book
 // (world/cosmos only). Verbatim canon (世界の背骨5柱の要約一文).
-export const LIBRARY_BACKBONE_BLOCK = '【世界の背骨】役目を終えた星が地に降りて砕け、その「残光」が大地に沁みて地脈となる。魔法とは星の残光を借りて返して使う技術で、学院はその落着地に建つ番所である。';
+export const LIBRARY_BACKBONE_BLOCK = '【世界の背骨】役目を終えた星が地に降りて砕け、その「残光」が大地に沁みて地脈となる。魔法とは星の残光を借りて返して使う技術で、学園はその落着地に建つ番所である。';
 
 // The category stamped on a generated (catalog-external) book.
 export const LIBRARY_GENERATED_CATEGORY = '生成写本';
@@ -232,7 +232,7 @@ export function buildLibraryFragmentPrompt({ title, category, skeleton, backbone
   ];
   return [
     ...(backbone ? [LIBRARY_BACKBONE_BLOCK, ''] : []),
-    'あなたは魔法学院の大書庫に収められた一冊の本の書き手である。いまその本の一節として、頁に記される本文そのものを書く。',
+    'あなたは魔法学園の大書庫に収められた一冊の本の書き手である。いまその本の一節として、頁に記される本文そのものを書く。',
     '次の骨子が示す主題について、事典や随筆のように直接語る本文を書く。',
     ...bullets,
     '',
@@ -253,7 +253,7 @@ export function buildLibraryTitlesPrompt({ theme, count, excludedTitles }) {
   if (!Array.isArray(excludedTitles)) throw new Error('library generation titles excludedTitles must be an array');
   const excluded = excludedTitles.map((title, index) => requireNonEmptyString(title, `titles excludedTitles[${index}]`));
   return [
-    `あなたは魔法学院の大書庫の蔵書目録を作っている。次のテーマ『${normalizedTheme}』を主題とする本のタイトルを${normalizedCount}つ考える。`,
+    `あなたは魔法学園の大書庫の蔵書目録を作っている。次のテーマ『${normalizedTheme}』を主題とする本のタイトルを${normalizedCount}つ考える。`,
     `- どの題も、テーマ『${normalizedTheme}』を扱う本だと読み手が一目でわかるようにする。テーマから離れた題は出さない。`,
     `- ${LIBRARY_WORLD_ANCHOR}`,
     '- 古い書物らしい落ち着いた題にする。テーマ語を無理にこの世界固有の語と結びつけなくてよい。',
@@ -270,7 +270,7 @@ export function buildLibraryTitlesPrompt({ theme, count, excludedTitles }) {
 export function buildLibrarySkeletonPrompt({ title }) {
   const normalizedTitle = requireNonEmptyString(title, 'skeleton title');
   return [
-    'あなたは魔法学院の大書庫の書誌カタログを整えている。',
+    'あなたは魔法学園の大書庫の書誌カタログを整えている。',
     '次の本について、後で本文を生成するための「骨子」を書く。骨子は本文そのものではなく、緩いスケッチである。',
     '- 2〜3行の短いスケッチにする。具体的になりすぎない。',
     '- 固有名詞・確定した事実・数値を新しく作り込まない（本文生成側に描写の余白を残す）。',
@@ -291,7 +291,7 @@ export function buildLibraryStylePrompt({ title, category, skeleton }) {
   const normalizedCategory = requireNonEmptyString(category, 'style category');
   const normalizedSkeleton = requireNonEmptyString(skeleton, 'style skeleton');
   return [
-    'あなたは魔法学院の大書庫の司書である。これから本文を書き起こす一冊について、その骨子（題・分類・眼差し・味わい）に最も合う文体を、次の4つから1つだけ選ぶ。',
+    'あなたは魔法学園の大書庫の司書である。これから本文を書き起こす一冊について、その骨子（題・分類・眼差し・味わい）に最も合う文体を、次の4つから1つだけ選ぶ。',
     '- 骨子の題材の軽さ・重さと、書き手の距離・温度（事物を淡々と並べるのか、自分の体験として語るのか）を読み取り、それに合う文体を選ぶ。',
     '- 骨子に筆致の手掛かり（「〜な筆で」「〜に書く」など）があれば、それを最も重く見る。',
     '- 題材が軽いのに荘重を選んだり、哀しみや追想の骨子に軽妙を選んだりしない。',
@@ -318,7 +318,7 @@ export function buildLibrarySelectionPrompt({ theme, candidates }) {
     return `- ${id} ／ ${title} ／ ${category}`;
   });
   return [
-    'あなたは魔法学院の大書庫の蔵書から、次のテーマに合う本を選ぶ司書である。',
+    'あなたは魔法学園の大書庫の蔵書から、次のテーマに合う本を選ぶ司書である。',
     `テーマ: ${normalizedTheme}`,
     '',
     '候補一覧（この id だけを使う）:',
@@ -360,7 +360,7 @@ export function buildLibraryFootnotesPrompt({ title, category, text, candidates,
     ? `- 関連する本を${LIBRARY_FOOTNOTE_MIN_REFERENCES}〜${LIBRARY_FOOTNOTE_MAX_REFERENCES}冊選ぶ。読み終えた本そのものは選ばない。同じ本を二度挙げない。`
     : `- 関連する本をあと${missing}冊だけ選ぶ。次の本はもう選んであるので挙げない: ${chosenNames.join('、')}。読み終えた本そのものは選ばない。同じ本を二度挙げない。`;
   return [
-    'あなたは魔法学院の大書庫の司書である。いま読者が読み終えた一冊について、その巻末に添える「関連する本」を選ぶ。',
+    'あなたは魔法学園の大書庫の司書である。いま読者が読み終えた一冊について、その巻末に添える「関連する本」を選ぶ。',
     `- ${LIBRARY_WORLD_ANCHOR}`,
     countLine,
     '- 1冊ごとに、次のどちらか一方だけを返す。目録にある本なら book_id にその id を、目録に無い本を新しく立てるなら generated_title にその書名を入れる。両方を入れた項目や、どちらも空の項目は返さない。',

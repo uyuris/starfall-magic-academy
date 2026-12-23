@@ -12,8 +12,8 @@ import { equipmentSellPrice, equippedInstanceIds } from '../equipmentSale.mjs';
 import { isSelectableCharacterId } from '../characterCatalog.mjs';
 import { isHomunculusIdFormat, loadActiveHomunculusIdSet } from '../companionRoster.mjs';
 import { resolveActiveHomunculusActor } from '../buddyResolution.mjs';
-import { createStorageApi } from '../storage.mjs';
 import { rewritePendingEquipmentHistories } from '../llm/equipmentHistoryRewrite.mjs';
+import { captureSave } from './conversationTurnExclusion.mjs';
 import { ensureLmStudioConversationConfig } from './lmStudioSettingsApi.mjs';
 
 const ROUTES = new Set([
@@ -31,15 +31,6 @@ function statusError(message, statusCode, { errorCode = null } = {}) {
   error.statusCode = statusCode;
   if (errorCode) error.errorCode = errorCode;
   return error;
-}
-
-// Requires a JSON object body (readBody returns {} for an empty body). A null,
-// array, or primitive body is a malformed request, not a silent "no fields".
-function requireBodyObject(body) {
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
-    throw statusError('request body must be a JSON object', 400, { errorCode: 'EQUIPMENT_BODY_INVALID' });
-  }
-  return body;
 }
 
 // HTTP-level slot validation against the domain's closed slot set. A missing or
@@ -71,13 +62,13 @@ function requiredInstanceId(body) {
 // homunculus target is checked against the live homunculi surface here, at the request boundary, before the
 // domain equipItem/unequipItem (which accepts the companion id by format). A resolved target is handed to
 // the domain, which re-validates its shape.
-async function resolveRequiredTarget(body, { root }) {
+async function resolveRequiredTarget(body, { storage }) {
   const target = body.target;
   if (target === undefined || target === null || target === '') {
     throw statusError('target is required', 400, { errorCode: 'EQUIPMENT_TARGET_REQUIRED' });
   }
   if (target === PLAYER_EQUIP_TARGET || isSelectableCharacterId(target)) return target;
-  if (isHomunculusIdFormat(target) && (await loadActiveHomunculusIdSet({ root })).has(target)) return target;
+  if (isHomunculusIdFormat(target) && (await loadActiveHomunculusIdSet({ storage })).has(target)) return target;
   throw statusError(`unknown equip target: ${target}`, 400, { errorCode: 'EQUIPMENT_TARGET_UNKNOWN' });
 }
 
@@ -110,7 +101,7 @@ function resolveBuddyEquipTarget(state, activeHomunculusIds) {
 // instances plus the buddy run-equipment summary (unequipped -> null). `null` when no buddy is set. A homunculus
 // buddy additionally carries its server-resolved display_name + face_url, because the frontend cannot resolve a
 // homunculus from the selectable roster the way it does a selectable buddy.
-async function buildBuddyEquipment({ root, state, surface, activeHomunculusIds }) {
+async function buildBuddyEquipment({ storage, state, surface, activeHomunculusIds }) {
   const buddyId = resolveBuddyEquipTarget(state, activeHomunculusIds);
   if (buddyId === null) return null;
   const slots = readEquipmentSlots(state, buddyId);
@@ -120,7 +111,7 @@ async function buildBuddyEquipment({ root, state, surface, activeHomunculusIds }
     run_equipment: buildRunEquipment({ slots, surface })
   };
   if (!isHomunculusIdFormat(buddyId)) return base;
-  const actor = await resolveActiveHomunculusActor({ root, homunculusId: buddyId });
+  const actor = await resolveActiveHomunculusActor({ storage, homunculusId: buddyId });
   return { ...base, display_name: actor.display_name, face_url: actor.face_url };
 }
 
@@ -145,8 +136,7 @@ function buildInstanceSales({ instances, state }) {
 // (`sales`). All resolution and aggregation is delegated to the equipment domain; nothing is
 // re-derived here. Instances are returned in the exact domain shape (validateEquipmentInstance),
 // never trimmed or renamed.
-async function buildEquipmentSnapshot({ root }) {
-  const storage = createStorageApi({ root });
+async function buildEquipmentSnapshot({ storage }) {
   const state = await storage.readJson(RUNTIME_STATE_PATH);
   const surface = await loadEquipmentSurface({ storage });
   const activeHomunculusIds = await loadActiveHomunculusIdSet({ storage });
@@ -155,7 +145,7 @@ async function buildEquipmentSnapshot({ root }) {
     slots: resolveEquippedInstances({ slots, surface }),
     instances: surface.instances,
     run_equipment: buildRunEquipment({ slots, surface }),
-    buddy: await buildBuddyEquipment({ root, state, surface, activeHomunculusIds }),
+    buddy: await buildBuddyEquipment({ storage, state, surface, activeHomunculusIds }),
     sales: buildInstanceSales({ instances: surface.instances, state })
   };
 }
@@ -166,33 +156,40 @@ export function canHandleEquipmentRoute(method, pathname) {
 
 export async function handleEquipmentApi({ req, res, url, context, sendJson, readBody }) {
   if (!canHandleEquipmentRoute(req.method, url.pathname)) return false;
-  const root = context.activeRoot ?? context.root;
+  const save = captureSave({ root: context.activeRoot ?? context.root });
+  const { storage } = save;
 
   if (req.method === 'GET' && url.pathname === '/api/equipment') {
-    return sendJson(res, await buildEquipmentSnapshot({ root }));
+    return sendJson(res, await buildEquipmentSnapshot({ storage }));
   }
 
   if (req.method === 'POST' && url.pathname === '/api/equipment/equip') {
-    const body = requireBodyObject(await readBody(req));
-    const target = await resolveRequiredTarget(body, { root });
-    const slot = requiredSlot(body);
-    const instanceId = requiredInstanceId(body);
-    try {
-      await equipItem({ root, target, slot, instance_id: instanceId });
-    } catch (error) {
-      const errorCode = equipInstanceClientErrorCode(error);
-      if (errorCode) return sendJson(res, { error: error.message, error_code: errorCode }, 400);
-      throw error;
-    }
-    return sendJson(res, await buildEquipmentSnapshot({ root }));
+    const body = await readBody(req, { notObjectErrorCode: 'EQUIPMENT_BODY_INVALID' });
+    const snapshot = await save.commit(async () => {
+      const target = await resolveRequiredTarget(body, { storage });
+      const slot = requiredSlot(body);
+      const instanceId = requiredInstanceId(body);
+      try {
+        await equipItem({ storage, target, slot, instance_id: instanceId });
+      } catch (error) {
+        const errorCode = equipInstanceClientErrorCode(error);
+        if (errorCode) throw statusError(error.message, 400, { errorCode });
+        throw error;
+      }
+      return await buildEquipmentSnapshot({ storage });
+    });
+    return sendJson(res, snapshot);
   }
 
   if (req.method === 'POST' && url.pathname === '/api/equipment/unequip') {
-    const body = requireBodyObject(await readBody(req));
-    const target = await resolveRequiredTarget(body, { root });
-    const slot = requiredSlot(body);
-    await unequipItem({ root, target, slot });
-    return sendJson(res, await buildEquipmentSnapshot({ root }));
+    const body = await readBody(req, { notObjectErrorCode: 'EQUIPMENT_BODY_INVALID' });
+    const snapshot = await save.commit(async () => {
+      const target = await resolveRequiredTarget(body, { storage });
+      const slot = requiredSlot(body);
+      await unequipItem({ storage, target, slot });
+      return await buildEquipmentSnapshot({ storage });
+    });
+    return sendJson(res, snapshot);
   }
 
   // Rewrites the flavor of every piece holding an unrewritten milestone (one model call per piece). The browser
@@ -200,7 +197,7 @@ export async function handleEquipmentApi({ req, res, url, context, sendJson, rea
   // model is a 503 with nothing written, and a save with nothing waiting never touches the config or the model.
   if (req.method === 'POST' && url.pathname === '/api/equipment/history-rewrite') {
     return sendJson(res, await rewritePendingEquipmentHistories({
-      root,
+      save,
       resolveConfig: () => ensureLmStudioConversationConfig(context)
     }));
   }

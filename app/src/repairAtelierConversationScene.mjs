@@ -15,8 +15,7 @@
 
 import { promises as fs } from 'node:fs';
 
-import { createStorageApi } from './storage.mjs';
-import { assertValidSlotId, isValidSlot, readValidActiveSlotId, resolveSlotProjectRoot } from './playSession.mjs';
+import { assertValidSlotId, createSlotStorageApi, isValidSlot, readValidActiveSlotId } from './playSession.mjs';
 import { ATELIER_LOCATION_NAME, ATELIER_VISIBLE_SITUATION } from './homunculusScene.mjs';
 import { HOMUNCULUS_SOURCE_TYPE } from './routingMetaContext.mjs';
 
@@ -92,8 +91,7 @@ export async function repairAtelierConversationScene({ root, slotId = null, appl
   }
   if (!(await isValidSlot(root, resolvedSlotId))) throw new Error(`unknown slot: ${resolvedSlotId}`);
 
-  const slotProjectRoot = resolveSlotProjectRoot(root, resolvedSlotId);
-  const storage = createStorageApi({ root: slotProjectRoot });
+  const storage = createSlotStorageApi({ root, slotId: resolvedSlotId });
 
   // 1. Corrupt atelier conversation records → re-stamp the authored scene.
   const conversationsDir = await storage.resolveReadPath(CONVERSATIONS_DIR);

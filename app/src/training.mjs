@@ -21,7 +21,7 @@ export const trainingWeekdays = [
 ];
 
 export const trainingDefinitions = [
-  { id: 'physical_drills', name: '体術トレーニング', element: 'earth', description: '学院の演習場で走り込みと基礎体術を行う。筋力と瞬発力がそれぞれ50%で1上がる。50%で魔力が1下がる。土曜は対応属性効果が倍になる。', increases: [{ group: 'abilities', key: 'strength', min: 4, max: 8 }, { group: 'abilities', key: 'agility', min: 3, max: 7 }], decrease: { group: 'abilities', key: 'magical_power', chance: 0.5, amount: 1 } },
+  { id: 'physical_drills', name: '体術トレーニング', element: 'earth', description: '学園の演習場で走り込みと基礎体術を行う。筋力と瞬発力がそれぞれ50%で1上がる。50%で魔力が1下がる。土曜は対応属性効果が倍になる。', increases: [{ group: 'abilities', key: 'strength', min: 4, max: 8 }, { group: 'abilities', key: 'agility', min: 3, max: 7 }], decrease: { group: 'abilities', key: 'magical_power', chance: 0.5, amount: 1 } },
   { id: 'library_study', name: '図書塔で座学', element: 'light', description: '古書と講義ノートを読み込む。学力と光魔法がそれぞれ50%で1上がる。50%で筋力が1下がる。光曜は光魔法の効果が倍になる。', increases: [{ group: 'abilities', key: 'academics', min: 4, max: 8 }, { group: 'magic', key: 'light', min: 2, max: 5 }], decrease: { group: 'abilities', key: 'strength', chance: 0.5, amount: 1 } },
   { id: 'mana_control', name: '魔力制御練習', element: 'water', description: '星灯石を使って魔力の出力を安定させる。魔力と水・風がそれぞれ50%で1上がる。50%で筋力が1下がる。水曜は水魔法の効果が倍になる。', increases: [{ group: 'abilities', key: 'magical_power', min: 4, max: 8 }, { group: 'magic', key: 'water', min: 2, max: 5 }, { group: 'magic', key: 'wind', min: 2, max: 5 }], decrease: { group: 'abilities', key: 'strength', chance: 0.5, amount: 1 } },
   { id: 'elemental_sparring', name: '属性模擬戦', element: 'fire', description: '火・土・闇の術式を実戦形式で回す。火・土・闇がそれぞれ50%で1上がる。50%でカリスマが1下がる。火曜は火魔法の効果が倍になる。', increases: [{ group: 'magic', key: 'fire', min: 3, max: 7 }, { group: 'magic', key: 'earth', min: 3, max: 7 }, { group: 'magic', key: 'dark', min: 2, max: 5 }], decrease: { group: 'abilities', key: 'charisma', chance: 0.5, amount: 1 } },
@@ -154,6 +154,18 @@ function applyDecrease(parameters, decrease, random) {
   };
 }
 
+// The state with the training week at its start: no day used, the full week of days, no mid-week accumulator. The mid-week
+// values belong to one training week alone; the routing week progression lands this in the write that advances the week.
+export function withTrainingWeekAtStart(state) {
+  const nextState = {
+    ...state,
+    training_actions_used: 0,
+    training_actions_limit: TRAINING_ACTION_LIMIT
+  };
+  delete nextState[ROUTING_TRAINING_WEEK_ACCUMULATOR_STATE_KEY];
+  return nextState;
+}
+
 function assertPostTrainingScreen(screen) {
   if (typeof screen !== 'string' || !screen) throw new Error('postTrainingScreen is required');
   return screen;
@@ -177,10 +189,9 @@ function requireInProgressTrainingAccumulator(state) {
   return accumulator;
 }
 
-// Routing only: bind the "last dispatched content result" record (and, mid-week,
+// Bind the "last dispatched content result" record (and, mid-week,
 // the in-progress accumulator) into the same nextState the training write persists,
-// so current_screen and the record land in one runtime-state write. Loop mode never
-// calls this, keeping loop runtime_state byte-identical.
+// so current_screen and the record land in one runtime-state write.
 function applyRoutingTrainingResult({ state, nextState, trainingProgress, trainingDay, training, effects, now }) {
   const week = requireRoutingContentWeek(state);
   // The first action of a new week (actions_used === 1) seeds a fresh accumulator;
@@ -210,10 +221,10 @@ function applyRoutingTrainingResult({ state, nextState, trainingProgress, traini
   }
 }
 
-export async function skipTraining({ root, postTrainingScreen, routing = false, now = new Date().toISOString() } = {}) {
+export async function skipTraining({ root, storage = createStorageApi({ root }), postTrainingScreen, now = new Date().toISOString() } = {}) {
   if (!root) throw new Error('root is required');
   const resolvedPostTrainingScreen = assertPostTrainingScreen(postTrainingScreen);
-  const [currentWorld, state] = await Promise.all([loadWorldSettings({ root }), loadRuntimeState(root)]);
+  const [currentWorld, state] = await Promise.all([loadWorldSettings({ root }), loadRuntimeState(storage)]);
   const trainingDay = currentTrainingDayForState(state);
   const trainingProgress = skippedTrainingProgress();
   const nextState = {
@@ -222,30 +233,26 @@ export async function skipTraining({ root, postTrainingScreen, routing = false, 
     training_actions_used: 0,
     training_actions_limit: trainingProgress.actions_limit
   };
-  if (routing) {
-    // Skip ends the week without new effects; the record folds in whatever days
-    // were trained before skipping. If days were already trained this week, the
-    // accumulator MUST be present (fail-fast on a missing one); a skip at the start
-    // of the week has no accumulator and yields an empty skipped-week record.
-    const week = requireRoutingContentWeek(state);
-    const priorAccumulator = priorTrainingDaysDone(state) > 0
-      ? requireInProgressTrainingAccumulator(state)
-      : null;
-    nextState[ROUTING_CONTENT_RESULT_STATE_KEY] = buildTrainingContentResult({
-      week,
-      now,
-      outcome: 'skipped',
-      accumulator: priorAccumulator
-    });
-    delete nextState[ROUTING_TRAINING_WEEK_ACCUMULATOR_STATE_KEY];
-  }
-  // Loop-mode skip is a pure spread of the prior state (byte-identical to
-  // pre-feature): it never adds OR removes routing-only fields.
+  // Skip ends the week without new effects; the record folds in whatever days
+  // were trained before skipping. If days were already trained this week, the
+  // accumulator MUST be present (fail-fast on a missing one); a skip at the start
+  // of the week has no accumulator and yields an empty skipped-week record.
+  const week = requireRoutingContentWeek(state);
+  const priorAccumulator = priorTrainingDaysDone(state) > 0
+    ? requireInProgressTrainingAccumulator(state)
+    : null;
+  nextState[ROUTING_CONTENT_RESULT_STATE_KEY] = buildTrainingContentResult({
+    week,
+    now,
+    outcome: 'skipped',
+    accumulator: priorAccumulator
+  });
+  delete nextState[ROUTING_TRAINING_WEEK_ACCUMULATOR_STATE_KEY];
   const world = await updatePlayerParameters({
     root,
     playerParameters: currentWorld.player_parameters
   });
-  await saveRuntimeState(root, nextState);
+  await saveRuntimeState(storage, nextState);
   return {
     training: { id: 'skip_training', name: '鍛錬をサボる', description: '今週の鍛錬を行わず、そのまま終了する。', element: null },
     training_day: trainingDay,
@@ -256,13 +263,13 @@ export async function skipTraining({ root, postTrainingScreen, routing = false, 
   };
 }
 
-export async function runTraining({ root, trainingId, randomSeed, postTrainingScreen, routing = false, now = new Date().toISOString() } = {}) {
+export async function runTraining({ root, storage = createStorageApi({ root }), trainingId, randomSeed, postTrainingScreen, now = new Date().toISOString() } = {}) {
   if (!root) throw new Error('root is required');
   const resolvedPostTrainingScreen = assertPostTrainingScreen(postTrainingScreen);
   const training = trainingDefinitions.find((item) => item.id === trainingId);
   if (!training) throw new Error(`unknown training: ${trainingId}`);
   const random = randomSeed === undefined ? Math.random : seededRandom(randomSeed);
-  const [current, state] = await Promise.all([loadWorldSettings({ root }), loadRuntimeState(root)]);
+  const [current, state] = await Promise.all([loadWorldSettings({ root }), loadRuntimeState(storage)]);
   const nextParameters = normalizeParameters(current.player_parameters);
   const effects = [];
 
@@ -289,17 +296,12 @@ export async function runTraining({ root, trainingId, randomSeed, postTrainingSc
     training_actions_used: trainingProgress.completed ? 0 : trainingProgress.actions_used,
     training_actions_limit: trainingProgress.actions_limit
   };
-  if (routing) {
-    applyRoutingTrainingResult({ state, nextState, trainingProgress, trainingDay, training, effects, now });
-  }
-  // Loop mode performs no record/accumulator work: nextState is a pure spread of the
-  // prior state (plus the training screen/counters), byte-identical to pre-feature
-  // behavior. It never adds OR removes routing-only fields.
+  applyRoutingTrainingResult({ state, nextState, trainingProgress, trainingDay, training, effects, now });
   const world = await updatePlayerParameters({
     root,
     playerParameters: nextParameters
   });
-  await saveRuntimeState(root, nextState);
+  await saveRuntimeState(storage, nextState);
   return {
     training: { id: training.id, name: training.name, description: training.description, element: training.element },
     training_day: trainingDay,

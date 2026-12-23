@@ -6,6 +6,7 @@
 // engine, resolves NPC matches deterministically, and grants the win-count reward exactly once on conclude.
 
 import { createStorageApi } from '../storage.mjs';
+import { assertNoDungeonExploration } from '../dungeonExploration.mjs';
 import { loadWorldSettings } from '../worldSettings.mjs';
 import { normalizeParameters } from '../parameters.mjs';
 import { PLAYER_EQUIP_TARGET, recordEquipmentMilestones, resolveRunEquipment } from '../equipment.mjs';
@@ -41,7 +42,7 @@ function statusError(message, statusCode, { errorCode = null } = {}) {
 }
 
 function assertPostContentScreen(postContentScreen) {
-  // The return-to-hub screen is owned by the caller (C-02 play-mode), never defaulted here (fail-fast).
+  // The return-to-hub screen is owned by the caller, never defaulted here (fail-fast).
   if (typeof postContentScreen !== 'string' || !postContentScreen) {
     throw new Error('arena postContentScreen is required');
   }
@@ -224,11 +225,11 @@ export async function enterArenaTournament(params) {
   return withArenaWriteLock(params.root, () => enterArenaTournamentImpl(params));
 }
 
-async function enterArenaTournamentImpl({ root, authoringRoot, mode, postContentScreen, now = new Date().toISOString() }) {
+async function enterArenaTournamentImpl({ root, storage = createStorageApi({ root }), authoringRoot, mode, postContentScreen, now = new Date().toISOString() }) {
   if (!ARENA_MODES.includes(mode)) throw statusError(`arena mode must be one of ${ARENA_MODES.join('/')}: ${mode}`, 400, { errorCode: 'invalid_mode' });
   assertPostContentScreen(postContentScreen);
-  const storage = createStorageApi({ root });
   const state = await storage.readJson(RUNTIME_STATE_PATH);
+  assertNoDungeonExploration(state);
   const week = arenaWeekFromState(state);
   const existing = readArenaTournamentSlot(state);
   if (existing && existing.week === week) {
@@ -263,7 +264,7 @@ async function enterArenaTournamentImpl({ root, authoringRoot, mode, postContent
   if (isArenaTournamentTerminal(slot)) {
     // Spectate resolves the whole bracket at entry (the buddy is AI): conclude + pay now, but keep the player
     // on the arena screen so they can watch the replays. Return-to-hub is the frontend's move afterward.
-    const concluded = await concludeArenaTournament({ root, slot, postContentScreen, now, setScreen: false });
+    const concluded = await concludeArenaTournament({ root, storage, slot, postContentScreen, now, setScreen: false });
     const latest = await storage.readJson(RUNTIME_STATE_PATH);
     return await arenaTournamentStateView({ root, authoringRoot, state: latest, slot: concluded.slot });
   }
@@ -302,7 +303,7 @@ function championMilestoneRecords(slot) {
 // rewards_paid marker, outcome, stored content-result detail, the routing content-result record, and (when
 // setScreen) the return screen are bound into ONE runtime_state write — the commit point — so a crash before
 // it leaves the tournament re-runnable rather than half-concluded. An already-concluded slot is a no-op.
-export async function concludeArenaTournament({ root, slot, postContentScreen, now = new Date().toISOString(), setScreen }) {
+export async function concludeArenaTournament({ root, storage = createStorageApi({ root }), slot, postContentScreen, now = new Date().toISOString(), setScreen }) {
   validateArenaTournamentSlot(slot);
   assertPostContentScreen(postContentScreen);
   if (typeof setScreen !== 'boolean') throw new Error('arena conclude setScreen must be a boolean');
@@ -315,7 +316,7 @@ export async function concludeArenaTournament({ root, slot, postContentScreen, n
   // A solo / pair championship is recorded on the worn pieces first (the equipment surface), ahead of the
   // reward and the runtime_state commit: a conclude that fails later and runs again records nothing twice.
   if (outcome === 'champion') {
-    await recordEquipmentMilestones({ root, records: championMilestoneRecords(slot) });
+    await recordEquipmentMilestones({ storage, records: championMilestoneRecords(slot) });
   }
   const displayNames = dungeonMaterialDisplayNames(await loadDungeonMaterialDefinitions({ root }));
   const detailMaterials = reward.materials.map((material) => {
@@ -326,11 +327,12 @@ export async function concludeArenaTournament({ root, slot, postContentScreen, n
 
   if (!slot.rewards_paid) {
     if (reward.money > 0) {
-      await applyPlayerMoneyDelta({ root, conversationId: arenaRewardConversationKey(slot.week), delta: reward.money });
+      await applyPlayerMoneyDelta({ root, storage, conversationId: arenaRewardConversationKey(slot.week), delta: reward.money });
     }
     if (reward.materials.length > 0) {
       await depositDungeonMaterials({
         root,
+        storage,
         materials: Object.fromEntries(reward.materials.map((material) => [material.item_id, material.quantity]))
       });
     }
@@ -354,7 +356,6 @@ export async function concludeArenaTournament({ root, slot, postContentScreen, n
     outcome,
     content_result: record.detail
   });
-  const storage = createStorageApi({ root });
   const latest = await storage.readJson(RUNTIME_STATE_PATH);
   const nextState = {
     ...latest,
@@ -381,8 +382,7 @@ export async function startArenaMatch(params) {
   return withArenaWriteLock(params.root, () => startArenaMatchImpl(params));
 }
 
-async function startArenaMatchImpl({ root, authoringRoot }) {
-  const storage = createStorageApi({ root });
+async function startArenaMatchImpl({ root, storage = createStorageApi({ root }), authoringRoot }) {
   const state = await storage.readJson(RUNTIME_STATE_PATH);
   const slot = loadActiveSlot(state);
   if (slot.mode === 'spectate') throw statusError('spectate mode has no player match to start', 409, { errorCode: 'spectate_no_match' });
@@ -415,9 +415,8 @@ export async function applyArenaMatchAction(params) {
   return withArenaWriteLock(params.root, () => applyArenaMatchActionImpl(params));
 }
 
-async function applyArenaMatchActionImpl({ root, authoringRoot, action, postContentScreen, now = new Date().toISOString() }) {
+async function applyArenaMatchActionImpl({ root, storage = createStorageApi({ root }), authoringRoot, action, postContentScreen, now = new Date().toISOString() }) {
   assertPostContentScreen(postContentScreen);
-  const storage = createStorageApi({ root });
   const state = await storage.readJson(RUNTIME_STATE_PATH);
   const slot = loadActiveSlot(state);
   if (!slot.current_match) throw statusError('no arena match is in progress', 409, { errorCode: 'no_active_match' });
@@ -444,7 +443,7 @@ async function applyArenaMatchActionImpl({ root, authoringRoot, action, postCont
   await advanceArenaTournament(slot, { root });
 
   if (isArenaTournamentTerminal(slot)) {
-    const concluded = await concludeArenaTournament({ root, slot, postContentScreen, now, setScreen: true });
+    const concluded = await concludeArenaTournament({ root, storage, slot, postContentScreen, now, setScreen: true });
     const latest = await storage.readJson(RUNTIME_STATE_PATH);
     return {
       view: result.view,
@@ -493,15 +492,16 @@ export async function replayArenaMatch({ root, matchId }) {
 // Both surfaces are INDEPENDENT of the combat / reward / terminal commit: they only read the resolved bracket and
 // idempotently persist the generated text back into the slot's flavor fields. A generation failure (structured
 // 503) writes nothing — the tournament, its rewards, and its content result are untouched, so an unconfigured /
-// unreachable LM leaves every non-flavor arena flow intact. The first generation is the persisted truth; a
+// unreachable LM leaves every non-flavor arena flow intact. `save` is the save the request was accepted on (captureSave):
+// once another save is opened, a generation left behind persists nothing. The first generation is the persisted truth; a
 // re-request for a match/tournament that already has flavor returns the stored value without calling the model.
 
 // Generates (or returns the persisted) five voices for a player-facing match — the player's current match or a
 // resolved auto (spectator-replayable) match. One model call per match: persisted voices are returned without a
 // call. Persists idempotently; the visit's prior voices feed the 散らし handoff.
-export async function generateArenaMatchVoices({ root, config, fetchImpl, matchId }) {
+export async function generateArenaMatchVoices({ save, config, fetchImpl, matchId }) {
   if (!config) throw new Error('lmStudioConfig is required for arena match voices');
-  const storage = createStorageApi({ root });
+  const { storage } = save;
   const state = await storage.readJson(RUNTIME_STATE_PATH);
   const slot = readArenaTournamentSlot(state);
   if (!slot) throw statusError('no arena tournament is in progress', 409, { errorCode: 'no_tournament' });
@@ -511,11 +511,11 @@ export async function generateArenaMatchVoices({ root, config, fetchImpl, matchI
 
   // arenaVoicesPromptInputs validates the match is player-facing (statusCode on a non-viewable / undetermined id).
   const inputs = arenaVoicesPromptInputs(slot, matchId);
-  const voices = await generateArenaVoices({ config, fetchImpl, ...inputs }); // LM call OUTSIDE the write lock
+  const voices = await generateArenaVoices({ config, fetchImpl, ...inputs }); // LM call OUTSIDE the save section and the write lock
 
-  // Persist under the write lock so the read-latest→merge→write can never interleave with an action / terminal
+  // Persist in a section of the save the request was accepted on, under the write lock so the read-latest→merge→write can never interleave with an action / terminal
   // write (which would silently revert it). Only the match's voices are added onto whatever the latest slot is.
-  return withArenaWriteLock(root, async () => {
+  return save.commit(() => withArenaWriteLock(save.root, async () => {
     const latestState = await storage.readJson(RUNTIME_STATE_PATH);
     const latestSlot = readArenaTournamentSlot(latestState);
     if (!latestSlot) throw statusError('no arena tournament is in progress', 409, { errorCode: 'no_tournament' });
@@ -524,14 +524,14 @@ export async function generateArenaMatchVoices({ root, config, fetchImpl, matchI
     const updated = setArenaMatchVoices(latestSlot, matchId, voices);
     await storage.writeJson(RUNTIME_STATE_PATH, { ...latestState, [ARENA_TOURNAMENT_STATE_KEY]: updated });
     return { match_id: matchId, voices: arenaMatchVoices(updated, matchId) };
-  });
+  }));
 }
 
 // Generates (or returns the persisted) 実況一文 for the concluded tournament. Only available once the tournament is
 // terminal (a non-terminal request is an explicit 409, never a fabricated result).
-export async function generateArenaTournamentResultFlavor({ root, config, fetchImpl }) {
+export async function generateArenaTournamentResultFlavor({ save, config, fetchImpl }) {
   if (!config) throw new Error('lmStudioConfig is required for arena result flavor');
-  const storage = createStorageApi({ root });
+  const { storage } = save;
   const state = await storage.readJson(RUNTIME_STATE_PATH);
   const slot = readArenaTournamentSlot(state);
   if (!slot) throw statusError('no arena tournament is in progress', 409, { errorCode: 'no_tournament' });
@@ -543,9 +543,9 @@ export async function generateArenaTournamentResultFlavor({ root, config, fetchI
   if (persisted) return { outcome: arenaTournamentOutcome(slot), flavor: persisted };
 
   const inputs = arenaResultPromptInputs(slot);
-  const flavor = await generateArenaResultFlavor({ config, fetchImpl, ...inputs }); // LM call OUTSIDE the write lock
+  const flavor = await generateArenaResultFlavor({ config, fetchImpl, ...inputs }); // LM call OUTSIDE the save section and the write lock
 
-  return withArenaWriteLock(root, async () => {
+  return save.commit(() => withArenaWriteLock(save.root, async () => {
     const latestState = await storage.readJson(RUNTIME_STATE_PATH);
     const latestSlot = readArenaTournamentSlot(latestState);
     if (!latestSlot) throw statusError('no arena tournament is in progress', 409, { errorCode: 'no_tournament' });
@@ -554,5 +554,5 @@ export async function generateArenaTournamentResultFlavor({ root, config, fetchI
     const updated = setArenaResultFlavor(latestSlot, flavor);
     await storage.writeJson(RUNTIME_STATE_PATH, { ...latestState, [ARENA_TOURNAMENT_STATE_KEY]: updated });
     return { outcome: arenaTournamentOutcome(updated), flavor: arenaResultFlavor(updated) };
-  });
+  }));
 }

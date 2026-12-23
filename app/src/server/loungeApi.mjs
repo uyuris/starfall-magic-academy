@@ -1,9 +1,10 @@
 // 談話室 (lounge) HTTP surface: the routing-destination server routes for `lounge` → `academy-lounge`. It exposes
-// the group-conversation lifecycle a 3 NPC + プレイヤー round talk needs — the invitation candidates (the 縁のある生徒
+// the group-conversation lifecycle a 3 NPC + 主人公 round talk needs — the invitation candidates (the 縁のある生徒
 // the player may seat at the table), enter (fresh week slot / same-week re-entry, with 0..2 invited), the per-utterance streamed NPC turn (SSE, 1 request = 1 scheduled speaker), the player's
-// round-closing turn, and end (aggregate finalization + content result). It is a DEDICATED module, not optional
-// fields mixed into the 1:1 conversation lifecycle/streaming API — the group cursor, speaker identity, and
-// participant validation are a separate strict contract (upstream schema investigation Evidence 4).
+// round-closing turn, end (aggregate finalization + content result), and the read of the talk as it stands (for a screen
+// whose answer never arrived). It is a DEDICATED module, not optional fields mixed into the 1:1 conversation
+// lifecycle/streaming API — the group cursor, speaker identity, and participant validation are a separate strict
+// contract (upstream schema investigation Evidence 4).
 //
 // The persisted group record is the authoritative transcript + cursor: every request carries its cursor view and
 // the server re-validates it against the record before generating, so a stale/duplicated client request fails
@@ -12,8 +13,11 @@
 // record abandoned (never finalized). Every LM-backed route resolves the LM config first so an unconfigured LM
 // fails fast (503) with nothing generated (the errand/study/auction contract). All routes are routing-only.
 
-import { resolvePostContentScreen } from '../playMode.mjs';
+import { ROUTING_HUB_SCREEN } from '../playMode.mjs';
+import { assertNoDungeonExploration } from '../dungeonExploration.mjs';
 import { createStorageApi } from '../storage.mjs';
+import { runRoutingReadBatch } from '../routingFinalizeQueue.mjs';
+import { captureSave, runExclusiveConversationWork, runExclusiveGeneration } from './conversationTurnExclusion.mjs';
 import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
 import {
   listLoungeInviteCandidatesForRoot,
@@ -25,10 +29,11 @@ import {
 import { currentLoungeSpeaker, loungeAllParticipantsExited } from '../llm/loungeGroupRecord.mjs';
 import { LOUNGE_MAX_INVITES } from '../llm/loungeParticipants.mjs';
 import { loadLoungeSceneCatalog } from '../llm/loungeScene.mjs';
-import { finalizeLoungeGroupConversationAtomic } from '../llm/loungeGroupFinalize.mjs';
+import { finalizeLoungeGroupConversation } from '../llm/loungeGroupFinalize.mjs';
 import {
   ROUTING_ACTIVE_LOUNGE_STATE_KEY,
   buildActiveRoutingLounge,
+  isLoungeConversationId,
   makeLoungeConversationId,
   readActiveRoutingLounge
 } from '../routingLounge.mjs';
@@ -37,6 +42,7 @@ import { ROUTING_CONTENT_RESULT_STATE_KEY, buildLoungeContentResult } from '../r
 const ROUTES = new Set([
   'GET /api/lounge/invite-candidates',
   'POST /api/lounge/enter',
+  'GET /api/lounge/state',
   'POST /api/lounge/utterance/stream',
   'POST /api/lounge/player-turn',
   'POST /api/lounge/end'
@@ -97,6 +103,14 @@ function assertActiveLoungeMatches(state, requestedId) {
     throw statusError(`lounge conversation is not active: ${normalizedId}`, 409, { errorCode: 'LOUNGE_CONVERSATION_MISMATCH' });
   }
   return active;
+}
+
+// Runs an utterance, a player turn or an end while holding the active lounge conversation, as every conversation's turn and end do: a
+// load waits for it, and one that arrives while it is held is refused (409 CONVERSATION_POST_PROCESSING). `work` reads
+// the save again under the hold.
+async function runHoldingActiveLounge({ root, storage, requestedId }, work) {
+  const active = assertActiveLoungeMatches(await storage.readJson('game_data/runtime_state.json'), requestedId);
+  return await runExclusiveConversationWork({ root, conversationId: active.conversation_id }, work);
 }
 
 // The request-carried cursor must match the persisted record's authoritative cursor exactly, and it must be an
@@ -164,6 +178,37 @@ function loungeConversationView(record) {
   };
 }
 
+// The talk as the save holds it, for a screen that missed the answer of an utterance, a player turn or an end. Writes
+// nothing and calls no model. The conversation is held before anything is read, so a read that arrives while an utterance
+// or an end is at work is refused (409 CONVERSATION_POST_PROCESSING), and none of its writes is seen halfway.
+//   talk under way: { conversation, participant_lifecycle }. `conversation` is the view the other routes answer. A
+//     participant who left has `exited_after_message_count`: their seat is empty from that many messages on.
+//   talk already ended: the fields of the end's answer the return to the hub needs (`finalization_status` is there only in
+//     this case). The end discards the transcript, so there is none to answer.
+async function readLoungeState({ root, storage, requestedId, postContentScreen }) {
+  const conversationId = requiredConversationId(requestedId);
+  return await runExclusiveConversationWork({ root, conversationId }, () => runRoutingReadBatch(async () => {
+    const state = await storage.readJson('game_data/runtime_state.json');
+    if (!readActiveRoutingLounge(state) && await isLoungeFinalized({ storage, conversationId })) {
+      return {
+        finalization_status: 'completed',
+        transition: { next_screen: 'interaction' },
+        post_content_screen: postContentScreen,
+        state
+      };
+    }
+    const active = assertActiveLoungeMatches(state, conversationId);
+    const record = await readLoungeGroupRecord({ root, id: active.conversation_id });
+    return { conversation: loungeConversationView(record), participant_lifecycle: record.participant_lifecycle };
+  }));
+}
+
+// The finalization marker is written in the same commit that clears the active lounge, and names the conversation.
+async function isLoungeFinalized({ storage, conversationId }) {
+  if (!isLoungeConversationId(conversationId)) return false;
+  return await storage.readJsonIfExists(`game_data/logs/finalization/${conversationId}.json`) !== null;
+}
+
 function loungeClientErrorStatus(error) {
   if (error?.statusCode === 400 || error?.statusCode === 404 || error?.statusCode === 409) return error.statusCode;
   if (error?.statusCode === 503) return 503;
@@ -184,25 +229,15 @@ export function canHandleLoungeApiRoute(method, pathname) {
   return ROUTES.has(`${method} ${pathname}`);
 }
 
-// v2 shared completion helper: promotes a lounge conversation to its terminal state and returns the completion
-// payload — the exact shape both the manual `/api/lounge/end` handler and the utterance-stream auto-attach send
-// back. It never reads HTTP body or SSE state directly. Steps:
-//   (a) resolveLoungeFinalizationProviders — the finalization LM boundary (unconfigured LM → 503 as before).
-//   (b) finalizeLoungeGroupConversationAtomic — three-participant staging transaction, promotes atomically.
-//   (c) buildLoungeContentResult — the routing content result carrying the three participants for the hub.
-//   (d) active pointer clear + current_screen: 'interaction' + last_routing_content_result write — the single
-//       post-promote state write, spreading over the state the finalizer promoted so the unconsumed-routing
-//       -conversation pointer set inside the staging transaction is preserved.
-//   (e) return the completion payload the SSE terminal `result` / manual `/end` JSON body carries.
+// v2 shared completion helper: finalizes a lounge conversation and returns the completion payload — the exact shape both
+// the manual `/api/lounge/end` handler and the utterance-stream auto-attach send back. It never reads HTTP body or SSE
+// state directly. The end of the lounge — the routing content result carrying the three participants for the hub, the
+// cleared active lounge, `current_screen` — is settled in the same commit that applies the finalization, so either all of
+// it lands or the lounge stays open and the same end can be sent again. An unconfigured LM is a 503 before anything runs.
 //
 // Idempotency: the helper is one-shot per instance. A second call from the same instance throws a fail-fast
-// error rather than promoting twice. Callers construct one instance per HTTP request; the utterance-stream
-// route uses its instance from its own auto-attach path only, so a hypothetical retry inside the same stream
-// surfaces immediately (rather than racing the finalizer's own `already finalized` reject inside the atomic
-// promotion). The manual `/end` handler and the utterance-stream route are separate HTTP requests, so the
-// underlying `finalizeLoungeGroupConversationAtomic` `already finalized` guard is the single source of truth
-// for the cross-request "second promote of the same conversation" case (this helper does not attempt to
-// coordinate across requests).
+// error rather than finalizing twice. Callers construct one instance per HTTP request. Across requests, the
+// `already finalized` guard of `finalizeLoungeGroupConversation` is the single source of truth.
 export function createLoungeCompletionHelper() {
   let consumed = false;
   return async ({
@@ -214,35 +249,36 @@ export function createLoungeCompletionHelper() {
     now
   }) => {
     if (consumed) {
-      throw new Error('lounge completion helper cannot promote twice from the same instance (per-request one-shot guard)');
+      throw new Error('lounge completion helper cannot finalize twice from the same instance (per-request one-shot guard)');
     }
     consumed = true;
     if (typeof resolveLoungeFinalizationProviders !== 'function') throw new Error('resolveLoungeFinalizationProviders is required');
     const finalizationProviders = await resolveLoungeFinalizationProviders();
-    const finalization = await finalizeLoungeGroupConversationAtomic({
+    let settled = null;
+    await finalizeLoungeGroupConversation({
       root,
       conversationId: active.conversation_id,
       now,
-      ...finalizationProviders
+      ...finalizationProviders,
+      settlement: {
+        undo: [],
+        run: async ({ state, record }) => {
+          const contentResult = buildLoungeContentResult({ week: record.week, now, participants: record.participants });
+          const { [ROUTING_ACTIVE_LOUNGE_STATE_KEY]: _clearedActiveLounge, ...finalizedState } = state;
+          settled = {
+            contentResult,
+            state: { ...finalizedState, current_screen: 'interaction', [ROUTING_CONTENT_RESULT_STATE_KEY]: contentResult }
+          };
+          await storage.writeJson('game_data/runtime_state.json', settled.state);
+        }
+      }
     });
-    const contentResult = buildLoungeContentResult({
-      week: finalization.record.week,
-      now,
-      participants: finalization.record.participants
-    });
-    const { [ROUTING_ACTIVE_LOUNGE_STATE_KEY]: _clearedActiveLounge, ...promotedState } = finalization.state;
-    const nextState = {
-      ...promotedState,
-      current_screen: 'interaction',
-      [ROUTING_CONTENT_RESULT_STATE_KEY]: contentResult
-    };
-    await storage.writeJson('game_data/runtime_state.json', nextState);
     return {
       finalization_status: 'completed',
-      lounge_result: contentResult.detail,
+      lounge_result: settled.contentResult.detail,
       transition: { next_screen: 'interaction' },
       post_content_screen: postContentScreen,
-      state: nextState
+      state: settled.state
     };
   };
 }
@@ -265,10 +301,9 @@ export function createLoungeCompletionHelper() {
 //
 // Auto attach: after the turn returns, if every participant has now exited, the shared completion helper is
 // invoked with transition_source:'auto'. The `lounge_draining` signal lets the client raise its loading cover
-// AFTER the departure utterance has streamed but BEFORE the atomic finalize runs; `lounge_finalization_progress`
-// mirrors the drain-in-turn progress signal errand/study-circle emit. A helper failure (pre-promote throw or
-// idempotent-guard reject) is surfaced as the SSE `error` event; the record is not promoted, so a retry or a
-// manual `/end` can still complete it. Once the helper returns, the completion payload's `state` / `transition`
+// AFTER the departure utterance has streamed but BEFORE the finalization runs; `lounge_finalization_progress`
+// mirrors the drain-in-turn progress signal errand/study-circle emit. A helper failure is surfaced as the SSE `error` event; nothing of the end is
+// written, so a retry or a manual `/end` can still complete it. Once the helper returns, the completion payload's `state` / `transition`
 // / `post_content_screen` / `finalization_status` fields are merged into the terminal `result` — the same shape
 // the manual `/api/lounge/end` JSON response carries.
 async function runLoungeUtteranceStream({ res, openSse, sendSseEvent, generate, attachCompletion }) {
@@ -327,7 +362,7 @@ export async function handleLoungeApi({
   const root = context.activeRoot ?? context.root;
   const authoringRoot = context.root;
   const storage = createStorageApi({ root });
-  const postContentScreen = resolvePostContentScreen({ mode: activePlayMode.mode, loopScreen: 'academy-map' });
+  const postContentScreen = ROUTING_HUB_SCREEN;
   const route = `${req.method} ${url.pathname}`;
 
   // The one streamed route resolves the LM config (JSON 503) and validates the cursor (JSON 409) BEFORE opening
@@ -335,50 +370,51 @@ export async function handleLoungeApi({
   if (STREAM_ROUTES.has(route)) {
     const body = await readBody(req);
     const requestedProvider = assertRecognizedRoutingProvider(body.provider);
-    let record;
     try {
       await resolveLmStudioConfig();
-      const state = await storage.readJson('game_data/runtime_state.json');
-      const active = assertActiveLoungeMatches(state, body.id);
-      record = await readLoungeGroupRecord({ root, id: active.conversation_id });
-      assertUtteranceCursor(record, body);
+      return await runHoldingActiveLounge({ root, storage, requestedId: body.id }, async () => {
+        const state = await storage.readJson('game_data/runtime_state.json');
+        const { conversation_id: conversationId } = assertActiveLoungeMatches(state, body.id);
+        const record = await readLoungeGroupRecord({ root, id: conversationId });
+        assertUtteranceCursor(record, body);
+        const completeAuto = createLoungeCompletionHelper();
+        return await runLoungeUtteranceStream({
+          res,
+          openSse,
+          sendSseEvent,
+          generate: async ({ onEmotion, onDelta, onAssistantComplete }) => {
+            const providers = await resolveRuntimeProviders({ requestedProvider, context, onChatDelta: onDelta });
+            return runLoungeGroupTurn({
+              root,
+              authoringRoot,
+              id: record.id,
+              chatProvider: providers.chatProvider,
+              emotionProvider: providers.emotionProvider,
+              conversationContinuationProvider: providers.conversationContinuationProvider,
+              conversationCutoffProvider: providers.conversationCutoffProvider,
+              characterSpeechConstraints: providers.characterSpeechConstraints,
+              onEmotion,
+              onAssistantComplete
+            });
+          },
+          attachCompletion: async () => {
+            const stateAfterTurn = await storage.readJson('game_data/runtime_state.json');
+            const active = assertActiveLoungeMatches(stateAfterTurn, record.id);
+            const now = new Date().toISOString();
+            return completeAuto({
+              root,
+              storage,
+              active,
+              resolveLoungeFinalizationProviders,
+              postContentScreen: 'interaction',
+              now
+            });
+          }
+        });
+      });
     } catch (error) {
       return sendLoungeError(res, sendJson, error);
     }
-    const completeAuto = createLoungeCompletionHelper();
-    return runLoungeUtteranceStream({
-      res,
-      openSse,
-      sendSseEvent,
-      generate: async ({ onEmotion, onDelta, onAssistantComplete }) => {
-        const providers = await resolveRuntimeProviders({ requestedProvider, context, onChatDelta: onDelta });
-        return runLoungeGroupTurn({
-          root,
-          authoringRoot,
-          id: record.id,
-          chatProvider: providers.chatProvider,
-          emotionProvider: providers.emotionProvider,
-          conversationContinuationProvider: providers.conversationContinuationProvider,
-          conversationCutoffProvider: providers.conversationCutoffProvider,
-          characterSpeechConstraints: providers.characterSpeechConstraints,
-          onEmotion,
-          onAssistantComplete
-        });
-      },
-      attachCompletion: async () => {
-        const state = await storage.readJson('game_data/runtime_state.json');
-        const active = assertActiveLoungeMatches(state, record.id);
-        const now = new Date().toISOString();
-        return completeAuto({
-          root,
-          storage,
-          active,
-          resolveLoungeFinalizationProviders,
-          postContentScreen: 'interaction',
-          now
-        });
-      }
-    });
   }
 
   // LM-free: the invitation picker's list of 縁のある生徒 for the current save, with the room's authored name (the same
@@ -393,32 +429,49 @@ export async function handleLoungeApi({
     }
   }
 
+  if (req.method === 'GET' && url.pathname === '/api/lounge/state') {
+    try {
+      return sendJson(res, await readLoungeState({ root, storage, requestedId: url.searchParams.get('id'), postContentScreen }));
+    } catch (error) {
+      return sendLoungeError(res, sendJson, error);
+    }
+  }
+
   if (req.method === 'POST' && url.pathname === '/api/lounge/enter') {
+    const save = captureSave({ root });
     const body = await readBody(req);
     assertRecognizedRoutingProvider(body.provider);
     // Omitted means no invitation; any present value is validated by the participant draw (400 before any write).
     const invitedCharacterIds = Object.hasOwn(body, 'invited_character_ids') ? body.invited_character_ids : [];
     try {
-      // The participant + scene draw is LM-free, but every subsequent utterance needs the model, so gate the
-      // whole session on a configured LM here (nothing is persisted before the gate passes).
-      await resolveLmStudioConfig();
-      const state = await storage.readJson('game_data/runtime_state.json');
-      const week = requireLoungeWeek(state);
-      const now = new Date().toISOString();
-      // Always start FRESH: re-entering the same week with the same invitations reconstructs the same three
-      // participants (week seed) with a new transcript and overwrites any prior active-lounge pointer. There is no
-      // resume of an in-flight record.
-      const conversationId = makeLoungeConversationId({ now, week });
-      const record = await startLoungeGroupConversation({ root, authoringRoot, id: conversationId, week, invitedCharacterIds });
-      const nextState = {
-        ...state,
-        current_screen: 'academy-lounge',
-        [ROUTING_ACTIVE_LOUNGE_STATE_KEY]: buildActiveRoutingLounge({ conversationId, week, startedAt: now })
-      };
-      await storage.writeJson('game_data/runtime_state.json', nextState);
+      // Every enter starts a conversation of its own, so one that arrives while another is at work is refused rather than
+      // run after it: the later one would leave the earlier record behind with nobody at the table.
+      const entered = await runExclusiveGeneration({ save, name: 'lounge-enter' }, async () => {
+        // The participant + scene draw is LM-free, but every subsequent utterance needs the model, so gate the
+        // whole session on a configured LM here (nothing is persisted before the gate passes).
+        await resolveLmStudioConfig();
+        return await save.commit(async () => {
+          const state = await save.storage.readJson('game_data/runtime_state.json');
+          assertNoDungeonExploration(state);
+          const week = requireLoungeWeek(state);
+          const now = new Date().toISOString();
+          // Always start FRESH: re-entering the same week with the same invitations reconstructs the same three
+          // participants (week seed) with a new transcript and overwrites any prior active-lounge pointer. There is no
+          // resume of an in-flight record.
+          const conversationId = makeLoungeConversationId({ now, week });
+          const record = await startLoungeGroupConversation({ root, authoringRoot, id: conversationId, week, invitedCharacterIds });
+          const nextState = {
+            ...state,
+            current_screen: 'academy-lounge',
+            [ROUTING_ACTIVE_LOUNGE_STATE_KEY]: buildActiveRoutingLounge({ conversationId, week, startedAt: now })
+          };
+          await save.storage.writeJson('game_data/runtime_state.json', nextState);
+          return { record, state: nextState };
+        });
+      });
       return sendJson(res, {
-        conversation: loungeConversationView(record),
-        state: nextState,
+        conversation: loungeConversationView(entered.record),
+        state: entered.state,
         post_content_screen: postContentScreen
       });
     } catch (error) {
@@ -429,13 +482,15 @@ export async function handleLoungeApi({
   if (req.method === 'POST' && url.pathname === '/api/lounge/player-turn') {
     const body = await readBody(req);
     try {
-      const state = await storage.readJson('game_data/runtime_state.json');
-      const active = assertActiveLoungeMatches(state, body.id);
-      const record = await readLoungeGroupRecord({ root, id: active.conversation_id });
-      assertPlayerTurnCursor(record, body);
-      const content = requiredContent(body.content);
-      const nextRecord = await appendLoungePlayerTurn({ root, id: active.conversation_id, content });
-      return sendJson(res, { conversation: loungeConversationView(nextRecord), state });
+      return await runHoldingActiveLounge({ root, storage, requestedId: body.id }, async () => {
+        const state = await storage.readJson('game_data/runtime_state.json');
+        const active = assertActiveLoungeMatches(state, body.id);
+        const record = await readLoungeGroupRecord({ root, id: active.conversation_id });
+        assertPlayerTurnCursor(record, body);
+        const content = requiredContent(body.content);
+        const nextRecord = await appendLoungePlayerTurn({ root, id: active.conversation_id, content });
+        return sendJson(res, { conversation: loungeConversationView(nextRecord), state });
+      });
     } catch (error) {
       return sendLoungeError(res, sendJson, error);
     }
@@ -444,19 +499,21 @@ export async function handleLoungeApi({
   if (req.method === 'POST' && url.pathname === '/api/lounge/end') {
     const body = await readBody(req);
     try {
-      const state = await storage.readJson('game_data/runtime_state.json');
-      const active = assertActiveLoungeMatches(state, body.id);
-      const now = new Date().toISOString();
-      const complete = createLoungeCompletionHelper();
-      const payload = await complete({
-        root,
-        storage,
-        active,
-        resolveLoungeFinalizationProviders,
-        postContentScreen: 'interaction',
-        now
+      return await runHoldingActiveLounge({ root, storage, requestedId: body.id }, async () => {
+        const state = await storage.readJson('game_data/runtime_state.json');
+        const active = assertActiveLoungeMatches(state, body.id);
+        const now = new Date().toISOString();
+        const complete = createLoungeCompletionHelper();
+        const payload = await complete({
+          root,
+          storage,
+          active,
+          resolveLoungeFinalizationProviders,
+          postContentScreen: 'interaction',
+          now
+        });
+        return sendJson(res, payload);
       });
-      return sendJson(res, payload);
     } catch (error) {
       return sendLoungeError(res, sendJson, error);
     }

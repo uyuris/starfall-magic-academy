@@ -66,6 +66,13 @@ function geminiConnectionUnavailableError(cause, { target, apiKey }) {
   return attachGeminiTransportDiagnostics(error, { target, cause, apiKey });
 }
 
+// `emptyOutput` is what tells a caller this failure apart from the others: the request succeeded and carried no text.
+function geminiEmptyOutputError(message) {
+  const error = new Error(message);
+  error.emptyOutput = true;
+  return error;
+}
+
 function geminiModelListUnavailableError(message, { target, cause = null, apiKey = '' } = {}) {
   const error = new Error(maskApiKeyInText(message, apiKey));
   error.code = 'GEMINI_MODEL_LIST_UNAVAILABLE';
@@ -270,13 +277,18 @@ function extractVisibleTextFromGeminiPayload(payload) {
   return text;
 }
 
-async function readGeminiSseText(response, onDelta, apiKey) {
+// Closing is not finishing: the text counts only once the stream has carried a `finishReason`. A stream that closes
+// without one, or carries an `error`, fails the same way as a connection lost midway. A blocked prompt has no candidate
+// to finish, so its `blockReason` ends the stream and the missing text is reported as empty output.
+async function readGeminiSseText(response, onDelta, { target, apiKey }) {
   if (!response?.body) {
     throw new Error('Gemini API stream response has no body');
   }
   const decoder = new TextDecoder();
   let buffer = '';
   let text = '';
+  let finished = false;
+  let promptBlocked = false;
 
   const applyEventBlock = (block) => {
     const dataLines = [];
@@ -294,6 +306,11 @@ async function readGeminiSseText(response, onDelta, apiKey) {
     } catch (error) {
       throw new Error(`Gemini API invalid SSE JSON: ${maskApiKeyInText(error.message, apiKey)}`);
     }
+    if (event.error) {
+      throw geminiConnectionUnavailableError(new Error(`Gemini API stream reported an error: ${JSON.stringify(event.error)}`), { target, apiKey });
+    }
+    if (event.candidates?.[0]?.finishReason) finished = true;
+    if (event.promptFeedback?.blockReason) promptBlocked = true;
     const delta = extractVisibleTextFromGeminiPayload(event);
     if (!delta) return;
     text += delta;
@@ -312,8 +329,11 @@ async function readGeminiSseText(response, onDelta, apiKey) {
   if (buffer.trim()) {
     applyEventBlock(buffer);
   }
+  if (!finished && !(promptBlocked && !text)) {
+    throw geminiConnectionUnavailableError(new Error('Gemini API stream closed before it finished'), { target, apiKey });
+  }
   if (!text) {
-    throw new Error('Gemini API stream returned empty text output');
+    throw geminiEmptyOutputError('Gemini API stream returned empty text output');
   }
   return text;
 }
@@ -424,7 +444,7 @@ export async function postGeminiGeneration({
 
       if (stream) {
         try {
-          return await readGeminiSseText(response, onDelta, key);
+          return await readGeminiSseText(response, onDelta, { target: resolvedBaseUrl, apiKey: key });
         } catch (error) {
           if (isGeminiTransportError(error)) {
             throw geminiConnectionUnavailableError(error, { target: resolvedBaseUrl, apiKey: key });
@@ -451,7 +471,7 @@ export async function postGeminiGeneration({
       }
       const text = extractVisibleTextFromGeminiPayload(payload);
       if (!text) {
-        throw new Error('Gemini API returned empty text output');
+        throw geminiEmptyOutputError('Gemini API returned empty text output');
       }
       return text;
     } finally {

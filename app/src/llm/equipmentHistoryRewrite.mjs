@@ -15,13 +15,13 @@
 // piece changed while the model was writing — keeps its flavor and its `rewritten: false` records untouched and
 // is reported in `failed`; it is picked up again by the next pass. An unreachable model ends the pass at once
 // (the remaining pieces are reported failed for the same reason without a call). Every failure is also written
-// to the LLM request log. Any other error propagates with the piece untouched. A second pass on a surface whose
-// pass is still running does not start.
+// to the LLM request log. Any other error propagates with the piece untouched. A second pass on a save whose pass is
+// still running does not start; a pass left behind by a load or a new game writes nothing more, ends with that refusal
+// and does not keep the opened save's own pass from starting.
 //
 // The prompt carries no quoted example phrase and no phrase pattern with a blank (a model copies them into every
 // line): the conditions are stated as prose and the events as facts.
 
-import { createStorageApi } from '../storage.mjs';
 import {
   EQUIPMENT_MILESTONE_KINDS,
   loadEquipmentSurface,
@@ -47,13 +47,13 @@ const FORBIDDEN_FLAVOR_CHARACTERS = /["'`“”‘’「」『』\r\n]/u;
 // What happened, as a fact the model reads. `name` is the milestone's name (null where the kind names nobody).
 const MILESTONE_EVENT_FACTS = Object.freeze({
   dungeon_floor5_boss: (name) => (name === null
-    ? 'ダンジョン（学院の修練として探索する迷宮）の五階を守る主が、持ち主に打ち倒された。持ち主はこの品を身につけて戦った'
-    : `ダンジョン（学院の修練として探索する迷宮）の五階を守る主が打ち倒された。持ち主からこの品を借りた ${name} が、持ち主と連れ立って探索に赴き、この品を身につけて戦った`),
+    ? 'ダンジョン（学園の修練として探索する迷宮）の五階を守る主が、持ち主に打ち倒された。持ち主はこの品を身につけて戦った'
+    : `ダンジョン（学園の修練として探索する迷宮）の五階を守る主が打ち倒された。持ち主からこの品を借りた ${name} が、持ち主と連れ立って探索に赴き、この品を身につけて戦った`),
   dungeon_floor10_boss: (name) => (name === null
-    ? 'ダンジョン（学院の修練として探索する迷宮）の最も深い十階を守る主が、持ち主に打ち倒された。持ち主はこの品を身につけて戦った'
-    : `ダンジョン（学院の修練として探索する迷宮）の最も深い十階を守る主が打ち倒された。持ち主からこの品を借りた ${name} が、持ち主と連れ立って探索に赴き、この品を身につけて戦った`),
-  arena_solo_champion: () => '学院の闘技会で、持ち主が一人で出場して優勝した。持ち主はこの品を身につけて戦った',
-  arena_pair_champion: (name) => `学院の闘技会で、持ち主が ${name} と二人で組んで出場して優勝した。この品はその組の装備として戦いに使われた`
+    ? 'ダンジョン（学園の修練として探索する迷宮）の最も深い十階を守る主が、持ち主に打ち倒された。持ち主はこの品を身につけて戦った'
+    : `ダンジョン（学園の修練として探索する迷宮）の最も深い十階を守る主が打ち倒された。持ち主からこの品を借りた ${name} が、持ち主と連れ立って探索に赴き、この品を身につけて戦った`),
+  arena_solo_champion: () => '学園の闘技会で、持ち主が一人で出場して優勝した。持ち主はこの品を身につけて戦った',
+  arena_pair_champion: (name) => `学園の闘技会で、持ち主が ${name} と二人で組んで出場して優勝した。この品はその組の装備として戦いに使われた`
 });
 
 function assertEventFactsCoverKinds() {
@@ -83,7 +83,7 @@ export function buildEquipmentHistoryRewritePrompt(instance) {
   const names = milestones.map((milestone) => milestone.name).filter((name) => name !== null);
   const uniqueNames = [...new Set(names)];
   return [
-    '星灯魔法学院で使われている一点物の装備がある。あなたは学院の品々の来歴を書き留める記録係として、この品の説明文を書き直す。',
+    '星灯魔法学園で使われている一点物の装備がある。あなたは学園の品々の来歴を書き留める記録係として、この品の説明文を書き直す。',
     'この品に新しく起きた出来事を、いまの説明文の中へ溶け込ませ、品の姿と来歴をひと続きに語る一つの説明文にする。',
     '',
     `品の名: ${instance.name}`,
@@ -140,7 +140,8 @@ function recordFailure({ instance, prompt, reason, detail }) {
   return { instance_id: instance.instance_id, reason };
 }
 
-const runningSurfaces = new Set();
+// The passes at work, each { surfacePath, save }.
+const runningPasses = new Set();
 
 function emptyOutcome() {
   return { rewritten: [], failed: [], skipped: [] };
@@ -151,13 +152,15 @@ function emptyOutcome() {
 // are pieces the surface no longer held when the rewrite came back. With nothing waiting the surface is read
 // once and neither `resolveConfig` nor the model is called. `resolveConfig` is called once, only when a piece is
 // waiting; what it throws (an unconfigured model's 503) propagates with nothing written. A pass on a surface
-// whose pass is already running returns the empty outcome at once without reading anything.
-export async function rewritePendingEquipmentHistories({ root, storage, resolveConfig, fetchImpl } = {}) {
+// whose pass is already running returns the empty outcome at once without reading anything. `save` is the save the
+// request was accepted on (captureSave); each piece is compared and written in a save section of its own.
+export async function rewritePendingEquipmentHistories({ save, resolveConfig, fetchImpl } = {}) {
   if (typeof resolveConfig !== 'function') throw new Error('resolveConfig is required for equipment history rewrite');
-  const api = storage ?? createStorageApi({ root });
-  const surfaceKey = api.resolveWritePath('game_data/player_equipment.json');
-  if (runningSurfaces.has(surfaceKey)) return emptyOutcome();
-  runningSurfaces.add(surfaceKey);
+  const api = save.storage;
+  const surfacePath = api.resolveWritePath('game_data/player_equipment.json');
+  if ([...runningPasses].some((pass) => pass.surfacePath === surfacePath && pass.save.isCurrent())) return emptyOutcome();
+  const pass = { surfacePath, save };
+  runningPasses.add(pass);
   try {
     const surface = await loadEquipmentSurface({ storage: api });
     const waiting = surface.instances.filter((instance) => unrewrittenEquipmentMilestones(instance).length > 0);
@@ -187,13 +190,13 @@ export async function rewritePendingEquipmentHistories({ root, storage, resolveC
         outcome.failed.push(recordFailure({ instance, prompt, reason: 'invalid_output', detail: error.message }));
         continue;
       }
-      const verdict = await replaceEquipmentFlavorIfUnchanged({ storage: api, source: instance, flavor });
+      const verdict = await save.commit(() => replaceEquipmentFlavorIfUnchanged({ storage: api, source: instance, flavor }));
       if (verdict === 'rewritten') outcome.rewritten.push(instance.instance_id);
       else if (verdict === 'missing') outcome.skipped.push(instance.instance_id);
       else outcome.failed.push(recordFailure({ instance, prompt, reason: 'changed', detail: 'the piece changed while the model was writing' }));
     }
     return outcome;
   } finally {
-    runningSurfaces.delete(surfaceKey);
+    runningPasses.delete(pass);
   }
 }

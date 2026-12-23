@@ -1,10 +1,10 @@
-/* 昼の学院マップ（#academy-map-screen / #ap）の見せ方の層。
+/* 昼の学園マップ（#academy-map-screen / #ap）の見せ方の層。
    すべての規則は #academy-map-screen または #ap に限定し、ルーティングハブ・昼の会話など他画面へ波及させない。
    パレット: 温墨（#1c1712 / rgb(32 25 19)）・象牙色（#f8f1e1 / #e9dec6）・アンティークゴールド（#d7b46a）・陽光（#ffe9b3）。
    - 額・中身の箱・見出しの下の一文をやめ、地図を画面そのものに近づける（ピンは地図の中の割合の座標なので、地図は 16:9 のまま、
      ピンの左右の端が左の印の列と右の顔の列の間に収まるいちばん大きい大きさ（画面の高さまで）に広げ、絵の外は同じ絵をぼかして
      沈めた地で埋め、絵の縁はその地へ溶かす）。
-   - 左の印と開く画面はハブ（hubTerrace.css）の器を使い、昼の学院の温墨・象牙・アンティークゴールドで統一する。
+   - 左の印と開く画面はハブ（hubTerrace.css）の部品を使い、昼の学園の温墨・象牙・アンティークゴールドで統一する。
    - 動くのは透明度・ぼかし・光の明るさだけ。拡大・跳ね・弾みは使わない。動きを減らす設定では切り替えるだけ。
    - 相手選びは舞台の絵を画面そのものにし、字と顔は温墨の上に直に置く。 */
 
@@ -346,7 +346,7 @@ html.ap-page #academy-map-screen .academy-map-week {
   text-shadow: var(--am-day-halo);
 }
 
-/* ── 左の印: 柔らかな金色の光輪・光＋学院／山林トグル ──────────────────────────────────────────────── */
+/* ── 左の印: 柔らかな金色の光輪・光＋学園／山林トグル ──────────────────────────────────────────────── */
 html.ap-page #academy-map-screen .academy-map-category-rail {
   position: absolute;
   z-index: 9;
@@ -418,7 +418,7 @@ html.ap-page #academy-map-screen .academy-map-category-label {
   display: none;
 }
 
-/* 学院と山林の札: 印の列の下に縦に二つ。選ばれている側は陽光、もう一方は静かな象牙（箱は持たない）。 */
+/* 学園と山林の札: 印の列の下に縦に二つ。選ばれている側は陽光、もう一方は静かな象牙（箱は持たない）。 */
 html.ap-page #academy-map-screen .academy-map-hero,
 html.ap-page #academy-map-screen .academy-map-hero-actions {
   display: contents;
@@ -643,7 +643,7 @@ html.ap-page #academy-map-screen #academy-map-info-popup .night-band-body :is(.c
   box-shadow: none;
 }
 
-/* ── 昼の標準部品（.day-sigil-button / .day-close-button）: 色の役を学院マップの昼の色から写す。 ── */
+/* ── 昼の標準部品（.day-sigil-button / .day-close-button）: 色の役を学園マップの昼の色から写す。 ── */
 html.ap-page #academy-map-screen .day-sigil-button {
   --day-sigil-ink: var(--am-day-ivory);
   --day-sigil-lit: var(--am-day-gold-bright);
@@ -677,7 +677,7 @@ html.ap-page #academy-map-screen .academy-map-info-ledger-use-icon.day-sigil-but
   visibility: hidden;
 }
 
-/* 層が出るのは学院マップにいる間だけ（会話・購買などへ移ったら製品の画面だけになる）。 */
+/* 層が出るのは学園マップにいる間だけ（会話・購買などへ移ったら製品の画面だけになる）。 */
 html.ap-page body:has(#academy-map-screen.active) .ap[data-ap-ready="true"] {
   visibility: visible;
 }

@@ -1,6 +1,6 @@
 import { isSelectableCharacterId } from '../characterCatalog.mjs';
 import { ROUTING_PERSONA_CHARACTER_ID } from '../routingPersona.mjs';
-import { createStorageApi } from '../storage.mjs';
+import { captureSave, runExclusiveConversationWork } from './conversationTurnExclusion.mjs';
 import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
 import { runConversationGiftReaction } from '../llm/conversationPipeline.mjs';
 import {
@@ -9,6 +9,8 @@ import {
   conversationGiftAlreadyGiven,
   resolveGiftItem
 } from '../conversationGift.mjs';
+import { assertNoDungeonExploration } from '../dungeonExploration.mjs';
+import { DUNGEON_SOURCE_TYPE } from '../routingMetaContext.mjs';
 import { buildRoutingErrandSceneContext, readActiveRoutingErrand } from '../routingErrands.mjs';
 import { buildRoutingStudyCircleSceneContext, readActiveRoutingStudyCircle } from '../routingStudyCircle.mjs';
 
@@ -63,16 +65,42 @@ export async function handleConversationGiftApi({
   if (typeof resolveRuntimeProviders !== 'function') throw new Error('resolveRuntimeProviders is required');
 
   const root = context.activeRoot ?? context.root;
-  const authoringRoot = context.root;
-  const storage = createStorageApi({ root });
-
+  const save = captureSave({ root });
   const body = await readBody(req);
   const requestedProvider = assertRecognizedRoutingProvider(body.provider);
+  const acceptedState = await save.commit(() => save.storage.readJson('game_data/runtime_state.json'));
+  assertNoDungeonExploration(acceptedState);
+  const heldConversationId = String(acceptedState.last_conversation_id ?? '').trim();
+  if (!heldConversationId) throw giftError('no active conversation is open for a gift', 409, 'GIFT_NO_ACTIVE_CONVERSATION');
+  // The gift holds its conversation like a turn does: from before its checks until the response has been sent.
+  return await runExclusiveConversationWork({ root, conversationId: heldConversationId }, () => giveConversationGift({
+    res,
+    context,
+    sendJson,
+    resolveRuntimeProviders,
+    save,
+    body,
+    requestedProvider,
+    heldConversationId
+  }));
+}
 
+async function giveConversationGift({
+  res,
+  context,
+  sendJson,
+  resolveRuntimeProviders,
+  save,
+  body,
+  requestedProvider,
+  heldConversationId
+}) {
+  const { root, storage } = save;
   const state = await storage.readJson('game_data/runtime_state.json');
+  assertNoDungeonExploration(state);
   const conversationId = String(state.last_conversation_id ?? '').trim();
   const characterId = String(state.current_interaction_character_id ?? '').trim();
-  if (state.current_screen !== 'interaction' || !conversationId || !characterId) {
+  if (state.current_screen !== 'interaction' || conversationId !== heldConversationId || !characterId) {
     throw giftError('no active conversation is open for a gift', 409, 'GIFT_NO_ACTIVE_CONVERSATION');
   }
   const conversation = await storage.readJsonIfExists(`game_data/logs/conversations/${conversationId}.json`);
@@ -93,6 +121,10 @@ export async function handleConversationGiftApi({
   }
   if (conversationGiftAlreadyGiven(conversation)) {
     throw giftError('a gift has already been given in this conversation', 409, 'GIFT_ALREADY_GIVEN');
+  }
+  // A dungeon companion's conversation belongs to its run, which is over by now: no gift is given in it.
+  if (conversation.source_type === DUNGEON_SOURCE_TYPE) {
+    throw giftError('no active conversation is open for a gift', 409, 'GIFT_NO_ACTIVE_CONVERSATION');
   }
 
   const item = await resolveGiftItem({ root, itemId: body.item_id });
@@ -116,17 +148,15 @@ export async function handleConversationGiftApi({
   });
 
   const applied = await applyConversationGift({
-    root,
-    authoringRoot,
+    save,
     item,
-    conversation: reaction.conversation,
+    conversationId,
     characterId,
     reactionText: reaction.reaction_text,
     handoverNarration: reaction.handover_narration,
     now
   });
 
-  const stateAfter = await storage.readJson('game_data/runtime_state.json');
   return sendJson(res, {
     result: {
       item: { item_id: item.item_id, name: item.name, category: item.category },
@@ -135,6 +165,6 @@ export async function handleConversationGiftApi({
       effect: applied.effect,
       inventory: applied.inventory
     },
-    state: stateAfter
+    state: applied.state
   });
 }

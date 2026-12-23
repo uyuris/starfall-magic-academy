@@ -1,8 +1,9 @@
 import { promises as fs } from 'node:fs';
-import path from 'node:path';
 
-// Audio preferences (BGM and SE) are persisted server-side, the same self-managed fs sidecar way the LM Studio,
-// conversation-popup, and play-mode settings are, so they survive across revisits in both the browser shell and
+import { runInSettingsFileQueue, writeSettingsFile } from './settingsFileStore.mjs';
+
+// Audio preferences (BGM and SE) are persisted server-side, the same self-managed fs sidecar way the LM Studio
+// and conversation-popup settings are, so they survive across revisits in both the browser shell and
 // Electron. The frontend applies them to its master GainNodes (BGM: on/off + master volume without restarting the
 // playing source; SE: on/off + master volume of the SE bus); per-slot save state and the LM Studio config never
 // carry audio settings.
@@ -113,12 +114,14 @@ async function readAudioSettings(settingsPath) {
   return validateStoredShape(parsed, settingsPath);
 }
 
-async function persistAudioSettings(settingsPath, settings) {
-  await fs.mkdir(path.dirname(settingsPath), { recursive: true });
-  const tempPath = `${settingsPath}.${process.pid}.tmp`;
-  await fs.writeFile(tempPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
-  await fs.rename(tempPath, settingsPath);
-  return settings;
+// Merges the partial update onto the current persisted shape, then writes the whole object back so the file stays
+// the full four-key shape. A corrupt current file surfaces as a 500 here rather than being overwritten.
+function saveAudioUpdate(settingsPath, update) {
+  return runInSettingsFileQueue(settingsPath, async () => {
+    const settings = { ...(await readAudioSettings(settingsPath)), ...update };
+    await writeSettingsFile(settingsPath, settings);
+    return settings;
+  });
 }
 
 function resolveSettingsPath(context) {
@@ -146,12 +149,7 @@ export async function handleAudioSettingsApi({ req, res, url, context, sendJson,
   if (req.method === 'PATCH' && url.pathname === '/api/settings/audio') {
     const body = await readBody(req);
     try {
-      const update = validateAudioUpdate(body);
-      // Merge the partial update onto the current persisted shape, then write the whole object back so the file
-      // stays the full four-key shape. A corrupt current file surfaces as a 500 here rather than being overwritten.
-      const current = await readAudioSettings(settingsPath);
-      const saved = await persistAudioSettings(settingsPath, { ...current, ...update });
-      sendJson(res, saved);
+      sendJson(res, await saveAudioUpdate(settingsPath, validateAudioUpdate(body)));
     } catch (error) {
       // Validation rejects carry an explicit 400 (see validateAudioUpdate); an fs-origin persist failure
       // (EACCES etc.) has no statusCode and surfaces as a 500 server failure, consistent with the outer

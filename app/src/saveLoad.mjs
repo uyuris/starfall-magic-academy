@@ -1,23 +1,25 @@
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { createStorageApi, writeJsonFileAtomic } from './storage.mjs';
+import { writeJsonFileAtomic } from './storage.mjs';
+import { ROUTING_HUB_SCREEN } from './playMode.mjs';
 import { runtimePathsManifestFilename } from './runtimePaths.mjs';
-import { validateRoutingPersonaVariant } from './playMode.mjs';
-import { isInFlightGraduationPhase2 } from './graduationEnding.mjs';
+import { isInFlightGraduationPhase2, planRoutingWeekReturn, routingWeekReturnSummary } from './graduationEnding.mjs';
 import { readArenaTournamentSlot } from './arena/arenaTournament.mjs';
-import { ensureCharacterMutableSurface, resetSlotGameDataRoot, writeRuntimePathsManifest } from './runtimeSlotBootstrap.mjs';
+import { withActiveErrandInterrupted } from './routingErrands.mjs';
+import { withActiveStudyCircleInterrupted } from './routingStudyCircle.mjs';
+import { withActiveAtelierConversationInterrupted } from './homunculusAtelierVisit.mjs';
 import {
   assertValidSlotId,
-  assertValidSlotActivePlayMode,
   normalizeSlotActivePlayModeForRead,
   initializeNewPlayArea,
   isValidSlot,
   listValidSlotIds,
-  readActiveSlot,
   readValidActiveSlotId,
   readSlotMeta,
   readSlotPlayedAt,
   refreshSlotMetaFromRuntime,
+  resolveDeletedSlotsRoot,
   resolvePlayRoot,
   resolveSlotProjectRoot,
   setActiveSlot,
@@ -31,6 +33,15 @@ import { withSlotMutationLock } from './slotMutationLock.mjs';
 
 async function readJson(fullPath) {
   return JSON.parse(await fs.readFile(fullPath, 'utf8'));
+}
+
+async function readJsonIfExists(fullPath) {
+  try {
+    return await readJson(fullPath);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
 }
 
 async function pathExists(targetPath) {
@@ -61,70 +72,6 @@ function activeGameDataLink(root) {
 
 function activeSlotFile(root) {
   return path.join(resolvePlayRoot(root), 'active_slot.json');
-}
-
-async function activeSlotId(root) {
-  const active = await readActiveSlot(root);
-  return String(active?.slot_id ?? '').trim() || null;
-}
-
-async function activeSlotRoot(root) {
-  const slotId = await activeSlotId(root);
-  return slotId ? resolveSlotProjectRoot(root, slotId) : null;
-}
-
-async function cloneDirectory(sourcePath, targetPath) {
-  await fs.rm(targetPath, { recursive: true, force: true });
-  await fs.cp(sourcePath, targetPath, { recursive: true, force: false, errorOnExist: false, verbatimSymlinks: true });
-}
-
-async function cloneCanonicalCharacterDataToSlotRoot(root, targetRoot) {
-  const storage = createStorageApi({ root });
-  const sourceCharactersRoot = storage.paths.characterContentRoot;
-  const sourceMutableCharactersRoot = path.join(storage.paths.mutableRoot, 'characters');
-  const entries = await fs.readdir(sourceCharactersRoot, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const sourceCharacterDir = path.join(sourceCharactersRoot, entry.name);
-    const profilePath = path.join(sourceCharacterDir, 'profile.json');
-    if (!(await pathExists(profilePath))) continue;
-    const mutableCharacterDir = path.join(sourceMutableCharactersRoot, entry.name);
-    const targetCharacterDir = path.join(targetRoot, 'game_data/characters', entry.name);
-    await ensureCharacterMutableSurface({ root: targetRoot, characterId: entry.name });
-
-    for (const filename of ['parameters.json', 'skills.json', 'flags.json', 'affinity.json']) {
-      const sourcePath = path.join(mutableCharacterDir, filename);
-      if (await pathExists(sourcePath)) {
-        await fs.cp(sourcePath, path.join(targetCharacterDir, filename), { force: true, verbatimSymlinks: true });
-      }
-    }
-
-    for (const dirname of ['memory', 'work_records']) {
-      const sourcePath = path.join(mutableCharacterDir, dirname);
-      if (await pathExists(sourcePath)) {
-        await fs.cp(sourcePath, path.join(targetCharacterDir, dirname), { recursive: true, force: true, verbatimSymlinks: true });
-      }
-    }
-  }
-}
-
-async function cloneCanonicalGameDataToSlotRoot(root, targetRoot) {
-  const storage = createStorageApi({ root });
-  const targetGameDataRoot = path.join(targetRoot, 'game_data');
-  await resetSlotGameDataRoot(targetRoot);
-  await writeRuntimePathsManifest({ root: targetRoot, sourceRoot: root, mutableRoot: targetGameDataRoot });
-
-  for (const relativePath of ['game_data/runtime_state.json', 'game_data/player_inventory.json', 'game_data/player_equipment.json', 'game_data/library_collection.json', 'game_data/quote_bookmarks.json', 'game_data/craft_pins.json', 'game_data/concert_hall_pieces.json', 'game_data/homunculi.json', 'game_data/star_cradle.json', 'game_data/star_cradle_creatures.json', 'game_data/gathering_stock.json', 'game_data/mp_reserve.json', 'game_data/companion_equipment.json', 'game_data/runtime/player_parameters.json']) {
-    const value = await storage.readJsonIfExists(relativePath);
-    if (value != null) await writeJsonFileAtomic(path.join(targetRoot, relativePath), value);
-  }
-
-  const logsSource = path.join(storage.paths.mutableRoot, 'logs');
-  if (await pathExists(logsSource)) {
-    await fs.cp(logsSource, path.join(targetGameDataRoot, 'logs'), { recursive: true, force: true, verbatimSymlinks: true });
-  }
-
-  await cloneCanonicalCharacterDataToSlotRoot(root, targetRoot);
 }
 
 async function readRuntimeStateForSlot(root, slotId) {
@@ -167,14 +114,14 @@ export async function readSaveSlotRuntimeState({ root, slotId }) {
 async function updateRuntimeStateForSlot(root, slotId, updater) {
   const statePath = path.join(resolveSlotProjectRoot(root, slotId), 'game_data/runtime_state.json');
   const current = await readJson(statePath);
-  const next = updater(current);
+  const next = await updater(current);
   await writeJsonFileAtomic(statePath, next);
   return next;
 }
 
 // The closed set of compatibility errors that make a slot degraded (listable-but-not-loadable) instead of
-// bricking the whole listing: the read-normalizer errors for a slot whose persisted play_mode / routing variant
-// does not meet the current write contract, a runtime_state that predates the routing conversation pointer or
+// bricking the whole listing: the read-normalizer errors for a slot whose persisted play_mode is not routing or whose
+// routing variant is missing, a runtime_state that predates the routing conversation pointer or
 // holds a footprint summary in another shape, and a 奏楽堂 shelf that does not meet the current schema.
 // Every other throw — I/O errors, JSON parse errors, unknown invariants — propagates unchanged (no catch-all,
 // fail-fast preserved).
@@ -223,7 +170,7 @@ function slotSummary(meta, playedAt) {
     current_screen: meta.current_screen ?? null,
     graduation_completed: meta.graduation_completed === true,
     play_mode: activePlayMode.mode,
-    ...(activePlayMode.routing_persona_variant ? { routing_persona_variant: activePlayMode.routing_persona_variant } : {})
+    routing_persona_variant: activePlayMode.routing_persona_variant
   };
 }
 
@@ -240,11 +187,10 @@ function invalidSlotError(slotId) {
   return error;
 }
 
-// An in-flight weekly arena tournament in routing mode preserves `current_screen: 'academy-arena'` across
+// An in-flight weekly arena tournament preserves `current_screen: 'academy-arena'` across
 // slot load so the player resumes the bracket or live match instead of losing the tournament to the hub.
 // Graduation phase 2 re-entry always takes precedence over this predicate.
-export function isInFlightArenaTournament(state, playMode) {
-  if (playMode !== 'routing') return false;
+export function isInFlightArenaTournament(state) {
   if (state?.current_screen !== 'academy-arena') return false;
   const arenaSlot = readArenaTournamentSlot(state);
   return arenaSlot !== null
@@ -252,17 +198,44 @@ export function isInFlightArenaTournament(state, playMode) {
     && arenaSlot.week === state.elapsed_weeks;
 }
 
+// An unsettled dungeon run — still exploring, or ended and awaiting its finalize (`pending_finalize`). Slot load lands it
+// on `academy-dungeon` whatever screen the save shows (the companion's finalize rewrites the screen before the run is
+// cleared) and whatever departure stands on the week: no hub starts while a run is explored, so the board is the only way
+// on. A malformed run throws.
+export function isInFlightDungeonRun(state) {
+  const run = state?.dungeon_run ?? null;
+  if (run === null) return false;
+  if (typeof run !== 'object' || Array.isArray(run) || run.status !== 'active') {
+    throw new Error(`runtime_state.dungeon_run must be an unsettled run with status active: ${JSON.stringify(run?.status ?? null)}`);
+  }
+  return true;
+}
+
+// Which destination of this week a slot load resumes in place, as the two response flags. At most one is true, and
+// neither is while graduation phase 2 is in flight: its re-entry takes precedence.
+export function resolveWeekResume(state) {
+  if (isInFlightGraduationPhase2(state)) return { arena_resume: false, dungeon_resume: false };
+  const arenaResume = isInFlightArenaTournament(state);
+  return { arena_resume: arenaResume, dungeon_resume: !arenaResume && isInFlightDungeonRun(state) };
+}
+
+// The save leaving a used week for the next hub: what this week's broken-off conversation left in progress is cleared,
+// so the hub's own turns and the next visit to the same destination do not meet it. Each marker's module owns how its
+// marker is cleared and keeps the week told as used, so another load before the hub starts does not give it back.
+function withInterruptedWeekCleared(state) {
+  return withActiveAtelierConversationInterrupted(withActiveStudyCircleInterrupted(withActiveErrandInterrupted(state)));
+}
+
 async function assertSlotCanBeLoaded(root, slotId) {
   const normalizedSlotId = assertValidSlotId(slotId);
   if (!(await isValidSlot(root, normalizedSlotId))) throw invalidSlotError(normalizedSlotId);
-  const playMode = await readSaveSlotPlayMode({ root, slotId: normalizedSlotId });
+  await readSaveSlotActivePlayMode({ root, slotId: normalizedSlotId });
   await assertSlotStoredSurfacesCompatible(root, normalizedSlotId, await readRuntimeStateForSlot(root, normalizedSlotId));
   if (await readGraduationCompletedForSlot(root, normalizedSlotId)) {
     const error = new Error('graduation_completed: slot is already graduated');
     error.code = 'GRADUATION_COMPLETED';
     throw error;
   }
-  return playMode;
 }
 
 export async function readSaveSlotActivePlayMode({ root, slotId }) {
@@ -273,116 +246,45 @@ export async function readSaveSlotActivePlayMode({ root, slotId }) {
   const meta = await readSlotMeta(root, normalizedSlotId);
   // Dispatch/load read the active slot's play mode on every request: a stale out-of-closed-set variant is
   // carried through raw (read-tolerant) so server boot, GET /, settings, and load are not bricked. The
-  // stale variant fails fast only when a routing operation builds the persona, and is recoverable by
-  // re-selection.
+  // stale variant fails fast only when a routing operation builds the persona.
   return normalizeSlotActivePlayModeForRead({
     playMode: meta?.play_mode,
     routingPersonaVariant: meta?.routing_persona_variant
   }, normalizedSlotId);
 }
 
-export async function readSaveSlotPlayMode({ root, slotId }) {
-  return (await readSaveSlotActivePlayMode({ root, slotId })).mode;
-}
-
-// Explicit slot-scoped re-selection: update the ACTIVE routing save slot's persona variant. This is the
-// save-side switch, kept distinct from the global play-mode sidecar (which stays a new-game default only,
-// applied at game start). It lets an existing save whose persisted variant fell out of the closed set
-// become playable again once the player re-selects for that save. The variant is validated against the
-// closed set (strict — an out-of-set value throws, mapped to 400 by the route). The target must be an
-// ACTIVE routing slot: no active slot, or a non-routing active slot, is an explicit error (409), never a
-// silent no-op. Never maps / aliases / silent-rewrites; idempotent when the slot already holds the variant.
-// Returns { slot_id, routing_persona_variant }.
-export async function updateActiveRoutingSlotPersonaVariant({ root, routingPersonaVariant }) {
-  if (!root) throw new Error('root is required');
-  return await withSlotMutationLock(root, async () => {
-    const variant = validateRoutingPersonaVariant(routingPersonaVariant);
-    const slotId = await readValidActiveSlotId(root);
-    if (!slotId) {
-      const error = new Error('no active save slot to update the routing persona for');
-      error.statusCode = 409;
-      error.errorCode = 'no_active_slot';
-      throw error;
-    }
-    const meta = await readSlotMeta(root, slotId);
-    if (!meta || meta.play_mode !== 'routing') {
-      const error = new Error('the active save slot is not in routing mode');
-      error.statusCode = 409;
-      error.errorCode = 'active_slot_not_routing';
-      throw error;
-    }
-    if (meta.routing_persona_variant !== variant) {
-      await writeSlotMeta(root, slotId, { ...meta, routing_persona_variant: variant });
-    }
-    return { slot_id: slotId, routing_persona_variant: variant };
-  });
-}
-
-export async function createSaveSlot({ root, slotId, label, playMode, routingPersonaVariant, now = new Date().toISOString() }) {
+export async function loadSaveSlot({ root, slotId }) {
   if (!root) throw new Error('root is required');
   if (!slotId) throw new Error('slotId is required');
   return await withSlotMutationLock(root, async () => {
-    const normalizedSlotId = assertValidSlotId(slotId);
-    const activePlayMode = assertValidSlotActivePlayMode({ playMode, routingPersonaVariant }, normalizedSlotId);
+    await assertSlotCanBeLoaded(root, slotId);
 
-    const sourceRoot = await activeSlotRoot(root);
-
-    const targetRoot = resolveSlotProjectRoot(root, normalizedSlotId);
-    if (await pathExists(targetRoot)) {
-      const error = new Error(`slot already exists: ${normalizedSlotId}`);
-      error.code = 'SLOT_ALREADY_EXISTS';
-      error.errorCode = 'slot_already_exists';
-      error.statusCode = 409;
-      throw error;
-    }
-    if (sourceRoot) {
-      await cloneDirectory(sourceRoot, targetRoot);
-      await writeRuntimePathsManifest({ root: targetRoot, sourceRoot: root, mutableRoot: path.join(targetRoot, 'game_data') });
-    } else await cloneCanonicalGameDataToSlotRoot(root, targetRoot);
-    const state = await readJson(path.join(targetRoot, 'game_data/runtime_state.json'));
-    const meta = {
-      slot_id: normalizedSlotId,
-      label: label ?? slotLabelFor(normalizedSlotId),
-      created_at: now,
-      player_note: '',
-      current_location_id: state.current_location_id ?? null,
-      current_screen: state.current_screen ?? null,
-      play_mode: activePlayMode.mode,
-      ...(activePlayMode.routing_persona_variant ? { routing_persona_variant: activePlayMode.routing_persona_variant } : {})
-    };
-    await writeSlotMeta(root, normalizedSlotId, meta);
-    return {
-      slot_id: normalizedSlotId,
-      label: meta.label,
-      created_at: meta.created_at,
-      snapshot: {
-        runtime_state: state,
-        logs_embedded: false
-      },
-      slot: meta,
-      state
-    };
-  });
-}
-
-export async function loadSaveSlot({ root, slotId, postLoadScreen = 'academy-room' }) {
-  if (!root) throw new Error('root is required');
-  if (!slotId) throw new Error('slotId is required');
-  return await withSlotMutationLock(root, async () => {
-    const playMode = await assertSlotCanBeLoaded(root, slotId);
-
-    const state = await updateRuntimeStateForSlot(root, slotId, (current) => {
+    let weekReturn = { returned: false };
+    const state = await updateRuntimeStateForSlot(root, slotId, async (current) => {
       // An in-flight graduation phase 2 (ending) conversation is re-entered live from a slot load: its
       // conversation entry state (actor / pending event context / active conversation / persisted screen) is
-      // preserved instead of wiped to the post-content landing, so the ending resumes in place rather than
-      // restarting the graduation flow after the following action. An in-flight weekly arena tournament in
-      // routing mode preserves `academy-arena` so the bracket or live match resumes in place on reload.
-      // Every other load lands on the resolved post-content screen with the interaction context cleared.
+      // preserved instead of wiped to the hub landing, so the ending resumes in place rather than
+      // restarting the graduation flow after the following action. An in-flight weekly arena
+      // tournament lands on `academy-arena` and an unsettled dungeon run on `academy-dungeon`, so they resume in place.
+      // The hub the run ends at meets no conversation this week left in progress either, so it is broken off here too.
+      // Every other load lands on the hub with the interaction context cleared; a
+      // save standing on a departure whose content has not started gets that week back, and one whose week was used
+      // leaves its broken-off conversation behind, in the same write, before anything of the next hub runs.
       if (isInFlightGraduationPhase2(current)) return current;
-      const nextScreen = isInFlightArenaTournament(current, playMode) ? 'academy-arena' : postLoadScreen;
+      const { arena_resume: arenaResume, dungeon_resume: dungeonResume } = resolveWeekResume(current);
+      let base = dungeonResume ? withInterruptedWeekCleared(current) : current;
+      if (!arenaResume && !dungeonResume) {
+        const slotRoot = resolveSlotProjectRoot(root, slotId);
+        const plan = await planRoutingWeekReturn({
+          state: current,
+          readJsonIfExists: (relativePath) => readJsonIfExists(path.join(slotRoot, relativePath))
+        });
+        weekReturn = routingWeekReturnSummary(plan);
+        base = plan.returned ? plan.state : withInterruptedWeekCleared(current);
+      }
       return {
-        ...current,
-        current_screen: nextScreen,
+        ...base,
+        current_screen: arenaResume ? 'academy-arena' : dungeonResume ? 'academy-dungeon' : ROUTING_HUB_SCREEN,
         current_interaction_character_id: null,
         pending_interaction_context: null
       };
@@ -393,6 +295,7 @@ export async function loadSaveSlot({ root, slotId, postLoadScreen = 'academy-roo
       slot: meta,
       state,
       runtime_state: state,
+      routing_week_return: weekReturn,
       root: resolvePlayRoot(root)
     };
   });
@@ -463,21 +366,45 @@ export async function updateSaveSlotNote({ root, slotId, playerNote, now = new D
   });
 }
 
-export async function deleteSaveSlot({ root, slotId }) {
+// Removes the slots moved to `deleted_slots`, with the journals of their interrupted commits: the one a deletion has just
+// moved, and any that a process stopped in the middle of a deletion left. Each entry is named `<slot id>.<uuid>`; the
+// journals of an id that is a slot again are that slot's own.
+export async function removeDeletedSlots({ root }) {
+  const deletedRoot = resolveDeletedSlotsRoot(root);
+  let names;
+  try {
+    names = await fs.readdir(deletedRoot);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return;
+    throw error;
+  }
+  for (const name of names) {
+    const slotId = /^(slot_[A-Za-z0-9_-]+)\./.exec(name)?.[1];
+    if (slotId === undefined || await pathExists(resolveSlotProjectRoot(root, slotId))) continue;
+    await fs.rm(resolveSlotFinalizeStagingRoot(root, slotId), { recursive: true, force: true });
+  }
+  await fs.rm(deletedRoot, { recursive: true, force: true });
+}
+
+// `leaveOpenSave` is called when the deletion leaves no save open, before the slot and the listing are touched.
+export async function deleteSaveSlot({ root, slotId, leaveOpenSave = () => {} }) {
   if (!root) throw new Error('root is required');
   if (!slotId) throw new Error('slotId is required');
   return await withSlotMutationLock(root, async () => {
     if (!(await isValidSlot(root, slotId))) throw invalidSlotError(slotId);
     const slotRoot = resolveSlotProjectRoot(root, slotId);
     const activeId = await readValidActiveSlotId(root);
-    await fs.rm(slotRoot, { recursive: true, force: true });
-    await fs.rm(resolveSlotFinalizeStagingRoot(root, slotId), { recursive: true, force: true });
-
+    if (activeId === slotId) await fs.rm(activeSlotFile(root), { force: true });
+    if (activeId === slotId || activeId === null) leaveOpenSave();
     if (activeId === slotId) {
       await fs.rm(activeGameDataLink(root), { recursive: true, force: true });
       await fs.rm(path.join(resolvePlayRoot(root), runtimePathsManifestFilename), { force: true });
-      await fs.rm(activeSlotFile(root), { force: true });
     }
+
+    const deletedRoot = resolveDeletedSlotsRoot(root);
+    await fs.mkdir(deletedRoot, { recursive: true });
+    await fs.rename(slotRoot, path.join(deletedRoot, `${slotId}.${randomUUID()}`));
+    await removeDeletedSlots({ root });
 
     // The post-delete listing is built with the same degraded-aware helper, so a delete completes (2xx +
     // real removal) even when another incompatible slot remains — the strict listing would otherwise 400 the

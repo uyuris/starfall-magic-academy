@@ -4,9 +4,10 @@
 // is reached by one week-progressing dispatch; you cannot re-enter the atelier in the same week without
 // dispatching again). The gate therefore keys on the week:
 //   - `routing_atelier_active_conversation` marks the one in-progress conversation (parallel to the active
-//     errand / study-circle markers); it is set at conversation start and cleared at conversation end.
-//   - `routing_atelier_conversation_spent_week` records the week whose one conversation has been completed;
-//     while it equals the current week, no new atelier conversation may start.
+//     errand / study-circle markers); it is set at conversation start and cleared at conversation end, or when a
+//     slot load breaks the conversation off.
+//   - `routing_atelier_conversation_spent_week` records the week whose one conversation has been completed or
+//     broken off; while it equals the current week, no new atelier conversation may start.
 //
 // 錬成→その子との初会話 is continuous within one visit: synthesis does NOT touch either field, so a freshly
 // synthesized child can be talked to immediately (the conversation gate is only spent by completing a
@@ -73,7 +74,7 @@ export function readActiveAtelierConversation(state) {
   return validateAtelierActiveConversation(marker);
 }
 
-// The week whose one atelier conversation has already been completed, or null. A present value must be a
+// The week whose one atelier conversation has already been completed or broken off, or null. A present value must be a
 // non-negative integer (corrupt otherwise).
 export function readAtelierConversationSpentWeek(state) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) {
@@ -83,6 +84,15 @@ export function readAtelierConversationSpentWeek(state) {
   const week = state[ROUTING_ATELIER_CONVERSATION_SPENT_WEEK_STATE_KEY];
   if (week === null) return null;
   return assertNonNegativeInteger(week, 'conversation spent week');
+}
+
+// The state with this week's active conversation broken off by a slot load: the marker is gone and the visit's one
+// conversation is spent for its week. A state without an active conversation of this week comes back as it is.
+export function withActiveAtelierConversationInterrupted(state) {
+  const active = readActiveAtelierConversation(state);
+  if (active?.week !== state.elapsed_weeks) return state;
+  const { [ROUTING_ATELIER_ACTIVE_CONVERSATION_STATE_KEY]: _interrupted, ...rest } = state;
+  return { ...rest, [ROUTING_ATELIER_CONVERSATION_SPENT_WEEK_STATE_KEY]: active.week };
 }
 
 // Whether this visit's one conversation has already been spent: an active conversation is in progress, OR a

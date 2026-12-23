@@ -75,7 +75,7 @@ export function withoutFootprintSummary(state) {
 }
 
 // 相棒がいれば相棒。いなければ好感度が最も高いキャラ（同点は id の若い方）。誰も初期値を超えていなければ null。
-// 名簿は学院キャラの content（characterContentRoot）から集計し、好感度は全員分を 1 回ずつ読む（無い file は初期値）。
+// 名簿は学園キャラの content（characterContentRoot）から集計し、好感度は全員分を 1 回ずつ読む（無い file は初期値）。
 async function resolveClosestCharacter({ root, authoringRoot, relationshipContext }) {
   if (relationshipContext.buddy) {
     return { display_name: relationshipContext.buddy.display_name, reason: 'buddy' };
@@ -114,20 +114,9 @@ function recentWeekDestinationLabels(state) {
     });
 }
 
-async function readHubConversationMemory({ root, conversationId }) {
-  const storage = createStorageApi({ root });
-  const validator = await storage.readJsonIfExists(`game_data/logs/validator/${conversationId}.json`);
-  if (!validator) throw new Error(`validator log is missing for the wrapped-up hub conversation: ${conversationId}`);
-  if (!Array.isArray(validator.accepted_memory)) {
-    throw new Error(`validator accepted_memory must be an array for conversation: ${conversationId}`);
-  }
-  const text = validator.accepted_memory[0]?.text;
-  return typeof text === 'string' && text.trim() ? text.trim() : null;
-}
-
-// まとめの材料を組む。hubConversation は wrap-up した hub 会話の記録（routing_hub を持つ）で、state は drain 後の
-// runtime_state。hub 会話の記憶は drain が書いた validator log から読む。
-export async function buildFootprintSummaryMaterial({ root, authoringRoot, state, hubConversation }) {
+// まとめの材料を組む。hubConversation は wrap-up した hub 会話の記録（routing_hub を持つ）、hubMemoryText はその会話で
+// 残る記憶の本文（残らなければ null）、state はいまの runtime_state。
+export async function buildFootprintSummaryMaterial({ root, authoringRoot, state, hubConversation, hubMemoryText }) {
   const weekNumber = resolveAcademyWeekNumber(state, { context: 'pre_action' });
   const hubContext = normalizeRoutingHubContext(hubConversation.routing_hub);
   if (hubContext === undefined) throw new Error(`hub conversation is missing routing_hub: ${hubConversation.id}`);
@@ -142,7 +131,7 @@ export async function buildFootprintSummaryMaterial({ root, authoringRoot, state
       ...renderContentResultContext(hubContext.content_result_context)
     ],
     persona_name: personaName,
-    hub_memory_text: await readHubConversationMemory({ root, conversationId: hubConversation.id })
+    hub_memory_text: hubMemoryText
   };
 }
 
@@ -157,7 +146,7 @@ export function buildFootprintSummaryPrompt(material) {
     ? material.recent_weeks.map((entry) => `第${entry.week}週に${entry.label}`).join('、')
     : 'まだどこへも行っていない';
   return [
-    'あなたは、魔法学院で過ごす主人公のセーブデータに添える短い覚え書きを書く。',
+    'あなたは、魔法学園で過ごす主人公のセーブデータに添える短い覚え書きを書く。',
     '同じ主人公が遊んでいる別のセーブと並べたときに、このセーブがどういう遊び筋かが一目で見分けられるようにする。',
     '',
     'このセーブの様子:',
@@ -192,7 +181,7 @@ export function gateFootprintSummary(text) {
 
 // provider=mock（決定的な test の口）のまとめ。材料の週と近しい相手から組み、LM は呼ばない。
 export function mockFootprintSummary(material) {
-  const scene = material.closest ? `${material.closest.display_name}と過ごした。` : '学院で過ごした。';
+  const scene = material.closest ? `${material.closest.display_name}と過ごした。` : '学園で過ごした。';
   return gateFootprintSummary(`第${material.week_number}週、${scene}`);
 }
 

@@ -60,6 +60,7 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
     openSettings: required('#open-settings-screen'),
     titleStatus: required('#title-status'),
     slotList: required('#slot-load-list'),
+    slotLoadStatus: required('#slot-load-status'),
     backToTitle: required('#back-to-title-screen'),
     resume: required('#slot-load-resume-play'),
     settingsBack: required('#settings-back-to-title'),
@@ -80,6 +81,7 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
   const trailSvg = required('.journey-hall-trail', layer);
   const trail = required('.journey-hall-trail-line', layer);
   const hallResume = required('[data-journey-action="hall-resume"]', layer);
+  const hallStatus = required('.journey-hall-status', layer);
   const roadCopy = required('.journey-road-copy', layer);
   const roadTitle = required('.journey-road-title', layer);
   const roadStatus = required('.journey-road-status', layer);
@@ -216,9 +218,22 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
   let leavingForGate = false;
   let arrivalPending = false;
 
+  // 待機の演出の場面。ここにいるあいだだけ、層は押下を受けない印（is-passing）と、広間から歩いて出る印（is-gliding）・軌跡を持てる。
+  const WAITING_SCENES = new Set(['road', 'arriving', 'graduation']);
+
+  // 道行きの途中の印・軌跡・動きをすべて外す。待機の演出でない場面へ着くときに setScene が必ず通る。
+  function endPassing() {
+    if (!layer.classList.contains('is-passing')) return;
+    finishRunning();
+    stopRoadDrift();
+    clearHall();
+    layer.classList.remove('is-passing', 'is-gliding');
+  }
+
   // 移る前の場面を層の data-from に残す（門と広間の間を移るとき、入る側の字は出る側の字が薄れきってから表示する。styles/journey.css）。
   // 層が下りている遊びの中（play）では空を描かない。
   function setScene(next) {
+    if (!WAITING_SCENES.has(next)) endPassing();
     if (scene !== null && next !== scene) layer.dataset.from = scene;
     scene = next;
     layer.dataset.scene = next;
@@ -330,9 +345,19 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
 
   function syncGate() {
     gateLoad.disabled = product.openLoad.disabled;
-    const statusText = product.titleStatus.hidden ? '' : product.titleStatus.textContent.trim();
-    gateStatus.textContent = statusText;
-    gateStatus.hidden = statusText === '';
+    gateLoad.inert = product.openLoad.inert;
+    mirrorStatus(product.titleStatus, gateStatus);
+  }
+
+  function syncHallStatus() {
+    mirrorStatus(product.slotLoadStatus, hallStatus);
+  }
+
+  // 製品の状態の行を、場面の状態の行へ写す。
+  function mirrorStatus(from, to) {
+    const statusText = from.hidden ? '' : from.textContent.trim();
+    to.textContent = statusText;
+    to.hidden = statusText === '';
   }
 
   // 広間の足跡: 製品のセーブの札（#slot-load-list）をそのまま読み、奥へ一つずつ表示する。押すのは製品の札のボタン。
@@ -558,8 +583,6 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
     finishRunning();
     setScene('play');
     dissolve.cancel();
-    clearHall();
-    layer.classList.remove('is-passing', 'is-gliding');
     arrivalPending = false;
   }
 
@@ -606,7 +629,7 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
   // ── 卒業の終わり（walkGraduationRoad）────────────────────────────────────────────────────────────────────
   // 卒業の会話の最後の一言が出たあとの一続き。製品の画面はその下でそのまま（会話の画面のまま）で、タイトルへは app.js が移す。
   //   一言が残る  会話の画面で、相手の顔・名・最後の一言だけを場所の絵の上に残す（CSS が data-graduation-road で退かせる）。
-  //   暮れ        学院の人は場所の絵に暮れの色と暗さを時間で重ね、案内人はハブの絵が沈む。暮れきったところで層（星の道の絵）が満ちる。
+  //   暮れ        学園の人は場所の絵に暮れの色と暗さを時間で重ね、案内人はハブの絵が沈む。暮れきったところで層（星の道の絵）が満ちる。
   //   星の道      一年に出会った人が出会った順に旅路の上で現れ（顔と名がそばに浮かぶ）、星になって空へ流れて線で結ばれる。
   //   旅路の終わり 流れた星が空の奥で一つの星座に揃い、卒業の相手が顔・名・最後の一言で旅路の終わりに迎える。
   //   結末        旅路の終わりを見せきってから、卒業の会話の終了処理（app.js）を走らせ、済むまで旅路の終わりの場面のまま待つ。
@@ -754,7 +777,7 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
     return graduationHold(run, Math.max(LAST_LINE_MIN_MS, chars * LAST_LINE_PER_CHAR_MS));
   }
 
-  // 暮れ（学院の人）・沈み（案内人）: 場所の絵に重ねを掛け、人と一言を退かせ、暮れきったところで層（星の道）を満たす。
+  // 暮れ（学園の人）・沈み（案内人）: 場所の絵にオーバーレイを掛け、人と一言を退かせ、暮れきったところで層（星の道）を満たす。
   async function duskPhase(run, { onDusk }) {
     run.screen.dataset.graduationRoad = 'dusk';
     const keys = run.kind === 'hub' ? SINK_KEYS : DUSK_KEYS;
@@ -1036,8 +1059,11 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
     if (screen === lastProductScreen) return;
     const previousScreen = lastProductScreen;
     lastProductScreen = screen;
+    landOnProductScreen(screen, previousScreen);
+  }
+
+  function landOnProductScreen(screen, previousScreen) {
     if (screen === 'title') {
-      layer.classList.remove('is-passing');
       if (leavingForGate) {
         gateFromReturn();
         return;
@@ -1050,7 +1076,7 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
         walk('side-back', 'gate');
         roomMode = null;
       } else if (scene !== 'gate') {
-        // 読み込みが途中で止まって門へ戻された（製品のエラーの戻し先）か、遊びの中からタイトルへ出た。静かに門へ。
+        // 始める途中で止まって門へ戻った（製品のエラーの戻し先）か、遊びの中からタイトルへ出た。静かに門へ。
         finishRunning();
         lightTitle();
         setScene('gate');
@@ -1067,9 +1093,11 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
         setScene('hall');
         fadeLayer(1, 600);
       } else if (scene !== 'hall') {
+        // 星の道から広間へ着くのは、始める途中で止まったとき。来た方へ戻る。
+        const kind = scene === 'road' ? 'back' : 'glide';
         hallPointerMoved = false;
         setScene('hall');
-        walk('glide', 'hall');
+        walk(kind, 'hall');
       }
       renderFootprints();
       return;
@@ -1085,10 +1113,16 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
         roomMode = 'title';
         setScene('room');
         walk('side', 'room');
+      } else if (roomMode === 'play') {
+        // 遊びの上に部屋を開いているあいだに LM のエラーで設定の画面へ移った: 部屋はそのまま、「戻る」は設定の画面の戻り先になる。
+        document.body.classList.remove('journey-room-lit');
+        roomMode = 'title';
       }
       return;
     }
     if (screen === 'loading') {
+      // 設定の画面の「戻る」がハブへ向かった: 部屋を出て星の道へ。
+      if (scene === 'room') roomMode = null;
       if (scene === 'play' && leavingForGate) {
         returnFromTerrace().catch(reportJourneyError);
         return;
@@ -1118,9 +1152,26 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
     }
   }
 
+  // 門・広間で押した入口が終わったときの製品の画面と、層がいるべき場面。製品の画面が替わらないまま入口が終わる（始める途中の失敗・
+  // 進行中の処理があって始めなかった）と onProductScreen は着くきっかけを持たないので、ここで着く。
+  const RESTING_SCENES = { title: 'gate', slotLoad: 'hall' };
+  let entrySerial = 0;
+  function beginEntry() {
+    entrySerial += 1;
+    const serial = entrySerial;
+    return () => {
+      if (serial !== entrySerial) return;
+      onProductScreen();
+      const screen = lastProductScreen;
+      if (!(screen in RESTING_SCENES) || scene === RESTING_SCENES[screen]) return;
+      landOnProductScreen(screen, screen);
+    };
+  }
+
   new MutationObserver(onProductScreen).observe(product.layout, { subtree: true, attributes: true, attributeFilter: ['class'] });
-  new MutationObserver(syncGate).observe(product.openLoad, { attributes: true, attributeFilter: ['disabled'] });
+  new MutationObserver(syncGate).observe(product.openLoad, { attributes: true, attributeFilter: ['disabled', 'inert'] });
   new MutationObserver(syncGate).observe(product.titleStatus, { attributes: true, childList: true, characterData: true, subtree: true });
+  new MutationObserver(syncHallStatus).observe(product.slotLoadStatus, { attributes: true, childList: true, characterData: true, subtree: true });
   new MutationObserver(() => { if (scene === 'hall') renderFootprints(); }).observe(product.slotList, { childList: true });
   new MutationObserver(() => { hallResume.hidden = product.resume.disabled; }).observe(product.resume, { attributes: true, attributeFilter: ['disabled'] });
   new MutationObserver(() => { if (scene === 'road') syncRoadCopy(); }).observe(product.loadingTitle.parentElement, { childList: true, characterData: true, subtree: true });
@@ -1169,9 +1220,13 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
 
   return {
     walkGraduationRoad,
-    // 製品の起動が終わった（applyInitialScreenOverride まで走った）ことを通知する。門の選択肢はここから受ける — それより前に
-    // 押すと、開いた画面が起動の最後の showScreen('title') で門へ戻される。
-    bootFinished() {
+    // 門・広間の入口（最初から始める・ロード・セーブを選ぶ・プレイに戻る）の処理を app.js が始めるときに呼ぶ。返る関数を、処理が
+    // 成功・失敗・早期 return のどれで終わっても呼ぶと、層は製品の画面に合う場面へ着く。後から始まった入口があれば何もしない。
+    beginEntry,
+    // 門の選択肢を受け始める。起動が門の画面を出したところで呼ぶ（開発用の入口では、起動の読み込みが決着したところ）。ロードだけは、
+    // 製品のロードのボタンが inert の間（最初のセーブの一覧を待つ間）まだ受けない。
+    openGate() {
+      panels.get('gate').inert = false;
       layer.dataset.journeyReady = 'true';
     }
   };

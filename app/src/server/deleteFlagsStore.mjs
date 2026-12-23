@@ -1,7 +1,9 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
+import { isSelectableCharacterId } from '../characterCatalog.mjs';
 import { createStorageApi } from '../storage.mjs';
+import { requestInputError } from './httpHelpers.mjs';
 
 const DELETE_FLAGS_FILENAME = 'delete-flags.json';
 const CHARACTER_ID_PATTERN = /^character_\d{3}$/;
@@ -17,14 +19,10 @@ function sortedUnique(ids) {
 }
 
 function validateCharacterId(characterId) {
-  const id = String(characterId ?? '').trim();
-  if (!CHARACTER_ID_PATTERN.test(id)) {
-    const error = new Error(`invalid character id for delete flag: ${id || '(empty)'}`);
-    error.statusCode = 400;
-    error.errorCode = 'invalid_character_id';
-    throw error;
+  if (!isSelectableCharacterId(characterId)) {
+    throw requestInputError(`invalid character id for delete flag: ${JSON.stringify(characterId)}`, 'invalid_character_id');
   }
-  return id;
+  return characterId;
 }
 
 function normalizeFlaggedSet(value, filePath) {

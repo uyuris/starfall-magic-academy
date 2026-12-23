@@ -10,20 +10,15 @@
 //   2. per offer, the host's memory materials are read and the offer text
 //      (title / situation / motivation) is generated and gated. The three offers are
 //      mutually independent, so they run as one bundle through `runIndependentBundle`
-//      (bundle concurrency bound in llm/llmConcurrency.mjs); retry stays per offer, and
-//      the results are assembled in skeleton order regardless of completion order.
+//      (bundle concurrency bound in llm/llmConcurrency.mjs); retry stays inside each
+//      offer's generation, and the results are assembled in skeleton order regardless of completion order.
 //   3. only once ALL three pass the gate is the slot written in one commit.
 //
 // Any generation or gate failure throws with NOTHING persisted — no partial slot, no
-// authored-text fallback, no silent retry. This is the study circle analogue of the errand
-// offer 2-stage gate.
+// authored-text fallback, and a stage that exhausts its retries fails the whole set. This is
+// the study circle analogue of the errand offer 2-stage gate.
 
-import { createStorageApi } from './storage.mjs';
-import {
-  validateStudyCircleOfferText,
-  STUDY_CIRCLE_GENERATION_FAILED_ERROR_CODE
-} from './llm/studyCircleOffer.mjs';
-import { generateGatedOfferTextWithRetry } from './llm/offerGenerationRetry.mjs';
+import { validateStudyCircleOfferText } from './llm/studyCircleOffer.mjs';
 import { runIndependentBundle } from './llm/llmConcurrency.mjs';
 import {
   ROUTING_WEEKLY_STUDY_CIRCLE_OFFERS_STATE_KEY,
@@ -43,15 +38,14 @@ function currentWeek(state) {
 }
 
 // Reads the persisted weekly offers when fresh, otherwise generates, gates, and persists a
-// new set. `memoriesFor(hostCharacterId)` returns the host's raw memory records (or []);
+// new set on `save` (the save the request was accepted on, captureSave). `memoriesFor(hostCharacterId)` returns the host's raw memory records (or []);
 // `personaFor(hostCharacterId)` returns the host persona (name / standing / character
 // description / speaking basis) that both the character-fit skeleton and the own-voice appeal
 // need; `generateOfferText({ type, hostDisplayName, persona, memories })` returns the offer
 // text candidate (mock or real) — its output is re-gated here so the persisted set is always
 // validator-clean regardless of provider. Returns { week, offers, generated }.
 export async function buildOrLoadWeeklyStudyCircleOffers({
-  root,
-  storage,
+  save,
   catalog,
   definitions,
   memoriesFor,
@@ -61,7 +55,7 @@ export async function buildOrLoadWeeklyStudyCircleOffers({
   if (typeof memoriesFor !== 'function') throw new Error('memoriesFor is required');
   if (typeof personaFor !== 'function') throw new Error('personaFor is required');
   if (typeof generateOfferText !== 'function') throw new Error('generateOfferText is required');
-  const api = storage ?? createStorageApi({ root });
+  const api = save.storage;
 
   const state = await api.readJson(RUNTIME_STATE_PATH);
   const week = currentWeek(state);
@@ -72,25 +66,26 @@ export async function buildOrLoadWeeklyStudyCircleOffers({
 
   const { skeletons } = drawWeeklyStudyCircleSkeletons({ state, catalog, definitions });
 
-  // One bundle item = one offer (structured → chat, retried as a unit); results land in skeleton order.
-  const offers = await runIndependentBundle(skeletons, { run: async (skeleton) => {
-    const memories = await memoriesFor(skeleton.host_character_id);
-    // The persona (name / standing / character description / speaking basis) drives both the
-    // character-fit skeleton and the own-voice appeal. The offer/appeal prompt builders are the
-    // gate on their required fields, so this passes it through as resolved.
-    const persona = await personaFor(skeleton.host_character_id);
-    // Bounded retry on gate/validate violations only (LLM 出力の確率的ゲート違反を同一 skeleton
-    // で再生成して吸収する)。LM 設定不備・接続不能・HTTP・parse は retry されず即 fail-fast。
-    const text = await generateGatedOfferTextWithRetry({
-      generate: () => generateOfferText({
-        type: { id: skeleton.type_id, name: skeleton.name, scene_brief: skeleton.scene_brief },
-        hostDisplayName: skeleton.host_display_name,
-        persona,
-        memories
-      }),
-      validate: validateStudyCircleOfferText,
-      generationErrorCode: STUDY_CIRCLE_GENERATION_FAILED_ERROR_CODE
-    });
+  // Every host's memories and persona are read before any generation starts: nothing is read once it has begun. The
+  // persona (name / standing / character description / speaking basis) drives both the character-fit skeleton and the
+  // own-voice appeal. The offer/appeal prompt builders are the gate on their required fields, so it is passed through as
+  // resolved.
+  const resolvedSkeletons = await Promise.all(skeletons.map(async (skeleton) => ({
+    skeleton,
+    memories: await memoriesFor(skeleton.host_character_id),
+    persona: await personaFor(skeleton.host_character_id)
+  })));
+
+  // One bundle item = one offer (structured → chat, each stage retried on its own); results land in skeleton order.
+  const offers = await runIndependentBundle(resolvedSkeletons, { run: async ({ skeleton, memories, persona }) => {
+    // Gate violations are retried per stage inside generateStudyCircleOfferText; whatever it
+    // throws ends this fetch.
+    const text = validateStudyCircleOfferText(await generateOfferText({
+      type: { id: skeleton.type_id, name: skeleton.name, scene_brief: skeleton.scene_brief, condition_text: skeleton.condition_text },
+      hostDisplayName: skeleton.host_display_name,
+      persona,
+      memories
+    }));
     return {
       study_circle_id: skeleton.study_circle_id,
       type_id: skeleton.type_id,
@@ -111,13 +106,18 @@ export async function buildOrLoadWeeklyStudyCircleOffers({
 
   const persisted = validateWeeklyStudyCircleOffers({ week, offers });
 
-  // Atomic commit: re-read the freshest state and write the whole slot once, only after all
-  // three offers passed the gate above.
-  const stateForWrite = await api.readJson(RUNTIME_STATE_PATH);
-  await api.writeJson(RUNTIME_STATE_PATH, {
-    ...stateForWrite,
-    [ROUTING_WEEKLY_STUDY_CIRCLE_OFFERS_STATE_KEY]: persisted
+  // Atomic commit: in one save section, re-read the freshest state and write the whole slot once, only after all three
+  // offers passed the gate above. Offers the save already holds for the week stand (the same week can be generated again
+  // after it was given back and spent anew), and a save that is no longer on the week keeps what it has.
+  return await save.commit(async () => {
+    const latest = await api.readJson(RUNTIME_STATE_PATH);
+    if (currentWeek(latest) !== week) throw save.supersededError(`the save left week ${week} while its study circle offers were being generated`);
+    const standing = readWeeklyStudyCircleOffers(latest);
+    if (standing && standing.week === week) return { week: standing.week, offers: standing.offers, generated: false };
+    await api.writeJson(RUNTIME_STATE_PATH, {
+      ...latest,
+      [ROUTING_WEEKLY_STUDY_CIRCLE_OFFERS_STATE_KEY]: persisted
+    });
+    return { week: persisted.week, offers: persisted.offers, generated: true };
   });
-
-  return { week: persisted.week, offers: persisted.offers, generated: true };
 }

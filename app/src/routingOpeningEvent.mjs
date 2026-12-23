@@ -1,13 +1,12 @@
 import { ROUTING_PERSONA_CHARACTER_ID } from './routingPersona.mjs';
 
-// The routing opening event: the one-time routing persona hub greeting a routing new game opens
+// The routing opening event: the one-time routing persona hub greeting a new game opens
 // on. It rides the shared event mechanism (definition in game_data/event_flags.json, opening_context
-// injected into the opening prompt as「このイベントの文脈:」), exactly like loop's opening mentor
-// intro. The canonical guidance text lives only in the event definition, never in code.
+// injected into the opening prompt as「このイベントの文脈:」). The canonical guidance text lives only in the event definition, never in code.
 export const ROUTING_OPENING_EVENT_FLAG_ID = 'event.routing_opening_intro.ready';
 export const ROUTING_OPENING_EVENT_COMPLETED_FLAG_ID = 'event.routing_opening_intro.completed';
 
-// Seed the routing opening event for a routing new game, mirroring addOpeningMentorEvent's shape.
+// Seed the routing opening event for a new game.
 // The event source actor is the routing persona (ルミ), so runConversationOpening reads the pending
 // interaction context as this actor's event context at hub start.
 export function addRoutingOpeningEvent(state, now = new Date().toISOString()) {

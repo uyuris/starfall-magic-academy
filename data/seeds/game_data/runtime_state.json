@@ -328,8 +328,6 @@
     "event.cleaning_golem_shutdown.ready": false,
     "event.cleaning_golem_shutdown.completed": false,
     "event.school_festival_promise.completed": true,
-    "event.opening_mentor_intro.ready": false,
-    "event.opening_mentor_intro.completed": false,
     "event.destination_stage.conv_20260516T045754024_6d1546f0.ready": false,
     "event.destination_stage.conv_20260516T045754024_6d1546f0.completed": true,
     "event.destination_stage.conv_20260516T045835971_d3410079.ready": false,

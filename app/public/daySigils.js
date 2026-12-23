@@ -1,4 +1,4 @@
-// 昼の学院系画面で共有する単色線画 SVG シンボル（daySigils.svg）のローダと生成ヘルパ。
+// 昼の学園系画面で共有する単色線画 SVG シンボル（daySigils.svg）のローダと生成ヘルパ。
 // 画面非依存の共通 store（#day-sigil-symbols）へ閉集合シンボルを格納し、各昼画面が <use href="#day-sigil-<id>"> で引く。
 // 名の集まりの正本は DAY_SIGIL_IDS で、daySigils.svg の day-sigil-* の symbol も同じ集まりを持つ。
 // 昼の印のボタン（dressDaySigilButton）の見た目は daySigils.css が持つ。

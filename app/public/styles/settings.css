@@ -35,23 +35,6 @@
   padding: 48px 56px;
 }
 
-/* Moonlight action buttons (hero return-to-title + the model fetch action): the shared academy button keeps
-   its layout/sizing while the settings content scope recolors the chrome to a silver filigree frame with a
-   starlight hover/focus-visible flare (var(--meta-*) only). */
-#settings-screen .settings-content .academy-map-action-button {
-  border: 1px solid var(--meta-line-strong);
-  background: var(--meta-panel);
-  color: var(--meta-silver-strong);
-}
-
-#settings-screen .settings-content .academy-map-action-button:hover:not(:disabled),
-#settings-screen .settings-content .academy-map-action-button:focus-visible {
-  border-color: var(--meta-starlight);
-  background: var(--meta-panel-strong);
-  color: var(--meta-silver-strong);
-  box-shadow: 0 0 14px var(--meta-glow);
-}
-
 /* Hero text over the night ground reads in the moonlight silver family. */
 #settings-screen .settings-screen-hero-copy h2 {
   color: var(--meta-silver-strong);
@@ -71,10 +54,6 @@
   display: grid;
   justify-items: end;
   align-self: start;
-}
-
-.settings-screen-hero-actions .academy-map-action-button {
-  min-width: 148px;
 }
 
 /* Master-detail: a fixed category-nav column plus the selected category's panel. Only one panel is
@@ -266,4 +245,3 @@
   width: 100%;
   max-width: 420px;
 }
-

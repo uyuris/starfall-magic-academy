@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
-import path from 'node:path';
+
+import { runInSettingsFileQueue, writeSettingsFile } from './settingsFileStore.mjs';
 
 // Conversation popup display preferences (client-side reveal pacing) are persisted server-side, the same
 // way LM Studio settings are, so they survive across revisits in both the browser shell and Electron. The
@@ -61,10 +62,11 @@ async function readConversationPopupSettings(settingsPath) {
   return normalizeStoredShape(parsed);
 }
 
-async function persistConversationPopupSettings(settingsPath, settings) {
-  await fs.mkdir(path.dirname(settingsPath), { recursive: true });
-  await fs.writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
-  return settings;
+function saveConversationPopupSettings(settingsPath, settings) {
+  return runInSettingsFileQueue(settingsPath, async () => {
+    await writeSettingsFile(settingsPath, settings);
+    return settings;
+  });
 }
 
 function resolveSettingsPath(context) {
@@ -72,11 +74,8 @@ function resolveSettingsPath(context) {
   return context.conversationPopupSettingsPath;
 }
 
-// The backend-originated landing screen for an academy-map character conversation. Routing is the official
-// mode, so this is fixed to the daytime conversation screen: a new conversation never lands on the legacy
-// conversation-session screen (whose render code stays only for saves whose current_screen was persisted as
-// legacy). Used by the graduation ending setup so its startEventFlagInteraction screen arg and its transition
-// next_screen match where the frontend lands.
+// The backend-originated landing screen for an academy-map character conversation: the daytime conversation screen.
+// The graduation ending setup answers it as the transition's next_screen.
 export function resolveAcademyConversationLandingScreen() {
   return 'conversation-day';
 }
@@ -100,7 +99,7 @@ export async function handleConversationPopupSettingsApi({ req, res, url, contex
     const body = await readBody(req);
     try {
       const update = validateConversationPopupUpdate(body);
-      const saved = await persistConversationPopupSettings(settingsPath, update);
+      const saved = await saveConversationPopupSettings(settingsPath, update);
       sendJson(res, saved);
     } catch (error) {
       // Validation rejects carry an explicit 400; an fs-origin persist failure (EACCES etc.) has no
