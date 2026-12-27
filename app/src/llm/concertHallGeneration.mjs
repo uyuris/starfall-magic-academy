@@ -4,10 +4,13 @@
 // unset = server default), with a machine step in between:
 //   S1 materials  — buildMaterialsPrompt: pick 0..3 material ids from the player's closed candidate set
 //                   and 1..3 motif words for the free-text wish; one remark to the player.
-//   S2 direction  — buildDirectionPrompt: one id per authored axis (direction / subject / motif
-//                   category); one remark.
+//                   The key and the instruments are not settled yet, so the remark names neither.
+//   S2 direction  — buildDirectionPrompt: the mood the piece starts in and the mood it arrives at (the
+//                   same id when the wish does not move), a subject, a motif category, and the
+//                   instrument the wish names (null for none); one remark.
 //   S3 guidance   — resolveConcertHallGuidance: no LLM. The 2..4 guidance lines for this piece are
-//                   looked up from the authored guidance catalog by the three ids.
+//                   looked up from the authored guidance catalog by those ids, and the instruments and
+//                   the accompaniment style of each half are settled.
 //   S4 skeleton   — buildSkeletonPrompt: key / mode / tempo / meter and 2..4 sections, each with bars,
 //                   one chord per bar and a character line. The only prompt that carries the short
 //                   theory preamble (CONCERT_HALL_THEORY_PREAMBLE); the guidance lines are the main body.
@@ -49,7 +52,10 @@ import { validateConcertHallInspiration } from '../concertHallPieces.mjs';
 import {
   CONCERT_HALL_ACCOMPANIMENT_STYLES,
   CONCERT_HALL_BEAT_GRID,
+  CONCERT_HALL_DIRECTION_FIELDS,
   CONCERT_HALL_GUIDANCE_LINES_RANGE,
+  CONCERT_HALL_INSTRUMENTS,
+  CONCERT_HALL_INSTRUMENT_LABELS,
   CONCERT_HALL_KEYS,
   CONCERT_HALL_MATERIALS_MAX,
   CONCERT_HALL_METERS,
@@ -64,6 +70,7 @@ import {
   concertHallMeterInfo,
   concertHallNotesOverlap,
   concertHallOnBeatGrid,
+  concertHallSectionPhase,
   parseConcertHallChord,
   resolveConcertHallGuidance,
   validateConcertHallScore,
@@ -280,7 +287,8 @@ ${lines}
 やること:
 - ${wish.noun}の気分に響き合う材料を候補から 0〜${CONCERT_HALL_MATERIALS_MAX} 個選び、その id を materials に並べる（同じ id を重ねない。${wish.noun}と無関係なら選ばなくてよい）。
 - ${wish.noun}から曲のモチーフになる言葉（情景・動き・質感を表す短い語）を ${motifMin}〜${motifMax} 個、motif_words に日本語で書く。
-- remark に、楽師として主人公へ一言だけ（1 文・40 字以内・改行なし・鉤括弧なし）語りかける。
+- remark に、楽師として主人公へ一言だけ（1 文・40 字以内・改行なし・鉤括弧なし）語りかける。${wish.noun}や材料から掬い上げた情景と、モチーフの手ざわりだけを語る。
+- 調・旋法・転調・楽器は後の段で決まる。${wish.noun}に希望が書かれていても、remark では触れない。楽器の名もその部分の名も出さない。
 ${voiceRule(voice)}
 
 JSON だけを返す。`;
@@ -323,11 +331,14 @@ export const CONCERT_HALL_DIRECTION_RESPONSE_FORMAT = {
       type: 'object',
       properties: {
         direction_id: { type: 'string' },
+        arrival_direction_id: { type: 'string' },
         subject_id: { type: 'string' },
         motif_category_id: { type: 'string' },
+        instrument: { type: ['string', 'null'] },
         remark: { type: 'string' }
       },
-      required: ['direction_id', 'subject_id', 'motif_category_id', 'remark']
+      required: ['direction_id', 'arrival_direction_id', 'subject_id', 'motif_category_id', 'instrument', 'remark'],
+      additionalProperties: false
     }
   }
 };
@@ -352,7 +363,7 @@ export function buildDirectionPrompt({ freeText, inspiration, materials, candida
   const voice = requirePerformer(performer);
   const checkedAxes = requireAxes(axes);
   const materialLines = selectedMaterialLines(materials, candidates);
-  return `${performerHeader(voice, `主人公の${wish.noun}に合わせて一曲を組み立てている。いま、曲の方向・題材・モチーフの分類を一つずつ決める。`)}
+  return `${performerHeader(voice, `主人公の${wish.noun}に合わせて一曲を組み立てている。いま、曲の始まりと行き着く先の方向・題材・モチーフの分類・楽器を決める。`)}
 
 ${wishBlock(wish)}
 
@@ -361,7 +372,7 @@ ${materialLines}
 
 モチーフの言葉: ${materials.motif_words.join('、')}
 
-方向（direction_id はこの一覧の id から 1 つ。一覧に無い id を作らない。徴候は、${wish.noun}にその気配があればその方向を選ぶ手がかり）:
+方向（direction_id と arrival_direction_id は、それぞれこの一覧の id から 1 つ。一覧に無い id を作らない。徴候は、${wish.noun}にその気配があればその方向を選ぶ手がかり）:
 ${axisLines(checkedAxes.directions)}
 
 題材（subject_id はこの一覧の id から 1 つ）:
@@ -370,27 +381,32 @@ ${axisLines(checkedAxes.subjects)}
 モチーフの分類（motif_category_id はこの一覧の id から 1 つ）:
 ${axisLines(checkedAxes.motif_categories)}
 
+楽器（instrument はこの一覧の id から 1 つか null）:
+${CONCERT_HALL_INSTRUMENTS.map((id) => `- ${id}: ${CONCERT_HALL_INSTRUMENT_LABELS[id]}`).join('\n')}
+
 やること:
-- ${wish.noun}の気分と材料に最も合う方向・題材・モチーフ分類を 1 つずつ選ぶ。${wish.noun}の気分と食い違う方向を選ばない。
-- remark に、楽師として「こういう曲にしよう」と主人公へ一言（1 文・50 字以内・改行なし・鉤括弧なし）。
+- direction_id に曲の始まりの気分、arrival_direction_id に曲の終わりで行き着く気分を選ぶ。${wish.noun}の気分と食い違う方向を選ばない。
+  - ${wish.noun}のなかで、気持ちが初めと終わりで別のものへ変わっていくと書かれているとき: 初めの気持ち（沈み・迷い・緊張など）だけを見て direction_id を選び、終わりの気持ちだけを見て arrival_direction_id を選ぶ。終わりの気持ちを direction_id に先取りしない。心細さ・不安・落ち込みは暗い気持ちとして扱い、寂しさや張りつめた重さを持つ方向を選ぶ。静かで心地よい方向は、始まりの気持ちが安らいでいるときだけ選ぶ。
+  - 変わっていくと書かれていないとき: 曲全体の気分に最も合う方向を 1 つ選び、両方の欄に同じ id を書く。似た気分の言葉が並んでいるだけなら、変わっていく願いとしては扱わない。場面や題材から先の展開を想像して、書かれていない移り変わりを足さない。
+- ${wish.noun}と材料に最も合う題材とモチーフ分類を 1 つずつ選ぶ。
+- instrument には、この曲で鳴らしてほしい楽器として${wish.noun}に明示されたものの id を書く（ヴァイオリンやチェロは strings）。明示が無いとき、または一覧に無い楽器のときは null。気分や情景から楽器を推測しない。
+- remark に、楽師として、どんな気持ちの曲にするかを主人公へ一言（1 文・50 字以内・改行なし・鉤括弧なし）。調・旋法・転調は次の段で決まるので触れない。楽器の名は、instrument に id を書いたときのその楽器だけを出してよい。
 ${voiceRule(voice)}
 
 JSON だけを返す。`;
 }
 
-const DIRECTION_FIELDS = [
-  { field: 'direction_id', axis: 'directions' },
-  { field: 'subject_id', axis: 'subjects' },
-  { field: 'motif_category_id', axis: 'motif_categories' }
-];
+const DIRECTION_KEYS = CONCERT_HALL_DIRECTION_RESPONSE_FORMAT.json_schema.schema.required;
 
 export function validateDirection(value, { axes }) {
   const checkedAxes = requireAxes(axes);
   if (!isObject(value)) return ['shape:not-object'];
   const violations = [];
-  for (const { field, axis } of DIRECTION_FIELDS) {
+  for (const key of Object.keys(value)) if (!DIRECTION_KEYS.includes(key)) violations.push(`shape:${key}`);
+  for (const { field, axis } of CONCERT_HALL_DIRECTION_FIELDS) {
     if (!checkedAxes[axis].some((entry) => entry.id === value[field])) violations.push(`unknown-id:${field}:${value[field]}`);
   }
+  if (value.instrument !== null && !CONCERT_HALL_INSTRUMENTS.includes(value.instrument)) violations.push(`unknown-id:instrument:${value.instrument}`);
   violations.push(...validateRemark(value.remark));
   return violations;
 }
@@ -439,12 +455,43 @@ function guidanceBlock(lines) {
 ${lines.map((line) => `- ${line}`).join('\n')}`;
 }
 
+// The settled S2 result as S4 and S5 read it: `ids` and `labels` per axis field, `instruments` per part.
+function requireSettledDirection(direction) {
+  if (!isObject(direction?.labels) || !isObject(direction?.ids) || !isObject(direction?.instruments)) {
+    throw new Error('concert hall generation direction must carry ids, labels and instruments');
+  }
+  return { ...direction, moves: direction.ids.direction_id !== direction.ids.arrival_direction_id };
+}
+
+function directionLines({ ids, labels, moves }) {
+  if (!moves) return `- 方向: ${labels.direction_id}（${ids.direction_id}）`;
+  return `- 始まりの方向: ${labels.direction_id}（${ids.direction_id}）
+- 行き着く先の方向: ${labels.arrival_direction_id}（${ids.arrival_direction_id}）`;
+}
+
+function instrumentLine({ instruments }) {
+  const label = (role) => CONCERT_HALL_INSTRUMENT_LABELS[instruments[role]];
+  return `- 楽器: 旋律は${label('melody')}、伴奏は${label('accompaniment')}、低音は${label('bass')}`;
+}
+
+// How the sections share a moving piece out between the two directions (concertHallSectionPhase); empty when it does not move.
+function skeletonArcBlock({ labels, moves }) {
+  if (!moves) return '';
+  return `
+節ごとの役割（気持ちの移り変わり）:
+- 前半の節（2 節か 3 節の曲では第 1 節、4 節の曲では第 1 節と第 2 節）: 「${labels.direction_id}（始まり）」の指南の旋法と進行で書く。第 1 節の最初の和音は、始まりの方向の旋法の主和音にする。
+- 後半の節: 「${labels.arrival_direction_id}（行き着く先）」の指南の旋法と進行で書く。最後の節で、key と mode の響きへ届かせる。
+- key と mode は曲が行き着く先の響きを表す欄。始まりの方向の旋法が mode と違うときは、前半の節を、key と同じ主音のその旋法か、調号を共有する平行調の和音で書く。
+- 最初の節と最後の節に、同じ進行を使わない。
+`;
+}
+
 export function buildSkeletonPrompt({ freeText, inspiration, materials, direction, guidance, performer }) {
   const wish = requireWish({ freeText, inspiration });
   const voice = requirePerformer(performer);
   const lines = requireGuidanceLines(guidance);
   if (!Array.isArray(materials?.motif_words)) throw new Error('concert hall generation materials must be a validated S1 result');
-  if (!isObject(direction?.labels) || !isObject(direction?.ids)) throw new Error('concert hall generation direction must carry ids and labels');
+  const settled = requireSettledDirection(direction);
   const guidanceBytes = Buffer.byteLength(lines.join('\n'), 'utf8');
   const preambleBytes = Buffer.byteLength(CONCERT_HALL_THEORY_PREAMBLE, 'utf8');
   if (preambleBytes >= guidanceBytes) {
@@ -458,21 +505,22 @@ ${wishBlock(wish)}
 
 決まっていること:
 - モチーフの言葉: ${materials.motif_words.join('、')}
-- 方向: ${direction.labels.direction_id}（${direction.ids.direction_id}）
-- 題材: ${direction.labels.subject_id}（${direction.ids.subject_id}）
-- モチーフの分類: ${direction.labels.motif_category_id}（${direction.ids.motif_category_id}）
+${directionLines(settled)}
+- 題材: ${settled.labels.subject_id}（${settled.ids.subject_id}）
+- モチーフの分類: ${settled.labels.motif_category_id}（${settled.ids.motif_category_id}）
+${instrumentLine(settled)}
 
 ${guidanceBlock(lines)}
-
+${skeletonArcBlock(settled)}
 ${CONCERT_HALL_THEORY_PREAMBLE}
 
 出力の各欄:
 - title: 曲の題（日本語・20 字以内・鉤括弧なし）。
-- key: ${CONCERT_HALL_KEYS.join(', ')} のいずれか（主音）。
-- mode: ${CONCERT_HALL_MODES.join(', ')} のいずれか。指南の方向に合うものを選ぶ。
+- key: ${CONCERT_HALL_KEYS.join(', ')} のいずれか。主音の名だけを書く。短調でも m を付けず、長調か短調かは mode に書く。
+- mode: ${CONCERT_HALL_MODES.join(', ')} のいずれか。${settled.moves ? '行き着く先の方向の指南にある旋法から選ぶ。' : '指南の方向に合うものを選ぶ。'}
 - tempo: ${CONCERT_HALL_TEMPO_RANGE[0]}〜${CONCERT_HALL_TEMPO_RANGE[1]} の整数（1 分あたりの拍数。拍の単位は拍子記号の分母の音価）。指南の速度の帯に収める。
 - meter: ${CONCERT_HALL_METERS.join(', ')} のいずれか。
-- sections: ${sectionMin}〜${sectionMax} 個の節。各節は name（日本語の短い名）、bars（${barsMin}〜${barsMax} の整数）、chords（小節ごとに 1 つ、bars と同じ個数のコード記号の配列。1 小節 1 コード）、character（その節の性格を 1 文で）。
+- sections: ${sectionMin}〜${sectionMax} 個の節。各節は name（日本語の短い名）、bars（${barsMin}〜${barsMax} の整数）、chords（小節ごとに 1 つ、bars と同じ個数のコード記号の配列。1 小節 1 コード）、character（その節の性格を、情景と気持ちの言葉で 1 文。主人公が読む文なので、調・旋法・和音の名は書かない）。
 ${CONCERT_HALL_CHORD_GRAMMAR_TEXT}
 
 同じ${wish.noun}でも毎回違う曲になるように、調・速度・進行は指南の帯の中で自由に選ぶ。JSON だけを返す。`;
@@ -480,19 +528,38 @@ ${CONCERT_HALL_CHORD_GRAMMAR_TEXT}
 
 // ---------- S5 section notes ----------
 
-const NOTE_SCHEMA = {
-  type: 'array',
-  items: {
-    type: 'object',
-    properties: {
-      pitch: { type: 'string' },
-      start_beat: { type: 'number' },
-      duration_beats: { type: 'number' },
-      velocity: { type: 'integer' }
-    },
-    required: ['pitch', 'start_beat', 'duration_beats']
+// Every spelling of the pitch grammar that sits inside a role's range — the names the gate accepts.
+function pitchNamesInRange({ lo, hi }) {
+  const names = [];
+  for (let octave = Math.floor(lo / 12) - 2; octave <= Math.floor(hi / 12); octave += 1) {
+    for (const letter of Object.keys(PITCH_CLASS)) {
+      for (const sign of ['', '#', 'b']) {
+        const name = `${letter}${sign}${octave}`;
+        const midi = concertHallPitchToMidi(name);
+        if (midi >= lo && midi <= hi) names.push(name);
+      }
+    }
   }
-};
+  return names;
+}
+
+// The pitch names are closed in the schema: the model reads the octave numbers loosely and, asked for a falling or
+// a soaring line, writes the same out-of-range note on every retry of the same prompt.
+function noteSchema(role) {
+  return {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: {
+        pitch: { type: 'string', enum: pitchNamesInRange(CONCERT_HALL_RANGES[role]) },
+        start_beat: { type: 'number' },
+        duration_beats: { type: 'number' },
+        velocity: { type: 'integer' }
+      },
+      required: ['pitch', 'start_beat', 'duration_beats']
+    }
+  };
+}
 
 export const CONCERT_HALL_SECTION_RESPONSE_FORMAT = {
   type: 'json_schema',
@@ -500,7 +567,7 @@ export const CONCERT_HALL_SECTION_RESPONSE_FORMAT = {
     name: 'concert_hall_section_notes',
     schema: {
       type: 'object',
-      properties: { melody: NOTE_SCHEMA, counter: NOTE_SCHEMA },
+      properties: { melody: noteSchema('melody'), counter: noteSchema('counter') },
       required: ['melody', 'counter']
     }
   }
@@ -518,8 +585,20 @@ function requireSkeleton(skeleton) {
   return skeleton;
 }
 
-export function buildSectionPrompt({ skeleton, sectionIndex, guidance, performer }) {
+// Which of the two directions the section being written follows; empty when the piece does not move.
+function sectionArcLine({ labels, moves }, { sectionIndex, count }) {
+  if (!moves) return '';
+  if (concertHallSectionPhase(sectionIndex, count) === 'opening') {
+    return `
+- この節の役割: 前半の節。「${labels.direction_id}（始まり）」の指南に従う。上の調・旋法は曲が行き着く先の響きなので、この節の音は小節ごとのコードに合わせる。`;
+  }
+  return `
+- この節の役割: 後半の節。「${labels.arrival_direction_id}（行き着く先）」の指南に従う。`;
+}
+
+export function buildSectionPrompt({ skeleton, sectionIndex, direction, guidance, performer }) {
   const voice = requirePerformer(performer);
+  const settled = requireSettledDirection(direction);
   const lines = requireGuidanceLines(guidance);
   requireSkeleton(skeleton);
   if (!Number.isInteger(sectionIndex) || sectionIndex < 0 || sectionIndex >= skeleton.sections.length) {
@@ -539,14 +618,14 @@ export function buildSectionPrompt({ skeleton, sectionIndex, guidance, performer
 
 いま書く節: ${sectionIndex + 1}. ${section.name}（${section.bars} 小節・合計 ${total} 拍）
 - 小節ごとのコード: ${section.chords.map((chord, index) => `${index + 1}:${chord}`).join(' ')}
-- この節の性格: ${section.character}
+- この節の性格: ${section.character}${sectionArcLine(settled, { sectionIndex, count: skeleton.sections.length })}
 
 ${guidanceBlock(lines)}
 
 ${CONCERT_HALL_TOKEN_GRAMMAR_TEXT}
 
 声部は melody だけを書く（counter は任意）:
-- melody（旋律・音域 ${CONCERT_HALL_RANGES.melody.text}）: 単旋律。音が重ならないように順に並べ、節の最後の音の終わりが合計拍数 ${total} にちょうど一致する。
+- melody（旋律・音域 ${CONCERT_HALL_RANGES.melody.text}）: 単旋律。音が重ならないように順に並べ、節の最後の音の終わりが合計拍数 ${total} にちょうど一致する。指南に低い音域や高い音域とあっても、この範囲の中の低め・高めで書く。下行や上行の途中で範囲の端に近づいたら、向きを変える。
 - counter（対旋律・音域 ${CONCERT_HALL_RANGES.counter.text}・任意）: 書くなら単旋律で、最後の音の終わりが ${total} に一致する。書かないなら空の配列。
 伴奏と低音は書かない（小節ごとのコードから機械が付ける）。
 
@@ -656,7 +735,8 @@ function bassMidiFor(chord) {
   return midi;
 }
 
-// Voices accompaniment and bass for the whole piece from the skeleton chords, in absolute beats.
+// Voices accompaniment and bass for the whole piece from the skeleton chords, in absolute beats. Each section
+// takes the style of its half (guidance.accompaniments.opening / .arrival by concertHallSectionPhase).
 //   block:    each bar split in two; the chord tones in closed position (C3–G5) on both halves, the
 //             bass root on the first half and its fifth on the second.
 //   arpeggio: the chord tones in the order [root, 3rd, 5th, 3rd] one beat each across the bar (the
@@ -664,15 +744,17 @@ function bassMidiFor(chord) {
 // A slash chord puts the slash note in the bass.
 export function machineAccompaniment({ skeleton, guidance }) {
   requireSkeleton(skeleton);
-  if (!isObject(guidance) || !CONCERT_HALL_ACCOMPANIMENT_STYLES.includes(guidance.accompaniment)) {
-    throw new Error('machineAccompaniment requires guidance.accompaniment as block or arpeggio');
+  for (const phase of ['opening', 'arrival']) {
+    if (!CONCERT_HALL_ACCOMPANIMENT_STYLES.includes(guidance?.accompaniments?.[phase])) {
+      throw new Error(`machineAccompaniment requires guidance.accompaniments.${phase} as block or arpeggio`);
+    }
   }
-  const style = guidance.accompaniment;
   const { beatsPerBar } = concertHallMeterInfo(skeleton.meter);
   const accompaniment = [];
   const bass = [];
   let offset = 0;
-  for (const section of skeleton.sections) {
+  for (const [index, section] of skeleton.sections.entries()) {
+    const style = guidance.accompaniments[concertHallSectionPhase(index, skeleton.sections.length)];
     section.chords.forEach((symbol, bar) => {
       const chord = parseConcertHallChord(symbol);
       const start = offset + bar * beatsPerBar;
@@ -794,13 +876,14 @@ export async function generateConcertHallPiece({ config, fetchImpl, freeText, in
   const guidance = resolveConcertHallGuidance({ direction, axes: checkedAxes, guidanceCatalog });
   await onStage({ stage: 'guidance', payload: { lines: guidance.lines } });
 
-  const directionForPrompt = {
-    ids: { direction_id: direction.direction_id, subject_id: direction.subject_id, motif_category_id: direction.motif_category_id },
-    labels: guidance.labels
+  const settledDirection = {
+    ids: Object.fromEntries(CONCERT_HALL_DIRECTION_FIELDS.map(({ field }) => [field, direction[field]])),
+    labels: guidance.labels,
+    instruments: guidance.instruments
   };
   const skeleton = await runGatedStage({
     stage: 'skeleton', config, fetchImpl, title: '奏楽堂 骨子',
-    prompt: buildSkeletonPrompt({ freeText: text, inspiration, materials, direction: directionForPrompt, guidance: guidance.lines, performer: voice }),
+    prompt: buildSkeletonPrompt({ freeText: text, inspiration, materials, direction: settledDirection, guidance: guidance.lines, performer: voice }),
     responseFormat: CONCERT_HALL_SKELETON_RESPONSE_FORMAT,
     validate: validateSkeleton
   });
@@ -811,7 +894,7 @@ export async function generateConcertHallPiece({ config, fetchImpl, freeText, in
     const section = skeleton.sections[index];
     const notes = await runGatedStage({
       stage: 'section', index, config, fetchImpl, title: `奏楽堂 節 ${index + 1}`,
-      prompt: buildSectionPrompt({ skeleton, sectionIndex: index, guidance: guidance.lines, performer: voice }),
+      prompt: buildSectionPrompt({ skeleton, sectionIndex: index, direction: settledDirection, guidance: guidance.lines, performer: voice }),
       responseFormat: CONCERT_HALL_SECTION_RESPONSE_FORMAT,
       validate: (candidate) => validateSectionNotes(candidate, { section, meter: skeleton.meter })
     });

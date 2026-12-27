@@ -203,6 +203,11 @@
   text-shadow: 0 1px 10px color-mix(in srgb, var(--night-bg-0) 95%, transparent), 0 0 2px color-mix(in srgb, var(--night-bg-0) 90%, transparent);
 }
 
+/* 仕草だけの最後の一言: 言葉が無いので、言葉の下地も出さない。 */
+.journey-graduation-partner-line:empty {
+  display: none;
+}
+
 .journey-graduation-partner-line::before {
   content: '';
   position: absolute;

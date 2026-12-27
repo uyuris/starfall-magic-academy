@@ -67,14 +67,14 @@
     ],
     "core_leyline": [
       "core_starfall_principle",
-      "core_residue_density",
+      "core_starvein_crystal",
       "core_starfall_geography"
     ],
     "core_wildwood": [
       "core_cradle",
-      "core_residue_density"
+      "core_starvein_crystal"
     ],
-    "core_residue_density": [
+    "core_starvein_crystal": [
       "core_leyline",
       "core_inscription"
     ],
@@ -99,7 +99,7 @@
       "core_vessel_life"
     ],
     "core_inscription": [
-      "core_residue_density"
+      "core_starvein_crystal"
     ],
     "core_moon_dial": [
       "core_dream_bureau",

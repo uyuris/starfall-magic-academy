@@ -19,6 +19,8 @@ const parameterAttitudeTypes = [
   'equal_1_2_respect_1_5'
 ];
 
+const characterGenders = ['female', 'male', 'androgynous', 'nonbinary'];
+
 // What play never changes is read once per process and held by the path it came from: the authored profiles, and the
 // standee filenames their visual set manifests resolve to. updateCharacterProfileText, the one writer of an authored
 // profile, drops the character it wrote; a file edited in the repository is picked up by a restart. Play-changed
@@ -146,6 +148,13 @@ function validatedParameterAttitudeType(characterId, value) {
   return normalized;
 }
 
+function validatedGender(characterId, value) {
+  if (!characterGenders.includes(value)) {
+    throw new Error(`invalid gender for ${characterId}: ${value === undefined ? '(missing)' : JSON.stringify(value)}`);
+  }
+  return value;
+}
+
 function normalizedCharacterParameters(characterId, parameters) {
   if (!parameters || typeof parameters !== 'object') {
     throw new Error(`missing parameters for ${characterId}`);
@@ -181,6 +190,7 @@ function normalizedSelectableCharacterProfile({ existingProfile, index }) {
     }),
     prompt_description: sanitizePromptDescription(existingProfile.prompt_description, promptFallback),
     speaking_basis: speakingBasis,
+    gender: validatedGender(characterId, existingProfile.gender),
     first_person: requiredPronounField(characterId, existingProfile, 'first_person'),
     second_person: requiredPronounField(characterId, existingProfile, 'second_person'),
     parameter_attitude_type: validatedParameterAttitudeType(characterId, existingProfile.parameter_attitude_type),

@@ -35,14 +35,14 @@ async function readCharacterAffinity(api, characterId) {
   return normalizeCharacterAffinityFile(await api.readJsonIfExists(characterAffinityPath(characterId)), characterId).affinity;
 }
 
-// Resolves one ACTIVE homunculus into its buddy/companion summary: display_name + face from the surface
+// Resolves one ACTIVE homunculus into its actor summary (a buddy, a companion or a graduation partner): display_name + face from the surface
 // active entry, affinity from the actor affinity file, parameters (C-12 normalized) from the actor profile.
-// A non-active id throws — a buddy/companion target must be an active homunculus.
+// A non-active id throws — each of them must be an active homunculus.
 export async function resolveActiveHomunculusActor({ root, storage, homunculusId }) {
   const api = storageFor({ root, storage });
   const surface = await loadHomunculiSurface({ storage: api });
   const entry = surface.active.find((candidate) => candidate.homunculus_id === homunculusId);
-  if (!entry) throw new Error(`homunculus buddy/companion is not active in the atelier: ${homunculusId}`);
+  if (!entry) throw new Error(`homunculus is not active in the atelier: ${homunculusId}`);
   const profile = await api.readJson(`game_data/homunculi/${homunculusId}/profile.json`);
   return {
     homunculus_id: entry.homunculus_id,

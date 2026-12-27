@@ -683,7 +683,8 @@ body:has(#shop-screen.active) :is(.processing-toast, .economy-message-box) {
   transform: translateX(-50%) translateY(0);
 }
 
-/* 購買・採取・会話の通知（#economy-message-box・showEconomyMessage が visible を足して 1.8 秒で外す） */
+/* 購買・採取・会話の通知（#economy-message-box・showEconomyMessage が visible を足して 1.8 秒で外す。星の揺り籠で受け取った品は
+   3.4 秒） */
 .economy-message-box {
   --result-serif: var(--runtime-reading-font);
   --result-ink-dim: currentColor;

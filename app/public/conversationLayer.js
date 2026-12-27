@@ -3,18 +3,19 @@
 // 入る会話（学園の人・山林の生き物）は field、依頼は errand、研究会は study-circle、ホムンクルスは atelier、出来事は event。印の立った
 // 会話はどれも一つの形で見せ、種類ごとに違うのは地にする場所の絵と場所の名だけ。印が無い会話（卒業）では何も描かず何も押さず、
 // 製品の要素への手入れはすべて元に戻す:
-// - 地: 会話の画面に着いたら、いまの会話の舞台（app.js の読み口の conversationStage()）の絵を --cl-stage-art に置く。依頼・研究会・
-//   ホムンクルスは種類ごとに決まった場所の絵、学園の会話と出来事はいま居る舞台（出来事はイベントの場所）の横長の絵。
+// - 地: 会話の画面に着いたら、いまの会話の舞台（app.js の読み口の conversationStage()）の絵を --cl-stage-art に置く。
+//   ホムンクルスは錬成室の絵、依頼・研究会はそれぞれの舞台、学園の会話と出来事はいま居る舞台（出来事はイベントの場所）の横長の絵。
+//   札の部屋から着いたときは部屋の絵（conversationArrivalArt()）で着き、舞台の絵が違えば人が現れるあいだに溶け替わる。
 //   会話の途中で場所が移ったら（app.js が stageMoves() を呼ぶ）、人を光へ溶かし、地と名を新しい場所へ置き直し、人を現す。
 //   移動を通知したターンが失敗したら（app.js が stageReturns() を呼ぶ）、地と名がいる場所と違うときだけ、同じ見せ方でいる場所へ戻す。
-//   場所が移るのはいま居る舞台を地にする会話（field・event）だけで、ほかの種類で移れば落ちる。
+//   会話の途中で場所が移るのはいま居る舞台を地にする会話（field・event）だけで、ほかの種類で移れば落ちる。
 //   行先は地図のピンの外（山林・雪の中庭）にもなり得るので、地は地図のピンではなく舞台そのものから引く。絵の無い舞台は落ちる。
 // - 舞台の名: 週の字の脇にその舞台の名を置き、押すと製品の額のボタン（#conversation-day-stage-image・この層では見えない）を押して、
 //   製品の舞台の詳細の小窓を開く。
 // - 顔: 製品が言葉ごとに描く顔（.message-face）は CSS で隠し、いちばん新しい相手の言葉の顔の絵と名を読んで、一人の人に移す。人は
 //   製品の言葉の欄（.conversation-day-chat-panel）の中へ移し、CSS が左下の隅（左の印の列のすぐ右・言葉の列の左）に立たせる。絵が
 //   替わるたびに二枚の層を透明度で溶け替える（動きを減らす設定では CSS が移ろいを消し、切り替えるだけ）。顔を押すと製品の相手の名を
-//   押す（製品の相手の小窓が開く）。顔の絵の地（人ごとの単色）は描くときに抜き（matteFace）、舞台の光を薄く乗せる（litFace）。
+//   押す（製品の相手の小窓が開く）。顔の絵の地（人ごとの単色）は描くときにマスクで抜き（mattedFace）、舞台の光を薄く乗せる（litFace）。
 //   どちらも絵ごと（光は舞台の光ごと）に一度だけ作る。相手の id を data-partner に出す（CSS が苔火の据え方に使う）。表情が替わる
 //   たびに、その顔の溶かし方（faceFade・印のある顔の一覧 conversationFaceMarks.json を引く）を data-face-fade に出す。
 // - 舞台の光: 舞台の絵の色から光の色を読み（stageLight）、人の絵に乗せ、人が現れる・消える光の色にする（--cl-light-rgb）。
@@ -185,61 +186,18 @@ export function stageLight(url) {
 stageName.addEventListener('click', () => requireNode('#conversation-day-stage-image').click());
 
 // ── 顔の絵の地を抜く ─────────────────────────────────────────────────────────────────────────────────────
-// 顔の絵は人ごとの地の上に描かれている。地の色は絵の外周から読み、描くときに抜く:
-// - 地の色: 外周の淡い縁（絵の端の数画素）を避けた内側の輪を区画に分け、揃った区画が輪に沿って続くいちばん長い連なりを地とする。
-//   地でない区画（髪や服がかかった所）は輪に沿って両隣の地の区画から補い、四辺の色から面を張る（場所ごとの地の色）。
-// - 抜く所: 輪の地の区画から地続きで、その場の地の色に近い所。顔の中の地に近い色（肌・白目）は地続きでないので抜かない。
-//   地続きは幅のある経路だけで辿る: 地に近い所を半径 MATTE_OPEN だけ削った芯の中を辿り、そこから MATTE_REACH 画素だけ地に近い所へ
-//   広げる。地と同じ色の髪や服は、輪郭の線の切れ目（芯の通らない細い隙間）でしか地とつながらないので、抜けが中へ流れ込まない。
-//   外周の淡い縁は経路に使わず、内側で抜けた所の真外と地にごく近い所だけを抜く（絵の下の縁に沿う地の帯から服の裾へ回り込まない）。髪の房の間や
-//   首の脇に閉じ込められた地は、地にごく近い色の塊のうち、広げた所がほぼ一様なもの（肌や髪の陰影は一様でない）だけを抜く。
-//   毛先と毛先のあいだの地は、口が芯の通らない細さでも外の抜けに接している袋なので、地に近い色の塊のうち、輪から地続きに抜けた所に
-//   接し、広げた所の多くが地に近いものを抜く。絵の下の縁から地続きの抜けが届く深さに触れる塊は、縁の外へ続く服とみて抜かない。
-//   はぐれた毛房と髪の本体に両端まで挟まれた地は、外の抜けに接しない細長い袋なので、広げた所の多くが地に近く、長い辺が
-//   MATTE_SLIVER_LENGTH 以上で、平均の幅（広さを長い辺で割った値）が MATTE_SLIVER_WIDTH 以下で、外の抜けから MATTE_SLIVER_GAP 画素の内に
-//   届く（はぐれた毛房は細い）ものを抜く（肌や地と同じ色の服の面は幅があり、地と同じ色の髪の筋は髪の奥にあって外の抜けから遠い）。
-// - 際: 抜けきった所に接する画素は地と輪郭の色の混ざりとみて、混ざりの割合を透明度にし、どの透ける画素も色から地の色を差し引く
-//   （地の色が細い縁として残らない）。
-// - かけら: 抜けの縁には、地のノイズ（絵の圧縮の滲み）が幅 1 画素の切れ端として残る。周り 8 画素のうち 5 以上が抜けている
-//   画素は、地から近ければ（全員・全表情の切れ端は地から 160 未満）抜き、抜いて新たにそうなった隣も同じに見る。
-//   地から遠い画素（線の芯・毛先・光の粒）は細くても残る。
-// - 体の範囲: 体の内側が地と同じ色で透けて描かれた絵は、その範囲（FACE_BODIES）の中を毛先のあいだの地としては抜かない。範囲の外と
-//   ほかの段は同じ規則で抜く。
-const MATTE_INSET = 8;
-const MATTE_DEPTH = 8;
-const MATTE_SEGMENTS = 10;
-const MATTE_UNIFORM = 10;
-const MATTE_UNIFORM_SHARE = 0.8;
-const MATTE_LINK = 10;
-const MATTE_MIN_RUN = 6;
-const MATTE_CLEAR = 12;
-const MATTE_SOLID = 30;
-const MATTE_OPEN = 3;
-const MATTE_REACH = 6;
-const MATTE_POCKET = 6;
-const MATTE_POCKET_AREA = 24;
-const MATTE_POCKET_FLAT = 0.55;
-const MATTE_BAG_NEAR = 0.6;
-const MATTE_BAG_FLOOR = MATTE_INSET + MATTE_DEPTH + MATTE_REACH;
-const MATTE_SLIVER_LENGTH = 60;
-const MATTE_SLIVER_WIDTH = 12;
-const MATTE_SLIVER_GAP = 6;
-const MATTE_EDGE_REACH = 2;
-const MATTE_FRAGMENT_CLEAR = 0.1;
-const MATTE_FRAGMENT_OPEN = 5;
-const MATTE_FRAGMENT_NEAR = 160;
+// 顔の絵は人ごとの地の上に描かれている。人物の範囲は、絵ごとに隣に置いたマスク（face_masks/<表情>.png・0 = 地、255 = 人物、
+// 間 = 際の混ざり）が持ち、描くときにそれを透明度にする。際の画素は地と輪郭の色の混ざりなので、すぐ外側の地の色を差し引く
+// （地の色が細い縁として残らない）。地の色は、際の画素ごとに、近くのマスクの外側（0 の画素）の平均を読む。範囲は半径
+// GROUND_REACH から倍に広げ、外側の画素が GROUND_PIXELS 以上入ったところで止める。
+const GROUND_REACH = 4;
+const GROUND_PIXELS = 12;
 
-// 体の範囲: visual set ごとに、絵の幅と高さに対する楕円の中心と半径。
-const FACE_BODIES = new Map([
-  // creature_004 の球の中は、地と同じ色の透けた体の内側として描かれている。
-  ['creature_004', { cx: 0.51, cy: 0.56, rx: 0.31, ry: 0.38 }],
-]);
-
-// 製品の顔の絵の URL から、その絵の体の範囲を引く（範囲を持たない絵は undefined）。
-export function faceBody(src) {
-  const match = /\/character_visual_sets\/([^/]+)\/face_emotions\//.exec(src);
+// 製品の顔の絵の URL から、その絵のマスクの URL を引く。
+function faceMaskUrl(src) {
+  const match = /^(.*\/character_visual_sets\/[^/]+)\/face_emotions\/([^/.]+)\.jpg$/.exec(src);
   if (!match) throw new Error(`conversation layer: face ${src} is not a character visual set face`);
-  return FACE_BODIES.get(match[1]);
+  return `${match[1]}/face_masks/${match[2]}.png`;
 }
 
 // 印（汗の粒・渦・驚きの線・ため息の雲など、頭の脇に描かれた気持ちの印）のある人の顔: visual set の id → 表情の一覧。頭と髪を
@@ -259,424 +217,81 @@ export async function faceFade(src) {
   return /^visual_set_\d+$/.test(set) && !marks.get(set)?.has(expression) ? 'head' : 'window';
 }
 
-function median(values) {
-  const sorted = Float64Array.from(values).sort();
-  return sorted[sorted.length >> 1];
-}
-
-function colorDistance(a, b) {
-  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-}
-
-function neighbors4(p, width, count) {
-  const x = p % width;
-  return [x > 0 ? p - 1 : -1, x < width - 1 ? p + 1 : -1, p >= width ? p - width : -1, p + width < count ? p + width : -1];
-}
-
-function neighbors8(p, width, count) {
-  const x = p % width;
-  const around = [];
-  for (let dy = -width; dy <= width; dy += width) {
-    for (let dx = -1; dx <= 1; dx += 1) {
-      if ((dx === 0 && dy === 0) || (dx < 0 && x === 0) || (dx > 0 && x === width - 1)) continue;
-      const q = p + dy + dx;
-      if (q >= 0 && q < count) around.push(q);
-    }
-  }
-  return around;
-}
-
-// 輪の区画（上・右・下・左の順に輪を一周・区画ごとの画素の位置を持つ）と地とした区画の印、地の色（地の区画の中央値）と、地の区画がその色から離れる最大。
-export function readGround(data, width, height) {
-  const sides = [
-    (t, s) => [t, MATTE_INSET + s],
-    (t, s) => [width - 1 - MATTE_INSET - s, t],
-    (t, s) => [width - 1 - t, height - 1 - MATTE_INSET - s],
-    (t, s) => [MATTE_INSET + s, height - 1 - t]
-  ];
-  const segments = [];
-  for (const [side, at] of sides.entries()) {
-    const length = (side % 2 === 0 ? width : height) - 2 * MATTE_INSET;
-    for (let k = 0; k < MATTE_SEGMENTS; k += 1) {
-      const from = MATTE_INSET + Math.floor((k * length) / MATTE_SEGMENTS);
-      const to = MATTE_INSET + Math.floor(((k + 1) * length) / MATTE_SEGMENTS);
-      const channels = [[], [], []];
-      const pixels = [];
-      for (let t = from; t < to; t += 1) {
-        for (let s = 0; s < MATTE_DEPTH; s += 1) {
-          const [x, y] = at(t, s);
-          pixels.push(y * width + x);
-          const i = (y * width + x) * 4;
-          for (let c = 0; c < 3; c += 1) channels[c].push(data[i + c]);
-        }
-      }
-      const color = channels.map(median);
-      let near = 0;
-      for (let j = 0; j < channels[0].length; j += 1) {
-        if (colorDistance([channels[0][j], channels[1][j], channels[2][j]], color) <= MATTE_UNIFORM) near += 1;
-      }
-      segments.push({ color, pixels, uniform: near / channels[0].length >= MATTE_UNIFORM_SHARE });
-    }
-  }
-  const n = segments.length;
-  const visited = new Uint8Array(n);
-  let run = [];
-  for (let start = 0; start < n; start += 1) {
-    if (visited[start] || !segments[start].uniform) continue;
-    const chain = [start];
-    visited[start] = 1;
-    for (let h = 0; h < chain.length; h += 1) {
-      for (const next of [(chain[h] + 1) % n, (chain[h] + n - 1) % n]) {
-        if (visited[next] || !segments[next].uniform || colorDistance(segments[next].color, segments[chain[h]].color) > MATTE_LINK) continue;
-        visited[next] = 1;
-        chain.push(next);
-      }
-    }
-    if (chain.length > run.length) run = chain;
-  }
-  const inGround = new Uint8Array(n);
-  for (const index of run) inGround[index] = 1;
-  const colors = run.map((index) => segments[index].color);
-  const color = run.length ? [0, 1, 2].map((c) => median(colors.map((entry) => entry[c]))) : null;
-  const spread = run.length ? Math.max(...colors.map((entry) => colorDistance(entry, color))) : null;
-  return { segments, inGround, run: run.length, color, spread };
-}
-
-// 場所ごとの地の色（RGB を 3 つずつ並べた面）。地でない区画は輪に沿って両隣の地の区画から補い、四辺から Coons の面を張る。
-function groundField({ segments, inGround }, width, height) {
-  const n = segments.length;
-  const filled = segments.map((segment, index) => {
-    if (inGround[index]) return segment.color;
-    let back = 1;
-    while (!inGround[(index - back + n) % n]) back += 1;
-    let ahead = 1;
-    while (!inGround[(index + ahead) % n]) ahead += 1;
-    const a = segments[(index - back + n) % n].color;
-    const b = segments[(index + ahead) % n].color;
-    const w = back / (back + ahead);
-    return [0, 1, 2].map((c) => a[c] + (b[c] - a[c]) * w);
-  });
-  // 上は左→右・右は上→下・下は右→左・左は下→上に並んでいるので、下と左は逆に読んで、どの辺も 0..1 の位置で引く。
-  const side = (index, reversed) => {
-    const values = filled.slice(index * MATTE_SEGMENTS, (index + 1) * MATTE_SEGMENTS);
-    if (reversed) values.reverse();
-    return (u) => {
-      const p = Math.min(Math.max(u * MATTE_SEGMENTS - 0.5, 0), MATTE_SEGMENTS - 1);
-      const lo = Math.floor(p);
-      const hi = Math.min(lo + 1, MATTE_SEGMENTS - 1);
-      return [0, 1, 2].map((c) => values[lo][c] + (values[hi][c] - values[lo][c]) * (p - lo));
-    };
-  };
-  const top = side(0, false);
-  const right = side(1, false);
-  const bottom = side(2, true);
-  const left = side(3, true);
-  const corner = (a, b) => [0, 1, 2].map((c) => (a[c] + b[c]) / 2);
-  const c00 = corner(top(0), left(0));
-  const c10 = corner(top(1), right(0));
-  const c01 = corner(bottom(0), left(1));
-  const c11 = corner(bottom(1), right(1));
-  const columns = Array.from({ length: width }, (_, x) => [top(x / (width - 1)), bottom(x / (width - 1))]);
-  const field = new Float32Array(width * height * 3);
+// マスクの外側の画素の数と色の和を、左上からの累計で持つ（どの範囲の和も四つの角の差で引ける）。
+function sumGround(data, mask, width, height) {
+  const stride = width + 1;
+  const sums = new Float64Array(stride * (height + 1) * 4);
   for (let y = 0; y < height; y += 1) {
-    const v = y / (height - 1);
-    const l = left(v);
-    const r = right(v);
+    const row = [0, 0, 0, 0];
     for (let x = 0; x < width; x += 1) {
-      const u = x / (width - 1);
-      const [t, b] = columns[x];
-      const o = (y * width + x) * 3;
+      const p = (y * width + x) * 4;
+      if (mask[p] === 0) {
+        row[0] += 1;
+        for (let c = 0; c < 3; c += 1) row[c + 1] += data[p + c];
+      }
+      const to = ((y + 1) * stride + x + 1) * 4;
+      for (let c = 0; c < 4; c += 1) sums[to + c] = sums[to - stride * 4 + c] + row[c];
+    }
+  }
+  return (left, top, right, bottom, c) => sums[(bottom * stride + right) * 4 + c] - sums[(top * stride + right) * 4 + c]
+    - sums[(bottom * stride + left) * 4 + c] + sums[(top * stride + left) * 4 + c];
+}
+
+// 顔の絵（RGBA の画素・その場で書き換える）に、同じ寸法のマスク（RGBA の画素・灰色）を透明度として乗せ、際から地の色を差し引く。
+function maskFace(data, mask, width, height, src) {
+  const ground = sumGround(data, mask, width, height);
+  if (ground(0, 0, width, height, 0) < GROUND_PIXELS) throw new Error(`conversation layer: the mask of face ${src} leaves no ground`);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const p = (y * width + x) * 4;
+      const alpha = mask[p];
+      data[p + 3] = alpha;
+      if (alpha === 0 || alpha === 255) continue;
+      let reach = GROUND_REACH;
+      let window;
+      let held;
+      do {
+        window = [Math.max(x - reach, 0), Math.max(y - reach, 0), Math.min(x + reach + 1, width), Math.min(y + reach + 1, height)];
+        held = ground(...window, 0);
+        reach *= 2;
+      } while (held < GROUND_PIXELS);
       for (let c = 0; c < 3; c += 1) {
-        field[o + c] = (1 - v) * t[c] + v * b[c] + (1 - u) * l[c] + u * r[c]
-          - ((1 - u) * (1 - v) * c00[c] + u * (1 - v) * c10[c] + (1 - u) * v * c01[c] + u * v * c11[c]);
+        const g = ground(...window, c + 1) / held;
+        data[p + c] = g + ((data[p + c] - g) * 255) / alpha;
       }
     }
   }
-  return field;
 }
 
-// 顔の絵（RGBA の画素・その場で書き換える）の地を抜く。body（faceBody）の範囲の中は毛先のあいだの地として抜かない。輪に地の連なりを読めない絵は落ちる。
-export function matteFace(data, width, height, label, body) {
-  const ground = readGround(data, width, height);
-  if (ground.run < MATTE_MIN_RUN) {
-    throw new Error(`conversation layer: face ${label} has no single ground on its rim (longest run ${ground.run} of ${ground.segments.length} segments, needs ${MATTE_MIN_RUN})`);
+async function loadPicture(url, what) {
+  const image = new Image();
+  image.src = url;
+  try {
+    await image.decode();
+  } catch (error) {
+    throw new Error(`conversation layer: ${what} did not load (${url})`, { cause: error });
   }
-  const field = groundField(ground, width, height);
-  const count = width * height;
-  const distance = new Float32Array(count);
-  for (let p = 0; p < count; p += 1) {
-    distance[p] = Math.hypot(data[p * 4] - field[p * 3], data[p * 4 + 1] - field[p * 3 + 1], data[p * 4 + 2] - field[p * 3 + 2]);
-  }
-
-  // 輪から地続きの所: 地に近い所を半径 MATTE_OPEN の四角で削った芯を、輪の揃った区画から辿り、地に近い所へ MATTE_REACH 画素広げる。
-  // 外周の淡い縁（MATTE_INSET の帯）は辿らず、最後に、内側の一番近い画素が抜けているか、それ自身が地にごく近ければ抜く。
-  const near = new Uint8Array(count);
-  for (let p = 0; p < count; p += 1) near[p] = distance[p] < MATTE_SOLID ? 1 : 0;
-  // 削りは行と列に分けて見る（絵の外は地に近いとみる）。
-  const across = new Uint8Array(count);
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      let all = 1;
-      for (let d = Math.max(x - MATTE_OPEN, 0); d <= Math.min(x + MATTE_OPEN, width - 1) && all; d += 1) all = near[y * width + d];
-      across[y * width + x] = all;
-    }
-  }
-  const core = new Uint8Array(count);
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      let all = 1;
-      for (let d = Math.max(y - MATTE_OPEN, 0); d <= Math.min(y + MATTE_OPEN, height - 1) && all; d += 1) all = across[d * width + x];
-      core[y * width + x] = all;
-    }
-  }
-  const inFrame = (p) => {
-    const x = p % width;
-    const y = (p - x) / width;
-    return x < MATTE_INSET || y < MATTE_INSET || x >= width - MATTE_INSET || y >= height - MATTE_INSET;
-  };
-  const reached = new Uint8Array(count);
-  const queue = new Int32Array(count);
-  let tail = 0;
-  for (const segment of ground.segments) {
-    if (!segment.uniform) continue;
-    for (const p of segment.pixels) {
-      if (reached[p] || !core[p] || distance[p] >= MATTE_CLEAR) continue;
-      reached[p] = 1;
-      queue[tail++] = p;
-    }
-  }
-  for (let head = 0; head < tail; head += 1) {
-    for (const q of neighbors4(queue[head], width, count)) {
-      if (q < 0 || reached[q] || !core[q] || inFrame(q)) continue;
-      reached[q] = 1;
-      queue[tail++] = q;
-    }
-  }
-  let front = queue.subarray(0, tail);
-  for (let step = 0; step < MATTE_REACH && front.length; step += 1) {
-    const next = [];
-    for (const p of front) {
-      for (const q of neighbors8(p, width, count)) {
-        if (reached[q] || !near[q] || inFrame(q)) continue;
-        reached[q] = 1;
-        next.push(q);
-      }
-    }
-    front = next;
-  }
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const p = y * width + x;
-      if (!near[p] || !inFrame(p)) continue;
-      const inner = Math.min(Math.max(y, MATTE_INSET), height - 1 - MATTE_INSET) * width + Math.min(Math.max(x, MATTE_INSET), width - 1 - MATTE_INSET);
-      if (reached[inner] || distance[p] < MATTE_CLEAR) reached[p] = 1;
-    }
-  }
-
-  // 閉じ込められた地: 地にごく近い色の塊を広げ、広げた所がほぼ一様なら抜く。
-  const outside = reached.slice();
-  const stamp = new Int32Array(count);
-  let pocketId = 0;
-  let pockets = 0;
-  for (let s = 0; s < count; s += 1) {
-    if (reached[s] || stamp[s] || distance[s] >= MATTE_POCKET) continue;
-    pocketId += 1;
-    const core = [s];
-    stamp[s] = pocketId;
-    for (let h = 0; h < core.length; h += 1) {
-      for (const q of neighbors4(core[h], width, count)) {
-        if (q < 0 || reached[q] || stamp[q] === pocketId || distance[q] >= MATTE_POCKET) continue;
-        stamp[q] = pocketId;
-        core.push(q);
-      }
-    }
-    if (core.length < MATTE_POCKET_AREA) continue;
-    const region = [...core];
-    for (let h = 0; h < region.length; h += 1) {
-      for (const q of neighbors4(region[h], width, count)) {
-        if (q < 0 || reached[q] || stamp[q] === pocketId || distance[q] >= MATTE_SOLID) continue;
-        stamp[q] = pocketId;
-        region.push(q);
-      }
-    }
-    let flat = 0;
-    for (const p of region) if (distance[p] < MATTE_POCKET) flat += 1;
-    if (flat / region.length < MATTE_POCKET_FLAT) continue;
-    for (const p of region) reached[p] = 1;
-    pockets += 1;
-  }
-
-  // 毛先のあいだの地: 地に近い（MATTE_CLEAR 未満）色の塊を地に近い所（MATTE_SOLID 未満）へ広げた所は、その塊を含む MATTE_SOLID 未満の
-  // 4 近傍の塊そのものなので、塊ごとに一度だけ判定する。MATTE_BAG_NEAR 以上が地に近く、絵の下の縁から MATTE_BAG_FLOOR の内に触れず、
-  // 地に近い色の画素が輪から地続きに抜けた所に接するか、接しなくても細長く（長い辺が MATTE_SLIVER_LENGTH 以上で、広さが長い辺の
-  // MATTE_SLIVER_WIDTH 倍以下）、輪から地続きに抜けた所から MATTE_SLIVER_GAP 画素（8 近傍の歩数）の内に届くなら抜く。
-  // 抜けた所からの歩数は、閉じた細長い袋が出たときに一度だけ計測する。
-  let gap = null;
-  const reachGap = () => {
-    const steps = new Uint8Array(count).fill(MATTE_SLIVER_GAP + 1);
-    let edge = [];
-    for (let p = 0; p < count; p += 1) {
-      if (!outside[p] || inFrame(p)) continue;
-      steps[p] = 0;
-      edge.push(p);
-    }
-    for (let step = 1; step <= MATTE_SLIVER_GAP && edge.length; step += 1) {
-      const next = [];
-      for (const p of edge) {
-        for (const q of neighbors8(p, width, count)) {
-          if (steps[q] <= step) continue;
-          steps[q] = step;
-          next.push(q);
-        }
-      }
-      edge = next;
-    }
-    return steps;
-  };
-  const inBody = (p) => {
-    if (!body) return false;
-    const x = p % width;
-    const y = (p - x) / width;
-    return ((x / width - body.cx) / body.rx) ** 2 + ((y / height - body.cy) / body.ry) ** 2 <= 1;
-  };
-  const bag = new Uint8Array(count);
-  for (let s = 0; s < count; s += 1) {
-    if (reached[s] || bag[s] || distance[s] >= MATTE_CLEAR) continue;
-    const region = [s];
-    bag[s] = 1;
-    for (let h = 0; h < region.length; h += 1) {
-      for (const q of neighbors4(region[h], width, count)) {
-        if (q < 0 || reached[q] || bag[q] || distance[q] >= MATTE_SOLID) continue;
-        bag[q] = 1;
-        region.push(q);
-      }
-    }
-    let near = 0;
-    let opens = false;
-    let floor = false;
-    let left = width;
-    let right = 0;
-    let top = height;
-    let bottom = 0;
-    for (const p of region) {
-      if (distance[p] < MATTE_CLEAR) {
-        near += 1;
-        if (!opens) opens = neighbors4(p, width, count).some((q) => q >= 0 && outside[q] && !inFrame(q));
-      }
-      if (p >= (height - MATTE_BAG_FLOOR) * width) floor = true;
-      const x = p % width;
-      const y = (p - x) / width;
-      left = Math.min(left, x);
-      right = Math.max(right, x);
-      top = Math.min(top, y);
-      bottom = Math.max(bottom, y);
-    }
-    if (floor || near / region.length < MATTE_BAG_NEAR) continue;
-    const length = Math.max(right - left, bottom - top) + 1;
-    if (!opens) {
-      if (length < MATTE_SLIVER_LENGTH || region.length > MATTE_SLIVER_WIDTH * length) continue;
-      gap ??= reachGap();
-      if (!region.some((p) => gap[p] <= MATTE_SLIVER_GAP)) continue;
-    }
-    for (const p of region) if (!inBody(p)) reached[p] = 1;
-  }
-
-  const alpha = new Float32Array(count).fill(1);
-  for (let p = 0; p < count; p += 1) {
-    if (!reached[p]) continue;
-    const t = Math.min(Math.max((distance[p] - MATTE_CLEAR) / (MATTE_SOLID - MATTE_CLEAR), 0), 1);
-    alpha[p] = t * t * (3 - 2 * t);
-  }
-
-  // 際: 抜けきった画素に接する画素は、地と、その近くでいちばん地から遠い色（輪郭）の混ざりとみる。
-  const edge = new Float32Array(count).fill(-1);
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const p = y * width + x;
-      if (alpha[p] === 0) continue;
-      let touches = false;
-      for (let dy = -1; dy <= 1 && !touches; dy += 1) {
-        for (let dx = -1; dx <= 1; dx += 1) {
-          const nx = x + dx;
-          const ny = y + dy;
-          if (nx >= 0 && ny >= 0 && nx < width && ny < height && alpha[ny * width + nx] === 0) {
-            touches = true;
-            break;
-          }
-        }
-      }
-      if (!touches) continue;
-      let far = p;
-      for (let dy = -MATTE_EDGE_REACH; dy <= MATTE_EDGE_REACH; dy += 1) {
-        for (let dx = -MATTE_EDGE_REACH; dx <= MATTE_EDGE_REACH; dx += 1) {
-          const nx = x + dx;
-          const ny = y + dy;
-          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-          if (distance[ny * width + nx] > distance[far]) far = ny * width + nx;
-        }
-      }
-      let along = 0;
-      let span = 0;
-      for (let c = 0; c < 3; c += 1) {
-        const g = field[p * 3 + c];
-        along += (data[p * 4 + c] - g) * (data[far * 4 + c] - g);
-        span += (data[far * 4 + c] - g) ** 2;
-      }
-      if (span < MATTE_SOLID * MATTE_SOLID) continue;
-      edge[p] = Math.min(Math.max(along / span, 0), 1);
-    }
-  }
-  for (let p = 0; p < count; p += 1) if (edge[p] >= 0) alpha[p] = Math.min(alpha[p], edge[p]);
-
-  // かけら: 周り 8 画素のうち 5 以上が抜けている地に近い画素を抜き、抜いた所の隣を再評価する。
-  const isFragment = (p) => {
-    if (alpha[p] < MATTE_FRAGMENT_CLEAR || distance[p] >= MATTE_FRAGMENT_NEAR) return false;
-    let open = 0;
-    for (const q of neighbors8(p, width, count)) if (alpha[q] < MATTE_FRAGMENT_CLEAR) open += 1;
-    return open >= MATTE_FRAGMENT_OPEN;
-  };
-  const looked = new Int32Array(count);
-  let fragments = [];
-  for (let p = 0; p < count; p += 1) if (isFragment(p)) fragments.push(p);
-  for (let round = 1; fragments.length; round += 1) {
-    for (const p of fragments) alpha[p] = 0;
-    const next = [];
-    for (const p of fragments) {
-      for (const q of neighbors8(p, width, count)) {
-        if (looked[q] === round) continue;
-        looked[q] = round;
-        if (isFragment(q)) next.push(q);
-      }
-    }
-    fragments = next;
-  }
-
-  for (let p = 0; p < count; p += 1) {
-    const a = alpha[p];
-    if (a >= 1) continue;
-    for (let c = 0; c < 3; c += 1) {
-      const g = field[p * 3 + c];
-      data[p * 4 + c] = a > 0 ? Math.min(255, Math.max(0, g + (data[p * 4 + c] - g) / a)) : 0;
-    }
-    data[p * 4 + 3] = Math.round(a * 255);
-  }
-  return { ground: ground.color, spread: ground.spread, run: ground.run, pockets };
+  return image;
 }
 
-// 製品の顔の絵（同じ origin）を読み、地を抜いた絵の object URL にする。絵ごとに一度だけ作る。
+// 製品の顔の絵とマスク（同じ origin）を読み、地を抜いた絵の object URL にする。絵ごとに一度だけ作る。
 const mattedFaces = new Map();
 
 async function drawMatted(src) {
-  const image = new Image();
-  image.src = src;
-  await image.decode();
+  const [image, mask] = await Promise.all([loadPicture(src, `face ${src}`), loadPicture(faceMaskUrl(src), `the mask of face ${src}`)]);
+  const { naturalWidth: width, naturalHeight: height } = image;
+  if (mask.naturalWidth !== width || mask.naturalHeight !== height) {
+    throw new Error(`conversation layer: the mask of face ${src} is ${mask.naturalWidth}x${mask.naturalHeight}, the face is ${width}x${height}`);
+  }
   const canvas = document.createElement('canvas');
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
+  canvas.width = width;
+  canvas.height = height;
   const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(mask, 0, 0);
+  const alpha = context.getImageData(0, 0, width, height);
   context.drawImage(image, 0, 0);
-  const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-  matteFace(pixels.data, canvas.width, canvas.height, src, faceBody(src));
+  const pixels = context.getImageData(0, 0, width, height);
+  maskFace(pixels.data, alpha.data, width, height, src);
   context.putImageData(pixels, 0, 0);
   const blob = await new Promise((resolve, reject) => {
     canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(`conversation layer: face ${src} did not encode`))), 'image/png');
@@ -924,7 +539,7 @@ endButton.addEventListener('click', (event) => {
 // 表情は待たない。表情は人が現れてから、いつもの溶け替えで追いつく。
 const stageGround = requireNode('#conversation-day-screen .conversation-day-background');
 
-// 場所が移るのは、いま居る舞台を地にする会話の種類だけ（依頼・研究会・ホムンクルスの舞台は種類ごとに決まっている）。
+// 会話の途中で場所が移るのは、いま居る舞台を地にする会話の種類だけ（依頼・研究会の舞台は札ごと、ホムンクルスの舞台は錬成室に決まっている）。
 const STAGE_MOVING_KINDS = new Set(['field', 'event']);
 
 export async function stageMoves(locationId) {
@@ -1131,11 +746,13 @@ function followKind() {
   const active = marked && screen.classList.contains('active');
   if (active && !layerActive) {
     resetFace();
-    // 着いた場所は着いた瞬間から見える（前の会話の場所の絵から溶け替えない — 溶け替えは会話の途中の移動だけ）。
+    // 着いた瞬間の地（ふつうは会話の舞台、札の部屋からは部屋の絵）は、前の会話の場所の絵から溶け替えずにその場で見える。部屋の絵で着いたら、
+    // そこから会話の舞台の絵へ溶け替わる。
     stageGround.style.transition = 'none';
-    placeStageArt(product.conversationStage());
+    screen.style.setProperty('--cl-stage-art', `url('${product.conversationArrivalArt()}')`);
     void getComputedStyle(stageGround).backgroundImage;
     stageGround.style.removeProperty('transition');
+    placeStageArt(product.conversationStage());
     if (passageHandoff) receiveFace(passageHandoff);
     passageHandoff = null;
     followPartner();
@@ -1150,12 +767,12 @@ async function start(reading) {
   new MutationObserver(() => followKind()).observe(screen, { attributes: true, attributeFilter: ['class', 'data-conversation-kind'] });
   new MutationObserver(() => {
     if (layerActive) followPartner();
-  }).observe(stream, { childList: true });
+  }).observe(stream, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-expression'] });
   followKind();
   face.dataset.clReady = 'true';
 }
 
-// reading: app.js の読み口（region・currentLocationId・location・conversationStage・nodes・isGraduationConversation）。
+// reading: app.js の読み口（region・currentLocationId・location・conversationStage・conversationArrivalArt・nodes・isGraduationConversation）。
 export function startConversationLayer(reading) {
   start(reading).catch((error) => {
     face.dataset.clReady = 'failed';

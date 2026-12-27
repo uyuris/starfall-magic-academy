@@ -14,7 +14,6 @@ import {
   leaveSaveReads,
   refuseSaveReadsWith,
   runAfterSaveReads,
-  runOutsideSaveReads,
   runSaveRead,
   runSaveReads
 } from '../saveReadScope.mjs';
@@ -202,9 +201,6 @@ export async function runRequestSaveReads({ root }, work) {
 // requests the same one; `conversationId` is the opened conversation's id where the request already decides it.
 const generations = new Set();
 
-// The shared generations at work, each { root, name, outcome }: `outcome` is the promise every request for it gets.
-const sharedGenerations = new Set();
-
 function generationInProgressError(name) {
   const error = new Error(`the same generation is still in progress: ${name}`);
   error.statusCode = 409;
@@ -251,12 +247,11 @@ export async function runExclusiveGeneration({ save, name }, work) {
   return await generateWhile({ save, generation }, work);
 }
 
-// Lets the generations left behind under `playRoot` run on without holding anything or being joined: the player has moved
-// to another week, place or save, where the same generation may start anew.
+// Lets the generations left behind under `playRoot` run on without holding anything: the player has moved to
+// another week, place or save, where the same generation may start anew.
 export function releaseLeftGenerations({ playRoot }) {
   const areaRoot = resolveHoldRoot(playRoot);
   dropGenerations((generation) => isWithin(areaRoot, generation.root));
-  for (const shared of [...sharedGenerations]) if (isWithin(areaRoot, shared.root)) sharedGenerations.delete(shared);
 }
 
 // Refuses while a conversation is being opened on the save.
@@ -264,23 +259,6 @@ export function assertNoConversationOpening({ root }) {
   const holdRoot = resolveHoldRoot(root);
   for (const generation of generations) {
     if (generation.opensConversation && generation.root === holdRoot) throw generationInProgressError(generation.name);
-  }
-}
-
-// Runs `work` once for every request that arrives while it is running: they all get its one result or its one failure.
-// A request whose save (`save`, the one it was accepted on) was left before it got here neither starts one nor joins one.
-export async function shareGeneration({ save, name }, work) {
-  save.assertCurrent();
-  const holdRoot = resolveHoldRoot(save.root);
-  for (const shared of sharedGenerations) {
-    if (shared.root === holdRoot && shared.name === name) return await runOutsideSaveReads(() => shared.outcome);
-  }
-  const generation = { root: holdRoot, name, outcome: work() };
-  sharedGenerations.add(generation);
-  try {
-    return await generation.outcome;
-  } finally {
-    sharedGenerations.delete(generation);
   }
 }
 

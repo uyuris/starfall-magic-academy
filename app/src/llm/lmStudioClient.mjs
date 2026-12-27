@@ -676,37 +676,73 @@ function buildEmotionChoicePrompt({ profile, currentConversation = [], playerInp
   ].join('\n');
 }
 
+function requireContinuityCharacterName(conversation) {
+  const name = conversation.character_name;
+  if (typeof name !== 'string' || name.trim() === '') {
+    throw new Error('conversation record must carry a non-empty character_name for its continuity records');
+  }
+  return name;
+}
+
+// The conversation as speaker-named lines, so a person the talk mentions is never taken for one of its speakers.
+function continuityTranscriptText(conversation) {
+  const speakers = { assistant: requireContinuityCharacterName(conversation), user: '主人公', system: 'システム' };
+  return conversation.messages.map((message) => {
+    if (!Object.hasOwn(speakers, message.role)) throw new Error(`unknown conversation message role: ${message.role}`);
+    return `- ${speakers[message.role]}: ${message.content}`;
+  }).join('\n');
+}
+
 function buildContinuityUpdatePrompt({ conversation, workRecordId, finalInstruction, knownPlayerName }) {
   if (knownPlayerName !== null && (typeof knownPlayerName !== 'string' || knownPlayerName.trim() === '')) {
     throw new Error('knownPlayerName must be a non-empty string or null');
   }
   return [
     '次の会話セッションだけを根拠に、キャラクターの継続記録を1レコード作成する。',
-    '"role": "assistant"がキャラクターの発言であり、"role": "user"が主人公の発言である。記録はキャラクター目線で作成する。',
+    `会話の各発言は「- 話者名: 本文」の形式で、話者名がその発言をした本人である。「${requireContinuityCharacterName(conversation)}」の行がキャラクターの発言、「主人公」の行が主人公の発言、「システム」の行が場面の説明で、誰かの発言や予定ではない。記録はキャラクター目線で作成する。`,
     '根拠はここに示す会話セッションだけ。会話全文を出力レコードへ転載しない。',
     '',
     JSON.stringify({
       conversation_id: conversation.id,
       character_id: conversation.character_id,
-      character_name: conversation.character_name ?? null,
+      character_name: requireContinuityCharacterName(conversation),
       work_record_id: workRecordId,
       ...conversationFinalizationStageFields(conversation),
-      ...(knownPlayerName !== null ? { player_name_known_to_character: knownPlayerName } : {}),
-      messages: conversation.messages
+      ...(knownPlayerName !== null ? { player_name_known_to_character: knownPlayerName } : {})
     }, null, 2),
+    '',
+    '会話:',
+    continuityTranscriptText(conversation),
     '',
     finalInstruction
   ].join('\n');
 }
 
-const continuitySubjectRule = 'キャラクター(assistant側)の行動・発言・変容などを記載する際は、必ずキャラクター名を主語として表記し、「AI」「assistant」「キャラクター」などの役割名では書かない。主人公(User側)の行動・発言を記載する際は、会話から名前が特定できる場合は必ずその名前を使い、そうでない場合は「主人公」を主語として使用する。';
+// Who did what in the record: the character and the player are the two speakers, and the player is always 「主人公」.
+// The name the guide already holds only tells the generator whom that name in the talk means.
+function continuitySubjectRule({ conversation, knownPlayerName }) {
+  const characterName = requireContinuityCharacterName(conversation);
+  return [
+    `${characterName}の行動・発言・変容は、必ず「${characterName}」を主語として書き、「AI」「assistant」「キャラクター」などの役割名では書かない。`,
+    '主人公の行動・発言は、必ず「主人公」を主語として書く。',
+    ...(knownPlayerName !== null ? ['player_name_known_to_characterは主人公の名前であり、会話の中でその名で呼ばれている人は主人公である。'] : []),
+    `会話の中に出た${knownPlayerName !== null ? 'ほかの' : ''}人の名前は、主人公が自分の名前として名乗ったものを除き、主人公とは別の人のものである。主人公が名乗ったときは、その名前を名乗ったことを書き、主語は「主人公」のままにする。`,
+    `主人公・${characterName}・話題に出た別の人を互いに取り違えず、行動や願いはその本人を主語として書く。${characterName}が話題にした出来事を、主人公が話したことにしない。その逆にもしない。`
+  ].join('');
+}
+
+// What the texts carried into later conversations hold (memory, skill and work record, 1:1 and lounge alike): the
+// facts of the talk in plain words. A speaker's wording left in them is read back in the next conversation's prompt
+// and spoken again.
+export const continuityFactsRule = '残すのは、話題の具体的な中身(人・物・場所・作品などの名、数、理由、尋ねたことと答え)、起きた出来事、感情の動きとそのきっかけ、何をするかが決まっている約束、会話から分かる互いの間柄と呼び名である。';
+export const continuityPlainWordingRule = '書き方は、その場にいなかった人へ事実を伝える報告文とし、発言を一つずつ追わずに話題ごとにまとめる。話し手の言い回しや比喩は使わず、伝えた内容を平易な言葉に直す。しぐさ・相づち・気遣い・推し量りの言葉は、本人がどう感じたかだけを短く書く。これからの行き先や予定は、本人が発言で口にした行き先と用件だけを書く。挨拶・話し始めの声かけ・見送りのやり取りは書かない。';
 
 function buildMemoryUpdatePrompt({ conversation, workRecordId, knownPlayerName }) {
   return buildContinuityUpdatePrompt({
     conversation,
     workRecordId,
     knownPlayerName,
-    finalInstruction: `memory_recordの本文だけを平文で出力する。memory_recordの責務は、主人公との関係性変化と、その変化がどの経験・会話から生じたかを残すこと。textは最大5文。可能な限り具体的な情報を盛り込み、誰が何を言った・したか、どの場面や対象から変化が生じたかを省略しすぎない。${continuitySubjectRule}`
+    finalInstruction: `memory_recordの本文だけを平文で出力する。memory_recordの責務は、主人公との関係性変化と、その変化がどの経験・会話から生じたかを残すこと。textは最大5文。可能な限り具体的な情報を盛り込み、誰が何を言った・したか、どの場面や対象から変化が生じたかを省略しすぎない。${continuitySubjectRule({ conversation, knownPlayerName })}${continuityFactsRule}${continuityPlainWordingRule}`
   });
 }
 
@@ -724,11 +760,11 @@ function buildSkillUpdatePrompt({ conversation, workRecordId, knownPlayerName })
     conversation,
     workRecordId,
     knownPlayerName,
-    finalInstruction: `skill_recordのタイトルと本文を平文で出力する。出力形式は必ず「タイトル: ...」改行「本文: ...」だけにする。責務は、キャラクター自身の変化と、その変化がどの経験・会話から生じたかを残すこと。descriptionは必ず1文。${continuitySubjectRule}`
+    finalInstruction: `skill_recordのタイトルと本文を平文で出力する。出力形式は必ず「タイトル: ...」改行「本文: ...」だけにする。責務は、キャラクター自身の変化と、その変化がどの経験・会話から生じたかを残すこと。descriptionは必ず1文。${continuitySubjectRule({ conversation, knownPlayerName })}${continuityPlainWordingRule}`
   });
 }
 
-const workRecordInstructionBody = 'work_recordの責務は、その会話セッションで行われたやり取りを、タイトルと最大20文の本文として残すこと。タイトルは1行。summaryは最大20文。具体的な情報をすべて盛り込み、誰が何を言った・したか、どの場面・対象・判断・変化があったかを決して省略せず、漏れが一切ないよう記述する。';
+const workRecordInstructionBody = 'work_recordの責務は、その会話セッションで話した中身と起きた出来事を、タイトルと最大20文の本文として残すこと。タイトルは1行。summaryは最大20文。どの話題と出来事も落とさず、誰が何を伝えた・したか、どの場面・対象・判断・変化があったかを具体的に記述する。';
 
 function buildWorkRecordUpdatePrompt({ conversation, workRecordId, knownPlayerName }) {
   const outputShape = conversation.source_type === ROUTING_HUB_SOURCE_TYPE
@@ -738,7 +774,7 @@ function buildWorkRecordUpdatePrompt({ conversation, workRecordId, knownPlayerNa
     conversation,
     workRecordId,
     knownPlayerName,
-    finalInstruction: `work_recordのタイトルと本文を平文で出力する。${outputShape}${workRecordInstructionBody}${continuitySubjectRule}`
+    finalInstruction: `work_recordのタイトルと本文を平文で出力する。${outputShape}${workRecordInstructionBody}${continuitySubjectRule({ conversation, knownPlayerName })}${continuityFactsRule}${continuityPlainWordingRule}`
   });
 }
 
@@ -1085,8 +1121,8 @@ export function createLmStudioProviders({ config, fetchImpl, onChatDelta } = {})
   };
 }
 
-// The table-wide lounge event-flag judgment answer: one entry per candidate flag, the raising participant's id out
-// of the seated three (empty when not achieved). The finalizer re-validates every field and fails fast on shape.
+// The table-wide lounge event-flag judgment answer: one entry per raised flag (none raised is an empty array), each with
+// the raising participant's id out of the seated three. The finalizer re-validates every field and fails fast on shape.
 function loungeEventFlagJudgmentResponseFormat({ candidateFlags, participants }) {
   return {
     type: 'json_schema',
@@ -1101,11 +1137,10 @@ function loungeEventFlagJudgmentResponseFormat({ candidateFlags, participants })
               type: 'object',
               properties: {
                 flag_id: { type: 'string', enum: candidateFlags.map((flag) => flag.id) },
-                achieved: { type: 'boolean' },
-                source_character_id: { type: 'string', enum: [...participants.map((participant) => participant.character_id), ''] },
-                reason: { type: 'string' }
+                source_character_id: { type: 'string', enum: participants.map((participant) => participant.character_id) }
               },
-              required: ['flag_id', 'achieved', 'source_character_id', 'reason']
+              required: ['flag_id', 'source_character_id'],
+              additionalProperties: false
             }
           }
         },

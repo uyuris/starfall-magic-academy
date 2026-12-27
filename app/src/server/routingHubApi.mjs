@@ -262,8 +262,8 @@ async function startRoutingHub({
     // Graduation guide: the routing graduation guide is created here, at hub start, when the displayed graduation
     // week (elapsed_weeks GRADUATION_ENDING_WEEK - 1) begins. Its presence makes every continuation turn of this hub
     // conversation run the guide (top-N partner selection) instead of routing destination selection; the opening
-    // above is untouched (smalltalk, no guide context). elapsed_weeks stays at GRADUATION_ENDING_WEEK - 1 through the
-    // guide — the ending conversation is what advances it. Idempotent: a re-start with the guide already present
+    // above meets the player on the day of graduation by the week alone, with no guide context. elapsed_weeks stays at
+    // GRADUATION_ENDING_WEEK - 1 through the guide — the ending conversation is what advances it. Idempotent: a re-start with the guide already present
     // does not re-select or overwrite it. This runs after the opening writes so those writes cannot clobber it. An
     // in-flight ending (guarded above) never reaches here; a degenerate empty roster creates no guide.
     await save.commit(async () => {

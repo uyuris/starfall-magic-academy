@@ -113,7 +113,7 @@ function assertBgmBody(body) {
 
 // The mock generator walks the same five stages as the real one with deterministic, gate-clean output
 // and no LM call (the ?provider=mock affordance for tests): the first candidate material (if any), the
-// first id of every axis, the catalog guidance, a two-section C-major skeleton inside the direction's
+// first id of every axis (the piece arrives where it starts) and no wished instrument, the catalog guidance, a two-section C-major skeleton inside the direction's
 // tempo band, one melody note per beat, and the real machine voicing / score assembly.
 function mockConcertHallGenerators() {
   return {
@@ -127,8 +127,10 @@ function mockConcertHallGenerators() {
       await onStage({ stage: 'materials', payload: materials });
       const direction = {
         direction_id: axes.directions[0].id,
+        arrival_direction_id: axes.directions[0].id,
         subject_id: axes.subjects[0].id,
         motif_category_id: axes.motif_categories[0].id,
+        instrument: null,
         remark: freeText
           ? `「${freeText.slice(0, 12)}」の気分で一曲にしよう。`
           : `${inspiration.character_name}との思い出を一曲にしよう。`

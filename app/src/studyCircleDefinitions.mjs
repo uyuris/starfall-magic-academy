@@ -46,7 +46,6 @@ function validateStudyCircleDefinition(entry, index) {
 
   return {
     theme_id: themeId,
-    venue: requiredString(value.venue, `${themeId}.venue`),
     host_candidate_ids: hostCandidateIds
   };
 }

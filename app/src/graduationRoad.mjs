@@ -1,23 +1,26 @@
 // 卒業の星路の材料: 一年に出会った人（星路に並ぶ星）と、卒業の相手の最後の一言。どちらも保存の記録から読むだけで、LM は呼ばない。
-// 卒業の会話を終了するとその本文は消える（conversationPipeline の discardConversationContent）ので、frontend は終了前にこれを読む。
+// 応えるのは卒業の会話が進行中の間だけなので、frontend は会話を終了する前にこれを読む。
 //
 // 人と星:
 // - 表示候補は、終了した会話が一つでもある人（affinity.json の finalizedConversationIds が空でない人。贈り物だけの会話は計上しない）と、卒業の相手。
+// - 錬成室の子は、卒業の相手が錬成室の子のときに、学園の人と同じ条件で並ぶ（終了した会話のある現役の子と、相手の子）。お別れした子は並ばない。
 // - 関わりの深い順（好感度 → 会話の数 → 早く出会った順）に GRADUATION_ROAD_LIMIT 人まで選んで表示する。案内人と卒業の相手は必ず含める。
 // - 星路に並ぶのは出会った順（その人の終了した会話のいちばん早い週。同じ週なら案内人が先）。終了した会話の無い相手は卒業の会話の週。
 // - 星の明るさは、表示する人の好感度の最低〜最高を GRADUATION_ROAD_DIMMEST〜1.0 へ線形に写す（全員同じなら全員 1.0）。
 // - 寄り添う星はバディーの成立（buddy_updates の established）とスキルの登録（skills.json の self_change）の数。
 // - 終了した会話の記録は、二人の会話が logs/conversations、談話室の会話が logs/lounge にある。どちらにも無ければ 500。
-// 最後の一言: 卒業の会話の最後の assistant の発話から、仕草（丸括弧の段。製品の吹き出しの分け方と同じ）を外した台詞の段。
-// 相手の顔: 最後の一言の表情。表情を持たない発話（開幕の発話・贈り物への返事）は会話の画面と同じ neutral。通常の返事に表情が無ければ 500。
+// 最後の一言と相手の顔: graduationLastWords の readGraduationLastWords。仕草だけの一言は空の列になる（相手は言葉の無いまま星路に立つ）。壊れた記録と、言い終わりの表情の無い通常の返事は 500。
 // 栞の一言: 星路の人と卒業の相手それぞれに、そのスロットの栞（quote_bookmarks.json）から一枚（いちばん新しい週、同じ週なら後に挟んだもの）を添える。栞が無ければ null。
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createStorageApi } from './storage.mjs';
-import { finalizedConversationIds, normalizeCharacterAffinityFile } from './affinitySchema.mjs';
-import { giftReactionMessageIndex } from './conversationGift.mjs';
+import { characterAffinityPath, finalizedConversationIds, normalizeCharacterAffinityFile } from './affinitySchema.mjs';
+import { faceUrlWithExpression, readGraduationLastWords } from './graduationLastWords.mjs';
 import { QUOTE_BOOKMARKS_PATH, normalizeQuoteBookmarks, selectLatestQuoteBookmarkForCharacter } from './quoteBookmarks.mjs';
 import { publicCanonicalFaceUrl, selectableCharacterDisplaySummary } from './characterCatalog.mjs';
+import { isHomunculusIdFormat } from './companionRoster.mjs';
+import { homunculusAffinityPath, normalizeHomunculusAffinityFile } from './homunculusAffinity.mjs';
+import { loadHomunculiSurface } from './homunculusSurface.mjs';
 import { ROUTING_PERSONA_CHARACTER_ID, routingPersonaDisplayName } from './routingPersona.mjs';
 import { routingPersonaVisualSetId } from './routingPersonaVisual.mjs';
 
@@ -25,22 +28,12 @@ export const GRADUATION_ROAD_LIMIT = 10;
 export const GRADUATION_ROAD_DIMMEST = 0.35;
 const GRADUATION_EVENT_FLAG_ID = 'event.graduation_ending.ready';
 const CHARACTER_DIR_PATTERN = /^(?:lina|character_\d{3})$/;
-// 製品の吹き出しの分け方（app.js splitMessageContent）と同じ: 全角・半角の丸括弧の一続きが仕草。
-const GESTURE_PATTERN = /（[^（）]+）|\([^()]+\)/g;
 
 function graduationRoadError(message, statusCode = 409) {
   const error = new Error(`graduation road: ${message}`);
   error.statusCode = statusCode;
   error.errorCode = 'GRADUATION_ROAD_UNAVAILABLE';
   return error;
-}
-
-// 最後の一言の台詞の段（仕草を外し、残った段を空行・改行で分けたもの）。台詞が一つも残らない一言は星路に置けない。
-export function lastLineSpeech(content) {
-  if (typeof content !== 'string') throw graduationRoadError('the last line must be a string', 500);
-  const speech = content.replace(GESTURE_PATTERN, '\n').split('\n').map((line) => line.trim()).filter(Boolean);
-  if (speech.length === 0) throw graduationRoadError('the last line has no speech once the gestures are removed', 500);
-  return speech;
 }
 
 // 表示する人を選び、出会った順に並べ、明るさを付ける（純関数）。people: { character_id, first_week, affinity, conversations, companions }
@@ -81,27 +74,22 @@ async function finalizedConversationWeek({ root, readJsonIfExists, conversationI
   return lounge.week;
 }
 
-// 会話の最後の assistant の発話と、その顔の表情。
-async function readLastLine({ root, conversation }) {
-  const messages = conversation.messages ?? [];
-  const index = messages.findLastIndex((message) => message.role === 'assistant');
-  if (index === -1) throw graduationRoadError('the graduation conversation has no reply yet');
-  const { content, expression } = messages[index];
-  if (typeof expression === 'string' && expression !== '') return { content, expression };
-  const carriesNoExpression = !Object.hasOwn(messages[index], 'expression')
-    && (index === 0 || index === await giftReactionMessageIndex({ root, conversation }));
-  if (!carriesNoExpression) throw graduationRoadError('the last line carries no expression', 500);
-  return { content, expression: 'neutral' };
-}
-
 async function listCharacterIds(root) {
   const entries = await fs.readdir(path.join(createStorageApi({ root }).paths.mutableRoot, 'characters'), { withFileTypes: true });
   return entries.filter((entry) => entry.isDirectory() && CHARACTER_DIR_PATTERN.test(entry.name)).map((entry) => entry.name).sort();
 }
 
+// 人の好感度の file。錬成室の子は homunculi の下に、子の好感度の形で在る。
+async function readPersonAffinity({ root, readJsonIfExists, characterId }) {
+  if (isHomunculusIdFormat(characterId)) {
+    return normalizeHomunculusAffinityFile(await readJsonIfExists(root, homunculusAffinityPath(characterId)), characterId);
+  }
+  return normalizeCharacterAffinityFile(await readJsonIfExists(root, characterAffinityPath(characterId)), characterId);
+}
+
 // 会話の無い人（相手でない）は好感度の file だけを読んで外す（null）。
 async function readPersonRecord({ root, readJsonIfExists, characterId, partnerId }) {
-  const affinity = normalizeCharacterAffinityFile(await readJsonIfExists(root, `game_data/characters/${characterId}/affinity.json`), characterId);
+  const affinity = await readPersonAffinity({ root, readJsonIfExists, characterId });
   const finalized = finalizedConversationIds(affinity);
   if (finalized.length === 0 && characterId !== partnerId) return null;
   const weeks = [];
@@ -111,7 +99,8 @@ async function readPersonRecord({ root, readJsonIfExists, characterId, partnerId
     const buddy = await readJsonIfExists(root, `game_data/logs/buddy_updates/${conversationId}.json`);
     if (buddy?.established === true) companions += 1;
   }
-  const skillsFile = await readJsonIfExists(root, `game_data/characters/${characterId}/skills.json`);
+  const collection = isHomunculusIdFormat(characterId) ? 'homunculi' : 'characters';
+  const skillsFile = await readJsonIfExists(root, `game_data/${collection}/${characterId}/skills.json`);
   companions += (skillsFile?.skills ?? []).filter((skill) => skill.type === 'self_change').length;
   return {
     character_id: characterId,
@@ -122,15 +111,20 @@ async function readPersonRecord({ root, readJsonIfExists, characterId, partnerId
   };
 }
 
-async function displayFor({ root, authoringRoot, characterId, personaVariant, expression }) {
+async function displayFor({ root, authoringRoot, characterId, personaVariant, expression, children }) {
+  if (isHomunculusIdFormat(characterId)) {
+    const child = children.find((entry) => entry.homunculus_id === characterId);
+    if (!child) throw graduationRoadError(`the partner ${characterId} is not active in the atelier`, 500);
+    return { name: child.display_name, face_url: publicCanonicalFaceUrl(child.face_id, expression) };
+  }
   if (characterId === ROUTING_PERSONA_CHARACTER_ID) {
     return { name: routingPersonaDisplayName(personaVariant), face_url: publicCanonicalFaceUrl(routingPersonaVisualSetId(personaVariant), expression) };
   }
   // 学園の人の顔は、目録の neutral の顔（publicCanonicalFaceUrl の形）の表情を差し替えて引く。その形でない顔は落とす。
   const summary = await selectableCharacterDisplaySummary({ root, authoringRoot, characterId });
-  const neutralFace = /^(\/canonical\/character_visual_sets\/[^/]+\/face_emotions\/)neutral\.jpg$/.exec(summary.face_url);
-  if (!neutralFace) throw graduationRoadError(`the face of ${characterId} is not a canonical neutral face: ${summary.face_url}`, 500);
-  return { name: summary.display_name, face_url: `${neutralFace[1]}${expression}.jpg` };
+  const faceUrl = faceUrlWithExpression(summary.face_url, expression);
+  if (faceUrl === null) throw graduationRoadError(`the face of ${characterId} is not a canonical neutral face: ${summary.face_url}`, 500);
+  return { name: summary.display_name, face_url: faceUrl };
 }
 
 function bookmarkedLine(bookmarks, characterId) {
@@ -150,11 +144,14 @@ export async function readGraduationRoad({ root, authoringRoot, readJson, readJs
   const conversation = await readJson(root, `game_data/logs/conversations/${conversationId}.json`);
   if (conversation.discarded_after_work_record_id) throw graduationRoadError('the graduation conversation is already finalized');
   const partnerId = conversation.character_id;
-  const lastLine = await readLastLine({ root, conversation });
+  const lastWords = await readGraduationLastWords({ root, conversation, brokenRecord: (message) => graduationRoadError(message, 500) });
+  if (lastWords === null) throw graduationRoadError('the graduation conversation has no reply yet');
+  if (lastWords.expression === null) throw graduationRoadError('the last line carries no expression', 500);
   const graduationWeek = conversationWeek(conversation, conversationId);
 
   const records = [];
-  for (const characterId of await listCharacterIds(root)) {
+  const children = isHomunculusIdFormat(partnerId) ? (await loadHomunculiSurface({ root })).active : [];
+  for (const characterId of [...await listCharacterIds(root), ...children.map((child) => child.homunculus_id)]) {
     const record = await readPersonRecord({ root, readJsonIfExists, characterId, partnerId });
     if (record) records.push({ ...record, first_week: record.first_week ?? graduationWeek });
   }
@@ -166,7 +163,7 @@ export async function readGraduationRoad({ root, authoringRoot, readJson, readJs
   const bookmarks = storedBookmarks === null ? [] : normalizeQuoteBookmarks(storedBookmarks);
   const people = [];
   for (const person of lit) {
-    const display = await displayFor({ root, authoringRoot, characterId: person.character_id, personaVariant, expression: 'neutral' });
+    const display = await displayFor({ root, authoringRoot, characterId: person.character_id, personaVariant, expression: 'neutral', children });
     people.push({
       character_id: person.character_id,
       name: display.name,
@@ -178,14 +175,14 @@ export async function readGraduationRoad({ root, authoringRoot, readJson, readJs
       bookmarked_line: bookmarkedLine(bookmarks, person.character_id)
     });
   }
-  const partnerDisplay = await displayFor({ root, authoringRoot, characterId: partnerId, personaVariant, expression: lastLine.expression });
+  const partnerDisplay = await displayFor({ root, authoringRoot, characterId: partnerId, personaVariant, expression: lastWords.expression, children });
   return {
     conversation_id: conversationId,
     partner: {
       character_id: partnerId,
       name: partnerDisplay.name,
       face_url: partnerDisplay.face_url,
-      line: lastLineSpeech(lastLine.content),
+      line: lastWords.speech,
       bookmarked_line: bookmarkedLine(bookmarks, partnerId)
     },
     people

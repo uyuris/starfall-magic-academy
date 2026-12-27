@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "play_seed": "00000000000000000000000000000022",
   "current_location_id": "familiar_stables",
   "time_slot": "after_school",
   "current_screen": "interaction",

@@ -8,7 +8,7 @@
 //     performance is rolled.
 //   - Crafting never fully fails. A deterministic two-stage roll picks the quality
 //     rank (monotone in the skill score S) and then the bonus effects; the same
-//     (slot, week, recipe) always yields the same roll, so a re-roll is only
+//     (play seed, week, recipe) always yields the same roll, so a re-roll is only
 //     possible by crafting in a different week.
 //   - Naming is out of scope: name/flavor are supplied by the caller. completeCraft
 //     binds material spend and the surface append into one atomic transaction so a
@@ -20,13 +20,12 @@
 // unknown recipe, malformed week state, short costs, and empty name/flavor all fail
 // fast — there are no silent fallbacks and no env-var-tunable knobs.
 
-import path from 'node:path';
-
 import { createStorageApi } from './storage.mjs';
 import { magicParameterDefinitions } from './parameters.mjs';
 import { MATERIAL_ELEMENTS, MATERIAL_TIERS, materialItemId } from './dungeonMaterialCatalog.mjs';
 import { EQUIPMENT_QUALITIES, WEAPON_TYPES, addEquipmentInstance, findEquipmentInstance, loadEquipmentSurface, withEquipmentSurfaceLock, writeEquipmentSurface } from './equipment.mjs';
 import { consumeInventoryItems } from './economy.mjs';
+import { readPlaySeed } from './playSeed.mjs';
 import { academyWeekNumberFromElapsedWeeks } from './graduationEnding.mjs';
 
 const INVENTORY_PATH = 'game_data/player_inventory.json';
@@ -125,7 +124,7 @@ export function getCraftRecipe(recipeId) {
 
 // ----- deterministic roll -----
 
-// Park–Miller LCG seeded from a string, so a roll reproduces from (slot, week,
+// Park–Miller LCG seeded from a string, so a roll reproduces from (play seed, week,
 // recipe) without touching Math.random or the clock.
 function stringSeed(value) {
   let hash = 2166136261;
@@ -201,27 +200,19 @@ function craftSkillScore(recipe, parameters) {
   return Math.round((primary * SKILL_WEIGHT_PRIMARY + mastery * SKILL_WEIGHT_ELEMENT) / (SKILL_WEIGHT_PRIMARY + SKILL_WEIGHT_ELEMENT));
 }
 
-// ----- week / slot seed inputs -----
+// ----- week / play seed inputs -----
 
 function assertElapsedWeeks(value) {
   if (!Number.isInteger(value) || value < 0) throw new Error(`runtime_state.elapsed_weeks must be a non-negative integer for craft: ${value}`);
   return value;
 }
 
-// The save slot's stable identifier: the directory that holds the active save's
-// game_data. In routing play that is the slot id; it is fixed for the life of a save
-// and reachable purely through the storage layer that already routes to the active
-// slot. Used only as a seed input, so the roll is save-scoped, never global.
-function slotSeedIdentity(storage) {
-  return path.basename(path.dirname(storage.paths.mutableRoot));
+function seedStringFor({ playSeed, week, recipeId }) {
+  return `craft|${playSeed}|${week}|${recipeId}`;
 }
 
-function seedStringFor({ slotIdentity, week, recipeId }) {
-  return `${slotIdentity}|${week}|${recipeId}`;
-}
-
-function craftInstanceId({ slotIdentity, week, recipeId }) {
-  return `equip_${slotIdentity}_w${week}_${recipeId}`;
+function craftInstanceId({ week, recipeId }) {
+  return `equip_w${week}_${recipeId}`;
 }
 
 // ----- shared resolution -----
@@ -234,17 +225,16 @@ async function resolveCraftRoll({ storage, recipeId }) {
   ]);
   if (playerParameters === null) throw new Error('player parameters are required for craft');
   const week = assertElapsedWeeks(state?.elapsed_weeks);
-  const slotIdentity = slotSeedIdentity(storage);
+  const playSeed = readPlaySeed(state);
   const skillScore = craftSkillScore(recipe, playerParameters);
-  const roll = rollCraft({ recipe, skillScore, seedString: seedStringFor({ slotIdentity, week, recipeId: recipe.recipe_id }) });
+  const roll = rollCraft({ recipe, skillScore, seedString: seedStringFor({ playSeed, week, recipeId: recipe.recipe_id }) });
   return {
     recipe,
     week,
-    slotIdentity,
     skillScore,
     quality: roll.quality,
     bonus_effects: roll.bonus_effects,
-    instance_id: craftInstanceId({ slotIdentity, week, recipeId: recipe.recipe_id })
+    instance_id: craftInstanceId({ week, recipeId: recipe.recipe_id })
   };
 }
 
@@ -368,7 +358,7 @@ export async function completeCraft({ root, storage, recipe_id, name, flavor } =
 // target-tier recipe for the same kind/weapon_type/element — the recipe catalog stays
 // the single source of material/money cost and of the base_effects template, which the
 // reforged instance takes over. Quality is re-rolled with the craft roll at the current
-// skill score, seeded by (slot, week, instance_id, target tier); the rolled quality and
+// skill score, seeded by (play seed, week, instance_id, target tier); the rolled quality and
 // its bonus_effects replace the old ones only when strictly higher, so a reforge never
 // lowers craftsmanship. A provenance sentence naming the reforge week is appended to the
 // flavor on its own line, so repeated reforges read as a history.
@@ -381,8 +371,8 @@ function reforgeFlavorLine(week) {
   return `第${academyWeekNumberFromElapsedWeeks(week, { context: 'active_action' })}週、工房にて一段上の段階へ打ち直された。`;
 }
 
-function reforgeSeedString({ slotIdentity, week, instanceId, targetTier }) {
-  return `${slotIdentity}|${week}|${instanceId}|t${targetTier}`;
+function reforgeSeedString({ playSeed, week, instanceId, targetTier }) {
+  return `reforge|${playSeed}|${week}|${instanceId}|t${targetTier}`;
 }
 
 function reforgeTargetRecipe(instance) {
@@ -404,19 +394,19 @@ async function readReforgeInputs(storage) {
     surface,
     playerParameters,
     week: assertElapsedWeeks(state?.elapsed_weeks),
-    slotIdentity: slotSeedIdentity(storage)
+    playSeed: readPlaySeed(state)
   };
 }
 
 // Pure resolution of one instance's reforge from already-read inputs: the target recipe,
 // the skill score, the deterministic roll, and the resulting instance.
-function resolveReforgeFor(instance, { playerParameters, week, slotIdentity }) {
+function resolveReforgeFor(instance, { playerParameters, week, playSeed }) {
   const recipe = reforgeTargetRecipe(instance);
   const skillScore = craftSkillScore(recipe, playerParameters);
   const roll = rollCraft({
     recipe,
     skillScore,
-    seedString: reforgeSeedString({ slotIdentity, week, instanceId: instance.instance_id, targetTier: recipe.tier })
+    seedString: reforgeSeedString({ playSeed, week, instanceId: instance.instance_id, targetTier: recipe.tier })
   });
   const improved = QUALITY_RANK.get(roll.quality) > QUALITY_RANK.get(instance.quality);
   const reforged = {

@@ -1,7 +1,10 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
+import { createRng } from './dungeon/dungeonRng.mjs';
+import { playDrawSeed, readPlaySeed } from './playSeed.mjs';
 import { createStorageApi } from './storage.mjs';
+import { academyStageName, requiredAcademyStageId } from './academyStages.mjs';
 import { ERRAND_SOURCE_TYPE } from './routingMetaContext.mjs';
 
 export const ROUTING_ACTIVE_ERRAND_STATE_KEY = 'routing_active_errand';
@@ -185,15 +188,6 @@ export async function loadErrandTypeCatalog({ root } = {}) {
 
 // ----- deterministic weekly skeleton draw -----
 
-function stableHash(value) {
-  let hash = 2166136261;
-  for (const char of String(value)) {
-    hash ^= char.codePointAt(0);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
-
 function weekFromState(state) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('runtime state is required');
   return nonNegativeInteger(state.elapsed_weeks, 'runtime_state.elapsed_weeks');
@@ -209,60 +203,68 @@ function validateOfferCharacter(character, index) {
   };
 }
 
-function rotatedDeterministicItems(items, { week, namespace, idFor }) {
-  const ordered = [...items].sort((a, b) => {
-    const scoreA = stableHash(`${namespace}:${idFor(a)}`);
-    const scoreB = stableHash(`${namespace}:${idFor(b)}`);
-    return scoreA - scoreB || String(idFor(a)).localeCompare(String(idFor(b)));
+// Takes `count` items a week off an endless run of cycles: each cycle holds every item once, in an order of its own
+// drawn from the save's seed, so all items come round equally often. A cycle's opening items never repeat the closing
+// ones of the cycle before it, so no item appears twice within a week or in two weeks in a row, across a cycle's end
+// too. Returns [{ item, cycle }].
+export function drawWeeklyFromCycles({ items, playSeed, salt, week, count }) {
+  const guard = 2 * positiveInteger(count, 'weekly draw count') - 1;
+  if (items.length < 3 * guard) throw new Error(`weekly draw of ${count} needs at least ${3 * guard} items: got ${items.length}`);
+  const shuffled = (cycle) => createRng(playDrawSeed({ playSeed, salt, index: cycle })).shuffle(items);
+  const orderOf = (cycle) => {
+    const order = shuffled(cycle);
+    if (cycle === 0) return order;
+    // Only the first `guard` places and the middle are exchanged, so a cycle's closing items are those of its shuffle.
+    const closing = new Set(shuffled(cycle - 1).slice(-guard));
+    let spare = guard;
+    for (let place = 0; place < guard; place += 1) {
+      if (!closing.has(order[place])) continue;
+      while (closing.has(order[spare])) spare += 1;
+      [order[place], order[spare]] = [order[spare], order[place]];
+      spare += 1;
+    }
+    return order;
+  };
+  const orders = new Map();
+  return Array.from({ length: count }, (_, offset) => {
+    const position = nonNegativeInteger(week, 'week') * count + offset;
+    const cycle = Math.floor(position / items.length);
+    if (!orders.has(cycle)) orders.set(cycle, orderOf(cycle));
+    return { item: orders.get(cycle)[position % items.length], cycle };
   });
-  const start = week % ordered.length;
-  return [...ordered.slice(start), ...ordered.slice(0, start)];
 }
 
 // Deterministic reward for a type this week: an integer inside the type's band (the band of the
-// week's reward stage), seeded by (type id, week). Same (type, week) always yields the same amount.
-export function errandRewardMoney({ band, week, typeId }) {
-  const { min, max } = band;
-  const span = max - min + 1;
-  return min + (stableHash(`routing-errand-reward:${typeId}:${nonNegativeInteger(week, 'week')}`) % span);
+// week's reward stage), drawn from the save's seed. Same (save, type, week) always yields the same amount.
+export function errandRewardMoney({ band, playSeed, week, typeId }) {
+  return createRng(playDrawSeed({ playSeed, salt: `errand-reward:${typeId}`, index: week })).int(band.min, band.max);
 }
 
-// Draws the deterministic skeleton for the week: three distinct types, a band-bounded
-// reward per offer (the week's reward stage picks the band set), and a unique selectable client per offer. No LLM, no prose — this
-// is the economy-bearing part the design keeps out of the model's hands. Returns
+// Draws the deterministic skeleton for the week from the save's seed: three distinct types (none of them last
+// week's), a band-bounded reward per offer (the week's reward stage picks the band set), and a unique selectable
+// client per offer. No LLM, no prose — this is the economy-bearing part the design keeps out of the model's hands. Returns
 // { week, skeletons: [{ type_id, category, name, reward_band, condition_text, reward_money, client_character_id }] }.
 export function drawWeeklyErrandSkeletons({ state, catalog, characters }) {
   const week = weekFromState(state);
+  const playSeed = readPlaySeed(state);
   const { reward_bands: stagedBands, types } = validateErrandTypeCatalog(catalog);
   const bands = stagedBands[routingRewardStage(week)];
   if (!Array.isArray(characters)) throw new Error('selectable characters must be an array');
   const normalizedCharacters = characters.map(validateOfferCharacter);
   if (normalizedCharacters.length < 3) throw new Error('at least three selectable characters are required for errand offers');
 
-  const selectedTypes = rotatedDeterministicItems(types, {
-    week,
-    namespace: 'routing-errand-type',
-    idFor: (type) => type.id
-  }).slice(0, 3);
+  const selectedTypes = drawWeeklyFromCycles({ items: types, playSeed, salt: 'errand-type', week, count: 3 });
+  const clients = createRng(playDrawSeed({ playSeed, salt: 'errand-client', index: week })).shuffle(normalizedCharacters);
 
-  const usedCharacterIds = new Set();
-  const skeletons = selectedTypes.map((type, index) => {
-    const characterOrder = rotatedDeterministicItems(normalizedCharacters, {
-      week: week + index * 17 + stableHash(type.id),
-      namespace: `routing-errand-client:${type.id}`,
-      idFor: (character) => character.character_id
-    });
-    const client = characterOrder.find((character) => !usedCharacterIds.has(character.character_id));
-    if (!client) throw new Error('unable to assign unique errand clients');
-    usedCharacterIds.add(client.character_id);
+  const skeletons = selectedTypes.map(({ item: type }, index) => {
     return {
       type_id: type.id,
       category: type.category,
       name: type.name,
       reward_band: type.reward_band,
       condition_text: type.condition_text,
-      reward_money: errandRewardMoney({ band: bands[type.reward_band], week, typeId: type.id }),
-      client_character_id: client.character_id
+      reward_money: errandRewardMoney({ band: bands[type.reward_band], playSeed, week, typeId: type.id }),
+      client_character_id: clients[index].character_id
     };
   });
 
@@ -281,6 +283,7 @@ function validatePersistedErrandOffer(value, index) {
     title: requiredString(value.title, `weekly errand offer[${index}].title`),
     situation: validateSituation(value.situation, `weekly errand offer[${index}].situation`),
     motivation: requiredString(value.motivation, `weekly errand offer[${index}].motivation`),
+    location_id: requiredAcademyStageId(value.location_id, `weekly errand offer[${index}].location_id`),
     // appeal (依頼主当人の語り) is required: an old-form persisted offer without it fails fast
     // here — there is no compat read / migration / default fill (the week regenerates on advance).
     appeal: requiredString(value.appeal, `weekly errand offer[${index}].appeal`),
@@ -332,9 +335,9 @@ export function findPersistedErrandOffer({ offers, errandId }) {
 // The public offer is the client-facing subset. The motivation and the achievement condition
 // (`condition_text`) stay internal: the motivation is the scene-injection tail, and the condition
 // is the authored judgment value the achievement check uses — neither is display text and neither
-// is shown to the player. The appeal (依頼主当人の語り) is the card's主表示; situation stays public
-// because the daytime scene detail popup (依頼) reads it as its pure-scene description — the
-// offer card itself renders neither situation nor a condition.
+// is shown to the player. The appeal (依頼主当人の語り) is the card's主表示; situation and location_id
+// are public because the conversation stands on that 舞台 and its detail popup reads the situation as
+// its pure-scene description — the offer card itself renders neither situation nor a condition.
 export function toPublicErrandOffer(offer, clientDisplayName) {
   const normalized = validatePersistedErrandOffer(offer, 0);
   return {
@@ -342,6 +345,7 @@ export function toPublicErrandOffer(offer, clientDisplayName) {
     type_id: normalized.type_id,
     title: normalized.title,
     situation: normalized.situation,
+    location_id: normalized.location_id,
     appeal: normalized.appeal,
     reward_money: normalized.reward_money,
     client_character_id: normalized.client_character_id,
@@ -374,6 +378,7 @@ export function buildActiveRoutingErrand({
     type_id: normalizedOffer.type_id,
     title: normalizedOffer.title,
     situation: normalizedOffer.situation,
+    location_id: normalizedOffer.location_id,
     prompt_tail_context: normalizedOffer.motivation,
     condition_text: normalizedOffer.condition_text,
     reward_money: normalizedOffer.reward_money,
@@ -394,6 +399,7 @@ export function validateActiveRoutingErrand(value) {
     type_id: requiredErrandId(value.type_id, 'routing active errand type_id'),
     title: requiredString(value.title, 'routing active errand title'),
     situation: validateSituation(value.situation, 'routing active errand situation'),
+    location_id: requiredAcademyStageId(value.location_id, 'routing active errand location_id'),
     prompt_tail_context: requiredString(value.prompt_tail_context, 'routing active errand prompt_tail_context'),
     condition_text: requiredString(value.condition_text, 'routing active errand condition_text'),
     reward_money: positiveInteger(value.reward_money, 'routing active errand reward_money'),
@@ -436,6 +442,8 @@ export function withActiveErrandInterrupted(state) {
 
 // source_type marks this as an errand record so the conversation record stamps the errand 舞台
 // (location_name / visible_situation) instead of the residual field location, and finalization reads it back.
+// The scene names the 舞台 only by its display name: a location_id on the record would make the conversation a field
+// one, whose stage flags are judged after it.
 //
 // The prompt_tail_context is an errand statement: a framing block (framing + title + motivation +
 // the fact that the protagonist read this errand's card and came to take it on + the client opens)
@@ -454,7 +462,7 @@ export function buildRoutingErrandSceneContext(activeErrand) {
   const errand = validateActiveRoutingErrand(activeErrand);
   return {
     source_type: ERRAND_SOURCE_TYPE,
-    location_name: '依頼',
+    location_name: academyStageName(errand.location_id),
     visible_situation: errand.situation,
     prompt_tail_context: [
       'あなたは今、目の前の主人公にひとつの依頼を持ちかけている。この会話はその依頼を相談して進めるための場である。',

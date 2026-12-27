@@ -1,4 +1,4 @@
-import { routingDestinations } from './routingDestinations.mjs';
+import { ACADEMY_MAP_DESTINATION_ID, isAcademyMapRegion, routingDestinations } from './routingDestinations.mjs';
 
 const ROUTING_DISPATCH_TARGETS = Object.freeze({
   'academy-map': 'academy-map',
@@ -32,6 +32,8 @@ function routingDispatchError(message, statusCode = 500) {
   return error;
 }
 
+// `map_region` is the academy map's side the departure was judged to open on. The destination id alone does not tell it, so
+// a dispatch built from the id has null; the hub conversation's judgment fills it in (resolveRoutingHubDispatch).
 export function resolveRoutingDestinationDispatch(destinationId) {
   const normalizedId = String(destinationId ?? '').trim();
   const destination = routingDestinations.find((item) => item.id === normalizedId);
@@ -41,6 +43,7 @@ export function resolveRoutingDestinationDispatch(destinationId) {
   return {
     destination_id: destination.id,
     destination_label: destination.label,
+    map_region: null,
     next_screen: screen,
     transition: { next_screen: screen }
   };
@@ -52,5 +55,10 @@ export function resolveRoutingHubDispatch(conversation) {
   if (!judgment || judgment.decided !== true) {
     throw routingDispatchError('routing hub conversation has no decided routing destination', 409);
   }
-  return resolveRoutingDestinationDispatch(judgment.destination_id);
+  const dispatch = resolveRoutingDestinationDispatch(judgment.destination_id);
+  if (dispatch.destination_id !== ACADEMY_MAP_DESTINATION_ID) return dispatch;
+  if (!isAcademyMapRegion(judgment.map_region)) {
+    throw routingDispatchError(`academy map departure has no judged map region: ${JSON.stringify(judgment.map_region)}`);
+  }
+  return { ...dispatch, map_region: judgment.map_region };
 }

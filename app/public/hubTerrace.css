@@ -384,7 +384,22 @@
   gap: 8px;
 }
 
-#routing-hub-screen .routing-hub-forest-thanks-tag .shelf-item-image {
+/* 手放した品の行: 品の印・品名・減った数の組と、動いた所持金の組を一行に並べ、組の途中では折り返さない。 */
+#routing-hub-screen .routing-hub-message-stream .routing-hub-item-handover .routing-hub-item-handover-tag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+}
+
+#routing-hub-screen .routing-hub-item-handover-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#routing-hub-screen .routing-hub-forest-thanks-tag .shelf-item-image,
+#routing-hub-screen .routing-hub-item-handover-tag :is(.shelf-item-image, .shelf-sigil-mark) {
   width: 28px;
   height: 28px;
   flex: 0 0 28px;
@@ -2605,17 +2620,127 @@
   height: 84px;
 }
 
+/* 籠に子がいる間: 石の台の上の決まった領域（舞台の x 1004〜1428・下端 892・高さ 132 まで）に、一段 3 体で並べる。左は受け取った品の
+   表示の右端（x 1000）、上は種と卵の一覧と芝の座の操作の下で、どれにも重ならない。段が領域を超えたら、中だけが縦に流れ、
+   段の頭ごとに止まる（どの段も、絵から名の最後の行までが一度に収まる）。右端の 14px は続きの印の場所。 */
+#routing-hub-screen .routing-hub-star-cradle-cage.is-occupied {
+  left: 1084px;
+  bottom: 8px;
+  display: block;
+  width: 424px;
+}
+
+#routing-hub-screen .routing-hub-star-cradle-caged-list {
+  --caged-fade-above: 0px;
+  --caged-fade-below: 0px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 410px;
+  max-height: 132px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+  mask-image: linear-gradient(180deg, transparent 0, #000 var(--caged-fade-above), #000 calc(100% - var(--caged-fade-below)), transparent 100%);
+}
+
+/* 続きのある端: 子が夜へ薄れ、その端の右の外に小さな山形が立つ。 */
+#routing-hub-screen .routing-hub-star-cradle-cage[data-caged-above] .routing-hub-star-cradle-caged-list {
+  --caged-fade-above: 8px;
+}
+
+#routing-hub-screen .routing-hub-star-cradle-cage[data-caged-below] .routing-hub-star-cradle-caged-list {
+  --caged-fade-below: 8px;
+}
+
+#routing-hub-screen .routing-hub-star-cradle-cage[data-caged-above]::before,
+#routing-hub-screen .routing-hub-star-cradle-cage[data-caged-below]::after {
+  content: '';
+  position: absolute;
+  right: 1px;
+  width: 9px;
+  height: 9px;
+  border: solid var(--routing-silver-strong);
+  border-width: 0 2px 2px 0;
+  filter: drop-shadow(0 0 3px var(--night-bg-0));
+  pointer-events: none;
+}
+
+#routing-hub-screen .routing-hub-star-cradle-cage[data-caged-above]::before {
+  top: 8px;
+  transform: rotate(225deg);
+}
+
+#routing-hub-screen .routing-hub-star-cradle-cage[data-caged-below]::after {
+  bottom: 8px;
+  transform: rotate(45deg);
+}
+
+/* 一体: 絵の右に操作のアイコン、その下に名。長い名は一体の幅の中で折り返す。 */
 #routing-hub-screen .routing-hub-star-cradle-caged {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  align-content: start;
+  align-items: end;
+  column-gap: 2px;
+  scroll-snap-align: start;
 }
 
 #routing-hub-screen .routing-hub-star-cradle-caged img {
-  width: 76px;
-  height: 76px;
+  width: 64px;
+  height: 64px;
   object-fit: contain;
   filter: drop-shadow(0 6px 10px var(--routing-shadow));
+}
+
+#routing-hub-screen .routing-hub-star-cradle-caged .routing-hub-star-cradle-name {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  justify-self: center;
+  max-width: 100%;
+  font-size: var(--fs-quiet);
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* 収穫と副産物で受け取った品（#economy-message-box は揺り籠の外の層）: 揺り籠が開いている間は、下の芝の名・粒・操作の下、籠の台の
+   左の石垣の上へ置く。品が増えると上へ折り返す。 */
+body:has(#routing-hub-star-cradle:not([hidden])) .economy-message-box {
+  left: 620px;
+  bottom: 6px;
+  width: max-content;
+  max-width: 760px;
+}
+
+.routing-hub-star-cradle-rewards {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 18px;
+}
+
+.routing-hub-star-cradle-reward {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-body);
+  white-space: nowrap;
+}
+
+.routing-hub-star-cradle-reward img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--night-bg-0) 90%, transparent));
+}
+
+.routing-hub-star-cradle-reward-count {
+  color: var(--terrace-word-quiet);
+  font-size: var(--fs-quiet);
 }
 
 @media (prefers-reduced-motion: reduce) {

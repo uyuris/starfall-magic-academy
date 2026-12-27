@@ -20,6 +20,7 @@
 
 import { callLmStudioChat, callLmStudioStructuredJson } from './lmStudioClient.mjs';
 import { WORLD_CANON_GUARD_CLAUSE } from './worldCanonGuard.mjs';
+import { renderSpeechSampleLines } from './speechSamples.mjs';
 
 // Target length band for the farewell speech and the hard cap that fences a runaway (実測: ~800字超で反復,
 // so the cap弾く暴走 is 1000). The target is the prompt guidance; the cap is the post-gen gate.
@@ -46,14 +47,55 @@ function requireNonEmptyString(value, label) {
   return value.trim();
 }
 
-// The origin-frame premise block shared by the persona prompt and the farewell prompt (§1/§6). Keeping it
+// A synthesized child's origin-frame premise block, shared by its persona and farewell prompts (§1/§6). Keeping it
 // verbatim in both surfaces is why the child's声 stays consistent between生成 and お別れ, and why the
 // backbone (「灯し」ではなく誕生語) never drifts.
 const ORIGIN_FRAME_LINES = (name) => [
-  `- ${name}は、星灯魔法学園の錬成室で、主人公の手によって硝子の器に残光を集めて宿された人格である。役目を終えた星の残光から一つの人格として生み出された存在で、命を無から生んだのではない。`,
+  `- ${name}は、星灯魔法学園の地下錬成室で、主人公の手によって硝子の器に星脈の微光と記憶の雫を招き入れて宿された人格である。かつて夜空を渡っていた名もなき星の記憶から一つの人格として目覚めた存在であり、命を無から造り出したのではない。`,
   `- ${name}は自分がそうして生まれたことを自覚している。目の前の主人公が自分の創り主だと知っていて、生まれたときからその人を強く慕っている。`,
   '- 居場所は錬成室で、学園の生徒ではない。'
 ];
+
+// What the farewell and epitaph prompts say about the child's history with the hero, by atelierChildOrigin: who the
+// hero is to it, where it came from, and what the parting is. An auction-adopted child existed before the hero met
+// it, so its parting is being sent off from the atelier; a synthesized child's is its light going out.
+const PARTING_FRAMES = {
+  synthesis: ({ name, speciesLabel }) => ({
+    partner: '創り主',
+    farewellPremise: `あなたは、錬成術で生み出された${speciesLabel}「${name}」本人である。いま、創り主であるあなたの主人公が、あなたとのお別れを選んだ。器の灯はこれで消え、二度と戻らない（再び宿ることはない）。あなたは最後に、創り主へ自分の言葉で別れを告げる。`,
+    originLines: ORIGIN_FRAME_LINES(name),
+    partingFacts: '灯が消えること・二度と会えないこと',
+    epitaphPremise: `あなたは、錬成室で創り主と別れた${speciesLabel}「${name}」の棚に残す銘（銘文）を一行だけ書く。`,
+    epitaphPurpose: 'この子が確かに在ったことを偲ぶ、短い一文の銘を刻む。'
+  }),
+  auction: ({ name, speciesLabel }) => ({
+    partner: '主人公',
+    farewellPremise: `あなたは、宵の競売会場で主人公に競り落とされ、錬成室に迎え入れられた${speciesLabel}「${name}」本人である。いま、主人公があなたとのお別れを選び、あなたを錬成室から送り出そうとしている。ここで離れれば、二度と会うことはない。あなたは最後に、主人公へ自分の言葉で別れを告げる。`,
+    originLines: [
+      `- ${name}は、宵の競売会場で品として競りにかけられ、主人公に競り落とされて迎え入れられた${speciesLabel}である。競売場に流れ着く前の来歴を持つ、既にひとつの人格として在った存在で、主人公が生み出したのではない。`,
+      `- ${name}は自分がそうして迎えられたことを自覚している。迎えられてからは、主人公の錬成室で共に暮らしてきた。`,
+      '- これまでの居場所は錬成室で、学園の生徒ではない。'
+    ],
+    partingFacts: '錬成室を離れること・二度と会えないこと',
+    epitaphPremise: `あなたは、宵の競売会場から主人公に迎え入れられて共に暮らし、錬成室で主人公と別れて去っていった${speciesLabel}「${name}」の棚に残す銘（銘文）を一行だけ書く。`,
+    epitaphPurpose: 'この子が確かにここで暮らしたことを偲ぶ、短い一文の銘を刻む。'
+  })
+};
+
+function partingFrame({ origin, speciesLabel, name }) {
+  if (!Object.hasOwn(PARTING_FRAMES, origin)) throw new Error(`homunculus parting origin is unknown: ${origin}`);
+  return PARTING_FRAMES[origin]({ name, speciesLabel: requireNonEmptyString(speciesLabel, 'parting species label') });
+}
+
+// The memories the child and the hero share, as the block both the farewell and the epitaph prompts carry. No memory
+// means no block.
+function sharedMemoryBlock({ heading, memories }) {
+  const memoryLines = memories
+    .map((memory) => (typeof memory === 'string' ? memory.trim() : ''))
+    .filter((memory) => memory.length > 0)
+    .map((memory) => `- ${memory}`);
+  return memoryLines.length > 0 ? ['', heading, ...memoryLines] : [];
+}
 
 // ----- prompt builders (pure) -----
 
@@ -153,38 +195,37 @@ export function buildHomunculusFaceSelectionPrompt({ name, promptDescription, ca
   ].join('\n');
 }
 
-// The farewell prompt (§6): the child本人 reframe (別れの場) + origin frame + persona (紹介文/話し方) +
+// The farewell prompt (§6): the child本人 reframe (別れの場) + origin frame (both by origin) + persona (紹介文/話し方) +
 // affinity + verbatim memories (材料) + 二人称/名前記号禁止 + 文長上限を外した「じっくり語る」指示 (target
 // 400〜600). `memories` are the verbatim memory texts (may be empty -> the block is omitted).
-export function buildHomunculusFarewellPrompt({ name, promptDescription, speakingBasis, affinity, memories }) {
+export function buildHomunculusFarewellPrompt({ name, origin, speciesLabel, promptDescription, speakingBasis, speechSamples, affinity, memories }) {
   const normalizedName = requireNonEmptyString(name, 'farewell name');
   const normalizedDescription = requireNonEmptyString(promptDescription, 'farewell prompt_description');
   const normalizedSpeakingBasis = requireNonEmptyString(speakingBasis, 'farewell speaking_basis');
   if (!Number.isInteger(affinity)) throw new Error('homunculus farewell affinity must be an integer');
   if (!Array.isArray(memories)) throw new Error('homunculus farewell memories must be an array');
-  const memoryLines = memories
-    .map((memory) => (typeof memory === 'string' ? memory.trim() : ''))
-    .filter((memory) => memory.length > 0)
-    .map((memory) => `- ${memory}`);
-  const memoryBlock = memoryLines.length > 0
-    ? ['', 'あなたと創り主が一緒に過ごした記録（材料。使う・使わないは自由）:', ...memoryLines]
-    : [];
+  const frame = partingFrame({ origin, speciesLabel, name: normalizedName });
+  const memoryBlock = sharedMemoryBlock({
+    heading: `あなたと${frame.partner}が一緒に過ごした記録（材料。使う・使わないは自由）:`,
+    memories
+  });
   return [
-    `あなたは、錬成術で生み出されたホムンクルス「${normalizedName}」本人である。いま、創り主であるあなたの主人公が、あなたとのお別れを選んだ。器の灯はこれで消え、二度と戻らない（再び宿ることはない）。あなたは最後に、創り主へ自分の言葉で別れを告げる。`,
+    frame.farewellPremise,
     '',
     'あなたの出自:',
-    ...ORIGIN_FRAME_LINES(normalizedName),
+    ...frame.originLines,
     '',
     'あなたの人物像:',
     `- 紹介文: ${normalizedDescription}`,
     `- 話し方: ${normalizedSpeakingBasis}`,
+    ...renderSpeechSampleLines({ displayName: normalizedName, speechSamples }),
     '',
-    `創り主への好感度: ${affinity}/100（数字が大きいほど深い情愛）`,
+    `${frame.partner}への好感度: ${affinity}/100（数字が大きいほど深い情愛）`,
     ...memoryBlock,
     '',
     '書き方:',
-    '- その場で創り主に直接語りかけるように、あなた自身の話し方そのままの口調で、別れの言葉を語る。別人の声にならないようにする。',
-    '- 一緒に過ごした時間を思い返し、共有した記憶に触れながら、今の想いを語る。灯が消えること・二度と会えないことを、あなたなりの受け止め方で語る。',
+    `- その場で${frame.partner}に直接語りかけるように、あなた自身の話し方そのままの口調で、別れの言葉を語る。別人の声にならないようにする。`,
+    `- 一緒に過ごした時間を思い返し、共有した記憶に触れながら、今の想いを語る。${frame.partingFacts}を、あなたなりの受け止め方で語る。`,
     '- 引用符や鉤括弧で自分の言葉を囲わず、語り全体を地の文として書く。振る舞い・仕草は丸括弧（）で書いてよい。',
     '- 主人公の名前は分からない。名前では呼ばず、あなたの口調に合う二人称で呼ぶ。名前の空欄・伏字・記号（〇〇や（名前）など）は入れない。',
     '- 実在の地名・人名・歴史、現代語・外来語、現代の器具・単位・年号は使わない。',
@@ -193,17 +234,35 @@ export function buildHomunculusFarewellPrompt({ name, promptDescription, speakin
   ].join('\n');
 }
 
-// The epitaph prompt: a single short 銘文 for the shelf, drawn from the child's人物像 + affinity. Not one of
-// the reviewed §-templates (those are the speech); this is the short nameplate line the farewell needs.
-export function buildHomunculusEpitaphPrompt({ name, promptDescription, affinity }) {
+// The epitaph prompt: a single short 銘文 for the shelf, drawn from the child's人物像 + affinity + the same
+// memories the farewell speech gets. With memories the line is carved from what happened in them, choosing what
+// best shows the child; without any, neither the block nor that instruction is present. Not one of the reviewed
+// §-templates (those are the speech); this is the short nameplate line the farewell needs.
+export function buildHomunculusEpitaphPrompt({ name, origin, speciesLabel, promptDescription, affinity, memories }) {
   const normalizedName = requireNonEmptyString(name, 'epitaph name');
   const normalizedDescription = requireNonEmptyString(promptDescription, 'epitaph prompt_description');
   if (!Number.isInteger(affinity)) throw new Error('homunculus epitaph affinity must be an integer');
+  if (!Array.isArray(memories)) throw new Error('homunculus epitaph memories must be an array');
+  const frame = partingFrame({ origin, speciesLabel, name: normalizedName });
+  const memoryBlock = sharedMemoryBlock({
+    heading: `この子と${frame.partner}が一緒に過ごした記録:`,
+    memories
+  });
+  const memoryRules = memoryBlock.length > 0
+    ? [
+      '',
+      '書き方:',
+      `- この子と${frame.partner}が実際に過ごした出来事を、上の記録の中から選んで刻む。何があったのかが読んで分かるように書く。`,
+      '- 記録の全部を詰め込まず、この子を最もよく表す出来事を選ぶ。'
+    ]
+    : [];
   return [
-    `あなたは、錬成室で創り主と別れたホムンクルス「${normalizedName}」の棚に残す銘（銘文）を一行だけ書く。`,
-    'この子が確かに在ったことを偲ぶ、短い一文の銘を刻む。',
+    frame.epitaphPremise,
+    frame.epitaphPurpose,
     `- この子の人物像: ${normalizedDescription}`,
-    `- 創り主への好感度: ${affinity}/100。`,
+    `- ${frame.partner}への好感度: ${affinity}/100。`,
+    ...memoryBlock,
+    ...memoryRules,
     `- ${HOMUNCULUS_EPITAPH_CAP}字以内の一行にする。改行を入れない。`,
     '- 鉤括弧で囲ったセリフや引用符は使わない。名前の再掲・前置き・説明はしない。',
     '- 実在の地名・人名・歴史、現代語・外来語、現代の器具・単位・年号は使わない。',
@@ -284,18 +343,19 @@ export function gateHomunculusFarewell(text) {
   return trimmed;
 }
 
-// Gates the epitaph: a non-empty single line, within the cap, no quoted dialogue. A multi-line or over-cap
-// output is not a valid one-line 銘 — a structured 503.
+// Gates the epitaph: a non-empty single line, within the cap, no 「」 or 『』. Anything else is not a valid one-line
+// 銘 — a structured 503.
 export function gateHomunculusEpitaph(text) {
   if (typeof text !== 'string' || !text.trim()) {
     throw homunculusGenerationError('homunculus epitaph generation returned empty output');
   }
-  const firstLine = text.trim().split('\n')[0].trim();
-  if (!firstLine) throw homunculusGenerationError('homunculus epitaph generation returned an empty line');
-  if (firstLine.length > HOMUNCULUS_EPITAPH_CAP) {
-    throw homunculusGenerationError(`homunculus epitaph generation exceeded the ${HOMUNCULUS_EPITAPH_CAP} character cap: got ${firstLine.length}`);
+  const epitaph = text.trim();
+  if (/[\r\n]/.test(epitaph)) throw homunculusGenerationError('homunculus epitaph generation returned more than one line');
+  if (epitaph.length > HOMUNCULUS_EPITAPH_CAP) {
+    throw homunculusGenerationError(`homunculus epitaph generation exceeded the ${HOMUNCULUS_EPITAPH_CAP} character cap: got ${epitaph.length}`);
   }
-  return assertNoQuotedDialogue(firstLine, 'epitaph');
+  if (/[「」『』]/.test(epitaph)) throw homunculusGenerationError('homunculus epitaph must not contain quotation brackets (「」『』)');
+  return epitaph;
 }
 
 // ----- orchestration -----
@@ -333,17 +393,18 @@ export async function selectHomunculusFace({ config, fetchImpl, name, promptDesc
 
 // Generates the farewell speech from the child's persona + affinity + verbatim memories. Returns the gated
 // (non-empty, within-cap) text.
-export async function generateHomunculusFarewell({ config, fetchImpl, name, promptDescription, speakingBasis, affinity, memories } = {}) {
+export async function generateHomunculusFarewell({ config, fetchImpl, name, origin, speciesLabel, promptDescription, speakingBasis, speechSamples, affinity, memories } = {}) {
   if (!config) throw new Error('lmStudioConfig is required for homunculus farewell generation');
-  const prompt = buildHomunculusFarewellPrompt({ name, promptDescription, speakingBasis, affinity, memories });
+  const prompt = buildHomunculusFarewellPrompt({ name, origin, speciesLabel, promptDescription, speakingBasis, speechSamples, affinity, memories });
   const text = await callLmStudioChat({ config, prompt, fetchImpl, title: 'ホムンクルスお別れ発話生成' });
   return gateHomunculusFarewell(text);
 }
 
-// Generates the short one-line epitaph (銘文) left on the shelf. Returns the gated single line.
-export async function generateHomunculusEpitaph({ config, fetchImpl, name, promptDescription, affinity } = {}) {
+// Generates the short one-line epitaph (銘文) left on the shelf, from the same memories as the farewell
+// speech. Returns the gated single line.
+export async function generateHomunculusEpitaph({ config, fetchImpl, name, origin, speciesLabel, promptDescription, affinity, memories } = {}) {
   if (!config) throw new Error('lmStudioConfig is required for homunculus epitaph generation');
-  const prompt = buildHomunculusEpitaphPrompt({ name, promptDescription, affinity });
+  const prompt = buildHomunculusEpitaphPrompt({ name, origin, speciesLabel, promptDescription, affinity, memories });
   const text = await callLmStudioChat({ config, prompt, fetchImpl, title: 'ホムンクルス銘文生成' });
   return gateHomunculusEpitaph(text);
 }

@@ -48,7 +48,7 @@ dist/
 /out/
 !build/
 
-# Python (asset pipeline)
+# Python
 .venv/
 venv/
 __pycache__/

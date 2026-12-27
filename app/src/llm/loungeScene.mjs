@@ -1,6 +1,6 @@
 // 談話室 (lounge) authored scene: the fixed location name「寮の談話室」and an authored pool of visible_situation
 // lines (pure scene, no character names / dialogue / handheld props). The pool exists so the lounge scene does not
-// monotonize week to week; a week-seed deterministic draw picks one line per conversation, so the same week always
+// monotonize week to week; a draw from the save's play seed and the week picks one line, so one save's week always
 // opens on the same scene. The pool is loaded from the definitions surface (data/definitions/game_data), the same
 // place the study-circle / auction catalogs live.
 
@@ -8,23 +8,15 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { createStorageApi } from '../storage.mjs';
-import { createRng, deriveSeed } from '../dungeon/dungeonRng.mjs';
+import { createRng } from '../dungeon/dungeonRng.mjs';
+import { playDrawSeed } from '../playSeed.mjs';
 
 export const LOUNGE_SCENE_DEFINITIONS_FILENAME = 'lounge_scenes.json';
 
-// The week-seed base for the lounge scene draw — independent of the participant draw so scene and participants vary
-// on separate axes (each derives from its own base).
-const LOUNGE_SCENE_SEED_BASE = 0x4c53434e; // 'LSCN'
+// The salt of the lounge scene draw — independent of the participant draw so scene and participants vary on separate
+// axes.
+const LOUNGE_SCENE_SALT = 'lounge-scene';
 const MIN_VISIBLE_SITUATIONS = 8;
-
-function stableHash(value) {
-  let hash = 2166136261;
-  for (const char of String(value)) {
-    hash ^= char.codePointAt(0);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
 
 function requiredString(value, label) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${label} is required`);
@@ -70,20 +62,20 @@ export async function loadLoungeSceneCatalog({ root } = {}) {
   return validateLoungeSceneCatalog(JSON.parse(raw));
 }
 
-// Draws one visible_situation from the authored pool, week-seed deterministic (salt `lounge-scene:<week>`). The same
+// Draws one visible_situation from the authored pool, deterministic in (play seed, week). One save's
 // week always yields the same scene line for the fixed「寮の談話室」location.
-export function selectLoungeVisibleSituation({ catalog, week }) {
+export function selectLoungeVisibleSituation({ catalog, playSeed, week }) {
   const normalized = validateLoungeSceneCatalog(catalog);
   const normalizedWeek = nonNegativeInteger(week, 'lounge week');
-  const rng = createRng(deriveSeed(LOUNGE_SCENE_SEED_BASE, stableHash(`lounge-scene:${normalizedWeek}`)));
+  const rng = createRng(playDrawSeed({ playSeed, salt: LOUNGE_SCENE_SALT, index: normalizedWeek }));
   return rng.pick(normalized.visible_situations);
 }
 
 // Resolves the full lounge scene for a week: the fixed location name and the week-drawn visible_situation.
-export async function resolveLoungeScene({ root, week }) {
+export async function resolveLoungeScene({ root, playSeed, week }) {
   const catalog = await loadLoungeSceneCatalog({ root });
   return {
     location_name: catalog.location_name,
-    visible_situation: selectLoungeVisibleSituation({ catalog, week })
+    visible_situation: selectLoungeVisibleSituation({ catalog, playSeed, week })
   };
 }

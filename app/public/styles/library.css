@@ -639,6 +639,8 @@ body:has(#academy-library-screen.active) .layout {
   width: 36.4%;
 }
 
+/* 行の折り返しの指定は、頁に収まるかを測る枠（.academy-library-measure）と同じにする。小書きの仮名と長音も行の頭に置かず、記号だけが
+   続いて折れる所の無い行は箱の端で折る。 */
 .academy-library-page {
   color: var(--library-slip-ink);
   font-size: var(--fs-md);
@@ -646,8 +648,12 @@ body:has(#academy-library-screen.active) .layout {
   letter-spacing: 0.02em;
   white-space: pre-wrap;
   word-break: break-all;
-  cursor: pointer;
+  line-break: strict;
+  overflow-wrap: anywhere;
 }
+
+/* 指のカーソルは、押すとめくれる側の頁にだけ出る（data-turns は libraryScreen.js が見開きごとに書く）。 */
+.academy-library-screen[data-scene="reading"] .academy-library-page[data-turns="true"] { cursor: pointer; }
 
 .academy-library-page-left,
 .academy-library-sketch-left { left: 10%; }
@@ -780,6 +786,12 @@ body:has(#academy-library-screen.active) .layout {
 }
 
 .academy-library-book[data-more="true"] .academy-library-more { opacity: 1; }
+
+/* 角の反りの押せる所: 反りと影を囲む透明の矩形。右の頁の右下の角と重なり、重なった所では上にある頁の字が先に受ける。 */
+.academy-library-screen[data-scene="reading"] .academy-library-book[data-more="true"] .academy-library-more-press {
+  pointer-events: all;
+  cursor: pointer;
+}
 
 /* 表紙（閉じた本）: 背を軸に左へ開く。 */
 .academy-library-cover-leaf {
@@ -1012,6 +1024,8 @@ body:has(#academy-library-screen.active) .layout {
   letter-spacing: 0.02em;
   white-space: pre-wrap;
   word-break: break-all;
+  line-break: strict;
+  overflow-wrap: anywhere;
   overflow: hidden;
 }
 

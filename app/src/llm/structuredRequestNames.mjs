@@ -3,6 +3,7 @@
 export const STRUCTURED_REQUEST_SCHEMA_NAMES = Object.freeze([
   'arena_match_voices',
   'auction_bid_turn',
+  'auction_bow_out',
   'auction_equipment_naming',
   'auction_murmur',
   'character_emotion_choice',
@@ -15,6 +16,7 @@ export const STRUCTURED_REQUEST_SCHEMA_NAMES = Object.freeze([
   'homunculus_face_selection',
   'library_book_selection',
   'library_footnote_references',
+  'library_style_and_category_selection',
   'library_style_selection',
   'lounge_event_flag_judgment_record',
   'study_circle_offer_record',

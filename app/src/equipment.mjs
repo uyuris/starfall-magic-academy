@@ -15,7 +15,7 @@
 // the slot; a companion key must be a selectable character or homunculus id). Nothing here silently falls back —
 // a missing surface/field/entry is the ONLY "empty" reading; everything else fails
 // fast. Only occupied slots are ever persisted: a fully-unequipped owner leaves no
-// entry and an emptied map leaves no field, so no empty residue is written.
+// entry and an emptied map leaves no field, so no empty container is written.
 //
 // Every equip target is named explicitly (`'player'`, a selectable character id, or a
 // homunculus id); there is no implicit default owner. Instances are one-of-a-kind: an instance may be
@@ -500,7 +500,7 @@ function occupiedSlots(slots) {
 // "absent field = unequipped" invariant on both surfaces: only occupied slots are
 // stored, a fully-unequipped hero drops `equipment_slots`, an emptied companion entry
 // is removed, and an emptied companion map drops `companion_equipment_slots`. No empty
-// residue is ever written.
+// container is ever written.
 function writeAllEquipmentSlots(state, all) {
   const next = { ...state };
   const playerOccupied = occupiedSlots(all.player);

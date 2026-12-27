@@ -8,12 +8,14 @@ import {
 } from './conversationActorContext.mjs';
 import { appendWeeklyActivityFacts } from '../weeklyActivityFacts.mjs';
 import { buildContinuityPromptContext, mergeWorkRecordsById } from './continuityPromptContext.mjs';
+import { carrySpeechSamples, readSpeechSamples, speechSamplesOfConversation, speechSamplesPath, speechSamplesSnapshot } from './speechSamples.mjs';
+import { buildMentionedCharacterFacts } from './mentionedCharacterFacts.mjs';
 import { faceExpressionChoicesText, faceExpressionSet } from '../faceExpressions.mjs';
 import { buildDungeonCompanionPromptTailContext, buildDungeonMilestoneSituation } from '../dungeon/dungeonEngine.mjs';
 import { assertNoDungeonExploration } from '../dungeonExploration.mjs';
 import {
   applyUnconsumedRoutingConversationPointerToState,
-  buildRoutingOpeningSmalltalkGuidance,
+  buildRoutingOpeningGuidance,
   buildRoutingPromptSceneFields,
   clearUnconsumedRoutingConversationPointerInState,
   conversationFinalizationStageFields,
@@ -29,7 +31,7 @@ import {
   buildRoutingDestinationNarration,
   parseRoutingDestinationAnswer
 } from '../routingDestinations.mjs';
-import { routingDestinationsForState } from '../routingDestinationSelection.mjs';
+import { routingDestinationChoicesForState } from '../routingDestinationSelection.mjs';
 import { rememberAcademyMapConversationStart } from '../routingUnstartedWeek.mjs';
 import {
   buildGraduationGuideSelectionNarration,
@@ -56,7 +58,7 @@ import {
   judgeEventFlagsAfterConversation,
   judgeEventParticipantOverridesAfterConversation
 } from '../eventFlags.mjs';
-import { applyPlayerMoneyDelta, grantInventoryRewards } from '../economy.mjs';
+import { applyPlayerMoneyDelta, grantInventoryRewards, loadHandoverCandidates } from '../economy.mjs';
 import { selectRandomLocationSituation } from '../fieldRuntime.mjs';
 import { captureSave } from '../server/conversationTurnExclusion.mjs';
 import { createStorageApi } from '../storage.mjs';
@@ -309,6 +311,20 @@ export function normalizeEmotionChoice(choice) {
   const expression = String(rawExpression ?? 'neutral').replace(/^face_/, '');
   const normalized = ALLOWED_FACE_EXPRESSIONS.has(expression) ? expression : 'neutral';
   return { expression: normalized, face_emotion_variant_id: `face_${normalized}` };
+}
+
+// The face the reply ends on is judged from the finished reply, like the turn's other judgments: an answer outside the
+// expression set fails the turn with INVALID_LLM_END_EMOTION_OUTPUT before anything is persisted.
+function parseEndEmotionChoice(choice) {
+  const { expression, face_emotion_variant_id } = normalizeEmotionChoice(choice);
+  if (choice?.expression !== expression) {
+    const error = new Error(`end emotion choice must be one of the face expressions, got ${JSON.stringify(choice)}`);
+    error.code = 'INVALID_LLM_END_EMOTION_OUTPUT';
+    error.errorCode = 'INVALID_LLM_END_EMOTION_OUTPUT';
+    error.statusCode = 503;
+    throw error;
+  }
+  return { end_expression: expression, end_face_emotion_variant_id: face_emotion_variant_id };
 }
 
 async function defaultEmotionProvider() {
@@ -642,14 +658,48 @@ function buildConversationFinalizationPrompt({ conversation, workRecordId, final
   ].join('\n');
 }
 
+// What the money judgment asks, whichever prompt carries it: only the money that changed hands between the player and the
+// partner in this conversation. The capture scripts' fixed answers find the judgment by its first sentence.
+const MONEY_DELTA_JUDGMENT = [
+  'この会話の場で、ユーザーと会話相手とのあいだで実際に受け渡しが成立したお金の額を判定する。',
+  'ユーザーが会話相手から受け取った額は正の整数、会話相手へ渡した額は負の整数で表し、両方あれば合計する。',
+  '別の時や別の場所で得た報酬・賞金や使った代金の報告、いまの所持金の話題、品物や相場の値段の話、将来の支払いや貸し借りの約束、差し出されたが受け取られなかったお金は、この場で成立した受け渡しではないため額に含めない。',
+  'この場で成立したお金の受け渡しが無ければ0。'
+].join('\n');
+
 function buildMoneyDeltaPrompt({ conversation, workRecordId, currentMoney }) {
   return buildConversationFinalizationPrompt({
     conversation,
     workRecordId,
     finalInstruction: [
-      '会話前後で増減したユーザーの所持金を判定する。',
-      'ユーザーが得た金額は正の整数、支払った金額は負の整数、所持金の移動が成立していなければ0。',
+      MONEY_DELTA_JUDGMENT,
       '回答は数値のみ。説明、単位、JSON、Markdownコードブロック、ラベルは出力しない。'
+    ].join('\n')
+  });
+}
+
+// The money judgment of a conversation in which the player can part with items of the bag: the same question about the
+// money, and in the same answer the items that really left the player's hands. `candidates` is what the bag holds now
+// (loadHandoverCandidates), `deliveredItemId` the item the hand-over button already took one of, or null. The count asked
+// for such an item includes that one, and parseMoneyAndHandoverAnswer takes it off again.
+function buildMoneyAndHandoverPrompt({ conversation, workRecordId, candidates, deliveredItemId }) {
+  const delivered = candidates.find((item) => item.item_id === deliveredItemId);
+  return buildConversationFinalizationPrompt({
+    conversation,
+    workRecordId,
+    finalInstruction: [
+      MONEY_DELTA_JUDGMENT,
+      '',
+      'あわせて、この会話の中でユーザーが実際に手放した鞄の品と個数を判定する。',
+      'ユーザーの鞄の品（item_id: 品名、持っている個数）:',
+      ...candidates.map((item) => `- ${item.item_id}: ${item.name}、${item.quantity}個`),
+      '手放した品とは、会話の中で実際に相手へ譲り渡した品、売って引き渡した品、元の場所へ返した品だけを指す。',
+      '見せただけの品、渡す約束だけの品、相手が受け取らなかった品、貸してその場で戻った品、話題に出ただけの品、鞄の品の一覧に無い品は含めない。',
+      ...(delivered ? [`${delivered.name}は、会話の中で差し出した1個がすでに鞄から減っている。${delivered.name}を手放した個数は、この1個も含めた合計で答える。`] : []),
+      '',
+      '回答の1行目は、所持金の増減の数値のみ。',
+      '手放した品があれば、2行目から1行に1品ずつ、item_idと個数を半角空白で区切って書く。無ければ1行目だけで終える。',
+      '説明、単位、品名、JSON、Markdownコードブロック、ラベルは出力しない。'
     ].join('\n')
   });
 }
@@ -708,6 +758,20 @@ function buildEnemyHostilityPrompt({ conversation, workRecordId }) {
   });
 }
 
+function buildEnemyReconciliationPrompt({ conversation, workRecordId }) {
+  return buildConversationFinalizationPrompt({
+    conversation,
+    workRecordId,
+    finalInstruction: [
+      '現在敵対関係にある会話相手と主人公のあいだで、敵対関係が解消された（和解が成立した）かを判定する。',
+      'trueにするのは、主人公側・会話相手側のどちらから切り出したかを問わず、一方が謝罪や敵対を終える意思を示し、他方もその場でそれを受け入れて（ぶっきらぼうな容認や、そばに居ることの承認を含む）敵としての対立が解消された場合だけ。',
+      '一方通行の謝罪、拒絶、結論の先送りや保留、一時的な休戦や利害一致だけの共闘、敵対関係に触れない世間話ではfalse。',
+      '回答はtrueもしくはfalseのみを返す。',
+      'JSON、Markdownコードブロック、理由、補足、ラベルは出力しない。'
+    ].join('\n')
+  });
+}
+
 function selectableDestinationLocations({ locations, currentLocationId, random }) {
   return (locations ?? [])
     .filter((location) => location?.screen === 'field')
@@ -724,6 +788,26 @@ function parseMoneyDeltaAnswer(answer) {
   const raw = String(answer ?? '').trim();
   if (!/^[-+]?\d+$/u.test(raw)) return 0;
   return Math.trunc(Number(raw));
+}
+
+// The answer to buildMoneyAndHandoverPrompt: the money delta on the first line, then one `item_id count` line per item. An
+// answer of any other form moves neither money nor items. An id that is no candidate is dropped, and the one the hand-over
+// button already took is taken off its item's count.
+function parseMoneyAndHandoverAnswer(answer, { candidates, deliveredItemId }) {
+  const [moneyLine, ...itemLines] = String(answer ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+  const items = itemLines.map((line) => /^(\S+)\s+(\d+)$/u.exec(line));
+  if (!/^[-+]?\d+$/u.test(moneyLine ?? '') || items.includes(null)) return { delta: 0, handedOver: [] };
+  const counts = new Map();
+  for (const [, itemId, count] of items) counts.set(itemId, (counts.get(itemId) ?? 0) + Number(count));
+  return {
+    delta: Math.trunc(Number(moneyLine)),
+    handedOver: candidates
+      .map(({ item_id, quantity }) => ({
+        item_id,
+        quantity: Math.min(quantity, (counts.get(item_id) ?? 0) - (item_id === deliveredItemId ? 1 : 0))
+      }))
+      .filter(({ quantity }) => quantity > 0)
+  };
 }
 
 function parseBooleanOnlyAnswer(answer) {
@@ -759,11 +843,35 @@ function enemyFlagId(characterId) {
   return `relationship.${characterId}.enemy`;
 }
 
+function normalizedEnemyCharacterIds(state) {
+  return Array.isArray(state?.current_enemy_character_ids)
+    ? state.current_enemy_character_ids.map((id) => String(id ?? '').trim()).filter(Boolean)
+    : [];
+}
+
+function isCurrentEnemyCharacter(state, characterId) {
+  return normalizedEnemyCharacterIds(state).includes(characterId);
+}
+
+function collectionRelationshipFlagActorIds(state) {
+  const ids = [];
+  for (const collectionName of ['characters', 'homunculi']) {
+    for (const [characterId, entry] of Object.entries(state?.[collectionName] ?? {})) {
+      const flags = entry?.flags ?? {};
+      if (Object.entries(flags).some(([key, value]) => value === true && key.startsWith('relationship.') && (key.endsWith('.buddy') || key.endsWith('.enemy')))) {
+        ids.push(characterId);
+      }
+    }
+  }
+  return ids;
+}
+
 // Applies an established buddy agreement to runtime state. The buddy is exclusive across BOTH rosters:
 // every previous buddy flag (in `characters` or `homunculi`) is cleared, then the new buddy's flag is set
 // under its own collection (a homunculus id under `homunculi`, every other id under `characters`) and
-// `current_buddy_character_id` is set to it. A non-established judgment is a no-op that keeps the current
-// buddy. This is the finalization write path; the debug setter mirrors the same roster-crossing rule.
+// `current_buddy_character_id` is set to it. Mutual exclusion with enemy: if the new buddy was an enemy,
+// its enemy status is also cleared. A non-established judgment is a no-op that keeps the current buddy.
+// This is the finalization write path; the debug setter mirrors the same roster-crossing rule.
 function applyBuddyAgreementToState(state, { characterId, established }) {
   const next = JSON.parse(JSON.stringify(state));
   next.characters ??= {};
@@ -784,25 +892,49 @@ function applyBuddyAgreementToState(state, { characterId, established }) {
     next[collectionName][characterId].flags ??= {};
     next[collectionName][characterId].flags[buddyFlagId(characterId)] = true;
     next.current_buddy_character_id = characterId;
+    next.current_enemy_character_ids = normalizedEnemyCharacterIds(next).filter((id) => id !== characterId);
+    if (next.characters[characterId]?.flags) {
+      delete next.characters[characterId].flags[enemyFlagId(characterId)];
+    }
   }
   return next;
 }
 
-function applyEnemyHostilityToState(state, { characterId, established }) {
+// Applies an enemy relationship judgment to runtime state:
+// - `hostility` with `established: true` marks the character as an enemy and clears its buddy status if it was the buddy.
+// - `reconciliation` with `resolved: true` removes the character from enemies and clears its enemy flag.
+// Any false judgment leaves existing enemy/buddy membership untouched.
+function applyEnemyRelationshipToState(state, { characterId, judgmentKind, established, resolved }) {
   const next = JSON.parse(JSON.stringify(state));
   next.characters ??= {};
-  const currentEnemyIds = Array.isArray(next.current_enemy_character_ids)
-    ? next.current_enemy_character_ids.map((id) => String(id ?? '').trim()).filter(Boolean)
-    : [];
-  if (established) {
-    next.characters[characterId] ??= { flags: {} };
-    next.characters[characterId].flags ??= {};
-    next.characters[characterId].flags[enemyFlagId(characterId)] = true;
-    next.current_enemy_character_ids = [...new Set([...currentEnemyIds, characterId])];
-  } else {
-    next.current_enemy_character_ids = currentEnemyIds;
+  const currentEnemyIds = normalizedEnemyCharacterIds(next);
+  if (judgmentKind === 'reconciliation') {
+    if (resolved) {
+      next.characters[characterId] ??= { flags: {} };
+      next.characters[characterId].flags ??= {};
+      delete next.characters[characterId].flags[enemyFlagId(characterId)];
+      next.current_enemy_character_ids = currentEnemyIds.filter((id) => id !== characterId);
+    } else {
+      next.current_enemy_character_ids = currentEnemyIds;
+    }
+    return next;
   }
-  return next;
+  if (judgmentKind === 'hostility') {
+    if (established) {
+      next.characters[characterId] ??= { flags: {} };
+      next.characters[characterId].flags ??= {};
+      next.characters[characterId].flags[enemyFlagId(characterId)] = true;
+      next.current_enemy_character_ids = [...new Set([...currentEnemyIds, characterId])];
+      if (next.current_buddy_character_id === characterId) {
+        next.current_buddy_character_id = null;
+      }
+      delete next.characters[characterId].flags[buddyFlagId(characterId)];
+    } else {
+      next.current_enemy_character_ids = currentEnemyIds;
+    }
+    return next;
+  }
+  throw new Error(`unsupported enemy judgment kind: ${judgmentKind}`);
 }
 
 function scoreRecordForInput(record, playerInput) {
@@ -1245,6 +1377,7 @@ export async function runConversationOpening({
     state,
     context.actor.id
   );
+  const speechSamples = await readSpeechSamples({ storage: storageFor(root), actorId: context.actor.id });
 
   const scene = buildPromptScene({
     world: context.world,
@@ -1272,8 +1405,9 @@ export async function runConversationOpening({
     eventContext: context.eventContext,
     characterSpeechConstraints,
     conversationActorContext,
-    openingGuidanceContext: promptRoutingHubContext !== undefined
-      ? buildRoutingOpeningSmalltalkGuidance(promptRoutingHubContext)
+    speechSamples,
+    openingGuidanceContext: promptRoutingHubContext !== undefined && !context.eventContext
+      ? buildRoutingOpeningGuidance({ state, routingHubContext: promptRoutingHubContext })
       : null,
     playerInput: null,
     openingTurn: true
@@ -1308,6 +1442,7 @@ export async function runConversationOpening({
         ? { location_name: injectedRecordScene.location_name, visible_situation: injectedRecordScene.visible_situation }
         : { location_id: state.current_location_id, time_slot: state.time_slot }),
     conversation_actor_context: conversationActorContext,
+    ...speechSamplesSnapshot(speechSamples),
     ...(promptRoutingHubContext !== undefined ? { routing_hub: promptRoutingHubContext } : {}),
     prompt,
     messages: [{ role: 'assistant', content: assistantText }]
@@ -1416,11 +1551,12 @@ export async function runDungeonCompanionCallout({
     currentConversation,
     characterSpeechConstraints,
     conversationActorContext: conversationActorContextFromActiveConversation(conversation),
+    speechSamples: speechSamplesOfConversation(conversation),
     playerInput: null
   };
-  const prompt = buildCharacterPrompt(promptArgs);
   const emotionPrompt = buildCharacterPrompt({ ...promptArgs, turnType: 'emotion_choice' });
   const emotion = normalizeEmotionChoice(await emotionProvider({ prompt: emotionPrompt, state, profile, playerInput: null, currentConversation }));
+  const prompt = buildCharacterPrompt({ ...promptArgs, replyExpression: emotion.expression });
   const assistantText = String(await chatProvider({ prompt, state, profile, playerInput: null, emotion }) ?? '').trim();
   if (!assistantText) throw new Error('dungeon companion callout generated an empty line');
 
@@ -1519,6 +1655,7 @@ export async function runConversationGiftReaction({
     currentConversation: activeConversation.messages ?? [],
     characterSpeechConstraints,
     conversationActorContext: conversationActorContextFromActiveConversation(activeConversation),
+    speechSamples: speechSamplesOfConversation(activeConversation),
     turnType: 'gift_reaction',
     giftItemName: itemName,
     giftItemDescription: giftItem.description ?? null,
@@ -1586,6 +1723,7 @@ export async function runConversationTurn({
   graduationPersonaVariant,
   onEmotion,
   onAssistantComplete,
+  onEndEmotion,
   onStageMove,
   postTurnStatePolicy,
   settlement = NO_SETTLEMENT
@@ -1689,6 +1827,9 @@ export async function runConversationTurn({
       state,
       actor.id
     );
+  const speechSamples = activeConversation
+    ? speechSamplesOfConversation(activeConversation)
+    : await readSpeechSamples({ storage: storageFor(root), actorId });
   const promptArgs = {
     profile: promptProfile,
     scene: buildPromptScene({
@@ -1705,37 +1846,64 @@ export async function runConversationTurn({
     currentConversation,
     characterSpeechConstraints,
     conversationActorContext,
+    speechSamples,
     eventContext: state.current_interaction_character_id === actorId ? pendingEventContext : null,
+    // Every request of this turn carries the same lines; the conversation record's messages never do.
+    mentionedCharacterFacts: await buildMentionedCharacterFacts({ root, actor, playerInput, currentConversation, routingHubContext: promptRoutingHubContext }),
     playerInput
   };
-  // (A) On a graduation guide continuation turn the persona's speech uses a dedicated final instruction
-  // (turnType 'graduation_guide_reply') instead of the default one, so it presents the partner candidates and
-  // draws out the choice rather than routing to a normal destination. An explicit branch on the guide context —
-  // no silent fallback — keeps every non-guide reply on the unchanged default instruction. The emotion / helper
-  // prompts keep the default turnType and are byte-equivalent.
-  const prompt = promptRoutingGraduationGuideContext !== undefined
-    ? buildCharacterPrompt({
-      ...promptArgs,
-      turnType: 'graduation_guide_reply',
-      graduationGuideCandidates: promptRoutingGraduationGuideContext.candidates
-    })
-    : buildCharacterPrompt(promptArgs);
-
   const emotionPrompt = buildCharacterPrompt({ ...promptArgs, turnType: 'emotion_choice' });
   const emotion = normalizeEmotionChoice(await emotionProvider({ prompt: emotionPrompt, state, profile: promptProfile, playerInput, currentConversation }));
   onEmotion?.(emotion);
 
+  // The reply is shown with the chosen face, so its prompt states that face; the judgments of the turn are prompted from
+  // promptArgs, which does not carry it.
+  const replyPromptArgs = { ...promptArgs, replyExpression: emotion.expression };
+  // (A) On a graduation guide continuation turn the persona's speech uses a dedicated final instruction
+  // (turnType 'graduation_guide_reply') instead of the default one, so it draws out or receives
+  // the choice of the partner rather than routing to a normal destination. An explicit branch on the guide context —
+  // no silent fallback — keeps every non-guide reply on the unchanged default instruction. The emotion / helper
+  // prompts keep the default turnType and are byte-equivalent.
+  const prompt = promptRoutingGraduationGuideContext !== undefined
+    ? buildCharacterPrompt({
+      ...replyPromptArgs,
+      turnType: 'graduation_guide_reply',
+      graduationGuideCandidates: promptRoutingGraduationGuideContext.candidates
+    })
+    : buildCharacterPrompt(replyPromptArgs);
+
   const generatedAssistantText = await chatProvider({ prompt, state, profile: promptProfile, playerInput, emotion });
   onAssistantComplete?.({ content: generatedAssistantText, emotion });
-  const provisionalMessages = [
-    ...currentConversation,
-    { role: 'user', content: recordedPlayerLine },
-    { role: 'assistant', content: generatedAssistantText, ...emotion }
-  ];
-  // Every utterance that follows the reply within this turn is prompted from these: the history before the turn, then
-  // the player's utterance and the reply once each. provisionalMessages already holds both, so it is never the
-  // history here.
-  const followUpReplyPromptArgs = { ...promptArgs, generatedAssistantText };
+  // The face the reply ends on, chosen once the whole reply is written and before any judgment of the turn. Its prompt
+  // is the judgments' prompt up to the final instruction (the history with this exchange in it), so they share the prefix.
+  const playerMessage = { role: 'user', content: recordedPlayerLine };
+  const replyMessage = { role: 'assistant', content: generatedAssistantText, ...emotion };
+  const repliedConversation = [...currentConversation, playerMessage, replyMessage];
+  const endEmotion = parseEndEmotionChoice(await emotionProvider({
+    prompt: buildCharacterPrompt({
+      ...promptArgs,
+      currentConversation: repliedConversation,
+      playerInput: null,
+      turnType: 'end_emotion_choice'
+    }),
+    state,
+    profile: promptProfile,
+    playerInput,
+    currentConversation: repliedConversation
+  }));
+  onEndEmotion?.(endEmotion);
+  const provisionalMessages = [...currentConversation, playerMessage, { ...replyMessage, ...endEmotion }];
+  // Every utterance that follows the reply within this turn keeps the face the reply ended on, from its first word to
+  // its last.
+  const followUpEmotion = {
+    expression: endEmotion.end_expression,
+    face_emotion_variant_id: endEmotion.end_face_emotion_variant_id,
+    ...endEmotion
+  };
+  const followUpPromptArgs = { ...promptArgs, replyExpression: followUpEmotion.expression };
+  // Those utterances (the new-stage opening aside) are prompted from the history before the turn, then the player's
+  // utterance and the reply once each. provisionalMessages already holds both, so it is never the history here.
+  const followUpReplyPromptArgs = { ...followUpPromptArgs, generatedAssistantText };
   let continueConversation;
   let continuationPrompt = null;
   let continuationModelResponse = null;
@@ -1758,15 +1926,15 @@ export async function runConversationTurn({
     assertRoutingDestinationProvider(routingDestinationProvider);
     // Week-filtered candidate set (single source): an event week offers only the fixed event + the
     // neutral exit; a non-event week offers the current catalog plus the gated destinations this hub context
-    // has unlocked. The prompt, the provider hint, and the accepted set all read the same filtered list so
+    // has unlocked. The prompt, the provider hint, and the accepted set all read the same rows of that set so
     // they cannot drift — and the unlock (fail-closed) reads from the same stored hub context throughout.
-    const weekRoutingDestinations = routingDestinationsForState(state, promptRoutingHubContext.unlocked_gated_destination_ids ?? []);
+    const weekRoutingDestinationChoices = routingDestinationChoicesForState(state, promptRoutingHubContext.unlocked_gated_destination_ids ?? []);
     const routingDestinationPrompt = buildCharacterPrompt({
       ...promptArgs,
       currentConversation: provisionalMessages,
       playerInput: null,
       turnType: 'routing_destination_selection',
-      destinations: weekRoutingDestinations
+      destinations: weekRoutingDestinationChoices
     });
     const routingDestinationModelResponse = await routingDestinationProvider({
       prompt: routingDestinationPrompt,
@@ -1775,14 +1943,17 @@ export async function runConversationTurn({
       playerInput,
       generatedAssistantText,
       currentConversation: provisionalMessages,
-      destinations: weekRoutingDestinations
+      destinations: weekRoutingDestinationChoices
     });
-    const routingDestination = parseRoutingDestinationAnswer(routingDestinationModelResponse, weekRoutingDestinations);
+    const routingDestinationAnswer = parseRoutingDestinationAnswer(routingDestinationModelResponse, weekRoutingDestinationChoices);
+    const routingDestination = routingDestinationAnswer?.destination ?? null;
+    const mapRegion = routingDestinationAnswer?.map_region ?? null;
     routingDestinationJudgment = {
       prompt: routingDestinationPrompt,
       model_response: String(routingDestinationModelResponse ?? '').trim(),
       decided: routingDestination !== null,
-      destination_id: routingDestination?.id ?? null
+      destination_id: routingDestination?.id ?? null,
+      map_region: mapRegion
     };
     if (routingDestination) {
       assertRoutingTransitionProvider(routingTransitionProvider);
@@ -1796,17 +1967,17 @@ export async function runConversationTurn({
         state,
         profile: promptProfile,
         playerInput,
-        emotion,
+        emotion: followUpEmotion,
         generatedAssistantText,
         currentConversation: provisionalMessages,
         destination: routingDestination
       }) ?? '').trim();
       if (!routingTransitionAssistantText) throw new Error('routing transition reply is required');
-      onAssistantComplete?.({ content: routingTransitionAssistantText, emotion });
+      onAssistantComplete?.({ content: routingTransitionAssistantText, emotion: followUpEmotion });
       const routingDestinationNarration = buildRoutingDestinationNarration(routingDestination);
       nextMessages = [
         ...provisionalMessages,
-        { role: 'assistant', content: routingTransitionAssistantText, ...emotion },
+        { role: 'assistant', content: routingTransitionAssistantText, ...followUpEmotion },
         { role: 'system', content: routingDestinationNarration }
       ];
       routingDestinationJudgment = {
@@ -1819,6 +1990,7 @@ export async function runConversationTurn({
       routingDestinationResult = {
         destination_id: routingDestination.id,
         destination_label: routingDestination.label,
+        map_region: mapRegion,
         transition_assistant_text: routingTransitionAssistantText,
         narration: routingDestinationNarration
       };
@@ -1923,16 +2095,16 @@ export async function runConversationTurn({
         state,
         profile: promptProfile,
         playerInput,
-        emotion,
+        emotion: followUpEmotion,
         generatedAssistantText,
         currentConversation: provisionalMessages,
         condition_text: conditionText
       }) ?? '').trim();
       if (!wrapUpAssistantText) throw new Error('errand wrap-up reply is required');
-      onAssistantComplete?.({ content: wrapUpAssistantText, emotion });
+      onAssistantComplete?.({ content: wrapUpAssistantText, emotion: followUpEmotion });
       nextMessages = [
         ...provisionalMessages,
-        { role: 'assistant', content: wrapUpAssistantText, ...emotion }
+        { role: 'assistant', content: wrapUpAssistantText, ...followUpEmotion }
       ];
       errandAchievement = {
         condition_text: conditionText,
@@ -1993,16 +2165,16 @@ export async function runConversationTurn({
         state,
         profile: promptProfile,
         playerInput,
-        emotion,
+        emotion: followUpEmotion,
         generatedAssistantText,
         currentConversation: provisionalMessages,
         condition_text: conditionText
       }) ?? '').trim();
       if (!wrapUpAssistantText) throw new Error('study circle wrap-up reply is required');
-      onAssistantComplete?.({ content: wrapUpAssistantText, emotion });
+      onAssistantComplete?.({ content: wrapUpAssistantText, emotion: followUpEmotion });
       nextMessages = [
         ...provisionalMessages,
-        { role: 'assistant', content: wrapUpAssistantText, ...emotion }
+        { role: 'assistant', content: wrapUpAssistantText, ...followUpEmotion }
       ];
       studyCircleAchievement = {
         condition_text: conditionText,
@@ -2046,16 +2218,16 @@ export async function runConversationTurn({
       state,
       profile: promptProfile,
       playerInput,
-      emotion,
+      emotion: followUpEmotion,
       generatedAssistantText,
       currentConversation: provisionalMessages
     });
     if (cutoffAssistantText) {
-      onAssistantComplete?.({ content: cutoffAssistantText, emotion });
+      onAssistantComplete?.({ content: cutoffAssistantText, emotion: followUpEmotion });
     }
     nextMessages = continueConversation ? provisionalMessages : [
       ...provisionalMessages,
-      { role: 'assistant', content: cutoffAssistantText, ...emotion }
+      { role: 'assistant', content: cutoffAssistantText, ...followUpEmotion }
     ];
   }
   let stageMove = null;
@@ -2110,13 +2282,13 @@ export async function runConversationTurn({
           state,
           profile: promptProfile,
           playerInput,
-          emotion,
+          emotion: followUpEmotion,
           generatedAssistantText,
           currentConversation: provisionalMessages,
           destination: stageMoveDestination
         }) ?? '').trim();
         if (!stageMoveCutoffAssistantText) throw new Error('stage move cutoff reply is required');
-        onAssistantComplete?.({ content: stageMoveCutoffAssistantText, emotion });
+        onAssistantComplete?.({ content: stageMoveCutoffAssistantText, emotion: followUpEmotion });
         // The move is announced between the cutoff (the last line at the old stage) and the new-stage opening, so a
         // screen can move its stage before the opening line arrives.
         onStageMove?.({
@@ -2128,7 +2300,7 @@ export async function runConversationTurn({
         const stageMoveNarration = buildStageMoveNarration(stageMoveDestination);
         const stageMoveContextMessages = [
           ...provisionalMessages,
-          { role: 'assistant', content: stageMoveCutoffAssistantText, ...emotion },
+          { role: 'assistant', content: stageMoveCutoffAssistantText, ...followUpEmotion },
           { role: 'system', content: stageMoveNarration },
           { role: 'system', content: stageMoveGuidanceMessage() }
         ];
@@ -2138,7 +2310,7 @@ export async function runConversationTurn({
           visible_situation: stageMoveDestination.location_visible_situation ?? ''
         };
         const stageMoveOpeningPromptArgs = {
-          ...promptArgs,
+          ...followUpPromptArgs,
           scene: stageMoveScene,
           currentConversation: stageMoveContextMessages,
           playerInput: null
@@ -2155,9 +2327,9 @@ export async function runConversationTurn({
         const stageMoveOpeningMessage = {
           role: 'assistant',
           content: stageMoveOpeningAssistantText,
-          ...emotion
+          ...followUpEmotion
         };
-        onAssistantComplete?.({ content: stageMoveOpeningAssistantText, emotion });
+        onAssistantComplete?.({ content: stageMoveOpeningAssistantText, emotion: followUpEmotion });
         nextMessages = [
           ...stageMoveContextMessages,
           stageMoveOpeningMessage
@@ -2250,6 +2422,7 @@ export async function runConversationTurn({
           time_slot: activeConversation?.time_slot ?? state.time_slot
         }),
     conversation_actor_context: conversationActorContext,
+    ...speechSamplesSnapshot(speechSamples),
     ...(promptRoutingHubContext !== undefined ? { routing_hub: promptRoutingHubContext } : {}),
     // The gift gate belongs to the conversation, not to one turn: every turn carries it on.
     ...(Object.hasOwn(activeConversation ?? {}, 'gift_given') ? { gift_given: activeConversation.gift_given } : {}),
@@ -2380,6 +2553,9 @@ function resolveConversationFinalizationPolicy(actor, conversation) {
   // lack of a location_id), rewards, money, affinity, and relationship are unaffected. Every non-hub
   // conversation keeps the full trio.
   const isRoutingHubConversation = conversation.source_type === ROUTING_HUB_SOURCE_TYPE;
+  // Items leave the bag by the words of an academy-map or Sanrin conversation only: an event keeps the player's items by
+  // contract, and no other conversation asks about them.
+  const judgesItemHandover = conversation.source_type === 'field';
   if (actor.kind === 'character') {
     const relationshipPolicy = actor.id === ROUTING_PERSONA_CHARACTER_ID
       ? { mode: 'skip', reason: 'routing_persona', writeLog: true }
@@ -2387,6 +2563,7 @@ function resolveConversationFinalizationPolicy(actor, conversation) {
     return {
       kind: 'character',
       runFieldJudgments: true,
+      judgesItemHandover,
       runEventJudgments: !isRoutingHubConversation,
       eventSkipReason: isRoutingHubConversation ? 'routing_hub_conversation' : null,
       relationship: { buddy: relationshipPolicy, enemy: relationshipPolicy },
@@ -2401,6 +2578,7 @@ function resolveConversationFinalizationPolicy(actor, conversation) {
     return {
       kind: 'creature',
       runFieldJudgments: true,
+      judgesItemHandover,
       runEventJudgments: !isRoutingHubConversation,
       eventSkipReason: isRoutingHubConversation ? 'routing_hub_conversation' : null,
       relationship: { buddy: relationshipPolicy, enemy: relationshipPolicy },
@@ -2495,14 +2673,25 @@ async function finalizeConversationOnSave({
 
 async function readConversationToFinalize({ storage, conversationId }) {
   const conversation = await storage.readJson(conversationLogPath(conversationId));
-  if (conversation.discarded_after_work_record_id) throw new Error(`conversation already finalized: ${conversationId}`);
+  if (conversation.discarded_after_work_record_id || await storage.readJsonIfExists(`game_data/logs/finalization/${conversationId}.json`) !== null) {
+    throw new Error(`conversation already finalized: ${conversationId}`);
+  }
   return conversation;
 }
 
-// The save's state with the actor's flag file merged in.
+// The save's state with the actor's (and current buddy's, if different) flag files merged in.
 async function readStateWithActorFlags({ storage, actor }) {
   const state = await storage.readJson('game_data/runtime_state.json');
   mergeDialogueActorFlagsIntoState({ state, actor, flagsFile: await storage.readJsonIfExists(`${actor.basePath}/flags.json`) });
+  const buddyId = String(state.current_buddy_character_id ?? '').trim();
+  if (buddyId && buddyId !== actor.id) {
+    const buddyActor = resolveDialogueActor(buddyId);
+    mergeDialogueActorFlagsIntoState({
+      state,
+      actor: buddyActor,
+      flagsFile: await storage.readJsonIfExists(`${buddyActor.basePath}/flags.json`)
+    });
+  }
   return state;
 }
 
@@ -2670,9 +2859,17 @@ async function generateConversationFinalization({
       now
     });
     const currentMoney = field.stageReward.inventory.money;
-    const prompt = buildMoneyDeltaPrompt({ conversation, workRecordId, currentMoney });
+    const candidates = finalizationPolicy.judgesItemHandover ? await loadHandoverCandidates({ root, storage }) : [];
+    const handover = { candidates, deliveredItemId: conversation.gift_given?.item_id ?? null };
+    const prompt = candidates.length > 0
+      ? buildMoneyAndHandoverPrompt({ conversation, workRecordId, ...handover })
+      : buildMoneyDeltaPrompt({ conversation, workRecordId, currentMoney });
     const raw = await moneyDeltaProvider({ prompt, conversation, state, workRecordId, now, currentMoney });
-    money = { prompt, raw, delta: parseMoneyDeltaAnswer(raw) };
+    money = {
+      prompt,
+      raw,
+      ...(candidates.length > 0 ? parseMoneyAndHandoverAnswer(raw, handover) : { delta: parseMoneyDeltaAnswer(raw), handedOver: [] })
+    };
   }
 
   // The judgments about the actor of the conversation: the prompt, the model's answer and what it means, or null where
@@ -2695,11 +2892,19 @@ async function generateConversationFinalization({
     provider: buddyAgreementProvider,
     parse: parseBooleanOnlyAnswer
   });
-  const enemy = finalizationPolicy.relationship.enemy.mode === 'skip' ? null : await judgeActor({
-    prompt: buildEnemyHostilityPrompt({ conversation, workRecordId }),
-    provider: enemyHostilityProvider,
-    parse: parseBooleanOnlyAnswer
-  });
+  const enemyTargetWasEnemy = isCurrentEnemyCharacter(state, conversation.character_id);
+  const enemyJudgmentKind = enemyTargetWasEnemy ? 'reconciliation' : 'hostility';
+  const enemy = finalizationPolicy.relationship.enemy.mode === 'skip' ? null : {
+    ...(await judgeActor({
+      prompt: enemyTargetWasEnemy
+        ? buildEnemyReconciliationPrompt({ conversation, workRecordId })
+        : buildEnemyHostilityPrompt({ conversation, workRecordId }),
+      provider: enemyHostilityProvider,
+      parse: parseBooleanOnlyAnswer,
+      extra: { judgmentKind: enemyJudgmentKind }
+    })),
+    judgmentKind: enemyJudgmentKind
+  };
   let affinity = null;
   if (finalizationPolicy.affinity.mode !== 'skip') {
     if (typeof affinityDeltaProvider !== 'function') throw new Error('affinityDeltaProvider is required');
@@ -2769,10 +2974,12 @@ async function conversationFinalizationFiles({ storage, conversationId, actor, g
     ...leavesOf([
       actor.id,
       state.current_buddy_character_id,
-      ...(Array.isArray(state.current_enemy_character_ids) ? state.current_enemy_character_ids : []),
+      ...normalizedEnemyCharacterIds(state),
+      ...collectionRelationshipFlagActorIds(state),
       ...validator.accepted_flags.map((candidate) => candidate.character_id)
     ], 'flags.json'),
     `${actor.basePath}/work_records`,
+    speechSamplesPath(actor.id),
     ...(generated.affinity === null ? [] : [`${actor.basePath}/affinity.json`])
   ];
 }
@@ -2830,10 +3037,11 @@ async function applyConversationFinalization({ save, conversationId, actor, now,
     });
     stageRewardUpdate = field.stageReward;
     await writeLog('stage_reward_updates', { ...updateHead, ...stageRewardUpdate, updated_at: now });
-    const appliedMoney = await applyPlayerMoneyDelta({ root, storage, conversationId: conversation.id, delta: generated.money.delta });
+    const appliedMoney = await applyPlayerMoneyDelta({ root, storage, conversationId: conversation.id, delta: generated.money.delta, handedOver: generated.money.handedOver });
     const priorMoneyUpdate = appliedMoney.already_applied
       ? await storage.readJsonIfExists(`game_data/logs/money_updates/${conversation.id}.json`)
       : null;
+    const handedOverItems = priorMoneyUpdate?.handed_over_items ?? appliedMoney.handed_over_items;
     moneyUpdate = {
       ...updateHead,
       raw_answer: String(generated.money.raw ?? '').trim(),
@@ -2841,6 +3049,8 @@ async function applyConversationFinalization({ save, conversationId, actor, now,
       before_money: priorMoneyUpdate?.before_money ?? appliedMoney.before_money,
       after_money: priorMoneyUpdate?.after_money ?? appliedMoney.after_money,
       already_applied: appliedMoney.already_applied === true,
+      // On the log only when items left the bag.
+      ...(handedOverItems.length > 0 ? { handed_over_items: handedOverItems } : {}),
       prompt: generated.money.prompt,
       updated_at: now
     };
@@ -2862,25 +3072,43 @@ async function applyConversationFinalization({ save, conversationId, actor, now,
   // A relation emits its log artifact per its `writeLog` policy: character and creature write both logs even
   // when the relation is skipped (a `skipped:true` record), a homunculus writes only the buddy log. A judged
   // relation always writes.
-  const relationUpdate = ({ policy, judged, flagId }) => (judged === null
-    ? { ...actorHead, skipped: true, reason: policy.reason, updated_at: now }
-    : {
-      ...actorHead,
-      flag: flagId(conversation.character_id),
-      established: judged.value,
-      raw_answer: String(judged.raw ?? '').trim(),
-      prompt: judged.prompt,
-      updated_at: now
-    });
   const { buddy: buddyPolicy, enemy: enemyPolicy } = finalizationPolicy.relationship;
   const buddyEstablished = generated.buddy?.value === true;
-  const enemyEstablished = generated.enemy?.value === true;
-  const buddyUpdate = relationUpdate({ policy: buddyPolicy, judged: generated.buddy, flagId: buddyFlagId });
-  const enemyUpdate = relationUpdate({ policy: enemyPolicy, judged: generated.enemy, flagId: enemyFlagId });
+  const enemyJudgmentKind = generated.enemy?.judgmentKind ?? null;
+  const enemyHostilityJudged = enemyJudgmentKind === 'hostility' && generated.enemy.value === true;
+  const enemyReconciled = enemyJudgmentKind === 'reconciliation' && generated.enemy.value === true;
+  // Buddy agreement takes precedence when both buddy agreement and enemy hostility are judged true in the same
+  // conversation. Reconciliation never applies ENEMY_AFFINITY_DELTA, and first-time hostility only applies it
+  // when the character is not already an enemy on the save at commit time.
+  const enemyEstablished = enemyHostilityJudged && !buddyEstablished;
+  const applyEnemyHostilityDelta = enemyEstablished && !isCurrentEnemyCharacter(state, conversation.character_id);
+  const buddyUpdate = generated.buddy === null
+    ? { ...actorHead, skipped: true, reason: buddyPolicy.reason, updated_at: now }
+    : {
+      ...actorHead,
+      flag: buddyFlagId(conversation.character_id),
+      established: buddyEstablished,
+      raw_answer: String(generated.buddy.raw ?? '').trim(),
+      prompt: generated.buddy.prompt,
+      updated_at: now
+    };
+  const enemyUpdate = generated.enemy === null
+    ? { ...actorHead, skipped: true, reason: enemyPolicy.reason, updated_at: now }
+    : {
+      ...actorHead,
+      flag: enemyFlagId(conversation.character_id),
+      judgment_kind: enemyJudgmentKind,
+      ...(enemyJudgmentKind === 'reconciliation'
+        ? { resolved: enemyReconciled }
+        : { established: enemyEstablished }),
+      raw_answer: String(generated.enemy.raw ?? '').trim(),
+      prompt: generated.enemy.prompt,
+      updated_at: now
+    };
   if (buddyPolicy.writeLog) await writeLog('buddy_updates', buddyUpdate);
   if (enemyPolicy.writeLog) await writeLog('enemy_updates', enemyUpdate);
 
-  const affinityUpdate = await applyGeneratedAffinity({ root, storage, conversation, actorHead, finalizationPolicy, judged: generated.affinity, buddyEstablished, enemyEstablished, now });
+  const affinityUpdate = await applyGeneratedAffinity({ root, storage, conversation, actorHead, finalizationPolicy, judged: generated.affinity, buddyEstablished, applyEnemyHostilityDelta, now });
   await writeLog('affinity_updates', affinityUpdate);
 
   let mpReserveUpdate;
@@ -2907,7 +3135,12 @@ async function applyConversationFinalization({ save, conversationId, actor, now,
     nextState = applyBuddyAgreementToState(nextState, { characterId: conversation.character_id, established: buddyEstablished });
   }
   if (generated.enemy !== null) {
-    nextState = applyEnemyHostilityToState(nextState, { characterId: conversation.character_id, established: enemyEstablished });
+    nextState = applyEnemyRelationshipToState(nextState, {
+      characterId: conversation.character_id,
+      judgmentKind: enemyJudgmentKind,
+      established: enemyEstablished,
+      resolved: enemyReconciled
+    });
   }
   // The save may already stand in another conversation (the retry of an older one): that one stays the active one.
   const standsInAnotherConversation = state.current_interaction_character_id != null && state.last_conversation_id != null;
@@ -2924,8 +3157,9 @@ async function applyConversationFinalization({ save, conversationId, actor, now,
     actor.id,
     state.current_buddy_character_id,
     nextState.current_buddy_character_id,
-    ...(Array.isArray(state.current_enemy_character_ids) ? state.current_enemy_character_ids : []),
-    ...(Array.isArray(nextState.current_enemy_character_ids) ? nextState.current_enemy_character_ids : []),
+    ...normalizedEnemyCharacterIds(state),
+    ...normalizedEnemyCharacterIds(nextState),
+    ...collectionRelationshipFlagActorIds(state),
     ...validator.accepted_flags.map((candidate) => candidate.character_id)
   ].filter(Boolean))];
   await Promise.all(actorFlagWriteIds.map((targetActorId) => writeDialogueActorFlagsFromState({ root, state: nextState, actorId: targetActorId })));
@@ -2945,6 +3179,11 @@ async function applyConversationFinalization({ save, conversationId, actor, now,
   const settledState = removePendingFinalizationInState(nextState, conversation.id);
   await storage.writeJson('game_data/runtime_state.json', settledState);
   if (validator.accepted_work_record) {
+    await carrySpeechSamples({
+      storage,
+      actorId: actor.id,
+      utterances: conversation.messages.filter((message) => message.role === 'assistant').map((message) => message.content)
+    });
     await discardConversationContent({ root, conversation, workRecordId, academyWeekSnapshot: academyWeekSnapshotOfConversation(conversation) });
   }
   await settlement.run({ state: settledState, conversation, moneyUpdate });
@@ -2972,7 +3211,7 @@ async function applyConversationFinalization({ save, conversationId, actor, now,
 
 // The ±10 conversation-end judgment on the actor's own affinity file, plus the buddy / enemy delta. A homunculus can be
 // made a buddy but never an enemy, so it has no enemy delta.
-async function applyGeneratedAffinity({ root, storage, conversation, actorHead, finalizationPolicy, judged, buddyEstablished, enemyEstablished, now }) {
+async function applyGeneratedAffinity({ root, storage, conversation, actorHead, finalizationPolicy, judged, buddyEstablished, applyEnemyHostilityDelta, now }) {
   const { mode, reason } = finalizationPolicy.affinity;
   if (mode === 'skip') return { ...actorHead, skipped: true, reason, updated_at: now };
   const deltas = {
@@ -2982,7 +3221,7 @@ async function applyGeneratedAffinity({ root, storage, conversation, actorHead, 
   };
   let applied;
   if (mode === 'character') {
-    applied = await applyCharacterAffinityDelta({ root, characterId: conversation.character_id, ...deltas, enemyDelta: enemyEstablished ? ENEMY_AFFINITY_DELTA : 0 });
+    applied = await applyCharacterAffinityDelta({ root, characterId: conversation.character_id, ...deltas, enemyDelta: applyEnemyHostilityDelta ? ENEMY_AFFINITY_DELTA : 0 });
   } else if (mode === 'homunculus') {
     applied = await applyHomunculusAffinityDelta({ storage, homunculusId: conversation.character_id, ...deltas });
   } else {

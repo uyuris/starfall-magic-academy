@@ -1,19 +1,19 @@
 // 談話室 (lounge) participant selection and per-round speaker order — the two deterministic seeded draws the group
-// conversation depends on. Both are pure functions of their inputs (no storage, no clock), so the same week and the
-// same roster relationship state always seat the same three participants, and the same (conversation id, round
+// conversation depends on. Both are pure functions of their inputs (no storage, no clock), so the same save, week and
+// roster relationship state always seat the same three participants, and the same (conversation id, round
 // number, opening player utterance) always yields the same NPC order.
 // The RNG is the shared dungeon LCG (createRng/deriveSeed), the same family the auction weekly draw uses.
 
 import { createRng, deriveSeed } from '../dungeon/dungeonRng.mjs';
+import { playDrawSeed } from '../playSeed.mjs';
 import {
   CHARACTER_AFFINITY_INITIAL_VALUE,
   CHARACTER_AFFINITY_MAX,
   CHARACTER_AFFINITY_MIN
 } from '../affinityConstants.mjs';
 
-// The week-seed base so the lounge participant draw is independent of the dungeon / arena / errand / auction
-// draws for the same week (each feature owns its own base).
-const LOUNGE_PARTICIPANT_SEED_BASE = 0x4c4f554e; // 'LOUN'
+// The salt that keeps the lounge participant draw independent of the save's other draws for the same week.
+const LOUNGE_PARTICIPANT_SALT = 'lounge-participants';
 const LOUNGE_PARTICIPANT_COUNT = 3;
 const LOUNGE_MIN_CONNECTED_SEATS = 1;
 const LOUNGE_MAX_CONNECTED_SEATS = 2;
@@ -172,8 +172,8 @@ function resolveInvitedEntries(invitedCharacterIds, normalizedRoster) {
   });
 }
 
-// Seats LOUNGE_PARTICIPANT_COUNT distinct selectable characters for the given week, week-seed deterministic (salt
-// `lounge-participants:<week>`), as a mix of 縁のある生徒 and 面識の薄い生徒:
+// Seats LOUNGE_PARTICIPANT_COUNT distinct selectable characters for the given week, deterministic in (play seed,
+// week), as a mix of 縁のある生徒 and 面識の薄い生徒:
 //  0. the player's invitations (0..LOUNGE_MAX_INVITES 縁のある生徒, resolveInvitedEntries) take fixed seats and leave
 //     both pools;
 //  1. the week draws a 縁あり target of 1 or 2, of which the invitations already fill their count;
@@ -185,7 +185,7 @@ function resolveInvitedEntries(invitedCharacterIds, normalizedRoster) {
 // Each roster entry carries the player relationship fields (is_buddy / is_enemy / affinity /
 // has_conversation_history) — a missing or malformed field throws. A roster with fewer than three entries throws —
 // the lounge cannot seat a round.
-export function selectLoungeParticipants({ roster, week, invitedCharacterIds = [] } = {}) {
+export function selectLoungeParticipants({ roster, playSeed, week, invitedCharacterIds = [] } = {}) {
   const normalizedRoster = normalizeRoster(roster);
   const normalizedWeek = nonNegativeInteger(week, 'lounge week');
   if (normalizedRoster.length < LOUNGE_PARTICIPANT_COUNT) {
@@ -194,7 +194,7 @@ export function selectLoungeParticipants({ roster, week, invitedCharacterIds = [
   const invitedSeats = resolveInvitedEntries(invitedCharacterIds, normalizedRoster);
   const invitedIds = new Set(invitedSeats.map((entry) => entry.character_id));
   const drawRoster = normalizedRoster.filter((entry) => !invitedIds.has(entry.character_id));
-  const rng = createRng(deriveSeed(LOUNGE_PARTICIPANT_SEED_BASE, stableHash(`lounge-participants:${normalizedWeek}`)));
+  const rng = createRng(playDrawSeed({ playSeed, salt: LOUNGE_PARTICIPANT_SALT, index: normalizedWeek }));
   const connectedPool = drawRoster.filter(hasPlayerConnection);
   const unfamiliarPool = drawRoster.filter((entry) => !hasPlayerConnection(entry));
   const connectedTarget = rng.int(LOUNGE_MIN_CONNECTED_SEATS, LOUNGE_MAX_CONNECTED_SEATS);
@@ -216,8 +216,8 @@ export function selectLoungeParticipants({ roster, week, invitedCharacterIds = [
 
 // Characters that continue a katakana word (the katakana block incl. ー and ・, and half-width katakana). A name only
 // counts as called when the text right before and right after it is not one of these, so a name that sits inside a
-// longer katakana word (「ルー」 in 「ブルーム」, 「セラ」 in 「テッセラ」) or in front of another surname
-// (「セレナ・パールミスト」 when セレナ・ノクトブルーム is seated) is not a call.
+// longer katakana word (「ルー」 in 「ブルーム」, 「セラ」 in 「テッセラ」) or in front of a surname that is not the
+// participant's own is not a call.
 const KATAKANA_WORD_CHAR = /[\u30A1-\u30FF\uFF66-\uFF9F]/u;
 const NAME_SEPARATOR = '・';
 
@@ -243,27 +243,29 @@ function normalizeRoundParticipants(participants) {
   return normalized;
 }
 
-function nameTokens(characterName) {
+// The names a character is called by: the full name, then the given name when the full name has one.
+export function characterNameTokens(characterName) {
   const separatorIndex = characterName.indexOf(NAME_SEPARATOR);
   const givenName = separatorIndex > 0 ? characterName.slice(0, separatorIndex) : '';
   return givenName ? [characterName, givenName] : [characterName];
 }
 
-function textCallsName(text, token) {
+// Where the text first calls the name, or -1 when it does not (see KATAKANA_WORD_CHAR).
+export function nameCallIndex(text, token) {
   let from = 0;
   for (;;) {
     const at = text.indexOf(token, from);
-    if (at < 0) return false;
+    if (at < 0) return -1;
     const before = at > 0 ? text[at - 1] : '';
     const after = text[at + token.length] ?? '';
-    if (!KATAKANA_WORD_CHAR.test(before) && !KATAKANA_WORD_CHAR.test(after)) return true;
+    if (!KATAKANA_WORD_CHAR.test(before) && !KATAKANA_WORD_CHAR.test(after)) return at;
     from = at + 1;
   }
 }
 
 // The one participant a player utterance calls by name, or null when it calls none or more than one. A participant is
-// called when the utterance contains their full name (「セレナ・ノクトブルーム」) or their given name — the part before
-// 「・」 (「セレナ」) — with no katakana word character directly before or after it (see KATAKANA_WORD_CHAR). Two
+// called when the utterance contains their full name (「ルナリア・ノクトブルーム」) or their given name — the part before
+// 「・」 (「ルナリア」) — with no katakana word character directly before or after it (see KATAKANA_WORD_CHAR). Two
 // seated participants who share a given name are both called by that given name, so only the full name singles
 // one of them out.
 export function loungeAddressedParticipantId({ participants, playerMessage }) {
@@ -272,7 +274,7 @@ export function loungeAddressedParticipantId({ participants, playerMessage }) {
     throw new Error('lounge addressed participant requires a non-empty player message');
   }
   const called = normalized.filter((participant) => (
-    nameTokens(participant.character_name).some((token) => textCallsName(playerMessage, token))
+    characterNameTokens(participant.character_name).some((token) => nameCallIndex(playerMessage, token) >= 0)
   ));
   return called.length === 1 ? called[0].character_id : null;
 }

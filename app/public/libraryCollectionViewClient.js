@@ -61,7 +61,7 @@ export function parseLibraryCollectionEntries(payload) {
     if (!LIBRARY_COLLECTION_LAYERS.has(entry.layer)) {
       throw new Error(`library collection entry requires a layer in {core,periphery,generated}, got ${JSON.stringify(entry.layer)}`);
     }
-    // book_id and layer must agree: a 生成写本 has no catalog id, a catalog book always has one.
+    // book_id and layer must agree: a generated book has no catalog id, a catalog book always has one.
     if (entry.layer === 'generated') {
       if (entry.book_id !== null) {
         throw new Error(`library collection generated entry requires book_id null, got ${JSON.stringify(entry)}`);

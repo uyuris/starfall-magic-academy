@@ -65,7 +65,7 @@ export function canHandleStarCradleApiRoute(method, pathname) {
   return ROUTES.has(`${method} ${pathname}`);
 }
 
-// The inventory-returning routes (plant/feed/harvest/byproduct) hand their `inventory` straight to the routing
+// The inventory-returning routes (plant/feed/harvest/byproduct/cage) hand their `inventory` straight to the routing
 // hub drawer, which requires the server-authoritative `items[].usable` / `items[].gift_category` annotations.
 // Annotate with the single shared helper and the same sources GET /api/inventory / POST /api/inventory/use use, so
 // a star-cradle response and a plain inventory fetch agree for the same state. Routes that return no `inventory`
@@ -83,7 +83,7 @@ const ACTIONS = {
   '/api/star-cradle/harvest': { annotated: true, run: ({ body, ...garden }) => harvestStarCradlePlant({ ...garden, slotIndex: body.slot_index }) },
   '/api/star-cradle/byproduct': { annotated: true, run: ({ body, ...garden }) => claimStarCradleByproduct({ ...garden, slotIndex: body.slot_index }) },
   '/api/star-cradle/name': { annotated: false, run: ({ body, ...garden }) => nameStarCradleCreature({ ...garden, slotIndex: body.slot_index, name: body.name }) },
-  '/api/star-cradle/cage': { annotated: false, run: ({ body, ...garden }) => cageStarCradleCreature({ ...garden, slotIndex: body.slot_index }) },
+  '/api/star-cradle/cage': { annotated: true, run: ({ body, ...garden }) => cageStarCradleCreature({ ...garden, slotIndex: body.slot_index }) },
   '/api/star-cradle/release': { annotated: false, run: ({ body, ...garden }) => releaseStarCradleCreature({ ...garden, instanceId: body.instance_id }) }
 };
 

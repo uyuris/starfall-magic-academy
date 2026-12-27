@@ -151,7 +151,7 @@ export async function handleWorkshopApi({
     const instanceId = requiredReforgeInstanceId(await readBody(req, { notObjectErrorCode: 'WORKSHOP_REFORGE_BODY_INVALID' }));
     let reforged;
     try {
-      reforged = await executeWorkshopReforge({ save, instance_id: instanceId, now: new Date().toISOString() });
+      reforged = await executeWorkshopReforge({ save, authoringRoot: context.root, instance_id: instanceId, now: new Date().toISOString() });
     } catch (error) {
       const clientError = reforgeClientError(error);
       if (clientError) return sendJson(res, { error: error.message, error_code: clientError.errorCode }, clientError.status);

@@ -12,15 +12,17 @@ import { normalizeParameters } from '../parameters.mjs';
 import { PLAYER_EQUIP_TARGET, recordEquipmentMilestones, resolveRunEquipment } from '../equipment.mjs';
 import { resolveCompanionRunEquipment } from '../companionGiftShowcase.mjs';
 import { loadMpReserveSurface, mpReservePercentFor, MP_RESERVE_INITIAL_PERCENT } from '../mpReserve.mjs';
-import { listSelectableCharacters, isSelectableCharacterId } from '../characterCatalog.mjs';
+import { listSelectableCharacters, isSelectableCharacterId, selectableCharacterPromptProfile } from '../characterCatalog.mjs';
 import { isHomunculusIdFormat } from '../companionRoster.mjs';
 import { resolveActiveHomunculusActor, resolveCurrentBuddySummary } from '../buddyResolution.mjs';
 import { loadDungeonMaterialDefinitions, dungeonMaterialDisplayNames } from '../dungeonMaterialCatalog.mjs';
 import { applyPlayerMoneyDelta, depositDungeonMaterials } from '../economy.mjs';
+import { readPlaySeed } from '../playSeed.mjs';
 import { loadRunConsumables } from '../dungeon/combatConsumables.mjs';
 import { buildArenaContentResult, ROUTING_CONTENT_RESULT_STATE_KEY } from '../routingContentResult.mjs';
+import { selectableCharacterPost } from '../routingHubContextSnapshot.mjs';
 import { generateArenaVoices, generateArenaResultFlavor } from '../llm/arenaGeneration.mjs';
-import { createArenaMatch, arenaMatchView, arenaStep, runArenaMatchAuto } from './arenaEngine.mjs';
+import { createArenaMatch, arenaMatchReport, arenaMatchView, arenaStep, runArenaMatchAuto } from './arenaEngine.mjs';
 import {
   ARENA_BRACKET_UNIT_COUNT, ARENA_MODES,
   arenaWeekSeed, arenaUnitSizeForMode, selectArenaOpponentCharacterIds, assembleArenaUnits,
@@ -28,7 +30,7 @@ import {
   advanceArenaTournament, findPlayerCurrentMatch, arenaMatchTeams, recordPlayerMatchWinner,
   isArenaTournamentTerminal, arenaTournamentOutcome, arenaTournamentWins, computeArenaReward,
   arenaTournamentView, findArenaReplayMatch, ARENA_TOURNAMENT_STATE_KEY,
-  arenaVoicesPromptInputs, arenaResultPromptInputs, arenaMatchVoices, setArenaMatchVoices,
+  arenaLastMatchSummary, arenaVoicesPromptInputs, arenaResultPromptInputs, arenaMatchVoices, setArenaMatchVoices,
   arenaResultFlavor, setArenaResultFlavor
 } from './arenaTournament.mjs';
 
@@ -145,6 +147,11 @@ function resolveArenaOpponentInputs({ state, characters, surface, buddyId, mode,
   });
 }
 
+// Who an opponent is, for the last match's record. Every opponent is drafted from the selectable roster.
+function arenaStandingResolver({ root, authoringRoot }) {
+  return async (characterId) => selectableCharacterPost(await selectableCharacterPromptProfile({ root, authoringRoot, characterId }));
+}
+
 // ----- mode availability / state view -----
 
 function arenaModeAvailability(hasBuddy) {
@@ -243,7 +250,7 @@ async function enterArenaTournamentImpl({ root, storage = createStorageApi({ roo
   const characters = await listSelectableCharacters({ root, authoringRoot });
   const surface = await loadMpReserveSurface({ root });
   const world = await loadWorldSettings({ root });
-  const seed = arenaWeekSeed(week);
+  const seed = arenaWeekSeed({ playSeed: readPlaySeed(state), week });
 
   const protagonist = {
     parameters: normalizeParameters(world.player_parameters),
@@ -259,12 +266,12 @@ async function enterArenaTournamentImpl({ root, storage = createStorageApi({ roo
 
   const { playerUnit, opponentUnits } = assembleArenaUnits({ mode, protagonist, buddy, opponents });
   const slot = createArenaTournamentSlot({ seed, week, mode, playerUnit, opponentUnits });
-  await advanceArenaTournament(slot, { root });
+  const lastMatch = await advanceArenaTournament(slot, { root, resolveStanding: arenaStandingResolver({ root, authoringRoot }) });
 
   if (isArenaTournamentTerminal(slot)) {
     // Spectate resolves the whole bracket at entry (the buddy is AI): conclude + pay now, but keep the player
     // on the arena screen so they can watch the replays. Return-to-hub is the frontend's move afterward.
-    const concluded = await concludeArenaTournament({ root, storage, slot, postContentScreen, now, setScreen: false });
+    const concluded = await concludeArenaTournament({ root, storage, slot, lastMatch, postContentScreen, now, setScreen: false });
     const latest = await storage.readJson(RUNTIME_STATE_PATH);
     return await arenaTournamentStateView({ root, authoringRoot, state: latest, slot: concluded.slot });
   }
@@ -303,7 +310,8 @@ function championMilestoneRecords(slot) {
 // rewards_paid marker, outcome, stored content-result detail, the routing content-result record, and (when
 // setScreen) the return screen are bound into ONE runtime_state write — the commit point — so a crash before
 // it leaves the tournament re-runnable rather than half-concluded. An already-concluded slot is a no-op.
-export async function concludeArenaTournament({ root, storage = createStorageApi({ root }), slot, postContentScreen, now = new Date().toISOString(), setScreen }) {
+// `lastMatch` is the summary of the player unit's last match (arenaLastMatchSummary), kept in the content result.
+export async function concludeArenaTournament({ root, storage = createStorageApi({ root }), slot, lastMatch, postContentScreen, now = new Date().toISOString(), setScreen }) {
   validateArenaTournamentSlot(slot);
   assertPostContentScreen(postContentScreen);
   if (typeof setScreen !== 'boolean') throw new Error('arena conclude setScreen must be a boolean');
@@ -345,7 +353,8 @@ export async function concludeArenaTournament({ root, storage = createStorageApi
     mode: slot.mode,
     wins,
     prizeMoney: reward.money,
-    materials: detailMaterials
+    materials: detailMaterials,
+    lastMatch
   });
   const concludedSlot = validateArenaTournamentSlot({
     ...slot,
@@ -439,11 +448,13 @@ async function applyArenaMatchActionImpl({ root, storage = createStorageApi({ ro
   // The player's match resolved: record the winner, advance the bracket (auto-resolving the newly reachable
   // NPC matches), and conclude if the tournament is now terminal.
   const matchId = slot.current_match_id;
+  const resolveStanding = arenaStandingResolver({ root, authoringRoot });
+  const lastMatch = await arenaLastMatchSummary(slot, matchId, arenaMatchReport(result.match), { resolveStanding });
   recordPlayerMatchWinner(slot, matchId, result.match.winner);
-  await advanceArenaTournament(slot, { root });
+  await advanceArenaTournament(slot, { root, resolveStanding });
 
   if (isArenaTournamentTerminal(slot)) {
-    const concluded = await concludeArenaTournament({ root, storage, slot, postContentScreen, now, setScreen: true });
+    const concluded = await concludeArenaTournament({ root, storage, slot, lastMatch, postContentScreen, now, setScreen: true });
     const latest = await storage.readJson(RUNTIME_STATE_PATH);
     return {
       view: result.view,

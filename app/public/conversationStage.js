@@ -14,7 +14,8 @@
 //      which drives it through this stage's chat-surface + reveal-queue primitives.
 //
 //   3. 不変の共通メカニクス (owned here, not swappable): the 完成吹き出し単位・等間隔・pop-in reveal
-//      queue; the at-bottom gate (+ face-image load re-pin) and status-toggle re-pin; no in-progress
+//      queue; the at-bottom gate (+ face-image load re-pin), the move to the bottom when the player speaks
+//      (+ the way back when the words are taken back) and status-toggle re-pin; no in-progress
 //      status text (error banner only); the info drawer open/close/switch/rail-select and its固定
 //      カテゴリ集合 fail-fast; the week/moon fail-fast. Shared app helpers (displayMessages,
 //      createMessageRows, messagesFromConversation, cooldown, sleep, setActorImageSource) are injected
@@ -91,6 +92,16 @@ export function conversationStageStreamIsAtBottom({ scrollHeight, scrollTop, cli
   return scrollHeight - scrollTop - clientHeight <= threshold;
 }
 
+// Whether a display list ends on the player's words (their speech or their 地の文).
+function endsOnPlayerWords(displayList) {
+  const role = displayList.at(-1)?.role;
+  return role === 'user' || role === 'player-narration';
+}
+
+function holdsSameWords(displayList, other) {
+  return displayList.length === other.length && displayList.every((entry, index) => entry.content === other[index].content);
+}
+
 // Resolve the drawer title for a category against the fixed category-title set. An unknown category is a
 // contract break (broken data-* wiring), not a state to paper over with a generic title — fail fast.
 export function resolveConversationStageInfoCategoryTitle(category, titles) {
@@ -109,8 +120,9 @@ export function resolveConversationStageInfoCategoryTitle(category, titles) {
 // honoured), `sleep(ms)` paces it, and `render(revealed)` paints the revealed segments (the consumer's
 // closure decides base messages + pop index). The gate carries the remaining cooldown across pump
 // restarts so no 吹き出し ever appears sooner than the cooldown after the prior one — even when segments
-// arrive in separate bursts (delta then complete).
-export function createConversationStageTurnReveal({ cooldownMs, sleep, render }) {
+// arrive in separate bursts (delta then complete). `endReply(segments, endEmotion)` joins the same queue: once the
+// reply's segments are all revealed, `reface` turns its last face to the expression the reply ended on.
+export function createConversationStageTurnReveal({ cooldownMs, sleep, render, reface }) {
   const revealed = [];
   const pending = [];
   let running = false;
@@ -124,6 +136,10 @@ export function createConversationStageTurnReveal({ cooldownMs, sleep, render })
     loopPromise = (async () => {
       try {
         while (pending.length > 0 && !cancelled) {
+          if (typeof pending[0] === 'function') {
+            pending.shift()();
+            continue;
+          }
           await cooldownGate;
           if (cancelled) break;
           revealed.push(pending.shift());
@@ -143,6 +159,11 @@ export function createConversationStageTurnReveal({ cooldownMs, sleep, render })
       const usable = segments.filter((segment) => (segment.content ?? '').trim());
       if (!usable.length) return;
       pending.push(...usable);
+      pump();
+    },
+    endReply(segments, endEmotion) {
+      if (cancelled) return;
+      pending.push(() => reface(segments, endEmotion));
       pump();
     },
     async drain() {
@@ -244,6 +265,15 @@ export function createConversationStage(config, deps) {
   let conversationId = null;
   let playerSpokeTimer = null;
   let dispatchClimaxTimer = null;
+  // The display list in the stream, and the place the player's latest words took the reader from:
+  // { list, scrollTop, atEnd }, list being the display list before those words. The place is null once the reader has
+  // moved away from the bottom.
+  let shownList = [];
+  let placeBeforeWords = null;
+
+  function forgetPlaceOnReaderMove(event) {
+    if (!stage.streamIsAtBottom(event.currentTarget)) placeBeforeWords = null;
+  }
 
   const stage = {
     getHistory() { return history; },
@@ -263,17 +293,33 @@ export function createConversationStage(config, deps) {
     },
 
     // Render the message stream. Only sticks to the bottom when the reader was already there (preserves a
-    // scrolled-up read position). When sticking, re-pin after each face image
-    // finishes loading: a face grows its row height AFTER the initial scroll, which would otherwise leave
+    // scrolled-up read position), except that the player's words joining the stream take it to the bottom from
+    // anywhere: the first 吹き出し of the words does, the rest follow the at-bottom gate. When a failed send takes
+    // the words back, the stream returns to the place they took it from, unless the reader has moved since.
+    // When sticking, re-pin after each face image finishes loading: a face grows its row height AFTER the initial scroll, which would otherwise leave
     // the newest message pushed below the fold (the "new utterance added off-screen" defect).
     renderStream(messages = history, { popFromDisplayIndex = -1 } = {}) {
       history = messages;
       const stream = el(config.streamSelector);
       if (!stream) return;
       const stick = stage.streamIsAtBottom(stream);
+      const displayList = deps.displayMessages(messages);
+      const playerSpoke = endsOnPlayerWords(displayList) && !endsOnPlayerWords(shownList);
+      if (playerSpoke) {
+        const atEnd = stream.scrollHeight - stream.scrollTop - stream.clientHeight <= 1;
+        placeBeforeWords = { list: shownList, scrollTop: stream.scrollTop, atEnd };
+        stream.addEventListener('scroll', forgetPlaceOnReaderMove, { passive: true });
+      }
+      const returnPlace = placeBeforeWords !== null && holdsSameWords(displayList, placeBeforeWords.list) ? placeBeforeWords : null;
+      if (returnPlace) placeBeforeWords = null;
+      shownList = displayList;
       const rowOptions = config.quoteBookmark ? { quoteBookmark: () => config.quoteBookmark(stage) } : null;
-      stream.replaceChildren(...deps.createMessageRows(deps.displayMessages(messages), popFromDisplayIndex, rowOptions));
-      if (!stick) return;
+      stream.replaceChildren(...deps.createMessageRows(displayList, popFromDisplayIndex, rowOptions));
+      if (!stick && !playerSpoke) return;
+      if (returnPlace && !returnPlace.atEnd) {
+        stream.scrollTop = returnPlace.scrollTop;
+        return;
+      }
       stream.scrollTop = stream.scrollHeight;
       for (const image of stream.querySelectorAll('.message-face img')) {
         if (image.complete) continue;
@@ -340,7 +386,12 @@ export function createConversationStage(config, deps) {
         sleep: deps.sleep,
         render: (revealed) => stage.renderStream([...baseMessages, ...revealed], {
           popFromDisplayIndex: baseDisplayCount + revealed.length - 1
-        })
+        }),
+        // The revealed segments are the ones the history holds, so a later re-render of the history keeps the face.
+        reface: (segments, endEmotion) => {
+          const refaced = deps.putEndFace(segments, endEmotion);
+          if (refaced) deps.refaceNewestRow(el(config.streamSelector), refaced);
+        }
       });
     },
 

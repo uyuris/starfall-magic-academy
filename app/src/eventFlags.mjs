@@ -3,7 +3,8 @@ import { normalizeStageFlagJudgment } from './stageFlags.mjs';
 import { loadInventory } from './economy.mjs';
 import { selectRandomLocationSituation } from './fieldRuntime.mjs';
 import { isSelectableCharacterId } from './characterCatalog.mjs';
-import { rememberAcademyMapConversationStart } from './routingUnstartedWeek.mjs';
+import { isHomunculusIdFormat } from './companionRoster.mjs';
+import { readOpenAcademyMapOuting, rememberAcademyMapConversationStart } from './routingUnstartedWeek.mjs';
 
 export const EVENT_FLAG_DEFINITIONS_PATH = 'game_data/event_flags.json';
 
@@ -83,9 +84,28 @@ function normalizeInteraction(interaction, flagId) {
     location_id: locationId,
     source_type: String(interaction.source_type ?? 'event').trim() || 'event',
     opening_context: String(interaction.opening_context ?? '').trim(),
+    ...(Object.hasOwn(interaction, 'atelier_opening_context')
+      ? { atelier_opening_context: normalizeAtelierOpeningContext(interaction.atelier_opening_context, flagId) }
+      : {}),
     ...(hasFixedCharacter ? { character_id: interaction.character_id } : {}),
     ...(hasPartner ? { partner: interaction.partner } : {})
   };
+}
+
+function normalizeAtelierOpeningContext(value, flagId) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`event flag interaction.atelier_opening_context must be a non-empty string: ${flagId}`);
+  }
+  return value.trim();
+}
+
+// The context an event hands its counterpart. A child of the atelier takes the one written for it
+// (interaction.atelier_opening_context), and an event without one cannot be started with a child.
+function openingContextFor({ flag, characterId }) {
+  if (!isHomunculusIdFormat(characterId)) return flag.interaction.opening_context;
+  const context = flag.interaction.atelier_opening_context;
+  if (context === undefined) throw new Error(`event flag has no atelier_opening_context for ${characterId}: ${flag.id}`);
+  return context;
 }
 
 function normalizeCompletionJudgment(completionJudgment, completedFlagId) {
@@ -581,7 +601,8 @@ export async function startEventFlagInteraction({ root, flagId, random = Math.ra
     event_flag_id: readyFlag.id,
     event_label: readyFlag.label,
     source_conversation_id: readyFlag.source_conversation_id ?? null,
-    opening_context: readyFlag.interaction.opening_context
+    opening_context: openingContextFor({ flag: readyFlag, characterId }),
+    on_academy_map_outing: readOpenAcademyMapOuting(state) !== null
   };
   await writeJson(root, 'game_data/runtime_state.json', next);
   rememberAcademyMapConversationStart({ root, before: state, after: next });

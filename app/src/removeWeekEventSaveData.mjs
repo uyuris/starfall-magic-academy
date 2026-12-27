@@ -1,7 +1,7 @@
 // Save cleanup for the removed fixed-week-event mechanism.
 //
 // The fixed week event (W10/20/30/40/47 forced destination) is gone. A save made while that mechanism existed
-// can still carry its residue. Most of it is inert after removal (an unread runtime_state key, a diary memory
+// can still carry its leftovers. Most of it is inert after removal (an unread runtime_state key, a diary memory
 // the reader passes through, an orphan idempotency ledger entry), but two pieces are load-blocking:
 //   - runtime_state.last_routing_content_result of kind 'week_event' — readRoutingContentResult fail-fasts on
 //     the now-unknown kind, so the routing hub cannot build its context.
@@ -12,7 +12,7 @@
 // throwing, and a W10-stuck save returns to the routing hub. It is dry-run by default (computes the full plan,
 // writes nothing); pass apply: true to write. It is idempotent: a cleaned save yields an empty plan. It is
 // fail-fast, never silent-skip: a runtime_state that is not a plain object, or a malformed idempotency ledger,
-// aborts the whole cleanup rather than partially removing residue.
+// aborts the whole cleanup rather than partially removing leftovers.
 
 import { promises as fs } from 'node:fs';
 
@@ -61,7 +61,7 @@ function listSubdirNames(storage, relativeDir) {
   return listDirEntries(storage, relativeDir, (entry) => entry.isDirectory());
 }
 
-// Removes the week-event residue from runtime_state, returning the change record and the next state (or null
+// Removes the week-event leftovers from runtime_state, returning the change record and the next state (or null
 // when there is nothing to change). Fail-fast: a non-object runtime_state, or an idempotency-key list that is
 // present but not an array, aborts rather than being silently normalized.
 function planRuntimeStateChanges(state) {

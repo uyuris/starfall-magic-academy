@@ -6,7 +6,14 @@
 // Fighting fire imps trains fire/magical_power; fighting golems trains
 // strength/earth. This is what makes the dungeon a coherent "practical"
 // counterpart to basic training.
+//
+// Each archetype also declares what a bystander perceives, as plain physical
+// facts (no simile, no meaning, no system vocabulary): `observed` is its look,
+// temperature, sound, light, weight and motion, and `collapse` is how it breaks
+// when the phenomenon of `collapse.element` hits it. collapse.element must be the
+// element combatResolution gives the advantage over the archetype's own element.
 
+import { advantageousElementAgainst } from './combatResolution.mjs';
 import { difficultyFloorFor } from './dungeonScaling.mjs';
 
 const ENEMY_ATTACK_PRESSURE_MULTIPLIER = 1.0;
@@ -31,6 +38,8 @@ export const enemyArchetypes = [
     id: 'mire_slime',
     name: '澱みスライム',
     element: 'water',
+    observed: '濁った半透明の塊。表面は冷たく濡れ、床を這うたびに低い水音がして跡に水が残る。',
+    collapse: { element: 'earth', observed: '乾いた土砂を浴びると、固まって動きが止まる。' },
     base_hp: 72,
     base_attack: 9,
     base_defense: 3,
@@ -42,6 +51,8 @@ export const enemyArchetypes = [
     id: 'ember_imp',
     name: '火の子鬼',
     element: 'fire',
+    observed: '膝丈の二本足の体。皮膚の割れ目から赤い光と熱が漏れ、跳ねるたびに火の粉と乾いた破裂音が散る。',
+    collapse: { element: 'water', observed: '水をかぶると、熱を失って固まり動けなくなる。' },
     base_hp: 66,
     base_attack: 11,
     base_defense: 3,
@@ -53,6 +64,8 @@ export const enemyArchetypes = [
     id: 'stone_golem',
     name: '石塊ゴーレム',
     element: 'earth',
+    observed: '人の背丈を超える石の積み重なり。一歩ごとに床が震え、擦れた関節から砂がこぼれる。動きは遅い。',
+    collapse: { element: 'wind', observed: '強い風が吹き込むと、石がずれて崩れ落ちる。' },
     base_hp: 108,
     base_attack: 13,
     base_defense: 8,
@@ -64,6 +77,8 @@ export const enemyArchetypes = [
     id: 'gale_hound',
     name: '疾風狼',
     element: 'wind',
+    observed: '灰色の毛の四足の獣。足音がほとんど無く、走ると周囲の塵が渦を巻いて冷たい空気が後から届く。',
+    collapse: { element: 'fire', observed: '炎の熱を浴びると、走れなくなる。' },
     base_hp: 96,
     base_attack: 11,
     base_defense: 4,
@@ -75,6 +90,8 @@ export const enemyArchetypes = [
     id: 'gl-wisp',
     name: '灯火ウィスプ',
     element: 'light',
+    observed: '拳ほどの白い光の球。熱は無く、細く高い音を出しながら胸の高さを漂い、近くの物に薄い影を作る。',
+    collapse: { element: 'dark', observed: '濃い影に覆われると、小さくなって消えかかる。' },
     base_hp: 70,
     base_attack: 12,
     base_defense: 3,
@@ -86,6 +103,8 @@ export const enemyArchetypes = [
     id: 'creeping_shade',
     name: '這い寄る影',
     element: 'dark',
+    observed: '床に貼りついて動く黒い広がり。厚みも音も無く、通った床の温度が下がる。',
+    collapse: { element: 'light', observed: '強い光が当たると、薄れて動けなくなる。' },
     base_hp: 84,
     base_attack: 11,
     base_defense: 4,
@@ -97,6 +116,8 @@ export const enemyArchetypes = [
     id: 'moon_mote',
     name: '月硝モート',
     element: 'light',
+    observed: '爪の先ほどの硬い薄片の群れ。青白く光り、漂いながら触れ合って細かい硬い音を立てる。',
+    collapse: { element: 'dark', observed: '濃い影に入ると、床に落ちて砕ける。' },
     base_hp: 68,
     base_attack: 10,
     base_defense: 3,
@@ -108,6 +129,8 @@ export const enemyArchetypes = [
     id: 'prism_heron',
     name: '虹羽サギ',
     element: 'light',
+    observed: '脚の細い大型の鳥。羽の縁で光が何色にも分かれ、羽ばたくと床や壁に色の帯が走る。羽音は軽い。',
+    collapse: { element: 'dark', observed: '濃い影がかかると、羽の縁が崩れて飛べなくなる。' },
     base_hp: 82,
     base_attack: 10,
     base_defense: 4,
@@ -119,6 +142,8 @@ export const enemyArchetypes = [
     id: 'halo_knight',
     name: '環光の騎影',
     element: 'light',
+    observed: '馬に乗った人の輪郭。中は透けて、縁に沿って白い光の輪が回り、蹄の音だけが重く響く。',
+    collapse: { element: 'dark', observed: '濃い影がかかると、輪郭が欠けて形を保てなくなる。' },
     base_hp: 102,
     base_attack: 13,
     base_defense: 7,
@@ -130,6 +155,8 @@ export const enemyArchetypes = [
     id: 'ink_bat',
     name: '墨羽コウモリ',
     element: 'dark',
+    observed: '黒い翼の小さな獣。光を照り返さず、羽ばたくたびに黒い粉が落ちる。高く短い声が壁に返る。',
+    collapse: { element: 'light', observed: '強い光を浴びると、翼が透けて落下する。' },
     base_hp: 64,
     base_attack: 10,
     base_defense: 2,
@@ -141,6 +168,8 @@ export const enemyArchetypes = [
     id: 'grave_mirror',
     name: '墓鏡の影',
     element: 'dark',
+    observed: '人の形の影と、その背後に立つ黒い板。板の面は冷たく、前で動く物の像が遅れて映る。影の足音は無い。',
+    collapse: { element: 'light', observed: '強い光が当たると、映った像が消えて影が立っていられなくなる。' },
     base_hp: 88,
     base_attack: 12,
     base_defense: 5,
@@ -152,6 +181,8 @@ export const enemyArchetypes = [
     id: 'night_lector',
     name: '夜帳の詠み手',
     element: 'dark',
+    observed: '黒い布をまとった細身の人の形。足は床に着かず、紙をめくる音と低い声が続き、周りが暗くなる。',
+    collapse: { element: 'light', observed: '強い光が当たると、布が薄れて声が途切れる。' },
     base_hp: 76,
     base_attack: 13,
     base_defense: 3,
@@ -163,6 +194,8 @@ export const enemyArchetypes = [
     id: 'cinder_lizard',
     name: '燠火トカゲ',
     element: 'fire',
+    observed: '腕ほどの長さの四足の体。灰色の鱗の下が赤く光り、這った床に焦げ跡と熱が残る。',
+    collapse: { element: 'water', observed: '水を浴びると、鱗が剥がれて動きが止まる。' },
     base_hp: 78,
     base_attack: 12,
     base_defense: 4,
@@ -174,6 +207,8 @@ export const enemyArchetypes = [
     id: 'ash_lantern',
     name: '灰燈ランタン',
     element: 'fire',
+    observed: '灰の積もった鉄枠の吊り灯。支えが無いまま浮き、枠の中で橙の火が燃え、揺れるたびに熱い灰が落ちる。',
+    collapse: { element: 'water', observed: '水が入ると、火が消えて床に落ちる。' },
     base_hp: 70,
     base_attack: 13,
     base_defense: 3,
@@ -185,6 +220,8 @@ export const enemyArchetypes = [
     id: 'forge_hornet',
     name: '炉蜂',
     element: 'fire',
+    observed: '拳ほどの羽虫。腹が赤く焼けた金属の色で、近づくと熱い風と低い唸りが届く。飛ぶのは速い。',
+    collapse: { element: 'water', observed: '水がかかると、熱を失って床に落ちる。' },
     base_hp: 66,
     base_attack: 12,
     base_defense: 2,
@@ -196,6 +233,8 @@ export const enemyArchetypes = [
     id: 'rime_newt',
     name: '霜鰭イモリ',
     element: 'water',
+    observed: '湿った皮膚の四足の体。背の鰭に白い霜が付き、通った床が薄く凍って軋む。動きは遅い。',
+    collapse: { element: 'earth', observed: '土砂に埋まると、干からびて動きが止まる。' },
     base_hp: 80,
     base_attack: 10,
     base_defense: 5,
@@ -207,6 +246,8 @@ export const enemyArchetypes = [
     id: 'tide_jelly',
     name: '潮泡クラゲ',
     element: 'water',
+    observed: '透明な傘と長い触手。傘が縮むたびに泡が上がり、塩の匂いの水が滴る。膝の高さをゆっくり漂う。',
+    collapse: { element: 'earth', observed: '土砂をかぶると、縮めなくなって床に落ちる。' },
     base_hp: 92,
     base_attack: 9,
     base_defense: 6,
@@ -218,6 +259,8 @@ export const enemyArchetypes = [
     id: 'mirror_carp',
     name: '鏡鯉',
     element: 'water',
+    observed: '空中を泳ぐ大きな魚。濡れた鱗が周りの物を映し、尾を振ると水しぶきが飛ぶ。向きを変えるのが速い。',
+    collapse: { element: 'earth', observed: '土砂をかぶると、息が詰まって床に落ちる。' },
     base_hp: 74,
     base_attack: 11,
     base_defense: 3,
@@ -229,6 +272,8 @@ export const enemyArchetypes = [
     id: 'moss_armor',
     name: '苔鎧の従者',
     element: 'earth',
+    observed: '苔の生えた石と鉄の鎧。中は空で、歩くと重い足音と湿った土の匂いがする。',
+    collapse: { element: 'wind', observed: '強い風が吹き込むと、板が外れてばらばらになる。' },
     base_hp: 116,
     base_attack: 12,
     base_defense: 9,
@@ -240,6 +285,8 @@ export const enemyArchetypes = [
     id: 'crystal_mole',
     name: '晶洞モグラ',
     element: 'earth',
+    observed: '犬ほどの大きさの獣。前足の爪と背に透明な結晶が生え、床を掘る振動と石の砕ける音が先に届く。',
+    collapse: { element: 'wind', observed: '強い風を受けると、背の結晶が抜けて倒れる。' },
     base_hp: 90,
     base_attack: 11,
     base_defense: 7,
@@ -251,6 +298,8 @@ export const enemyArchetypes = [
     id: 'whistle_sprite',
     name: '風笛スプライト',
     element: 'wind',
+    observed: '手のひらほどの透けた人の形。体の穴を空気が抜けて高い笛の音が鳴り、位置が絶えず変わる。',
+    collapse: { element: 'fire', observed: '炎の熱に触れると、音が濁って輪郭が散る。' },
     base_hp: 66,
     base_attack: 10,
     base_defense: 2,
@@ -262,6 +311,8 @@ export const enemyArchetypes = [
     id: 'draft_mantis',
     name: '風切カマキリ',
     element: 'wind',
+    observed: '人の胸ほどの高さの虫。薄い前脚を振ると離れた塵まで切れ、短い風切り音が後に残る。',
+    collapse: { element: 'fire', observed: '炎を浴びると、前脚が縮れて曲がる。' },
     base_hp: 84,
     base_attack: 13,
     base_defense: 3,
@@ -276,6 +327,8 @@ export const bossArchetypes = [
     id: 'aurora_regent',
     name: '極光の校庭主',
     element: 'light',
+    observed: '天井に届く人の形。肩から光の幕が垂れて緑と白に色を変え、動くと床の影が一斉に向きを変える。足音は無い。',
+    collapse: { element: 'dark', observed: '濃い影に包まれると、幕が途切れて体が縮む。' },
     base_hp: 260,
     base_attack: 22,
     base_defense: 13,
@@ -288,6 +341,8 @@ export const bossArchetypes = [
     id: 'abyss_prefect',
     name: '深淵の寮監',
     element: 'dark',
+    observed: '黒い外套をまとった背の高い人の形。近づくと耳が詰まって周りが暗くなり、腰に提げた何本もの鍵が低く鳴る。',
+    collapse: { element: 'light', observed: '強い光を浴びると、外套が薄れて動きが鈍る。' },
     base_hp: 280,
     base_attack: 24,
     base_defense: 12,
@@ -300,6 +355,8 @@ export const bossArchetypes = [
     id: 'volcanic_matron',
     name: '熔炉の大母',
     element: 'fire',
+    observed: '腹に炉の口が開いた鉄の巨体。中で溶けた金属が白く光り、熱で周りの空気が揺れ、歩くと床が焦げる。',
+    collapse: { element: 'water', observed: '大量の水を浴びると、熱を失って体に亀裂が走る。' },
     base_hp: 240,
     base_attack: 26,
     base_defense: 11,
@@ -312,6 +369,8 @@ export const bossArchetypes = [
     id: 'leyline_colossus',
     name: '地脈の巨像',
     element: 'earth',
+    observed: '天井に頭が届く岩の体。胸と腕に光る筋が走り、動くと床と壁が震えて小石が落ちる。動きは遅い。',
+    collapse: { element: 'wind', observed: '強い風が吹き込むと、腕や胸の岩が外れて落ちる。' },
     base_hp: 340,
     base_attack: 23,
     base_defense: 16,
@@ -335,8 +394,24 @@ export function validateEnemyArchetypeIdentities(archetypes) {
   }
 }
 
+function requireObservedText(value, label) {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`${label} is required`);
+}
+
+export function validateEnemyArchetypeObservations(archetypes) {
+  for (const archetype of archetypes) {
+    requireObservedText(archetype.observed, `enemy archetype ${archetype.id} observed`);
+    requireObservedText(archetype.collapse?.observed, `enemy archetype ${archetype.id} collapse.observed`);
+    const advantageous = advantageousElementAgainst(archetype.element);
+    if (archetype.collapse.element !== advantageous) {
+      throw new Error(`enemy archetype ${archetype.id} collapse.element must be ${advantageous}: ${archetype.collapse.element}`);
+    }
+  }
+}
+
 const allArchetypes = [...enemyArchetypes, ...bossArchetypes];
 validateEnemyArchetypeIdentities(allArchetypes);
+validateEnemyArchetypeObservations(allArchetypes);
 
 const archetypeById = new Map(allArchetypes.map((archetype) => [archetype.id, archetype]));
 

@@ -1,6 +1,11 @@
 import { renderParameterScaleForPrompt, renderParametersForPrompt } from '../parameters.mjs';
-import { faceExpressionChoicesText } from '../faceExpressions.mjs';
+import { describeFaceExpression, faceExpressionChoicesText } from '../faceExpressions.mjs';
+import { graduationGuideCandidateNote } from '../routingGraduationGuide.mjs';
+import { isHomunculusIdFormat } from '../companionRoster.mjs';
+import { atelierChildLabel, atelierChildOrigin } from '../homunculusSurface.mjs';
+import { arenaFirstConversationFact } from '../weeklyActivityFacts.mjs';
 import { renderConversationActorContext } from './conversationActorContext.mjs';
+import { renderSpeechSampleLines } from './speechSamples.mjs';
 
 function isCharacterKnown(item) {
   return !item.visibility || item.visibility === 'character_known' || item.visibility === 'public';
@@ -152,6 +157,10 @@ function requiredCreatureProfileText(profile, fieldName) {
 
 function renderImmersionLine({ profile, scene }) {
   if (isHomunculusProfile(profile)) {
+    const speciesLabel = atelierChildLabel(profile, profile.character_id);
+    if (atelierChildOrigin(profile, profile.character_id) === 'auction') {
+      return `${scene.academy_name}の錬成室に競売から迎え入れられた${speciesLabel}、${profile.display_name}への完全な没入によって応答する。`;
+    }
     return `${scene.academy_name}の錬成室で、主人公の手によって生み出された存在、${profile.display_name}への完全な没入によって応答する。`;
   }
   if (isCreatureProfile(profile)) {
@@ -159,6 +168,9 @@ function renderImmersionLine({ profile, scene }) {
     const kindLabel = requiredCreatureProfileText(profile, 'kind_label');
     const role = [habitat, kindLabel].join('にいる');
     return `${scene.academy_name}の外、${role}、${profile.display_name}への完全な没入によって応答する。`;
+  }
+  if (Object.hasOwn(profile, 'dwelling')) {
+    return `${scene.academy_name}の${profile.dwelling}を居所とする、${profile.display_name}への完全な没入によって応答する。`;
   }
   const schoolYear = profile.school_year ?? '生徒';
   const club = profile.club ?? '所属未設定';
@@ -208,11 +220,13 @@ function insertOpeningGuidanceContext(promptPrefix, openingGuidanceContext) {
   return `${promptPrefix.slice(0, insertAt)}\n\nこのオープニングの文脈:\n${openingGuidanceText}${promptPrefix.slice(insertAt)}`;
 }
 
-export function buildCharacterPromptPrefix({ profile, scene, memories = [], skills = [], workRecords = [], currentConversation = [], eventContext = null, characterSpeechConstraints = [], conversationActorContext = null }) {
+export function buildCharacterPromptPrefix({ profile, scene, memories = [], skills = [], workRecords = [], currentConversation = [], eventContext = null, characterSpeechConstraints = [], conversationActorContext = null, speechSamples }) {
   if (!profile?.display_name) throw new Error('profile.display_name is required');
   if (!scene?.academy_name || !scene?.location_name) throw new Error('scene academy and location are required');
 
-  const memoryEmptyLabel = workRecords.length === 0 ? '初対面' : 'なし';
+  const memoryEmptyLabel = workRecords.length === 0
+    ? arenaFirstConversationFact(conversationActorContext) ?? '初対面'
+    : 'なし';
   const memoryText = bulletList(memories, (memory) => `${memory.text}${memory.work_record_id ? `\n  work_record_id: ${memory.work_record_id}` : ''}${memory.tags?.length ? `\n  tags: ${memory.tags.join(', ')}` : ''}`, memoryEmptyLabel);
   const skillText = bulletList(skills, (skill) => `${skill.name}: ${skill.description}${skill.work_record_id ? `\n  work_record_id: ${skill.work_record_id}` : ''}`);
   const workRecordText = bulletList(workRecords, (record) => `${record.title}\n  ${record.body}${record.tags?.length ? `\n  tags: ${record.tags.join(', ')}` : ''}`);
@@ -229,7 +243,8 @@ export function buildCharacterPromptPrefix({ profile, scene, memories = [], skil
     scene.world_description ? `ワールド設定: ${scene.world_description}` : null,
     characterSpeechConstraintsText,
     `舞台: ${scene.location_name}`,
-    scene.visible_situation ? `見えている状況: ${scene.visible_situation}` : null
+    scene.visible_situation ? `見えている状況: ${scene.visible_situation}` : null,
+    scene.seated_character_names ? `見えている状況の三人: ${scene.seated_character_names.join('、')}` : null
   ].filter(Boolean);
 
   return [
@@ -240,6 +255,7 @@ export function buildCharacterPromptPrefix({ profile, scene, memories = [], skil
     profile.prompt_description ? `キャラクター説明（この内容を演技・応答方針として扱う）: ${profile.prompt_description}` : null,
     profile.speaking_basis ? `話し方: ${profile.speaking_basis}` : null,
     ...renderPronounLines(profile),
+    ...renderSpeechSampleLines({ displayName: profile.display_name, speechSamples }),
     '',
     `能力値は${renderParameterScaleForPrompt()}で、大きいほどその能力が高い。`,
     'キャラクター自身のパラメーター:',
@@ -267,11 +283,22 @@ export function buildCharacterPromptPrefix({ profile, scene, memories = [], skil
   ].filter((line) => line !== null).join('\n');
 }
 
+// The academy people the player named in this turn or the few before it, right before the utterance: after the shared prefix, so the block
+// changes from turn to turn without touching it. Nobody named renders nothing.
+function renderMentionedCharacterFacts(mentionedCharacterFacts) {
+  if (mentionedCharacterFacts.length === 0) return null;
+  return [
+    '主人公が名前を挙げた学園の人物:',
+    ...mentionedCharacterFacts.map(({ character_name: name, character_facts: facts }) => `- ${name}は${facts}`),
+    ''
+  ].join('\n');
+}
+
 function followUpBoundaryInstruction(listener) {
   return `先ほどの発言はすでに${listener}へ届いている。同じ文や仕草を冒頭に繰り返さず、その言葉が終わった直後の新しい一言だけを書く。`;
 }
 
-export function buildCharacterPrompt({ profile, scene, memories = [], skills = [], workRecords = [], currentConversation = [], eventContext = null, characterSpeechConstraints = [], conversationActorContext = null, openingGuidanceContext = null, playerInput, openingTurn = false, turnType = null, candidateWorkRecordIds = [], generatedAssistantText = '', destinations = [], routingDestination = null, graduationGuideCandidates = [], errandCondition = null, studyCircleCondition = null, giftItemName = null, giftItemDescription = null }) {
+export function buildCharacterPrompt({ profile, scene, memories = [], skills = [], workRecords = [], currentConversation = [], eventContext = null, characterSpeechConstraints = [], conversationActorContext = null, speechSamples, openingGuidanceContext = null, mentionedCharacterFacts = [], playerInput, openingTurn = false, turnType = null, candidateWorkRecordIds = [], generatedAssistantText = '', destinations = [], routingDestination = null, graduationGuideCandidates = [], errandCondition = null, studyCircleCondition = null, giftItemName = null, giftItemDescription = null, replyExpression = null }) {
   const isOpeningTurn = openingTurn || turnType === 'opening';
   const openingGuidanceText = renderOpeningGuidanceContext(openingGuidanceContext);
   if (openingGuidanceText && !isOpeningTurn) throw new Error('openingGuidanceContext can only be used for opening prompts');
@@ -283,7 +310,7 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
     || turnType === 'graduation_guide_selection'
     || turnType === 'errand_achievement_judgment'
     || turnType === 'study_circle_achievement_judgment';
-  const promptPrefix = buildCharacterPromptPrefix({ profile, scene, memories, skills, workRecords, currentConversation, eventContext, characterSpeechConstraints, conversationActorContext });
+  const promptPrefix = buildCharacterPromptPrefix({ profile, scene, memories, skills, workRecords, currentConversation, eventContext, characterSpeechConstraints, conversationActorContext, speechSamples });
   const candidateIdsText = candidateWorkRecordIds.length ? candidateWorkRecordIds.join(', ') : '';
   const candidateIdsJsonExample = candidateWorkRecordIds[0] ? `"${candidateWorkRecordIds[0]}"` : '';
   const stageDestinationTable = destinations.length === 0
@@ -300,11 +327,13 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
     : '';
   const graduationGuideCandidateTable = graduationGuideCandidates.length === 0
     ? '- なし'
-    : graduationGuideCandidates.map((candidate) => `${candidate.display_name}: ${candidate.character_id}`).join('\n');
+    : graduationGuideCandidates.map((candidate) => `${candidate.display_name}${graduationGuideCandidateNote(candidate)}: ${candidate.character_id}`).join('\n');
 
   let finalInstruction;
   if (turnType === 'emotion_choice') {
     finalInstruction = `${profile.display_name}として、彼我の能力値を参照した上で、数値と言動が矛盾しないよう注意しつつ、現在の場面に自然に続く感情を次から1つだけ選択する。選択肢: ${faceExpressionChoicesText}。返答本文はまだ書かない。JSONのexpressionだけを返す。`;
+  } else if (turnType === 'end_emotion_choice') {
+    finalInstruction = `この会話の最後の発言を${profile.display_name}が言い終えた時点の、${profile.display_name}の表情を次から1つだけ選択する。選択肢: ${faceExpressionChoicesText}。JSONのexpressionだけを返す。`;
   } else if (turnType === 'conversation_continuation_judgment') {
     finalInstruction = `${profile.display_name}として、この発言を行った主人公との会話を継続したいと思うか。回答はtrueもしくはfalseのみを返す。継続したい場合はtrue。継続したくない場合はfalse。`;
   } else if (turnType === 'lounge_continuation_judgment') {
@@ -366,6 +395,7 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
       'destination_idを返してよいのは、直近のやり取りで主人公がその行き先へ行くことに合意・同意した場合、または主人公自身がその行き先を選ぶ・行くと明示した場合だけ。',
       '主人公が自分の向かう先を告げて出発しようとしているなら、行き先はその時点で決まっている。それに対する案内人の返事が引き止めや質問や説明であっても、主人公が告げた行き先を選ぶ。行き先を告げたうえでの別れの挨拶は、そこへ出かけるための挨拶であり、区切りをつける意図とは扱わない。',
       '学園マップにある場所の一覧には、個別の活動の行き先と同じ施設が別の呼び名で載っている。ただし、学園マップで施設を訪ねてできるのは、人に会って話すこと、学園や山林を巡ること、採取、購買での売り買いだけで、施設での活動はできない。そのため、場所の名が一覧にあることは、学園マップを選ぶ理由にならない。施設でできることを聞いてそこへ行くと決めた主人公は、その活動をするつもりである。それと同じ種類の活動の行き先が学園マップのほかにあれば、施設の呼び名や説明の細部が違っていても、その行き先を選ぶ。学園マップを選ぶのは、人に会って話す、学園や山林を巡る、採取する、購買で売り買いするつもりのときと、学園マップにしか無い場所へ行くときである。向かう先が学園の外にあり、どの行き先にも当たらないときは none を返す。',
+      '学園マップは、学園側と山林側の2行に分かれて対応表に載っている。学園の場所へ行く、学園の人に会うつもりなら学園側を選び、山林の場所へ行く、素材を採る、森の生き物に会うつもりなら山林側を選ぶ。両方の話が出ていたら、主人公が最後に向かうと決めた側を選ぶ。どちら側かを言わずに学園マップへ行くとだけ告げたときは、学園側を選ぶ。',
       '案内人がその行き先を提案・推薦・示唆しただけで、主人公がまだ受け入れていない状態は none を返す。主人公が迷っている、返事を保留している、聞き返している場合も none を返す。',
       '行き先がまだ決まらない、候補が複数あって一意でない、行き先が対応表にない、冗談や曖昧な相談に留まる場合は none を返す。',
       'JSON、Markdownコードブロック、理由、補足、ラベルは出力しない。',
@@ -393,17 +423,20 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
   } else if (turnType === 'graduation_guide_reply') {
     const guideCandidateNames = graduationGuideCandidates.map((candidate) => candidate.display_name).join('、');
     if (!guideCandidateNames) throw new Error('graduationGuideCandidates is required for graduation_guide_reply');
+    // With children of the atelier among them the candidates are up to seven, and the reply is given the room to name each.
+    const presentsChildren = graduationGuideCandidates.some((candidate) => isHomunculusIdFormat(candidate.character_id));
     finalInstruction = [
       `${profile.display_name}として、あなた自身の話し方の口調を保ったまま返答を書く。`,
-      'いまは学園生活を締めくくる卒業の局面であり、次の行き先を決める通常の週ではない。鍛錬・ダンジョン・依頼・調合・研究会・闘技会・錬成室・学園マップといった通常の行き先へは案内しない。',
-      `代わりに、卒業の締めくくりを誰と過ごすかを主人公に問いかける。締めくくりの相手の候補（${guideCandidateNames}、そして案内人自身の${profile.display_name}）を、この発話の中で名前を挙げて示し、「誰と最後の時を過ごしたいか」を主人公に尋ねて選択を促す。`,
-      '主人公がまだ迷っていても急かさず、通常の行き先の話には戻さない。発話は一度に3〜5文程度にする。発言内容に鉤括弧はつけない。振る舞いや仕草には丸括弧をつける。'
+      '今日は学園生活を締めくくる卒業の日であり、次の行き先を決める通常の週ではない。鍛錬・ダンジョン・依頼・調合・研究会・闘技会・錬成室・学園マップといった通常の行き先へは案内しない。主人公をすでに卒業の日として出迎えた流れを引き継ぎ、卒業の日であることを初めて明かすように説明し直さない。',
+      `主人公がまだ締めくくりの相手を選んでいないときや、候補にない名を挙げたときは、候補の${graduationGuideCandidates.length + 1}人（${guideCandidateNames}、そして案内人自身の${profile.display_name}）を一人も省かず、全員の名前を言い、誰と最後の時を過ごしたいかを尋ねる。何人かをまとめて呼んで済ませない。`,
+      '主人公が候補の誰か、または案内人自身をはっきり選んだときは、ほかの候補の名前を挙げ直さず、選び直しも促さず、その選択を受け止める。',
+      `主人公がまだ迷っていても急かさず、通常の行き先の話には戻さない。発話は一度に${presentsChildren ? '4〜7' : '3〜5'}文程度にする。発言内容に鉤括弧はつけない。振る舞いや仕草には丸括弧をつける。`
     ].join('\n');
   } else {
-    finalInstruction = `${profile.display_name}として、あなた自身の話し方の口調を保ったまま、彼我の能力値と言動が矛盾しないよう注意しつつ、現在の場面に自然に続く返答だけを書く。「見えている状況」は丸ごと説明し直さず、気になった一点にだけ触れて反応する。相手の言葉をそのまま言い換えて返すオウム返しや、説明口調で理屈を並べる受け答えはしない。発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いや仕草には丸括弧をつける。発話すること自体が不自然な場合は振る舞いなどのみを書く。`;
+    finalInstruction = `${profile.display_name}として、あなた自身の話し方の口調を保ったまま、彼我の能力値と言動が矛盾しないよう注意しつつ、現在の場面に自然に続く返答だけを書く。「見えている状況」は丸ごと説明し直さない。相手の言葉をそのまま言い換えて返すオウム返しや、説明口調で理屈を並べる受け答えはしない。発話は一度に1〜3文程度にする。発言内容に鉤括弧はつけない。振る舞いや仕草には丸括弧をつける。発話すること自体が不自然な場合は振る舞いなどのみを書く。`;
   }
 
-  const turnLine = turnType === 'stage_move_destination_selection' || turnType === 'routing_destination_selection' || turnType === 'graduation_guide_selection' || turnType === 'errand_achievement_judgment' || turnType === 'study_circle_achievement_judgment'
+  const turnLine = turnType === 'end_emotion_choice' || turnType === 'stage_move_destination_selection' || turnType === 'routing_destination_selection' || turnType === 'graduation_guide_selection' || turnType === 'errand_achievement_judgment' || turnType === 'study_circle_achievement_judgment'
     ? '以上が会話内容である。'
     : turnType === 'lounge_continuation_judgment'
     ? '以上が談話の記録である。'
@@ -414,15 +447,19 @@ export function buildCharacterPrompt({ profile, scene, memories = [], skills = [
       : playerInput == null
         ? '主人公の次の発言を待たず、直前までの会話に自然に続く発話を生成する。'
         : `主人公の発言: ${playerInput}`;
+  // The face already chosen for this utterance, the one the screen shows with it.
+  const replyExpressionLine = replyExpression === null ? null : `この返答での${profile.display_name}の表情: ${describeFaceExpression(replyExpression)}`;
   const promptWithOpeningGuidance = insertOpeningGuidanceContext(promptPrefix, openingGuidanceText);
   const promptWithAdditionalStatus = insertPromptTailContextAfterWorldSettings(promptWithOpeningGuidance, scene);
 
   return [
     promptWithAdditionalStatus,
     '',
+    renderMentionedCharacterFacts(mentionedCharacterFacts),
     turnLine,
     turnType === 'conversation_cutoff_reply' || turnType === 'stage_move_cutoff_reply' || turnType === 'routing_transition_reply' || turnType === 'errand_wrap_up_reply' || turnType === 'study_circle_wrap_up_reply' || turnType === 'lounge_departure_reply' ? `先ほど自分が生成した発言: ${generatedAssistantText}` : null,
     '',
+    replyExpressionLine,
     finalInstruction
   ].filter((line) => line !== null).join('\n');
 }

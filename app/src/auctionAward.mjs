@@ -76,9 +76,9 @@ function nextHomunculusId(surface) {
 // 銘/来歴), then debits the winning bid and appends the instance in one transaction. A failure leaves money and
 // the surface untouched. The append and its rollback (taking the appended piece back off) each read the surface
 // afresh inside the equipment surface lock. Returns the appended instance and the resulting inventory.
-export async function awardAuctionEquipmentToPlayer({ storage, item, week, price, name, flavor } = {}) {
+export async function awardAuctionEquipmentToPlayer({ storage, playSeed, item, week, price, name, flavor } = {}) {
   const amount = positiveInteger(price, 'auction winning price');
-  const instance = deriveAuctionEquipmentInstance({ item, week, name, flavor });
+  const instance = deriveAuctionEquipmentInstance({ playSeed, item, week, name, flavor });
 
   const transaction = await consumeInventoryItems({
     root: storage.paths.projectRoot,

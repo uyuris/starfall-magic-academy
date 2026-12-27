@@ -1,5 +1,6 @@
 /* ── 作りたい印（craft pins）全画面共通・各トークン層連動 ── */
 .academy-workshop-row,
+.academy-workshop-reforge-row,
 .academy-alchemy-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 36px;

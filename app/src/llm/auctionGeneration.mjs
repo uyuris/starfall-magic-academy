@@ -1,6 +1,6 @@
 // 競売場 (auction house) LLM generation: the only place the auction session talks to the language model.
 //
-// Six generation surfaces. The master / murmur / bid wording uses the short-form prompt contract (開幕 1〜2文・
+// Seven generation surfaces. The master / murmur / bid wording uses the short-form prompt contract (開幕 1〜2文・
 // 40字前後で品札を読み上げない、事前の声は上位関心客1人の構造化呟き、入札は 20〜35字・金額の数字を口にしない).
 // Every instruction line carries zero quoted example lines (指示部に鉤括弧を含めない).
 //   - Master speech (buildMasterOpeningPrompt / GoadPrompt / HammerPrompt): the 本人 reframe + 紹介記事話法の禁止 +
@@ -16,8 +16,12 @@
 //     structured `{utterance, action, amount}` (採用形 B). The system re-validates the amount against [minNext,
 //     budget]; an out-of-range amount resolves to a pass (resolveAuctionBidDecision) — 経済に影響する値は system 正本,
 //     the LLM amount is a proposal only (the thicker context does not touch this economic boundary).
-//   - Being persona (buildAuctionBeingPersonaPrompt): name + temperament_seed -> 紹介文 / 話し方 in ONE call,
-//     the 競売場で迎えた origin frame as the standing premise. Parsed by parseHomunculusPersona (shared gate).
+//   - NPC bow-out turn (buildNpcBowOutPrompt): the turn of a bidder whose budget is below minNext. The system has
+//     already decided the pass, so the prompt states it as a fact and asks for the parting line alone (structured
+//     `{utterance}`, read by readBowOutUtterance). Shares the persona / context / 競り状況 lines with the bid turn.
+//   - Being persona (buildAuctionBeingPersonaPrompt): name + species birth (spirit 系統 / monster 姿の種) +
+//     temperament_seed -> 紹介文 / 話し方 in ONE call, the 競売場で迎えた origin frame as the standing premise.
+//     Parsed by parseHomunculusPersona (shared gate).
 //   - Equipment naming (buildAuctionEquipmentNamingPrompt): the confirmed roll -> structured `{name, flavor}`,
 //     gated by validateCraftNaming (shared with the workshop). Feeds deriveAuctionEquipmentInstance.
 //
@@ -27,9 +31,12 @@
 
 import { callLmStudioChat, callLmStudioStructuredJson } from './lmStudioClient.mjs';
 import { renderConversationActorContext } from './conversationActorContext.mjs';
+import { renderSpeechSampleLines } from './speechSamples.mjs';
 import { parseHomunculusPersona } from './homunculusGeneration.mjs';
 import { WORLD_CANON_GUARD_CLAUSE } from './worldCanonGuard.mjs';
 import { validateCraftNaming, buildCraftNamingPrompt, CRAFT_NAME_MAX_LENGTH, CRAFT_FLAVOR_MAX_LENGTH } from './craftNaming.mjs';
+import { ATELIER_CHILD_LABELS } from '../homunculusSurface.mjs';
+import { trainingWeekdays } from '../training.mjs';
 import { AUCTION_WEAPON_KINDS, AUCTION_BANDS, AUCTION_BEING_SPECIES } from '../routingAuction.mjs';
 
 // ----- authored master persona (仮確定 — 文言は Lead / うゆりすさんが差し替えられる形に1箇所で保持) -----
@@ -155,7 +162,6 @@ function conversationContextBlockLines({ worldDescription, speechConstraints, ac
 
 const WEAPON_KIND_LABELS = { sword: '剣', staff: '杖', short_rod: '短杖', amulet: '護符' };
 const WEAPON_GRADE_DESCRIPTIONS = { B: '確かな業物', A: '名うての逸品', S: '会場随一の神品' };
-const BEING_SPECIES_LABELS = { homunculus: 'ホムンクルス', spirit: '精霊', monster: '魔物' };
 const TREASURE_EFFECT_BLURBS = {
   gift: '人に贈るための珍品',
   self_boost: '身を高める秘薬の類',
@@ -172,7 +178,7 @@ function assertLabelsCover(labels, keys, what) {
 // The weapon-grade descriptor covers only the weapon/amulet bands (B/A/S), not C. The species labels cover the
 // closed being species. A vocabulary addition upstream fails fast here rather than rendering a mislabeled prompt.
 assertLabelsCover(WEAPON_KIND_LABELS, AUCTION_WEAPON_KINDS, 'weapon_kind');
-assertLabelsCover(BEING_SPECIES_LABELS, AUCTION_BEING_SPECIES, 'being species');
+assertLabelsCover(ATELIER_CHILD_LABELS, AUCTION_BEING_SPECIES, 'being species');
 assertLabelsCover(WEAPON_GRADE_DESCRIPTIONS, AUCTION_BANDS.filter((band) => band !== 'C'), 'weapon grade');
 
 // Maps a normalized catalog item to its presentation: `name` (品名), `category_label` (分類), and `blurb`
@@ -201,7 +207,7 @@ export function auctionLotPresentation(item) {
     return { name, category_label: '愛玩の品', blurb: requireNonEmptyString(item.appeal_seed, 'flavor.appeal_seed') };
   }
   if (item.category === 'being') {
-    const speciesLabel = BEING_SPECIES_LABELS[item.species];
+    const speciesLabel = ATELIER_CHILD_LABELS[item.species];
     if (!speciesLabel) throw new Error(`auction being species has no label: ${item.species}`);
     return { name, category_label: speciesLabel, blurb: requireNonEmptyString(item.temperament_seed, 'being.temperament_seed') };
   }
@@ -295,7 +301,8 @@ function biddersPersonaLines(bidder, situating) {
     `あなたは${name}である。${situating}`,
     `立場: ${requireNonEmptyString(bidder?.school_year, 'bidder.school_year')}・${requireNonEmptyString(bidder?.identity, 'bidder.identity')}`,
     `人物像（演技・応答方針として扱う）: ${requireNonEmptyString(bidder?.prompt_description, 'bidder.prompt_description')}`,
-    `話し方: ${requireNonEmptyString(bidder?.speaking_basis, 'bidder.speaking_basis')}`
+    `話し方: ${requireNonEmptyString(bidder?.speaking_basis, 'bidder.speaking_basis')}`,
+    ...renderSpeechSampleLines({ displayName: name, speechSamples: bidder.speech_samples })
   ];
 }
 
@@ -368,14 +375,10 @@ function formatBidHistory(history) {
   return entries.length > 0 ? entries.join(' → ') : 'まだ入札はない';
 }
 
-// The NPC bid turn prompt: persona -> 競り状況 (出品物 / 予算上限 / 最高値 / 成立範囲 / 履歴) -> 出力指示. `minNext`
-// is current + increment; `budget` is this bidder's non-public budget for this lot. `currentBidderName` is the
-// standing highest bidder, or a "まだなし" placeholder when the price is still the opening value.
-export function buildNpcBidPrompt({ bidder, lot, presentation = null, consignment = false, budget, current, currentBidderName, minNext, history = [], worldDescription = '', speechConstraints = [], actorContext = null }) {
+// The lines the bid turn and the bow-out turn open with: persona -> 通常会話コンテクスト同期 block -> 競り状況 up to the
+// standing price. The turn's own terms line and the history line follow.
+function bidderTurnSituationLines({ bidder, lot, presentation, consignment, budget, current, currentBidderName, worldDescription, speechConstraints, actorContext }) {
   const view = presentation ?? auctionLotPresentation(lot?.item);
-  const normalizedBudget = requirePositiveInteger(budget, 'budget');
-  const normalizedCurrent = requirePositiveInteger(current, 'current');
-  const normalizedMinNext = requirePositiveInteger(minNext, 'minNext');
   const bidderLabel = typeof currentBidderName === 'string' && currentBidderName.trim() ? currentBidderName.trim() : 'まだなし';
   const contextLines = conversationContextBlockLines({ worldDescription, speechConstraints, actorContext });
   return [
@@ -385,15 +388,63 @@ export function buildNpcBidPrompt({ bidder, lot, presentation = null, consignmen
     'ただいまの競りの状況:',
     `- 出品物: ${view.name}（${view.category_label}）／${view.blurb}`,
     ...(consignment ? ['- この出品物は、この会場のお客（主人公）が持ち込んだ委託品である。会場の主催者の品ではない。'] : []),
-    `- あなたの手持ちの金（予算の上限）: ${normalizedBudget}G`,
-    `- ただいまの最高値: ${normalizedCurrent}G（${bidderLabel}）`,
+    `- あなたの手持ちの金（予算の上限）: ${budget}G`,
+    `- ただいまの最高値: ${current}G（${bidderLabel}）`
+  ];
+}
+
+// The utterance instruction of both turns; `feeling` is the turn's own sentence on what the line carries.
+function bidderUtteranceLine(feeling) {
+  return `utterance: 競りの場で声に出すひと言。${feeling}、自分の人柄と話し方で言う。長さは20〜35字くらいの1文。鉤括弧と、仕草を描く丸括弧は書かない。金額の数字は口にしない（値は演台の札に掲げられる）。${GUEST_WORLD_GUARD}`;
+}
+
+// The NPC bid turn prompt: persona -> 競り状況 (出品物 / 予算上限 / 最高値 / 成立範囲 / 履歴) -> 出力指示. `minNext`
+// is current + increment; `budget` is this bidder's non-public budget for this lot. `currentBidderName` is the
+// standing highest bidder, or a "まだなし" placeholder when the price is still the opening value.
+export function buildNpcBidPrompt({ bidder, lot, presentation = null, consignment = false, budget, current, currentBidderName, minNext, history = [], worldDescription = '', speechConstraints = [], actorContext = null }) {
+  const normalizedBudget = requirePositiveInteger(budget, 'budget');
+  const normalizedCurrent = requirePositiveInteger(current, 'current');
+  const normalizedMinNext = requirePositiveInteger(minNext, 'minNext');
+  return [
+    ...bidderTurnSituationLines({ bidder, lot, presentation, consignment, budget: normalizedBudget, current: normalizedCurrent, currentBidderName, worldDescription, speechConstraints, actorContext }),
     `- 入札するなら ${normalizedMinNext}G 以上・${normalizedBudget}G 以下の整数でなければならない。`,
     `- ここまでの競り: ${formatBidHistory(history)}`,
     '',
     `${requireNonEmptyString(bidder?.display_name, 'bidder.display_name')}として、この品に積むか降りるかを決める。出力は utterance, action, amount の3キーの JSON オブジェクト1つだけ。`,
-    `utterance: 競りの場で声に出すひと言。積むなら値を張る気持ちを、降りるなら見切りをつけた気持ちを、自分の人柄と話し方で言う。長さは20〜35字くらいの1文。鉤括弧と、仕草を描く丸括弧は書かない。金額の数字は口にしない（値は演台の札に掲げられる）。${GUEST_WORLD_GUARD}`,
+    bidderUtteranceLine('積むなら値を張る気持ちを、降りるなら見切りをつけた気持ちを'),
     'action: 積むなら "bid"、降りるなら "pass"。あなたの性格に照らし、強気なら大きく上乗せ、慎重なら最小限に。予算を超える額は決して出さない。',
     `amount: bid のとき ${normalizedMinNext} 以上 ${normalizedBudget} 以下の整数。pass のとき 0。`
+  ].join('\n');
+}
+
+// ----- NPC bow-out turn prompt (次の最低額に手持ちが届かない客・pure) + structured schema -----
+
+export const AUCTION_BOW_OUT_RESPONSE_FORMAT = {
+  type: 'json_schema',
+  json_schema: {
+    name: 'auction_bow_out',
+    schema: {
+      type: 'object',
+      properties: { utterance: { type: 'string' } },
+      required: ['utterance'],
+      additionalProperties: false
+    }
+  }
+};
+
+// The bow-out turn prompt: the bid turn's situation with the pass stated as a settled fact, asking for the parting
+// line alone (no amount range, no action / amount choice).
+export function buildNpcBowOutPrompt({ bidder, lot, presentation = null, consignment = false, budget, current, currentBidderName, minNext, history = [], worldDescription = '', speechConstraints = [], actorContext = null }) {
+  const normalizedBudget = requirePositiveInteger(budget, 'budget');
+  const normalizedCurrent = requirePositiveInteger(current, 'current');
+  const normalizedMinNext = requirePositiveInteger(minNext, 'minNext');
+  return [
+    ...bidderTurnSituationLines({ bidder, lot, presentation, consignment, budget: normalizedBudget, current: normalizedCurrent, currentBidderName, worldDescription, speechConstraints, actorContext }),
+    `- 次に積める最低の値は ${normalizedMinNext}G で、あなたの手持ちでは届かない。あなたはこの品の競りから、いま降りる。`,
+    `- ここまでの競り: ${formatBidHistory(history)}`,
+    '',
+    `${requireNonEmptyString(bidder?.display_name, 'bidder.display_name')}として、この品の競りから降りるときのひと言を言う。出力は utterance の1キーの JSON オブジェクト1つだけ。`,
+    bidderUtteranceLine('見切りをつけて品をほかの客へ譲る気持ちを')
   ].join('\n');
 }
 
@@ -401,34 +452,54 @@ export function buildNpcBidPrompt({ bidder, lot, presentation = null, consignmen
 
 // The auction-being origin-frame premise block (the 錬成室 persona 採用形 with only the origin swapped). Keeping
 // it verbatim as the standing premise is what keeps the being's voice consistent 生成→会話 and prevents 誕生語 drift.
-function auctionBeingOriginLines(name, speciesLabel) {
+function auctionBeingOriginLines(name, speciesLabel, birth) {
   return [
+    `- 生まれ: ${birth}`,
     `- ${name}は、宵の競売会場で品として競りにかけられ、主人公に競り落とされて迎え入れられた${speciesLabel}である。競売場に流れ着く前の来歴を持つ、既にひとつの人格として在った存在で、主人公が無から生んだのではない。`,
     `- ${name}は自分がそうして迎えられたことを自覚している。自分を競り落として迎えた主人公のもとで、これから共に過ごしていく。`,
     '- 居場所は主人公の錬成室で、学園の生徒ではない。'
   ];
 }
 
-// The being persona prompt (§ 錬成室 persona 採用形・出自フレームのみ差し替え): name + temperament_seed -> 紹介文 /
-// 話し方 in one call, parsed by parseHomunculusPersona. Profile 規律 (no quoted dialogue / no held props / no
-// 外見色) + 字数指定 mirror the atelier form.
-export function buildAuctionBeingPersonaPrompt({ name, temperamentSeed, species }) {
+// How a being of each species came to be, with the seed that species carries in the catalog: a spirit its 系統
+// (element), a monster its 姿の種 (form_seed). A species or a seed that is missing throws, so no LM call is spent.
+const AUCTION_BEING_BIRTHS = {
+  homunculus: () => 'よその工房で人格を宿された子である。',
+  spirit: ({ element }) => {
+    const weekday = trainingWeekdays.find((entry) => entry.element === element);
+    if (!weekday) throw new Error(`auction being spirit element has no label: ${element}`);
+    return `${weekday.element_label}の系統の力の結晶が、人格を結んだものである。`;
+  },
+  monster: ({ formSeed }) => `地脈の淀みから生まれた小さな異形で、懐けば忠実である。姿は${requireNonEmptyString(formSeed, 'being form_seed')}。`
+};
+assertLabelsCover(AUCTION_BEING_BIRTHS, AUCTION_BEING_SPECIES, 'being birth');
+
+// The being persona prompt: name + species birth + temperament_seed -> 紹介文 / 話し方 in one call, parsed by
+// parseHomunculusPersona. The life before the auction and the way the being deals with the hero are both derived from
+// the birth and the temperament. Profile 規律 (no quoted dialogue / no held props / no 外見色) + 字数指定 mirror the
+// atelier form.
+export function buildAuctionBeingPersonaPrompt({ name, temperamentSeed, species, element, formSeed }) {
   const normalizedName = requireNonEmptyString(name, 'being name');
   const normalizedSeed = requireNonEmptyString(temperamentSeed, 'being temperament_seed');
-  const speciesLabel = BEING_SPECIES_LABELS[species];
+  const speciesLabel = ATELIER_CHILD_LABELS[species];
   if (!speciesLabel) throw new Error(`auction being species has no label: ${species}`);
+  const birth = AUCTION_BEING_BIRTHS[species]({ element, formSeed });
   return [
     `あなたは、競売会場で競り落とされ主人公に迎えられた${speciesLabel}「${normalizedName}」の人物設定を書く。これはゲーム内で会話AIに与える設定文であり、【紹介文】と【話し方】の2つを書く。`,
     '',
     '【この存在の出自（必ず設定の前提にする）】',
-    ...auctionBeingOriginLines(normalizedName, speciesLabel),
+    ...auctionBeingOriginLines(normalizedName, speciesLabel, birth),
     '',
     '【人物の種（競売に付された気質の触れ込み）】',
     normalizedSeed,
     '',
     '【紹介文の書き方】',
-    `- ${normalizedName}が「どんな人物か」を地の文の三人称で描く。気質・内面・迎えてくれた主人公への向き合い方・その者ならではの心の揺れを、上の骨子から膨らませて書く。`,
-    '- 競売場で迎えられた存在であることが、人物像に自然に溶けているように書く。設定の説明書きにはせず、人柄として描く。',
+    `- ${normalizedName}が「どんな人物か」を地の文の三人称で描く。人物の種に書かれた気質・覚えていること・癖を中心に置き、それがふだんの暮らしや人との付き合いでどう出るかを、具体的な場面で膨らませて書く。人物の種に無い趣味・特技・弱さは足さない。`,
+    '- 競売場へ来る前に、どんな場所で何をして過ごしていたかを、具体的な思い出として2文ほど入れる。場所は、人物の種に書かれた気質や癖がいちばんよく出て、その生まれや姿の者が居着きそうな所を選び、本人が気に入っていた過ごし方として書く。生まれた所と、暮らしていた所は違ってよい。',
+    '- 競り落とされて主人公に迎えられたことは、来歴の一つとして1文だけで触れ、それをどう受け止めたかを人物の種の気質から書く。続けて、いまの暮らしへ話を移す。設定の説明書きにはせず、人柄として描く。',
+    '- 主人公や錬成室とどう付き合うかは、その気質と、来る前の暮らしで身についた習慣や好みから導き、ふだんのふるまいで書く。救われた恩や献身を、付き合いの理由にしない。',
+    '- 売られた傷・孤独や寂しさ・捨てられる不安は、人物の種にその気持ちが書かれているときだけ書く。',
+    '- 主人公の性別は決まっていないので、主人公を指すときは主人公と書く。',
     '- 鉤括弧で囲ったセリフ（その者が口にする発言例）は書かない。口調や性格は地の文の記述で表す。',
     '- 手に持った象徴的な小物（〜を握りしめている等）は書かない。',
     '- 髪・瞳・肌・服の色などの外見は書かない（姿はこの後べつに定まる）。',
@@ -542,6 +613,29 @@ export function resolveAuctionBidDecision({ candidate, minNext, budget }) {
   return { action: 'pass', amount: 0, utterance: normalized.utterance };
 }
 
+// Reads the bow-out candidate: exactly `{utterance}` with a non-empty string, else a structured 503. 仕草の丸括弧 and
+// 鉤括弧 enclosing the whole line are taken off; when nothing is left without them, the line is used as it came.
+const BOW_OUT_GESTURE_PATTERN = /[(（][^()（）]*[)）]/gu;
+const BOW_OUT_ENCLOSING_QUOTE_PATTERN = /^(?:「((?:[^「」]|「[^「」]*」)*)」|『((?:[^『』]|『[^『』]*』)*)』)$/u;
+
+export function readBowOutUtterance(candidate) {
+  if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    throw auctionGenerationError('auction bow-out candidate must be an object');
+  }
+  const keys = Object.keys(candidate);
+  if (keys.length !== 1 || keys[0] !== 'utterance') {
+    throw auctionGenerationError(`auction bow-out candidate keys must be exactly {utterance}: got {${keys.sort().join(', ')}}`);
+  }
+  if (typeof candidate.utterance !== 'string' || !candidate.utterance.trim()) {
+    throw auctionGenerationError('auction bow-out candidate utterance must be a non-empty string');
+  }
+  const original = candidate.utterance.trim();
+  const spoken = original.replace(BOW_OUT_GESTURE_PATTERN, '').trim();
+  const enclosed = BOW_OUT_ENCLOSING_QUOTE_PATTERN.exec(spoken);
+  const line = enclosed ? (enclosed[1] ?? enclosed[2]).trim() : spoken;
+  return line || original;
+}
+
 // ----- orchestration (call the model) -----
 
 // Streams a master 開幕口上 (chat 経路・onDelta). Returns the gated text.
@@ -580,11 +674,26 @@ export async function generateAuctionMurmur({ config, fetchImpl, bidder, lot, pr
   return gateMurmur(candidate);
 }
 
-// Runs one NPC bid turn: the single structured call, then the system re-validation (out-of-range -> pass).
+// Runs one NPC bid turn with a single structured call. A bidder whose budget is below minNext bows out: the call
+// writes only the parting line and the turn is a pass. Otherwise the call proposes the bid and the system
+// re-validates it (out-of-range -> pass).
 // Returns { action, amount, utterance }.
 export async function generateAuctionNpcBid({ config, fetchImpl, bidder, lot, presentation = null, consignment = false, budget, current, currentBidderName, minNext, history = [], worldDescription = '', speechConstraints = [], actorContext = null } = {}) {
   if (!config) throw new Error('lmStudioConfig is required for auction NPC bid');
-  const prompt = buildNpcBidPrompt({ bidder, lot, presentation, consignment, budget, current, currentBidderName, minNext, history, worldDescription, speechConstraints, actorContext });
+  const turn = { bidder, lot, presentation, consignment, budget, current, currentBidderName, minNext, history, worldDescription, speechConstraints, actorContext };
+  const normalizedBudget = requirePositiveInteger(budget, 'budget');
+  const normalizedMinNext = requirePositiveInteger(minNext, 'minNext');
+  if (normalizedBudget < normalizedMinNext) {
+    const bowOut = await callLmStudioStructuredJson({
+      config,
+      prompt: buildNpcBowOutPrompt(turn),
+      fetchImpl,
+      responseFormat: AUCTION_BOW_OUT_RESPONSE_FORMAT,
+      title: '競売NPC見切りのひと言生成'
+    });
+    return { action: 'pass', amount: 0, utterance: readBowOutUtterance(bowOut) };
+  }
+  const prompt = buildNpcBidPrompt(turn);
   const candidate = await callLmStudioStructuredJson({
     config,
     prompt,
@@ -595,10 +704,10 @@ export async function generateAuctionNpcBid({ config, fetchImpl, bidder, lot, pr
   return resolveAuctionBidDecision({ candidate, minNext, budget });
 }
 
-// Generates the auction-being persona: name + temperament_seed -> validated { prompt_description, speaking_basis }.
-export async function generateAuctionBeingPersona({ config, fetchImpl, name, temperamentSeed, species } = {}) {
+// Generates the auction-being persona: name + species birth + temperament_seed -> validated { prompt_description, speaking_basis }.
+export async function generateAuctionBeingPersona({ config, fetchImpl, name, temperamentSeed, species, element, formSeed } = {}) {
   if (!config) throw new Error('lmStudioConfig is required for auction being persona');
-  const prompt = buildAuctionBeingPersonaPrompt({ name, temperamentSeed, species });
+  const prompt = buildAuctionBeingPersonaPrompt({ name, temperamentSeed, species, element, formSeed });
   const text = await callLmStudioChat({ config, prompt, fetchImpl, title: '競売の子人格生成' });
   return parseHomunculusPersona(text);
 }

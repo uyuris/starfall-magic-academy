@@ -155,10 +155,14 @@ body:has(#academy-concert-hall-screen.active) .layout {
   border-image: var(--venue-ellipse);
 }
 
-/* 指南: 題の三語（押すと全文が開く）。 */
+/* 指南: 題の並び（押すと全文が開く）。題は途中で折らず、題と題の間でだけ次の段へ送る。区切りの点は題の左の間（点の一字ぶんと両脇の
+   16px）に立ち、段の頭の題の点は行の左の外へ出て切り抜かれる。切り抜きの縁は、題の影が収まり点には届かない 20px 外に置く。 */
 .academy-concert-hall-guidance {
   display: inline-flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 6px calc(var(--fs-body) * 1.14 + 32px);
+  overflow: clip;
+  overflow-clip-margin: 20px;
   padding: 4px 2px;
   border: 0;
   background: none;
@@ -168,6 +172,8 @@ body:has(#academy-concert-hall-screen.active) .layout {
 }
 
 .academy-concert-hall-guidance-tag {
+  position: relative;
+  white-space: nowrap;
   color: var(--concert-hall-amber);
   font-size: var(--fs-body);
   letter-spacing: 0.14em;
@@ -176,7 +182,8 @@ body:has(#academy-concert-hall-screen.active) .layout {
 
 .academy-concert-hall-guidance-tag + .academy-concert-hall-guidance-tag::before {
   content: '・';
-  margin-right: 16px;
+  position: absolute;
+  right: calc(100% + 16px);
   color: var(--concert-hall-amber-soft);
 }
 

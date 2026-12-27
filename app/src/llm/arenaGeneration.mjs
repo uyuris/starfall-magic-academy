@@ -11,12 +11,11 @@
 //     picked by the tournament seed and the match's round (散らし). The prompt carries no voice of another match: a
 //     model copies a listed voice into the same moment of the next match, swapping only the name.
 //   - Result flavor (buildArenaResultPrompt): a one-line 場内アナウンス for the tournament conclusion, composed per
-//     outcome. A solo / pair result (champion / eliminated) is the player's own last match — the player's side (with
-//     the buddy in a pair) is its subject, and that match's opponent and 番付 are its only other content; the rest of
-//     the tournament is out of its scope. Those prompts and their gate share one 字数 cap (ARENA_RESULT_CHAR_CAP)
-//     that fits the result stage's two-line box. A spectate result names the buddy and ALWAYS the real champion
-//     (naming only the defeated side makes the model fabricate the defeated side as the champion) and carries no
-//     字数 line. 1 visit = 1 result, so the result has no handoff.
+//     outcome. The line is about one match only: the last one of the side the player took part in or cheered for (the
+//     player, the player with the buddy in a pair, the spectated buddy). That side is its subject, and the match's
+//     opponent, 番付, how it was fought and what was seen in the ring are its only other content; the rest of the
+//     tournament is out of its scope. The prompt and the gate share one 字数 cap (ARENA_RESULT_CHAR_CAP) that fits the
+//     result stage's two-line box. 1 visit = 1 result, so the result has no handoff.
 //
 // The player is never called by a name in either surface: the protagonist's display name is the role word 主人公,
 // so the prompts carry the player's side as ARENA_UNNAMED_PLAYER_LABEL and ask the model to leave that side
@@ -29,7 +28,8 @@
 // output — throws a 503-tagged error with nothing persisted. No authored fallback, no truncation, no retry.
 
 import { callLmStudioChat, callLmStudioStructuredJson } from './lmStudioClient.mjs';
-import { ARENA_OUTCOMES, ARENA_VOICE_KEYS } from '../arena/arenaTournament.mjs';
+import { ARENA_OUTCOMES, ARENA_VOICE_KEYS, arenaHpLevelLabel } from '../arena/arenaTournament.mjs';
+import { renderArenaObservedFacts } from '../arena/arenaObservedFacts.mjs';
 import { WORLD_CANON_GUARD_CLAUSE } from './worldCanonGuard.mjs';
 
 // A generation failure is surfaced as a structured 503 (the errand / study / library / 錬成室 / auction contract).
@@ -47,15 +47,12 @@ const ARENA_VOICE_ASK = Object.freeze({
   二対二: Object.freeze({ opening: 40, other: 36 })
 });
 
-// A solo / pair result line must fit the result stage's two-line flavor box (幅 560px・16px・word-break: auto-phrase).
+// A result line must fit the result stage's two-line flavor box (幅 560px・16px・word-break: auto-phrase).
 // Measured in the real box (at most 560px wide — it shrinks to the text — at both the 1440×900 and 1100×720
 // windows) with the roster's longest name (14字) shifted across the first line's end: every line of ≤64字 fit and
 // overflow began at 65字 (whole-name phrases wrap early), so 62 keeps a 2字 margin. Counted like the gate: every
 // character, spaces included.
 export const ARENA_RESULT_CHAR_CAP = 62;
-
-// Defensive cap for the spectate result line (one line, no 字数 ask): fences a markdown / 紹介記事調 runaway only.
-export const ARENA_RESULT_HARD_CAP = 200;
 
 // How the prompts carry the player's side: a label the model reads as "this entrant is not to be named".
 export const ARENA_UNNAMED_PLAYER_LABEL = '名を呼ばない出場者';
@@ -67,7 +64,7 @@ export const ARENA_UNNAMED_PLAYER_LABEL = '名を呼ばない出場者';
 // different shapes. The four side moments (east_edge / west_edge / east_wins / west_wins) take a shape each from
 // their own list, offset by the round and by the moment's place, so the four moments of one match take four
 // different shapes, and one moment takes four different ones across a tournament's four rounds. A side moment takes
-// no angle: a 題材 crowds out what happened at that moment. The solo / pair result line takes an angle of its own. Each angle names WHAT to start from and each shape HOW the
+// no angle: a 題材 crowds out what happened at that moment. The result line takes an angle of its own. Each angle names WHAT to start from and each shape HOW the
 // sentence is built — never a phrase.
 const ARENA_VOICE_OPENING_ANGLES = Object.freeze([
   '客席のどよめきと熱気',
@@ -124,6 +121,18 @@ const ARENA_ANNOUNCE_ROLE = 'あなたは魔法学園の闘技会の場内アナ
 
 // The 世界整合ガード行: the anachronism guard followed by the shared canon guard.
 const ARENA_WORLD_GUARD_LINE = `- 実在の地名・人名・歴史、現代語・外来語、現代の器具や単位を混ぜない。${WORLD_CANON_GUARD_CLAUSE}`;
+
+// How a result line uses the facts of the last match: the facts are plain, and the line makes its own picture of them. A
+// pair / spectate result carries the names of both sides within its cap, so it takes one of the two things a solo
+// result puts together.
+const FOUGHT_PICK_BOTH = '相手の人物から浮かぶ佇まいを短い言葉で相手の名に添え、試合場で見えたことを一つ選んで取り合わせ、';
+const FOUGHT_PICK_ONE = '相手の人物から浮かぶ佇まいか、試合場で見えたことの、どちらか一つだけを選んで短く入れ、';
+function foughtRules(mode) {
+  return [
+    `- ${mode === 'solo' ? FOUGHT_PICK_BOTH : FOUGHT_PICK_ONE}攻防と残った体力から読み取れる手触りとともに、語り手自身の目に映った光景として言葉にする。渡された事実の文をそのまま写さない。`,
+    '- 魔法は種類の名で呼ばず、目に見え肌に届いたもので語る。回数や割合の数字は書かず、事実と食い違う様子を作らない。'
+  ];
+}
 
 // The line that keeps the player unnamed, shared by both surfaces.
 const ARENA_UNNAMED_PLAYER_RULE = `- ${ARENA_UNNAMED_PLAYER_LABEL} を指す語を一つも書かない。名も、主人公・彼・彼女・あなた・挑戦者・相棒・伴侶・もう一人のような呼び名も、名もなき者・謎の者・正体不明の者のような言い表しも使わない。その身に起きたことは主語を省いて語る。`;
@@ -225,52 +234,74 @@ export function arenaMatchVoicesResponseFormat({ formatLabel, east, west }) {
 
 // ----- 優勝/敗退実況一文 (pure) -----
 
-// Whether the result line is the player's own (solo / pair: champion / eliminated) — the line held to the two-line box.
 // The mode must agree with the outcome (spectated_* only in spectate, champion / eliminated only in solo / pair).
-function isPlayerResult({ outcome, mode }) {
+function assertResultMode({ outcome, mode }) {
   if (outcome === 'spectated_champion' || outcome === 'spectated_eliminated') {
     if (mode !== 'spectate') throw new Error(`arena result flavor mode for ${outcome} must be spectate: ${mode}`);
-    return false;
+    return;
   }
   if (mode !== 'solo' && mode !== 'pair') throw new Error(`arena result flavor mode for ${outcome} must be solo or pair: ${mode}`);
-  return true;
 }
 
-// The player's side of the last match: the unnamed player alone (solo), or the unnamed player with the named buddy
-// carried on its own line as the one who fought alongside (pair).
-function playerSide({ mode, buddyName }) {
+// The side whose last match the line tells: the unnamed player alone (solo), the unnamed player with the named buddy
+// carried on its own line as the one who fought alongside (pair), or the spectated buddy (spectate). `called` is what
+// the prompt calls the side, `labels` its fighters in the order of `lastMatch.own`, `mustName` the names the line has
+// to carry.
+function resultSide({ mode, buddyName }) {
   if (mode === 'solo') {
     if (buddyName !== undefined) throw new Error('arena result flavor buddyName is only for a pair or spectate tournament');
-    return { lines: [`- こちらの側: ${ARENA_UNNAMED_PLAYER_LABEL}（一人で出場）`], mustName: [] };
+    return { called: 'こちらの側', labels: ['こちらの側'], lines: [`- こちらの側: ${ARENA_UNNAMED_PLAYER_LABEL}（一人で出場）`], mustName: [] };
   }
   const buddy = requireNonEmptyString(buddyName, 'result buddyName');
-  return { lines: [`- こちらの側: ${ARENA_UNNAMED_PLAYER_LABEL}`, `- 並んで戦った連れ: ${buddy}`], mustName: [buddy] };
-}
-
-// The player's last match: champion — the final and its opponent; eliminated — the 番付 and the opponent that ended
-// the player's run.
-function playerLastMatch({ outcome, mode, buddyName, finalistName, defeatRoundLabel, defeaterName }) {
-  const side = playerSide({ mode, buddyName });
-  const champion = outcome === 'champion';
-  const round = champion ? '決勝' : requireNonEmptyString(defeatRoundLabel, 'result defeatRoundLabel');
-  const opponent = champion
-    ? requireNonEmptyString(finalistName, 'result finalistName')
-    : requireNonEmptyString(defeaterName, 'result defeaterName');
+  if (mode === 'spectate') return { called: `${buddy} `, labels: [buddy], lines: [`- 応援した出場者: ${buddy}`], mustName: [buddy] };
   return {
-    info: [
-      ...side.lines,
-      `- 番付: ${round}`,
-      `- 相手: ${opponent}`,
-      champion ? '- 決着: こちらの側が勝ち、この大会で優勝した' : '- 決着: こちらの側が敗れ、この大会の戦いを終えた'
-    ],
-    mustName: [...side.mustName, opponent]
+    called: 'こちらの側',
+    labels: [ARENA_UNNAMED_PLAYER_LABEL, buddy],
+    lines: [`- こちらの側: ${ARENA_UNNAMED_PLAYER_LABEL}`, `- 並んで戦った連れ: ${buddy}`],
+    mustName: [buddy]
   };
 }
 
-// Who the result line is about: the player's side, the player left unnamed (the subject goes unsaid). In a pair the
-// buddy enters by name as the one who fought alongside the player — never the subject, never the head the pair is
-// counted from. No word for the pair is suggested (a model copies it).
-function playerSubjectRules({ mode, buddyName }) {
+function opponentNames(lastMatch) {
+  return lastMatch.opponents.map((fighter) => fighter.name).join(' と ');
+}
+
+// How the last match was fought, one fact a line. `ownLabels` are the names the prompt gives the own side's fighters,
+// in the order of `lastMatch.own`.
+function lastMatchFacts(lastMatch, ownLabels, { won }) {
+  const own = lastMatch.own.map((fighter, index) => ({ ...fighter, label: ownLabels[index] }));
+  const opponents = lastMatch.opponents.map((fighter) => ({ ...fighter, label: fighter.name }));
+  const fighters = [...own, ...opponents];
+  const landed = own.map((fighter) => (
+    fighter.hits > 0 ? `${fighter.label} は攻撃を${fighter.hits}回当てて相手に傷を負わせた` : `${fighter.label} は攻撃を一度も当てられなかった`
+  )).join('。');
+  const hitsTaken = opponents.reduce((total, fighter) => total + fighter.hits, 0);
+  return [
+    `- 相手の人物: ${opponents.map((fighter) => `${fighter.label} は${fighter.standing}`).join('、')}`,
+    `- 与えた攻撃: ${landed}`,
+    `- 受けた攻撃: ${hitsTaken > 0 ? `相手の攻撃を${hitsTaken}回受けて傷を負った` : '相手の攻撃を一度も受けなかった'}`,
+    ...(lastMatch.revive_used ? [`- 途中で ${own[1].label} が倒れ、一度だけ復帰した`] : []),
+    `- 決着のときに残っていた体力（十割が全快）: ${fighters.map((fighter) => `${fighter.label} は${arenaHpLevelLabel(fighter)}`).join('、')}`,
+    ...renderArenaObservedFacts({ own, opponents, won, decidingBlow: lastMatch.deciding_blow }).map((fact) => `- 試合場で見えたこと: ${fact}`)
+  ];
+}
+
+// The side's last match: won — the final that made it champion; lost — the match that ended its run.
+function resultInfo({ outcome, lastMatch }, side) {
+  const won = outcome === 'champion' || outcome === 'spectated_champion';
+  return [
+    ...side.lines,
+    `- 番付: ${lastMatch.round_label}`,
+    `- 相手: ${opponentNames(lastMatch)}`,
+    won ? `- 決着: ${side.called}が勝ち、この大会で優勝した` : `- 決着: ${side.called}が敗れ、この大会の戦いを終えた`,
+    ...lastMatchFacts(lastMatch, side.labels, { won })
+  ];
+}
+
+// Who the result line is about: the player's side, the player left unnamed (the subject goes unsaid), or the spectated
+// buddy. In a pair the buddy enters by name as the one who fought alongside the player — never the subject, never the
+// head the pair is counted from. No word for the pair is suggested (a model copies it).
+function resultSubjectRules({ mode, buddyName }) {
   if (mode === 'solo') {
     return [
       '- 文の主役はこちらの側。こちらの側が何を成し遂げたか、どこで力尽きたかを語る。相手を主語にして相手の働きだけを語る文にしない。',
@@ -278,76 +309,45 @@ function playerSubjectRules({ mode, buddyName }) {
     ];
   }
   const buddy = requireNonEmptyString(buddyName, 'result buddyName');
+  const trimRule = `- 字数が詰まるときは場の様子や飾りの言葉を削る。${buddy} と相手の名は削らない。`;
+  if (mode === 'spectate') {
+    return [
+      `- 文の主役は ${buddy}。${buddy} が何を成し遂げたか、どこで力尽きたかを語る。相手を主語にして相手の働きだけを語る文にしない。`,
+      trimRule
+    ];
+  }
   return [
     `- 文の主役は ${ARENA_UNNAMED_PLAYER_LABEL}。${ARENA_UNNAMED_PLAYER_LABEL} が ${buddy} と並んで戦い、何を成し遂げたか、どこで力尽きたかを語る。${buddy} は ${ARENA_UNNAMED_PLAYER_LABEL} の傍らで戦った連れとして名で文に入れ、${buddy} を主語にも、二人をくくる語の頭にもしない。相手を主語にもしない。`,
     ARENA_UNNAMED_PLAYER_RULE,
-    `- 字数が詰まるときは場の様子や飾りの言葉を削る。${buddy} と相手の名は削らない。`
+    trimRule
   ];
 }
 
-// The solo / pair result prompt: the player's last match is the only subject, the player's side is its 主役,
-// held to ARENA_RESULT_CHAR_CAP. `tournamentSeed` picks the line's opening angle.
-function buildPlayerResultPrompt(inputs) {
-  const { info, mustName } = playerLastMatch(inputs);
-  const angle = pickBySeed(ARENA_RESULT_OPENING_ANGLES, inputs.tournamentSeed, 'result tournamentSeed', { stride: 1, offset: 0 });
-  return [
-    `${ARENA_ANNOUNCE_ROLE}こちらの側のこの大会での最後の一戦について、結果を告げる実況を一文だけ書く。`,
-    '書き方の縛り:',
-    ...playerSubjectRules(inputs),
-    '- 語るのはこちらの側とこの一戦の相手だけ。ほかの試合・ほかの出場者・大会のその後の行方には触れない。',
-    '- 結果を外から解説・要約する話法にせず、会場の観客へこの一戦の決着を告げる、場内に響く生のアナウンスとして書く。',
-    '- 引用符や鉤括弧で言葉を囲わない。改行せず一続きに。見出し・前置き・ト書き（丸括弧の動作描写）は書かない。',
-    `- ${angle}から語り出す。書き出しを番付の名や勝ち負けを言う言葉から始めない。`,
-    '- 陳腐な決まり文句や毎回同じ語り出し・同じ賛辞を避け、この一戦ならではの言葉で語る。',
-    'この一戦の確定した結果（この結果に忠実に。勝敗を捏造しない・居ない出場者を出さない）:',
-    ...info,
-    ARENA_WORLD_GUARD_LINE,
-    `${mustName.join('、')} の名を略さずそのまま一文の中に入れる。一文だけで、長さは${ARENA_RESULT_CHAR_CAP}字以内。`
-  ].join('\n');
-}
-
-// The spectate result info + tail instruction. Both branches name the REAL champion: spectated_champion states the
-// buddy as the winner; spectated_eliminated appends the tournament champion so the model cannot fabricate the
-// defeated opponent as the champion.
-function spectatedResultInfo({ outcome, championName, buddyName, defeatRoundLabel, defeaterName }) {
-  const buddy = requireNonEmptyString(buddyName, 'result buddyName');
-  if (outcome === 'spectated_champion') {
-    return {
-      info: [`- 優勝者: ${buddy}`, `- ${buddy} は決勝を制して優勝した`],
-      tail: '一文だけで書く。'
-    };
-  }
-  const round = requireNonEmptyString(defeatRoundLabel, 'result defeatRoundLabel');
-  const defeater = requireNonEmptyString(defeaterName, 'result defeaterName');
-  const champion = requireNonEmptyString(championName, 'result championName');
-  return {
-    info: [`- ${buddy} は${round}で ${defeater} に敗れて姿を消した`, `- この大会の優勝者は ${champion}`],
-    tail: `${buddy} が敗れたことと、優勝者が誰かの両方に触れ、一文だけで書く。`
-  };
-}
-
-// The spectate result prompt. The 陳腐語禁止 line is its sole 散らし lever (1 visit = 1 result, no handoff).
-function buildSpectatedResultPrompt(inputs) {
-  const { info, tail } = spectatedResultInfo(inputs);
-  return [
-    `${ARENA_ANNOUNCE_ROLE}大会の全試合が終わり、結果を告げる実況を一文だけ書く。`,
-    '書き方の縛り:',
-    '- 結果を外から解説・要約する話法にしない。大会そのものを主題に立てて振り返る紹介記事の調子や、結末を説明の言い回しでくくる解説の枠で書かない。',
-    '- 会場の観客へ結果を告げる、場内に響く生のアナウンスとして書く。',
-    '- 引用符や鉤括弧で言葉を囲わない。改行せず一続きに。見出し・前置き・ト書き（丸括弧の動作描写）は書かない。',
-    '- 陳腐な決まり文句や毎回同じ語り出し・同じ賛辞を避け、この結果ならではの言葉で語る。',
-    'この大会の確定した結果（この結果に忠実に。勝敗を捏造しない・居ない出場者を出さない）:',
-    ...info,
-    ARENA_WORLD_GUARD_LINE,
-    tail
-  ].join('\n');
-}
-
+// The result prompt: the side's last match is the only subject, held to ARENA_RESULT_CHAR_CAP. `tournamentSeed` picks
+// the line's opening angle.
 export function buildArenaResultPrompt(inputs) {
   if (!ARENA_OUTCOMES.includes(inputs?.outcome)) {
     throw new Error(`arena result flavor outcome must be one of ${ARENA_OUTCOMES.join('/')}: ${inputs?.outcome}`);
   }
-  return isPlayerResult(inputs) ? buildPlayerResultPrompt(inputs) : buildSpectatedResultPrompt(inputs);
+  assertResultMode(inputs);
+  const side = resultSide(inputs);
+  const mustName = [...side.mustName, opponentNames(inputs.lastMatch)];
+  const angle = pickBySeed(ARENA_RESULT_OPENING_ANGLES, inputs.tournamentSeed, 'result tournamentSeed', { stride: 1, offset: 0 });
+  return [
+    `${ARENA_ANNOUNCE_ROLE}${side.called}のこの大会での最後の一戦について、結果を告げる実況を一文だけ書く。`,
+    '書き方の縛り:',
+    ...resultSubjectRules(inputs),
+    `- 語るのは${side.called}とこの一戦の相手だけ。ほかの試合・ほかの出場者・大会のその後の行方には触れない。`,
+    '- 結果を外から解説・要約する話法にせず、会場の観客へこの一戦の決着を告げる、場内に響く生のアナウンスとして書く。',
+    '- 引用符や鉤括弧で言葉を囲わない。改行せず一続きに。見出し・前置き・ト書き（丸括弧の動作描写）は書かない。',
+    `- ${angle}から語り出す。書き出しを番付の名や勝ち負けを言う言葉から始めない。`,
+    '- 陳腐な決まり文句や毎回同じ語り出し・同じ賛辞を避け、この一戦ならではの言葉で語る。',
+    ...foughtRules(inputs.mode),
+    'この一戦の確定した結果（この結果に忠実に。勝敗を捏造しない・居ない出場者を出さない）:',
+    ...resultInfo(inputs, side),
+    ARENA_WORLD_GUARD_LINE,
+    `${mustName.join('、')} の名を略さずそのまま一文の中に入れる。${inputs.mode === 'solo' ? '相手の名には所属や役目から浮かぶ佇まいを一言添える。' : ''}一文だけで、長さは${ARENA_RESULT_CHAR_CAP}字以内。名を除いて使えるのは${ARENA_RESULT_CHAR_CAP - [...mustName.join('')].length}字まで。`
+  ].join('\n');
 }
 
 // ----- gates (pure) -----
@@ -375,15 +375,14 @@ export function gateArenaMatchVoices(value) {
   return voices;
 }
 
-// `outcome` / `mode` pick the cap: an over-cap solo / pair result line fails like any unusable output.
-export function gateArenaResultFlavor(text, { outcome, mode }) {
-  const cap = isPlayerResult({ outcome, mode }) ? ARENA_RESULT_CHAR_CAP : ARENA_RESULT_HARD_CAP;
+// An over-cap result line fails like any unusable output.
+export function gateArenaResultFlavor(text) {
   if (typeof text !== 'string' || !text.trim()) {
     throw arenaGenerationError('arena result flavor generation returned empty output');
   }
   const trimmed = text.trim();
-  if ([...trimmed].length > cap) {
-    throw arenaGenerationError(`arena result flavor exceeded the ${cap} character cap: got ${[...trimmed].length}`);
+  if ([...trimmed].length > ARENA_RESULT_CHAR_CAP) {
+    throw arenaGenerationError(`arena result flavor exceeded the ${ARENA_RESULT_CHAR_CAP} character cap: got ${[...trimmed].length}`);
   }
   return trimmed;
 }
@@ -409,5 +408,5 @@ export async function generateArenaVoices({ config, fetchImpl, roundLabel, round
 export async function generateArenaResultFlavor({ config, fetchImpl, onDelta, ...inputs } = {}) {
   if (!config) throw new Error('lmStudioConfig is required for arena result flavor');
   const prompt = buildArenaResultPrompt(inputs);
-  return gateArenaResultFlavor(await callLmStudioChat({ config, prompt, fetchImpl, onDelta, title: '闘技会の結果実況生成' }), inputs);
+  return gateArenaResultFlavor(await callLmStudioChat({ config, prompt, fetchImpl, onDelta, title: '闘技会の結果実況生成' }));
 }

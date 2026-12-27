@@ -16,6 +16,7 @@ import path from 'node:path';
 
 import { createStorageApi } from './storage.mjs';
 import { createRng, deriveSeed } from './dungeon/dungeonRng.mjs';
+import { playDrawSeed } from './playSeed.mjs';
 import { magicParameterDefinitions, abilityParameterDefinitions, normalizeParameters } from './parameters.mjs';
 import { EQUIPMENT_QUALITIES, WEAPON_TYPES, validateEquipmentInstance } from './equipment.mjs';
 import { AUCTION_FACE_ID_PATTERN, AUCTION_FACE_POOL_SIZE } from './homunculusSurface.mjs';
@@ -70,9 +71,6 @@ const DUNGEON_EFFECT_KINDS = Object.freeze([
 ]);
 
 // ----- tunable economy / performance constants (this layer is the authority; not env-configurable) -----
-
-// The week-seed base so the auction draw is independent of the dungeon/arena/errand draws for the same week.
-const AUCTION_WEEK_SEED_BASE = 0x41554354; // 'AUCT'
 
 // Which lot draws from which bands: lot 1 小物枠 = C〜B, lot 2 中堅枠 = B〜A, lot 3 目玉枠 = A〜S. Lot 1 spans
 // C〜B (not C alone) so it is not pinned to the five authored C-band flavor items — it draws across categories.
@@ -396,8 +394,9 @@ export async function loadAuctionInventoryItems({ root } = {}) {
 
 // ----- deterministic weekly lot draw -----
 
-export function auctionWeekSeed(week) {
-  return deriveSeed(AUCTION_WEEK_SEED_BASE, nonNegativeInteger(week, 'auction week'));
+// The seed every auction draw of one save's week derives from.
+export function auctionWeekSeed({ playSeed, week }) {
+  return playDrawSeed({ playSeed, salt: 'auction', index: nonNegativeInteger(week, 'auction week') });
 }
 
 function normalizeRoster(roster) {
@@ -430,7 +429,7 @@ function selectAuctionBidders({ roster, seed }) {
 // increment, and a per-bidder non-public budget. NPC bidders are fixed for the week. No LLM, no prose.
 // `atelierUnlocked` (boolean, required) is the 錬成室 unlock state: while it is false no being lot is drawn — the
 // atelier is a hidden facility and a being can only be adopted into it.
-export function drawWeeklyAuctionLots({ week, roster, soldLedger = [], previousLotItemIds = [], catalog, atelierUnlocked }) {
+export function drawWeeklyAuctionLots({ playSeed, week, roster, soldLedger = [], previousLotItemIds = [], catalog, atelierUnlocked }) {
   const normalizedWeek = nonNegativeInteger(week, 'auction week');
   if (typeof atelierUnlocked !== 'boolean') throw new Error('auction draw atelierUnlocked must be a boolean');
   const normalizedCatalog = catalog?.items ? catalog : validateAuctionCatalog(catalog);
@@ -438,7 +437,7 @@ export function drawWeeklyAuctionLots({ week, roster, soldLedger = [], previousL
   const soldSet = new Set(readAuctionSoldLedger({ [AUCTION_SOLD_LEDGER_STATE_KEY]: soldLedger }));
   const previousSet = new Set((Array.isArray(previousLotItemIds) ? previousLotItemIds : [])
     .map((id) => requiredString(id, 'previousLotItemIds entry')));
-  const seed = auctionWeekSeed(normalizedWeek);
+  const seed = auctionWeekSeed({ playSeed, week: normalizedWeek });
   const bidders = selectAuctionBidders({ roster: normalizedRoster, seed });
   const priceBands = normalizedCatalog.price_bands;
 
@@ -459,7 +458,7 @@ export function drawWeeklyAuctionLots({ week, roster, soldLedger = [], previousL
       throw new Error(`auction lot ${lotIndex} has no eligible item for week ${normalizedWeek} (bands ${bands.join('/')}): the pool is exhausted`);
     }
     // Per-lot seeded pick from the week seed (independent salt per lot), so the long-run item frequency is even —
-    // the FNV-min-value ordering skewed specific items to the pool head. Deterministic in (week, soldLedger,
+    // the FNV-min-value ordering skewed specific items to the pool head. Deterministic in (playSeed, week, soldLedger,
     // previousLotItemIds, roster, atelierUnlocked) because the eligible order and the seed are fixed. No compat draw / hash fallback.
     const itemRng = createRng(deriveSeed(seed, stableHash(`auction-item:${lotIndex}`)));
     const item = itemRng.pick(eligible);
@@ -498,9 +497,9 @@ const AUCTION_MURMUR_CANDIDATE_COUNT = 2;
 // Selects the 客 who murmurs before a lot's bidding opens. Only a seated bidder whose non-public budget reaches the
 // first legal bid (`minFirstBid` = initial_price + min_increment) is eligible; none eligible (the lot is a certain
 // 流札) returns null — the explicit contract that the murmur is skipped and bidding opens at once. Otherwise the
-// top AUCTION_MURMUR_CANDIDATE_COUNT eligible by budget (ties in seat order) are drawn from with a (week, saltKey)
+// top AUCTION_MURMUR_CANDIDATE_COUNT eligible by budget (ties in seat order) are drawn from with a (playSeed, week, saltKey)
 // seeded rng, so a given lot always names the same speaker. Returns the seated bidder entry or null.
-export function selectAuctionMurmurBidder({ week, saltKey, bidders, npcBudgets, minFirstBid }) {
+export function selectAuctionMurmurBidder({ playSeed, week, saltKey, bidders, npcBudgets, minFirstBid }) {
   const normalizedWeek = nonNegativeInteger(week, 'auction murmur week');
   const salt = requiredString(saltKey, 'auction murmur saltKey');
   const threshold = positiveInteger(minFirstBid, 'auction murmur minFirstBid');
@@ -515,7 +514,7 @@ export function selectAuctionMurmurBidder({ week, saltKey, bidders, npcBudgets, 
     .sort((a, b) => (b.budget - a.budget) || (a.seat - b.seat))
     .slice(0, AUCTION_MURMUR_CANDIDATE_COUNT);
   if (ranked.length === 0) return null;
-  const rng = createRng(deriveSeed(auctionWeekSeed(normalizedWeek), stableHash(salt)));
+  const rng = createRng(deriveSeed(auctionWeekSeed({ playSeed, week: normalizedWeek }), stableHash(salt)));
   return rng.pick(ranked).bidder;
 }
 
@@ -641,11 +640,16 @@ export function auctionCagedCreatureBand({ variety, mutation }) {
   return (rarity === 'common' && (mutation === null || mutation === undefined)) ? 'C' : 'B';
 }
 
+// A caged creature's 品名: the 変貌 form's name when it took one, else the variety's.
+export function auctionCagedCreatureName({ variety, mutation }) {
+  return `籠入りの${requiredString((mutation ?? variety)?.name, 'caged creature name')}`;
+}
+
 // Whether this week's house lot 1 is a 籠入りの生き物 lot (week-seed deterministic, AUCTION_CREATURE_LOT_CHANCE).
 // Uses its own salt so the decision never disturbs the three catalog lot draws — a non-creature week's lineup is
 // byte-identical to a draw with no creature lot at all.
-export function auctionCreatureLotForWeek(week) {
-  const seed = auctionWeekSeed(nonNegativeInteger(week, 'auction week'));
+export function auctionCreatureLotForWeek({ playSeed, week }) {
+  const seed = auctionWeekSeed({ playSeed, week });
   return createRng(deriveSeed(seed, stableHash('auction-creature-lot'))).chance(AUCTION_CREATURE_LOT_CHANCE);
 }
 
@@ -654,7 +658,7 @@ export function auctionCreatureLotForWeek(week) {
 // to a band (auctionCagedCreatureBand), and rolls the band-connected initial price + per-bidder budgets exactly the
 // way a catalog lot does. The lot item stores the 種卵 item_id + instance seed (the identity source) plus the
 // derived presentation (品名/触れ込み); it is NOT a catalog item. `bidders` are the week's seated slot bidders.
-export function buildAuctionCreatureLot({ week, bidders, catalog, starCradleCatalog }) {
+export function buildAuctionCreatureLot({ playSeed, week, bidders, catalog, starCradleCatalog }) {
   const normalizedWeek = nonNegativeInteger(week, 'auction week');
   const normalizedCatalog = catalog?.price_bands ? catalog : validateAuctionCatalog(catalog);
   const seatedBidders = validateAuctionBidders(bidders, 'auction creature lot bidders');
@@ -662,7 +666,7 @@ export function buildAuctionCreatureLot({ week, bidders, catalog, starCradleCata
   const creatureSeedItems = starCradleCatalog.seedItems.filter((item) => item.kind === 'creature');
   if (creatureSeedItems.length === 0) throw new Error('star cradle catalog has no creature 種卵 for an auction creature lot');
 
-  const seed = auctionWeekSeed(normalizedWeek);
+  const seed = auctionWeekSeed({ playSeed, week: normalizedWeek });
   const seedItem = createRng(deriveSeed(seed, stableHash('auction-creature-egg'))).pick(creatureSeedItems);
   const instanceSeed = deriveSeed(seed, stableHash('auction-creature-seed'));
   const { variety, mutation } = resolveCreatureIdentity(starCradleCatalog, { item_id: seedItem.item_id, seed: instanceSeed, feed: {} });
@@ -674,8 +678,8 @@ export function buildAuctionCreatureLot({ week, bidders, catalog, starCradleCata
     item_id: seedItem.item_id,
     seed: instanceSeed,
     band,
-    name: `籠入りの${variety.name}`,
-    blurb: mutation ? `${variety.flavor}（${mutation.name}）` : variety.flavor
+    name: auctionCagedCreatureName({ variety, mutation }),
+    blurb: variety.flavor
   };
 
   const initialPrice = createRng(deriveSeed(seed, stableHash(`auction-creature-price:${seedItem.item_id}`))).int(bandDef.price_min, bandDef.price_max);
@@ -1054,11 +1058,11 @@ export function validateConsignment(record) {
 // the value anchor clamped into the band, the band's minimum increment, and a per-bidder non-public budget rolled
 // over the band- and initial-price-connected consignment range (rng.int(max(price_min, initial×4/5),
 // max(price_max×6/5, initial×29/20))), keyed on the source asset so a given asset always draws the same budgets
-// in a given week. `bidders` are the week's seated slot bidders. The band
+// in one save's given week. `bidders` are the week's seated slot bidders. The band
 // is an explicit input (equipment/item map their value anchor through bandForConsignmentValue; a caged creature
 // bands by its rarity/変貌 rule) — there is no hidden default band derivation here. `art` is the caller-resolved
 // 演台 picture, kept on the record so a resolved lot (whose asset has left the player's hands) still shows it.
-export function buildConsignmentLot({ week, source, presentation, art, band, valueAnchor, bidders, catalog }) {
+export function buildConsignmentLot({ playSeed, week, source, presentation, art, band, valueAnchor, bidders, catalog }) {
   const normalizedWeek = nonNegativeInteger(week, 'auction week');
   const normalizedCatalog = catalog?.price_bands ? catalog : validateAuctionCatalog(catalog);
   const normalizedSource = normalizeConsignmentSource(source);
@@ -1070,7 +1074,7 @@ export function buildConsignmentLot({ week, source, presentation, art, band, val
   const bandDef = normalizedCatalog.price_bands[normalizedBand];
   const initialPrice = Math.max(bandDef.price_min, Math.min(bandDef.price_max, anchor));
   const sourceKey = normalizedSource.kind === 'item' ? normalizedSource.item_id : normalizedSource.instance_id;
-  const seed = auctionWeekSeed(normalizedWeek);
+  const seed = auctionWeekSeed({ playSeed, week: normalizedWeek });
   const budgetFloor = Math.max(
     bandDef.price_min,
     Math.floor(initialPrice * AUCTION_CONSIGNMENT_BUDGET_FLOOR_NUMERATOR / AUCTION_CONSIGNMENT_BUDGET_FLOOR_DENOMINATOR)
@@ -1132,7 +1136,7 @@ export function readConsignmentForWeek(state, week) {
 // ----- stale bidder-range save cleanup -----
 
 // Whether a persisted bidder count sits outside the current seated range. The strict validators accept exactly
-// AUCTION_MIN_BIDDERS..AUCTION_MAX_BIDDERS, so a count outside it is residue from an earlier range.
+// AUCTION_MIN_BIDDERS..AUCTION_MAX_BIDDERS, so a count outside it is left over from an earlier range.
 function bidderCountOutsideRange(count) {
   return count < AUCTION_MIN_BIDDERS || count > AUCTION_MAX_BIDDERS;
 }
@@ -1141,7 +1145,7 @@ function bidderCountOutsideRange(count) {
 // / validateConsignment run on read BEFORE the week-staleness check (readAuctionSlot → validateAuctionSlot), so a
 // persisted routing_auction slot or routing_auction_consignment record left by an earlier bidder range throws on
 // the next auction visit and blocks entry instead of being rebuilt by the weekly draw. This planner deletes exactly
-// that residue — a routing_auction whose `bidders` array, or a routing_auction_consignment whose `npc_budgets`
+// that leftover state — a routing_auction whose `bidders` array, or a routing_auction_consignment whose `npc_budgets`
 // object, holds a count outside the current range — so the next visit rebuilds a fresh in-range week. It keys ONLY
 // on the seated bidder count: any other malformed shape is left untouched for the strict validators to surface (no
 // silent normalization, no compat fill). A skipped consignment carries no npc_budgets and is never touched. Returns
@@ -1219,7 +1223,7 @@ export function generateAuctionBeingParameters({ band, itemId }) {
   return normalizeParameters({ magic, abilities });
 }
 
-// ----- weapon/amulet equipment derivation (deterministic from item + week) -----
+// ----- weapon/amulet equipment derivation (deterministic from play seed + item + week) -----
 
 function auctionBaseEffects(kind, weaponType, tier) {
   if (kind === 'amulet') return { defense: 2 + tier, max_hp: 4 + 3 * tier };
@@ -1247,7 +1251,7 @@ function auctionBonusEffects({ kind, band, rng }) {
 // the naming prompt can be built from the exact item the award will mint — the same preview→name→build gate
 // discipline as the workshop's previewCraft. Returns the roll summary { instance_id, kind, weapon_type?,
 // element, tier, quality, base_effects, bonus_effects }.
-export function previewAuctionEquipmentRoll({ item, week }) {
+export function previewAuctionEquipmentRoll({ playSeed, item, week }) {
   const normalizedItem = validateAuctionItem(item, 0);
   if (normalizedItem.category !== 'weapon_amulet') throw new Error(`auction equipment derivation requires a weapon_amulet item: ${normalizedItem.category}`);
   const normalizedWeek = nonNegativeInteger(week, 'auction week');
@@ -1259,7 +1263,7 @@ export function previewAuctionEquipmentRoll({ item, week }) {
   if (!tier || !quality || !EQUIPMENT_QUALITIES.includes(quality)) {
     throw new Error(`auction weapon/amulet band must have a tier and quality (B/A/S): ${normalizedItem.band}`);
   }
-  const rng = createRng(deriveSeed(auctionWeekSeed(normalizedWeek), stableHash(`auction-equip:${normalizedItem.item_id}`)));
+  const rng = createRng(deriveSeed(auctionWeekSeed({ playSeed, week: normalizedWeek }), stableHash(`auction-equip:${normalizedItem.item_id}`)));
   const element = rng.pick(MAGIC_KEYS);
   return {
     instance_id: `auction_equip_${normalizedItem.item_id}_w${normalizedWeek}`,
@@ -1276,9 +1280,9 @@ export function previewAuctionEquipmentRoll({ item, week }) {
 // Derives the one-of-a-kind equipment instance for a weapon/amulet lot: the confirmed roll (previewAuction-
 // EquipmentRoll) plus the LLM-supplied 銘/来歴 (name/flavor — input to this layer, never generated here).
 // Returns a validated equipment instance.
-export function deriveAuctionEquipmentInstance({ item, week, name, flavor }) {
+export function deriveAuctionEquipmentInstance({ playSeed, item, week, name, flavor }) {
   const craftedName = requiredString(name, 'auction equipment name');
   const craftedFlavor = requiredString(flavor, 'auction equipment flavor');
-  const roll = previewAuctionEquipmentRoll({ item, week });
+  const roll = previewAuctionEquipmentRoll({ playSeed, item, week });
   return validateEquipmentInstance({ ...roll, name: craftedName, flavor: craftedFlavor });
 }

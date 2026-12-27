@@ -53,6 +53,29 @@ export function isHomunculusFaceId(value) {
   return isAuctionFaceId(value);
 }
 
+// What an atelier child is called by kind. A child synthesized in the atelier carries no species; one adopted at the
+// auction carries its own.
+export const ATELIER_CHILD_LABELS = Object.freeze({ homunculus: 'ホムンクルス', spirit: '精霊', monster: '魔物' });
+
+export function atelierChildLabel(profile, homunculusId) {
+  const label = ATELIER_CHILD_LABELS[profile.species ?? 'homunculus'];
+  if (!label) throw new Error(`${homunculusId} species has no label: ${profile.species}`);
+  return label;
+}
+
+// How an atelier child came to the hero: synthesized in the atelier (its profile carries no origin) or adopted at the
+// auction. What the child is told about itself and its parting follows from this.
+export function atelierChildOrigin(profile, homunculusId) {
+  if (profile.origin === undefined) return 'synthesis';
+  if (profile.origin === 'auction') return 'auction';
+  throw new Error(`${homunculusId} origin is unknown: ${profile.origin}`);
+}
+
+// A farewelled child keeps its profile, so this resolves after the farewell too.
+export function readAtelierChildProfile({ storage, homunculusId }) {
+  return storage.readJson(`game_data/homunculi/${homunculusId}/profile.json`);
+}
+
 const ACTIVE_ENTRY_KEYS = ['homunculus_id', 'display_name', 'face_id', 'created_week'];
 const NAMEPLATE_ENTRY_KEYS = ['homunculus_id', 'display_name', 'epitaph', 'face_id', 'farewell_week'];
 

@@ -1,10 +1,12 @@
 // 森のお礼の品のドメイン正本。
-// 山林で記憶を重ねたクリーチャーから、routing の週の始まりにお礼の品と情景のひと言が届くかを週 seed で
+// 山林で記憶を重ねたクリーチャーから、routing の週の始まりにお礼の品と情景のひと言が届くかを、セーブの種と週から
 // 決定的に判定し、品を選び、その週の結果とクリーチャーごとの記憶の水位を runtime_state に持つ。
 // 純ロジック: storage も LLM も触らず、記憶の file 名の一覧・profile の魔法の値・場所と採取点の定義は
 // 呼び出し側が渡す。Math.random と時刻は使わない。
 import { isCreatureId } from './creatureCatalog.mjs';
 import { MATERIAL_ELEMENTS, materialItemId } from './dungeonMaterialCatalog.mjs';
+import { createRng } from './dungeon/dungeonRng.mjs';
+import { playDrawSeed, readPlaySeed } from './playSeed.mjs';
 import { requireRoutingContentWeek } from './routingContentResult.mjs';
 import { ROUTING_OPENING_EVENT_COMPLETED_FLAG_ID } from './routingOpeningEvent.mjs';
 import { weeklyBargainBand } from './weeklyShopBargain.mjs';
@@ -57,26 +59,6 @@ function assertExactKeys(value, expected, label) {
 function requireNonEmptyString(value, label) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${label} must be a non-empty string`);
   return value;
-}
-
-function stringSeed(value) {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0) || 1;
-}
-
-// Park–Miller LCG。(slotIdentity, week) から同じ列を再現する。
-export function createRoll(seedString) {
-  const modulus = 2147483647;
-  let current = stringSeed(seedString) % modulus;
-  if (current <= 0) current += modulus - 1;
-  return () => {
-    current = (current * 48271) % modulus;
-    return current / modulus;
-  };
 }
 
 function requireNonNegativeInteger(value, label) {
@@ -259,8 +241,8 @@ export function collectForestThanksCandidates({ state, memoryIndex }) {
 
 // ----- draw -----
 
-function rollFor(slotIdentity, week) {
-  return createRoll(`forest-thanks|${slotIdentity}|${week}`);
+function rollFor(playSeed, week) {
+  return createRng(playDrawSeed({ playSeed, salt: 'forest-thanks', index: week })).next;
 }
 
 // 当週の判定（入力 state は mutate しない）。
@@ -270,8 +252,8 @@ function rollFor(slotIdentity, week) {
 //   品は selectForestThanksItem に item_rolls を渡して選び、beginForestThanksDelivery で記録する）。
 // memoryIndex は [{ creature_id, memory_file_names }]。引く週（assessForestThanksWeek の drawable）でなければ
 // 中身は見ないので、呼び出し側は空の配列を渡してよい。
-export function drawWeeklyForestThanks({ state, slotIdentity, memoryIndex }) {
-  requireNonEmptyString(slotIdentity, 'slotIdentity');
+export function drawWeeklyForestThanks({ state, memoryIndex }) {
+  const playSeed = readPlaySeed(state);
   const assessment = assessForestThanksWeek(state);
   if (assessment.current) return { outcome: 'recorded', record: assessment.current };
   const none = { week: assessment.week, status: 'none', last_delivery_week: assessment.last_delivery_week };
@@ -282,7 +264,7 @@ export function drawWeeklyForestThanks({ state, slotIdentity, memoryIndex }) {
   }
 
   const candidates = collectForestThanksCandidates({ state, memoryIndex });
-  const roll = rollFor(slotIdentity, assessment.week);
+  const roll = rollFor(playSeed, assessment.week);
   if (candidates.length === 0 || roll() >= FOREST_THANKS_PROBABILITY) return noneResult;
   const chosen = candidates[Math.floor(roll() * candidates.length)];
   return {

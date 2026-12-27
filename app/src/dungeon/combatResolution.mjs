@@ -44,6 +44,13 @@ export function magicElementLabel(element) {
   return label;
 }
 
+// The attacking element that has the advantage over `defenderElement`: the reverse lookup of elementalAdvantage.
+export function advantageousElementAgainst(defenderElement) {
+  const match = Object.entries(elementalAdvantage).find(([, defender]) => defender === defenderElement);
+  if (!match) throw new Error(`no advantageous element against: ${defenderElement}`);
+  return match[0];
+}
+
 // ----- damage / hit resolution -----
 
 function advantageMultiplier(attackerElement, defenderElement) {

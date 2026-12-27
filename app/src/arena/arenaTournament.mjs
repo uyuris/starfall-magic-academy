@@ -12,7 +12,9 @@
 // arenaStep by the caller, and their result is recorded back with recordPlayerMatchWinner.
 
 import { createRng, deriveSeed } from '../dungeon/dungeonRng.mjs';
+import { playDrawSeed } from '../playSeed.mjs';
 import { materialItemId, MATERIAL_ELEMENTS } from '../dungeonMaterialCatalog.mjs';
+import { validateArenaDetail } from '../routingContentResult.mjs';
 import { runArenaMatchAuto } from './arenaEngine.mjs';
 
 export const ARENA_MODES = Object.freeze(['solo', 'pair', 'spectate']);
@@ -36,10 +38,6 @@ const ARENA_CONTROLLERS = Object.freeze(['player', 'ai']);
 export const ARENA_OUTCOMES = Object.freeze(['champion', 'eliminated', 'spectated_champion', 'spectated_eliminated']);
 // The five moments a match's voices cover, in slot order. east = team a (東方), west = team b (西方).
 export const ARENA_VOICE_KEYS = Object.freeze(['opening', 'east_edge', 'west_edge', 'east_wins', 'west_wins']);
-
-// A fixed base mixed with elapsed_weeks into the tournament's week seed, so a new week is a new bracket
-// and the same week is byte-identical. Tunable.
-const ARENA_WEEK_SEED_BASE = 0x51ac_e5ee | 0;
 
 // The win-count reward table (Lead-fixed v1 defaults, tunable). money is a flat prize; materials are
 // tier/quantity lines whose element is rolled deterministically from the week seed at grant time.
@@ -68,14 +66,10 @@ function assertInteger(value, label) {
   return value;
 }
 
-function charSum(text) {
-  let sum = 0;
-  for (const char of String(text)) sum += char.codePointAt(0);
-  return sum;
-}
-
-export function arenaWeekSeed(week) {
-  return deriveSeed(ARENA_WEEK_SEED_BASE, assertNonNegativeInteger(week, 'arena week'));
+// The tournament's seed from the save's play seed and the week: a new week is a new bracket, and one save's week is
+// byte-identical.
+export function arenaWeekSeed({ playSeed, week }) {
+  return playDrawSeed({ playSeed, salt: 'arena-tournament', index: assertNonNegativeInteger(week, 'arena week') });
 }
 
 // Per-match deterministic seed from (week seed, round, index). Same card in the same week always
@@ -93,9 +87,10 @@ export function arenaUnitSizeForMode(mode) {
 
 // Selects `count` opponent character ids from the selectable roster pool for this week, deterministically.
 // Enemies (the 因縁 rivals) are guaranteed inclusion first, then the rest of the pool fills the remaining
-// slots. Both groups are ordered by a (seed, id) hash so the same (seed, pool, enemies) reproduces the same
-// selection and a new week reshuffles it. Fail-fast: an enemy id outside the pool, or a pool too small to
-// fill `count`, throws (never a silent short bracket).
+// slots. Each group is shuffled with its own seed derived from `seed`, so every id of a group is equally
+// likely to be drafted, the same (seed, pool, enemies) reproduces the same selection, and a new week
+// reshuffles it. Fail-fast: an enemy id outside the pool, or a pool too small to fill `count`, throws
+// (never a silent short bracket).
 export function selectArenaOpponentCharacterIds({ seed, pool, enemyIds, count }) {
   assertInteger(seed, 'arena opponent seed');
   if (!Array.isArray(pool)) throw new Error('arena opponent pool must be an array');
@@ -118,11 +113,9 @@ export function selectArenaOpponentCharacterIds({ seed, pool, enemyIds, count })
   if (poolIds.length < count) {
     throw new Error(`arena opponent pool is too small to fill the bracket: need ${count}, have ${poolIds.length}`);
   }
-  const score = (id) => deriveSeed(seed, charSum(id));
-  const byScore = (a, b) => score(a) - score(b) || (a < b ? -1 : a > b ? 1 : 0);
-  const orderedEnemies = [...enemies].sort(byScore);
-  const rest = poolIds.filter((id) => !seenEnemies.has(id)).sort(byScore);
-  const selected = [...orderedEnemies, ...rest].slice(0, count);
+  const shuffledEnemies = createRng(deriveSeed(seed, 201)).shuffle(enemies);
+  const shuffledRest = createRng(deriveSeed(seed, 202)).shuffle(poolIds.filter((id) => !seenEnemies.has(id)));
+  const selected = [...shuffledEnemies, ...shuffledRest].slice(0, count);
   if (selected.length !== count) throw new Error(`arena opponent selection produced ${selected.length}, expected ${count}`);
   return selected;
 }
@@ -500,7 +493,10 @@ function setMatchWinner(slot, match, winnerUnitId) {
 // and next-round participants, until only the player's own unresolved match (if any) remains. In spectate
 // mode nothing is a player match, so this resolves the whole bracket. Deterministic: same slot -> same
 // winners. `root` is threaded to runArenaMatchAuto for API parity (an all-AI match reads no storage).
-export async function advanceArenaTournament(slot, { root } = {}) {
+// `resolveStanding` is arenaLastMatchSummary's. Returns the summary of the last match the player unit fought here
+// (spectate), or null when it fought none.
+export async function advanceArenaTournament(slot, { root, resolveStanding } = {}) {
+  let lastMatch = null;
   let progressed = true;
   while (progressed) {
     progressed = false;
@@ -511,10 +507,35 @@ export async function advanceArenaTournament(slot, { root } = {}) {
       const { teamA, teamB } = arenaMatchTeams(slot, match);
       const result = await runArenaMatchAuto({ root, seed: match.seed, teamA, teamB });
       setMatchWinner(slot, match, winnerUnitIdForSide(match, result.winner));
+      if (match.team_a_unit_id === slot.player_unit_id || match.team_b_unit_id === slot.player_unit_id) {
+        lastMatch = await arenaLastMatchSummary(slot, match.match_id, result.report, { resolveStanding });
+      }
       progressed = true;
     }
   }
-  return slot;
+  return lastMatch;
+}
+
+// The summary of a finished match of the player unit, from the engine's report: the 番付, the rounds it took, whether
+// the revive was spent, the blow that decided it, the player unit's fighters, and the opponents with who each is.
+// `resolveStanding(actorId)` tells an opponent's standing at the academy (year, and post or club); it is read here, once,
+// and the record keeps it.
+export async function arenaLastMatchSummary(slot, matchId, report, { resolveStanding }) {
+  const match = matchById(slot, matchId);
+  if (!match) throw new Error(`arena tournament match not found: ${matchId}`);
+  const playerIsTeamA = match.team_a_unit_id === slot.player_unit_id;
+  if (!playerIsTeamA && match.team_b_unit_id !== slot.player_unit_id) throw new Error(`arena match is not the player unit's: ${matchId}`);
+  const [own, opponents] = playerIsTeamA ? [report.team_a, report.team_b] : [report.team_b, report.team_a];
+  return {
+    round_label: ARENA_ROUND_LABELS[match.round],
+    rounds: report.rounds,
+    revive_used: report.revive_used,
+    deciding_blow: report.deciding_blow,
+    own: own.map(({ name, hits, hp, max_hp, strike }) => ({ name, hits, hp, max_hp, strike })),
+    opponents: await Promise.all(opponents.map(async ({ actor_id: actorId, name, hits, hp, max_hp, strike }) => (
+      { name, standing: await resolveStanding(actorId), hits, hp, max_hp, strike }
+    )))
+  };
 }
 
 // Records the result of the player's interactive match (its winner side from arenaStep) and advances the
@@ -703,6 +724,17 @@ function voiceSide(slot, unitId) {
   };
 }
 
+// How much HP a fighter ended a match on, in words, for the texts handed to the model.
+export function arenaHpLevelLabel({ hp, max_hp: maxHp }) {
+  if (hp === 0) return '倒れて戦えなくなった';
+  if (hp === maxHp) return '全快';
+  const tenths = Math.round((hp / maxHp) * 10);
+  if (tenths === 0) return '残りわずか';
+  if (tenths === 10) return 'ほぼ全快';
+  if (tenths === 5) return '残り半分ほど';
+  return `残り${'一二三四五六七八九'[tenths - 1]}割ほど`;
+}
+
 // The match player-facing voices can be generated for: the player's current interactive match (unresolved, both
 // participants known) or a resolved auto (spectator-replayable) match. A future-round match with an undetermined
 // participant, or a resolved player match (no re-generation — the persisted voices are returned by the caller
@@ -747,18 +779,6 @@ export function arenaVoicesPromptInputs(slot, matchId) {
   };
 }
 
-// The player's own losing match (single elimination -> at most one). Used to name the defeat 番付 + 相手 in the
-// eliminated / spectated_eliminated flavor.
-function playerDefeatMatch(slot) {
-  const match = slot.matches.find((candidate) => (
-    candidate.winner_unit_id !== null
-    && (candidate.team_a_unit_id === slot.player_unit_id || candidate.team_b_unit_id === slot.player_unit_id)
-    && candidate.winner_unit_id !== slot.player_unit_id
-  ));
-  if (!match) throw new Error('arena result flavor: the player has no defeat match');
-  return match;
-}
-
 // The buddy's name for the result line: the pair's non-protagonist actor, or the spectated unit (the buddy alone).
 function resultBuddyName(slot) {
   if (slot.mode === 'spectate') return unitDisplayName(slot, slot.player_unit_id);
@@ -767,29 +787,18 @@ function resultBuddyName(slot) {
   return buddies[0].name;
 }
 
-// The result-flavor prompt inputs for a terminal tournament: the outcome, the tournament mode, and the
-// outcome-specific names. A solo / pair result names the player's own last match (the final's opponent, or the
-// defeat 番付 and opponent) and, in a pair, the buddy, and carries the tournament seed (picks the line's opening
-// angle); a spectated elimination also resolves the real champion.
+// The result-flavor prompt inputs for a concluded tournament: the outcome, the tournament mode, and the last match the
+// player unit fought (the final it won, or the match it lost), and the tournament seed (picks the line's opening angle).
+// A pair / spectate result also carries the buddy's name.
 export function arenaResultPromptInputs(slot) {
   const outcome = arenaTournamentOutcome(slot); // throws if not terminal
   const finalMatch = slot.matches.find((match) => match.round === ARENA_ROUND_COUNT - 1);
   if (!finalMatch || finalMatch.winner_unit_id === null) {
     throw new Error('arena result flavor: the final is not resolved');
   }
-  const championUnitId = finalMatch.winner_unit_id;
-  const inputs = { outcome, mode: slot.mode };
-  if (slot.mode !== 'spectate') inputs.tournamentSeed = slot.seed;
+  if (slot.content_result === null) throw new Error('arena result flavor: the tournament is not concluded');
+  const inputs = { outcome, mode: slot.mode, lastMatch: validateArenaDetail(slot.content_result).last_match, tournamentSeed: slot.seed };
   if (slot.mode !== 'solo') inputs.buddyName = resultBuddyName(slot);
-  if (outcome === 'champion') {
-    const finalistUnitId = finalMatch.team_a_unit_id === championUnitId ? finalMatch.team_b_unit_id : finalMatch.team_a_unit_id;
-    inputs.finalistName = unitDisplayName(slot, finalistUnitId);
-  } else if (outcome !== 'spectated_champion') {
-    const defeatMatch = playerDefeatMatch(slot);
-    inputs.defeatRoundLabel = ARENA_ROUND_LABELS[defeatMatch.round];
-    inputs.defeaterName = unitDisplayName(slot, defeatMatch.winner_unit_id);
-    if (outcome === 'spectated_eliminated') inputs.championName = unitDisplayName(slot, championUnitId);
-  }
   return inputs;
 }
 

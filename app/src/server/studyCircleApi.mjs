@@ -4,10 +4,11 @@ import { isRoutingContentResultOfThisWeek } from '../graduationEnding.mjs';
 import { openStartedConversation } from '../routingUnstartedWeek.mjs';
 import { loadWorldSettings } from '../worldSettings.mjs';
 import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
-import { captureSave, runExclusiveConversationOpening, shareGeneration } from './conversationTurnExclusion.mjs';
+import { captureSave, runExclusiveConversationOpening } from './conversationTurnExclusion.mjs';
 import { readStartedConversation } from './startedConversationReplay.mjs';
+import { streamWeeklyOffers } from './weeklyOfferProgress.mjs';
 import { generateStudyCircleOfferText } from '../llm/studyCircleOffer.mjs';
-import { buildOrLoadWeeklyStudyCircleOffers } from '../routingStudyCircleOffers.mjs';
+import { weeklyStudyCircleOfferSteps } from '../routingStudyCircleOffers.mjs';
 import { loadStudyCircleDefinitions } from '../studyCircleDefinitions.mjs';
 import {
   ROUTING_ACTIVE_STUDY_CIRCLE_STATE_KEY,
@@ -64,6 +65,7 @@ function mockStudyCircleOfferText({ type, hostDisplayName }) {
     title: '研究会への誘い',
     situation: `実習台に、${type.id}の支度が種類ごとに並べて置かれている。`,
     motivation: `${hostDisplayName}が、会話を通じてこの研究会に付き合ってほしいと考えている。`,
+    location_id: 'library_reading_room',
     appeal: `ねえ、少し時間はあるかな。${type.id}の研究会を開くから、あなたにも一緒に来てほしいんだ。あなたとなら楽しくやれそうだと思って、声をかけたんだよ。`
   };
 }
@@ -138,6 +140,8 @@ export async function handleStudyCircleApi({
   context,
   sendJson,
   readBody,
+  openSse,
+  sendSseEvent,
   resolveRuntimeProviders,
   resolveLmStudioConfig,
   runConversationOpening,
@@ -164,20 +168,27 @@ export async function handleStudyCircleApi({
         return description;
       }
     });
-    // Requests that arrive while the week's offers are being generated get the offers being generated.
-    const { elapsed_weeks: currentWeek } = await storage.readJson('game_data/runtime_state.json');
-    const { week, offers } = await shareGeneration({ save, name: `study-circle-offers:${currentWeek}` }, () => buildOrLoadWeeklyStudyCircleOffers({
+    const { elapsed_weeks: week } = await storage.readJson('game_data/runtime_state.json');
+    return await streamWeeklyOffers({
+      res,
+      openSse,
+      sendSseEvent,
       save,
-      catalog,
-      definitions,
-      memoriesFor: (hostCharacterId) => storage.listJson(`game_data/characters/${hostCharacterId}/memory`),
-      personaFor: (hostCharacterId) => save.commit(() => studyCircleHostPersona({ root, authoringRoot, hostCharacterId })),
-      generateOfferText
-    }));
-    const decoratedOffers = await save.commit(() => Promise.all(
-      offers.map((offer) => decorateStudyCircleOffer({ root, authoringRoot, offer: toPublicStudyCircleOffer(offer) }))
-    ));
-    return sendJson(res, { week, offers: decoratedOffers });
+      room: 'study-circle',
+      week,
+      source: {
+        ...weeklyStudyCircleOfferSteps({
+          save,
+          week,
+          catalog,
+          definitions,
+          memoriesFor: (hostCharacterId) => storage.listJson(`game_data/characters/${hostCharacterId}/memory`),
+          personaFor: (hostCharacterId) => save.commit(() => studyCircleHostPersona({ root, authoringRoot, hostCharacterId })),
+          generateOfferText
+        }),
+        present: (offer) => save.commit(() => decorateStudyCircleOffer({ root, authoringRoot, offer: toPublicStudyCircleOffer(offer) }))
+      }
+    });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/study-circle/start') {

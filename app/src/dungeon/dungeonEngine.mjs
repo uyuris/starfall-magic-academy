@@ -19,6 +19,7 @@ import { normalizeParameters, magicParameterDefinitions } from '../parameters.mj
 import { createRng, deriveSeed } from './dungeonRng.mjs';
 import { homunculusCompanionViewFields } from './dungeonCompanion.mjs';
 import { deriveCombatStats } from './dungeonStats.mjs';
+import { companionPerceptionNature, floorObservation, observedEnemyFacts, observedLogLine } from './dungeonObservedFacts.mjs';
 import { MILESTONE_FLOORS, generateFloor, itemKinds } from './dungeonGeneration.mjs';
 import { COMBAT_HEAL_MULTIPLIER, applyRestore, castSelfHealingSpell, combatMaxHp, equippedEvasionSpellState, equippedHealingSpellState, equippedPierceSpellState, equippedSpellManaCost, magicElementLabel, meleeOutcome, recoverActorVitals, spellOutcome, spendMeleeMana } from './combatResolution.mjs';
 import { EVASION_SPELL_DURATION } from './dungeonStats.mjs';
@@ -38,6 +39,7 @@ import { resolveCompanionRunEquipment } from '../companionGiftShowcase.mjs';
 import { MP_RESERVE_MAX, MP_RESERVE_MIN, loadMpReserveSurface, mpReservePercentFor } from '../mpReserve.mjs';
 
 export const MAX_FLOORS = 10;
+for (let floor = 1; floor <= MAX_FLOORS; floor += 1) floorObservation(floor);
 // The per-turn regen constants live in the shared combat-resolution module now; re-export
 // TURN_MANA_REGEN for the dungeon's public contract (consumers import it from here).
 export { TURN_HEALTH_REGEN, TURN_MANA_REGEN } from './combatResolution.mjs';
@@ -972,27 +974,32 @@ export function buildDungeonCompanionPromptTailContext(run) {
   if (!run.companion) throw new Error('dungeon companion is required for prompt context');
   actorVisionRadius(run.companion.stats, 'companion', 'prompt context');
   const companionDown = run.companion.down ? ' (戦線離脱)' : '';
+  const livingEnemies = run.enemies.filter((enemy) => enemy.hp > 0);
   const enemyText = renderCompanionVisibleList(
     run,
-    run.enemies.filter((enemy) => enemy.hp > 0),
+    livingEnemies,
     (enemy, distance) => `${enemy.name} HP ${enemy.hp}/${enemy.max_hp} 距離${distance}`
   );
+  const enemyFacts = observedEnemyFacts(companionVisibleEntries(run, livingEnemies));
   const itemText = renderCompanionVisibleList(
     run,
     run.items,
     (item, distance) => `${dungeonItemDefinition(item.kind).name} 距離${distance}`
   );
-  const recentLog = run.log?.length ? run.log.slice(-PROMPT_RECENT_LOG_LIMIT).join(' / ') : 'なし';
+  const recentLog = run.log?.length ? run.log.slice(-PROMPT_RECENT_LOG_LIMIT).map(observedLogLine).join(' / ') : 'なし';
   // The prompt renderer already labels this block ("追加の現在状況:") and the scene
   // line already states the dungeon floor, so this builder carries only what shifts
-  // the companion's reply: how deep the run is, both parties' HP/MP, every
-  // threat/item within the companion's vision by distance, and recent events. Raw grid coordinates are
-  // mechanical detail a natural speaker cannot use, so they are left out.
+  // the companion's reply: how the companion takes in what it perceives (constant over the run, so it leads),
+  // how deep the run is, both parties' HP/MP, every threat and item within the companion's vision by
+  // distance, what each kind of threat in sight looks like and how it breaks, and recent events. Raw grid
+  // coordinates are mechanical detail a natural speaker cannot use, so they are left out.
   return [
+    `- 話し手の見方: ${companionPerceptionNature(run.companion.name)}`,
     `- 階層: 第${run.floor}層 / 全${run.max_floors}層`,
     `- 主人公: HP ${run.player.hp}/${run.player.max_hp}, MP ${run.player.mp}/${run.player.max_mp}`,
     `- 同行者 ${run.companion.name}: HP ${run.companion.hp}/${run.companion.max_hp}, MP ${run.companion.mp}/${run.companion.max_mp}${companionDown}`,
     `- 近くの敵: ${enemyText}`,
+    ...(enemyFacts.length > 0 ? ['- 近くの敵の様子と崩れ方:', ...enemyFacts.map((fact) => `  - ${fact}`)] : []),
     `- 近くのアイテム: ${itemText}`,
     `- 直近ログ: ${recentLog}`
   ].join('\n');
@@ -1158,6 +1165,13 @@ export async function getDungeonView({ root, storage = createStorageApi({ root }
   return buildView(run, { materialDisplayNames, consumables });
 }
 
+function entryLogLine(companion) {
+  if (!companion) return 'ダンジョンへ入場した。';
+  return companion.entered_as_buddy
+    ? `入口から${companion.name}と連れ立って探索を始めた。`
+    : `${companion.name}と遭遇し、ここから一緒に探索することになった。`;
+}
+
 // Builds a fresh run object WITHOUT persisting it. Reads the player's parameters
 // and rejects (409) when a run is already active. Keeping the build separate from
 // persistence lets a streamed enter render the board and stream the companion
@@ -1234,7 +1248,7 @@ export async function prepareDungeonRun({ root, seed, companion = null, startFlo
     explored: []
   };
   loadFloor(run, resolvedStartFloor);
-  pushLog(run, run.companion ? `${run.companion.name}と遭遇し、ここから一緒に探索することになった。` : 'ダンジョンへ入場した。');
+  pushLog(run, entryLogLine(companion));
   return run;
 }
 

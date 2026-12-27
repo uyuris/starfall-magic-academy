@@ -5,13 +5,16 @@
 // accepted set, and (c) the routing meta-context destination catalog rendering. All three derive the set
 // from here so they can never disagree.
 //
+// The judgment's surfaces (a) and (b) read the set as the rows of routingDestinationChoicesForState, where the academy map
+// takes one row per side; the catalog rendering (c) reads the destinations themselves.
+//
 // The set is the full catalog minus every gated destination, then the unlocked gated destinations added
 // back in the catalog's own order. With no unlocks the result is the full non-gated catalog.
 //
 // This module stays pure: the unlock signal (which gated destinations are earned) is computed from player
 // parameters where they are readable (hub-context build time) and passed in as data, never loaded here.
 
-import { GATED_ROUTING_DESTINATION_IDS, routingDestinations } from './routingDestinations.mjs';
+import { GATED_ROUTING_DESTINATION_IDS, routingDestinationChoices, routingDestinations } from './routingDestinations.mjs';
 
 // Normalizes the unlocked-gated-destination-id input to the closed set of valid gated ids actually unlocked.
 // Every listed id must be a real gated destination (an unknown id is a caller bug, not silently ignored);
@@ -40,4 +43,8 @@ export function routingDestinationsForState(state, unlockedGatedDestinationIds =
     if (GATED_ROUTING_DESTINATION_IDS.has(destination.id)) return unlocked.has(destination.id);
     return true;
   });
+}
+
+export function routingDestinationChoicesForState(state, unlockedGatedDestinationIds) {
+  return routingDestinationChoices(routingDestinationsForState(state, unlockedGatedDestinationIds));
 }

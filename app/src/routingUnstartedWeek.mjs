@@ -7,7 +7,7 @@
 // last_conversation_id names.
 // A malformed value among them throws — it is never read as "started" or "not started".
 
-import { routingDestinations } from './routingDestinations.mjs';
+import { isAcademyMapRegion, routingDestinations } from './routingDestinations.mjs';
 import { resolveRoutingDestinationDispatch, ROUTING_TITLE_DESTINATION_ID } from './routingDispatch.mjs';
 import {
   DUNGEON_SOURCE_TYPE,
@@ -65,6 +65,50 @@ function unstartedWeekError(message) {
   return error;
 }
 
+// ----- this week's academy map outing -----
+
+const ACADEMY_MAP_SCREENS = Object.freeze(['academy-map', 'field']);
+
+// The academy map departure of a week: { week, map_region, event_conversation_id }. map_region is the side the departure
+// was judged to open on, and event_conversation_id the event conversation that was held on the way to the map, null until
+// one has ended. The departure writes it in the same write that spends the week.
+export const ROUTING_ACADEMY_MAP_OUTING_STATE_KEY = 'routing_academy_map_outing';
+
+export function newAcademyMapOuting({ week, mapRegion }) {
+  return validateAcademyMapOuting({ week, map_region: mapRegion, event_conversation_id: null });
+}
+
+function validateAcademyMapOuting(value) {
+  const label = ROUTING_ACADEMY_MAP_OUTING_STATE_KEY;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw unstartedWeekError(`${label} must be an object`);
+  if (!Number.isInteger(value.week) || value.week < 1) throw unstartedWeekError(`${label}.week must be a positive integer: ${JSON.stringify(value.week)}`);
+  if (!isAcademyMapRegion(value.map_region)) throw unstartedWeekError(`${label}.map_region is unknown: ${JSON.stringify(value.map_region)}`);
+  const conversationId = value.event_conversation_id;
+  if (conversationId !== null && (typeof conversationId !== 'string' || !/^conv_[A-Za-z0-9_-]+$/.test(conversationId))) {
+    throw unstartedWeekError(`${label}.event_conversation_id is invalid: ${JSON.stringify(conversationId)}`);
+  }
+  return value;
+}
+
+// This week's academy map outing, or null when this week's departure was not to the academy map.
+export function readAcademyMapOutingOfThisWeek(state) {
+  const value = state[ROUTING_ACADEMY_MAP_OUTING_STATE_KEY];
+  if (value === null || value === undefined) return null;
+  const outing = validateAcademyMapOuting(value);
+  return outing.week === state.elapsed_weeks ? outing : null;
+}
+
+// This week's outing while its map is the open screen, or null. An event started now is met on the way to that map.
+export function readOpenAcademyMapOuting(state) {
+  return ACADEMY_MAP_SCREENS.includes(state.current_screen) ? readAcademyMapOutingOfThisWeek(state) : null;
+}
+
+// The open outing whose event has ended, or null: the map stands on a used week, and no other event starts on it.
+export function readAcademyMapOutingAfterEvent(state) {
+  const outing = readOpenAcademyMapOuting(state);
+  return outing !== null && outing.event_conversation_id !== null ? outing : null;
+}
+
 // The week of this week's training accumulator: every routing training day leaves the accumulator (or, on the last
 // day and on a skip, the week's content result), so a present accumulator of this week is a trained day.
 function trainedThisWeek(state, week) {
@@ -88,7 +132,8 @@ async function loungeTalkStartedThisWeek(state, week, readJsonIfExists) {
 // The state key that holds started content of this week, or null. The save counts as started by any of them, whichever
 // destination the departure names: another window can start one on a week that departed elsewhere, and none can be left
 // behind on a week given back. The stay destinations (workshop / alchemy / library / concert_hall) leave nothing but this
-// week's content result, and the academy map nothing but its conversation record; judgeUnstartedRoutingWeek reads both.
+// week's content result, and an academy map conversation nothing but its record; judgeUnstartedRoutingWeek reads both. The
+// event held on the way to the map stays on the outing, because the next conversation start clears last_conversation_id.
 async function startedContentKey({ state, week, readJsonIfExists }) {
   if (state.dungeon_run != null) return 'dungeon_run';
   if (readActiveRoutingErrand(state)?.week === week) return ROUTING_ACTIVE_ERRAND_STATE_KEY;
@@ -101,6 +146,7 @@ async function startedContentKey({ state, week, readJsonIfExists }) {
   if (readArenaTournamentSlot(state)?.week === week) return ARENA_TOURNAMENT_STATE_KEY;
   if (readAuctionSlotForWeek(state, week) !== null) return ROUTING_AUCTION_STATE_KEY;
   if (readConsignmentForWeek(state, week) !== null) return ROUTING_AUCTION_CONSIGNMENT_STATE_KEY;
+  if (readAcademyMapOutingOfThisWeek(state)?.event_conversation_id != null) return ROUTING_ACADEMY_MAP_OUTING_STATE_KEY;
   return await loungeTalkStartedThisWeek(state, week, readJsonIfExists) ? ROUTING_ACTIVE_LOUNGE_STATE_KEY : null;
 }
 
@@ -248,7 +294,6 @@ export async function openStartedConversation({ save, before, after, includeEven
 // start is kept here, in this process, between the two. A server that stops in between loses nothing the load needs:
 // the judgment above reads the save as unstarted.
 const academyMapStarts = new Map();
-const ACADEMY_MAP_SCREENS = Object.freeze(['academy-map', 'field']);
 
 export function rememberAcademyMapConversationStart({ root, before, after }) {
   const previous = academyMapStarts.get(root) ?? null;

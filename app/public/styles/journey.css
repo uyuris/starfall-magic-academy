@@ -399,6 +399,20 @@ body:has(#journey[data-from='gate'][data-scene='room']) #settings-screen {
   pointer-events: none;
 }
 
+/* 卒業済みの足跡: 光は明滅せず控えめに表示し、寄せる・焦点を当てると明るくなる。 */
+.journey-footprint.is-graduated .journey-footprint-light {
+  opacity: 0.68;
+  transition: opacity 600ms ease;
+}
+
+.journey-footprint.is-graduated .journey-footprint-light:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+
+.journey-footprint.is-graduated .journey-footprint-pool {
+  animation: none;
+}
+
 .journey-footprint.is-dormant .journey-footprint-light {
   cursor: default;
   opacity: 0.4;

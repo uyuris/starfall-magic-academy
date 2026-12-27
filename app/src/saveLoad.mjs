@@ -29,6 +29,7 @@ import { resolveSlotFinalizeStagingRoot } from './routingFinalizeQueue.mjs';
 import { FOOTPRINT_SUMMARY_INCOMPATIBLE_ERROR_CODE, readFootprintSummary } from './llm/footprintSummary.mjs';
 import { CONCERT_HALL_PIECES_INCOMPATIBLE_ERROR_CODE, CONCERT_HALL_PIECES_PATH, validateConcertHallPieces } from './concertHallPieces.mjs';
 import { ROUTING_CONVERSATION_POINTER_MISSING_ERROR_CODE, assertUnconsumedRoutingConversationPointerPresent } from './routingMetaContext.mjs';
+import { PLAY_SEED_INVALID_ERROR_CODE, readPlaySeed } from './playSeed.mjs';
 import { withSlotMutationLock } from './slotMutationLock.mjs';
 
 async function readJson(fullPath) {
@@ -88,9 +89,10 @@ async function assertSlotConcertHallPiecesCompatible(root, slotId) {
 }
 
 // The stored-surface compatibility checks shared by listing, load and the active-slot routing read: the
-// routing conversation pointer, the footprint summary shape and the 奏楽堂 shelf schema. Each failure is one of
-// the closed degraded codes.
+// play seed, the routing conversation pointer, the footprint summary shape and the 奏楽堂 shelf schema. Each failure
+// is one of the closed degraded codes.
 async function assertSlotStoredSurfacesCompatible(root, slotId, state) {
+  readPlaySeed(state);
   assertUnconsumedRoutingConversationPointerPresent(state);
   readFootprintSummary(state);
   await assertSlotConcertHallPiecesCompatible(root, slotId);
@@ -121,14 +123,15 @@ async function updateRuntimeStateForSlot(root, slotId, updater) {
 
 // The closed set of compatibility errors that make a slot degraded (listable-but-not-loadable) instead of
 // bricking the whole listing: the read-normalizer errors for a slot whose persisted play_mode is not routing or whose
-// routing variant is missing, a runtime_state that predates the routing conversation pointer or
-// holds a footprint summary in another shape, and a 奏楽堂 shelf that does not meet the current schema.
+// routing variant is missing, a runtime_state without a valid play seed, one that predates the routing conversation
+// pointer or holds a footprint summary in another shape, and a 奏楽堂 shelf that does not meet the current schema.
 // Every other throw — I/O errors, JSON parse errors, unknown invariants — propagates unchanged (no catch-all,
 // fail-fast preserved).
 const DEGRADED_SLOT_ERROR_CODES = Object.freeze([
   'slot_play_mode_missing',
   'slot_play_mode_invalid',
   'slot_routing_persona_variant_missing',
+  PLAY_SEED_INVALID_ERROR_CODE,
   ROUTING_CONVERSATION_POINTER_MISSING_ERROR_CODE,
   FOOTPRINT_SUMMARY_INCOMPATIBLE_ERROR_CODE,
   CONCERT_HALL_PIECES_INCOMPATIBLE_ERROR_CODE
@@ -316,7 +319,10 @@ export async function listSaveSlots({ root }) {
     try {
       const summary = slotSummary(meta, playedAt);
       const state = await readRuntimeStateForSlot(root, slotId).catch(() => null);
-      if (state) assertUnconsumedRoutingConversationPointerPresent(state);
+      if (state) {
+        readPlaySeed(state);
+        assertUnconsumedRoutingConversationPointerPresent(state);
+      }
       await assertSlotConcertHallPiecesCompatible(root, slotId);
       slots.push({
         ...summary,

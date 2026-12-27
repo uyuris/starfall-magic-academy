@@ -332,7 +332,7 @@ export function validateConcertHallArrivalPayload(payload) {
 
 const STAGE_PAYLOAD_KEYS = Object.freeze({
   materials: ['materials', 'motif_words', 'remark'],
-  direction: ['direction_id', 'subject_id', 'motif_category_id', 'remark'],
+  direction: ['direction_id', 'arrival_direction_id', 'subject_id', 'motif_category_id', 'instrument', 'remark'],
   guidance: ['lines'],
   skeleton: ['title', 'key', 'mode', 'tempo', 'meter', 'sections'],
   section: ['melody', 'counter']
@@ -357,7 +357,10 @@ export function validateConcertHallStageEvent(data) {
       requireStringList(payload.materials, 'stage event payload (materials).materials');
       requireStringList(payload.motif_words, 'stage event payload (materials).motif_words');
     } else {
-      for (const key of ['direction_id', 'subject_id', 'motif_category_id']) requireNonEmptyString(payload[key], `stage event payload (direction).${key}`);
+      for (const key of ['direction_id', 'arrival_direction_id', 'subject_id', 'motif_category_id']) requireNonEmptyString(payload[key], `stage event payload (direction).${key}`);
+      if (payload.instrument !== null && !CONCERT_HALL_INSTRUMENTS.includes(payload.instrument)) {
+        throw new Error(`concert hall stage event payload (direction).instrument is not null or in the closed set: ${payload.instrument}`);
+      }
     }
   } else if (stage === 'guidance') {
     narration = requireStringList(payload.lines, 'stage event payload (guidance).lines');

@@ -13,7 +13,6 @@ import path from 'node:path';
 import { captureSave, runExclusiveGeneration } from './conversationTurnExclusion.mjs';
 import { creatureCount, creatureIdForIndex } from '../creatureCatalog.mjs';
 import { consumeInventoryItems, loadGatheringDefinitions } from '../economy.mjs';
-import { slotSeedIdentity } from '../weeklyShopBargain.mjs';
 import {
   assessForestThanksWeek,
   beginForestThanksDelivery,
@@ -170,7 +169,7 @@ async function judgeWeek({ root, storage }) {
   if (assessment.current) return { payload: await settleRecordedWeek({ root, storage, state, record: assessment.current }) };
 
   const memoryIndex = assessment.drawable ? await loadCreatureMemoryIndex(storage) : [];
-  const draw = drawWeeklyForestThanks({ state, slotIdentity: slotSeedIdentity(storage), memoryIndex });
+  const draw = drawWeeklyForestThanks({ state, memoryIndex });
   if (draw.outcome === 'none') {
     await storage.writeJson(RUNTIME_STATE_PATH, draw.state);
     return { payload: { forest_thanks: null, state: draw.state } };

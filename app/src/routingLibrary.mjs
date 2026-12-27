@@ -14,9 +14,14 @@
 // one place that drops a title the shelf already holds and re-asks for the dropped count, naming the
 // shelf's titles as ones not to use; a shelf still short after the declared retries is a 503. The same
 // place drops a title longer than a cover can set (LIBRARY_GENERATED_TITLE_MAX_CHARS) and re-asks for it.
+// The free row's 6 titles are written for 6 different periphery categories drawn at random per search, one
+// each; a re-ask carries exactly the categories whose titles were dropped. The assignment only shapes the
+// title: it is in neither the search result nor the save, and a read classifies the book from its skeleton.
 // Read resolves one book to its 文面: core = authored text (LM 不関与), periphery = skeleton ->
-// style -> fragment from the authored skeleton, generated = lazy skeleton -> style -> fragment. The
-// style stage picks one style_id (closed set of 4) from the 骨子 and the fragment prompt carries it;
+// style -> fragment from the authored skeleton, generated = lazy skeleton -> style and category ->
+// fragment. The style stage picks one style_id (closed set of 4) from the 骨子 and the fragment prompt
+// carries it; for a generated book the same one call also picks its 分類 from the 20 periphery
+// categories, while a catalog book always keeps the catalog's;
 // the chosen id travels on the readResult (core: null) into the 収蔵 entry. A read is asked on the 大書庫
 // or on the routing hub's 収蔵庫 drawer, nowhere else. Committing a read appends the exact fragment to 収蔵
 // (the permanent surface, written first); a 大書庫 read then folds the read identity into the routing
@@ -24,11 +29,16 @@
 // carries no style_id), and a hub read leaves the slot as it is. The commit keeps a read only while the
 // visit it was asked in (screen + week) is still the save's current one.
 //
-// The LLM is injected as a `generators` object ({ selectBookIds, generateTitles, generateSkeleton,
-// selectStyle, generateFragment }) so this module carries no LM config; the API resolves mock vs
+// A 請求票 that names a real thing of the game world (libraryRealEntities.mjs) gets books that keep to that
+// thing's facts: the one selection call also answers `entity_ids`, the theme-filled row is titled under those
+// facts and each of its books carries the ids, and the reader hands them back with the title, since the server
+// keeps nothing between a search and a read. The free row and the catalog's books carry none.
+//
+// The LLM is injected as a `generators` object ({ selectBooksAndEntities, generateTitles, generateSkeleton,
+// selectStyle, selectStyleAndCategory, generateFragment }) so this module carries no LM config; the API resolves mock vs
 // real. A core read touches no generator, so it succeeds with LM unconfigured.
 
-import { filterReadableLibraryBooks } from './libraryCatalog.mjs';
+import { LIBRARY_PERIPHERY_CATEGORIES, filterReadableLibraryBooks } from './libraryCatalog.mjs';
 import { appendLibraryCollectionEntry, loadLibraryCollection } from './libraryCollection.mjs';
 import { academyWeekNumberFromElapsedWeeks } from './graduationEnding.mjs';
 import {
@@ -38,11 +48,11 @@ import {
   requireRoutingContentWeek
 } from './routingContentResult.mjs';
 import {
-  LIBRARY_GENERATED_CATEGORY,
   LIBRARY_GENERATED_TITLE_MAX_CHARS,
   libraryGenerationError,
   libraryTitleFitsCover
 } from './llm/libraryGeneration.mjs';
+import { LIBRARY_REAL_ENTITIES, libraryRealEntitiesOf } from './libraryRealEntities.mjs';
 
 const RUNTIME_STATE_PATH = 'game_data/runtime_state.json';
 
@@ -62,7 +72,7 @@ function requireNonEmptyString(value, label) {
 
 function assertGenerators(generators) {
   if (!generators || typeof generators !== 'object') throw new Error('library generators are required');
-  for (const key of ['selectBookIds', 'generateTitles', 'generateSkeleton', 'generateFragment', 'selectStyle']) {
+  for (const key of ['selectBooksAndEntities', 'generateTitles', 'generateSkeleton', 'generateFragment', 'selectStyle', 'selectStyleAndCategory']) {
     if (typeof generators[key] !== 'function') throw new Error(`library generators.${key} must be a function`);
   }
   return generators;
@@ -74,7 +84,8 @@ function catalogBookIdentity(book) {
 }
 
 // Builds one library search result. `catalog` is the normalized catalog; `playerParameters` gate the
-// readable candidates (fail-closed). Returns { theme, catalog_books, generated_books, free_books }.
+// readable candidates (fail-closed). Returns { theme, catalog_books, generated_books, free_books }, where a
+// generated book is { title, entity_ids } and a free one { title }.
 export async function buildLibrarySearch({ theme, catalog, playerParameters, generators } = {}) {
   const normalizedTheme = requireNonEmptyString(theme, 'search theme');
   if (!Array.isArray(catalog)) throw new Error('library search requires a catalog array');
@@ -82,13 +93,15 @@ export async function buildLibrarySearch({ theme, catalog, playerParameters, gen
 
   const candidates = filterReadableLibraryBooks(catalog, playerParameters);
   const candidateById = new Map(candidates.map((book) => [book.id, book]));
-  const selectedIds = await generators.selectBookIds({
+  const { book_ids: selectedIds, entity_ids: entityIds } = await generators.selectBooksAndEntities({
     theme: normalizedTheme,
-    candidates: candidates.map((book) => ({ id: book.id, title: book.title, category: book.category }))
+    candidates: candidates.map((book) => ({ id: book.id, title: book.title, category: book.category })),
+    realEntities: LIBRARY_REAL_ENTITIES
   });
+  const entities = libraryRealEntitiesOf(entityIds);
   const catalogBooks = selectedIds.map((id) => {
     const book = candidateById.get(id);
-    // selectBookIds is closed against the candidate id set, so a miss here is a contract break.
+    // The selection is closed against the candidate id set, so a miss here is a contract break.
     if (!book) throw new Error(`library selection returned a non-candidate id: ${id}`);
     return catalogBookIdentity(book);
   });
@@ -98,34 +111,58 @@ export async function buildLibrarySearch({ theme, catalog, playerParameters, gen
   const shelfTitles = new Set(catalogBooks.map((book) => book.title));
   const fillCount = LIBRARY_SEARCH_BOOK_COUNT - catalogBooks.length;
   const generatedBooks = fillCount > 0
-    ? (await generateDistinctTitles({ theme: normalizedTheme, count: fillCount, shelfTitles, generators })).map((title) => ({ title }))
+    ? (await generateDistinctTitles({ theme: normalizedTheme, count: fillCount, shelfTitles, entities, categories: [], generators }))
+      .map((title) => ({ title, entity_ids: [...entityIds] }))
     : [];
-  const freeBooks = (await generateDistinctTitles({ theme: normalizedTheme, count: LIBRARY_FREE_BOOK_COUNT, shelfTitles, generators }))
-    .map((title) => ({ title }));
+  const freeTitles = await generateDistinctTitles({
+    theme: normalizedTheme,
+    count: LIBRARY_FREE_BOOK_COUNT,
+    shelfTitles,
+    entities: [],
+    categories: drawFreeRowCategories(),
+    generators
+  });
 
   return {
     theme: normalizedTheme,
     catalog_books: catalogBooks,
     generated_books: generatedBooks,
-    free_books: freeBooks
+    free_books: freeTitles.map((title) => ({ title }))
   };
+}
+
+// The free row's categories for one search: LIBRARY_FREE_BOOK_COUNT different periphery categories, in
+// random order (a partial Fisher-Yates shuffle).
+function drawFreeRowCategories() {
+  const pool = [...LIBRARY_PERIPHERY_CATEGORIES];
+  for (let index = 0; index < LIBRARY_FREE_BOOK_COUNT; index += 1) {
+    const picked = index + Math.floor(Math.random() * (pool.length - index));
+    [pool[index], pool[picked]] = [pool[picked], pool[index]];
+  }
+  return pool.slice(0, LIBRARY_FREE_BOOK_COUNT);
 }
 
 // The one place a generated title enters the shelf: asks for `count` titles excluding every title
 // already in `shelfTitles`, keeps each returned title that fits a cover and that the shelf does not hold
 // yet (in order, adding it to `shelfTitles`), and re-asks for the missing count up to
 // LIBRARY_TITLE_RETRY_LIMIT times. A row still short after that is a 503 — never a silently shorter
-// or truncated shelf. Returns exactly `count` titles.
-async function generateDistinctTitles({ theme, count, shelfTitles, generators }) {
+// or truncated shelf. `categories` holds one category per title ([] for a row with none): the i-th title
+// answers the i-th category, and a re-ask passes on only the categories still without a title. Returns
+// exactly `count` titles.
+async function generateDistinctTitles({ theme, count, shelfTitles, entities, categories, generators }) {
   const row = [];
+  let openCategories = categories;
   for (let attempt = 0; attempt <= LIBRARY_TITLE_RETRY_LIMIT && row.length < count; attempt += 1) {
-    const titles = await generators.generateTitles({ theme, count: count - row.length, excludedTitles: [...shelfTitles] });
-    for (const title of titles) {
+    const titles = await generators.generateTitles({ theme, count: count - row.length, excludedTitles: [...shelfTitles], entities, categories: openCategories });
+    const keptLines = new Set();
+    for (const [line, title] of titles.entries()) {
       if (row.length < count && libraryTitleFitsCover(title) && !shelfTitles.has(title)) {
         shelfTitles.add(title);
         row.push(title);
+        keptLines.add(line);
       }
     }
+    openCategories = openCategories.filter((_, line) => !keptLines.has(line));
   }
   if (row.length < count) {
     throw libraryGenerationError(
@@ -163,29 +200,34 @@ export async function readLibraryCatalogBook({ book, generators } = {}) {
       category: book.category,
       skeleton: book.skeleton,
       backbone: book.backbone,
-      style_id: styleId
+      style_id: styleId,
+      entities: []
     });
     return { title: book.title, category: book.category, layer: 'periphery', text, book_id: book.id, style_id: styleId };
   }
   throw new Error(`library read cannot resolve book layer: ${book.layer}`);
 }
 
-// Resolves a generated (catalog-external) book by title through the lazy chain skeleton -> style
-// -> fragment (backbone always withheld). Returns { title, category, layer:'generated', text,
+// Resolves a generated (catalog-external) book by title through the lazy chain skeleton -> style and
+// category -> fragment (backbone always withheld). `entityIds` are the real things the book's 請求票 named ([] for
+// none): their facts go to both the skeleton and the fragment, so the two never disagree. The chosen category is the book's 分類 everywhere
+// from here on: the fragment prompt, the read response and the 収蔵 entry. Returns { title, category, layer:'generated', text,
 // book_id:null, style_id }.
-export async function readLibraryGeneratedBook({ generatedTitle, generators } = {}) {
+export async function readLibraryGeneratedBook({ generatedTitle, entityIds, generators } = {}) {
   const title = requireNonEmptyString(generatedTitle, 'generated_title');
   assertGenerators(generators);
-  const skeleton = await generators.generateSkeleton({ title });
-  const styleId = await generators.selectStyle({ title, category: LIBRARY_GENERATED_CATEGORY, skeleton });
+  const entities = libraryRealEntitiesOf(entityIds);
+  const skeleton = await generators.generateSkeleton({ title, entities });
+  const { style_id: styleId, category } = await generators.selectStyleAndCategory({ title, skeleton });
   const text = await generators.generateFragment({
     title,
-    category: LIBRARY_GENERATED_CATEGORY,
+    category,
     skeleton,
     backbone: false,
-    style_id: styleId
+    style_id: styleId,
+    entities
   });
-  return { title, category: LIBRARY_GENERATED_CATEGORY, layer: 'generated', text, book_id: null, style_id: styleId };
+  return { title, category, layer: 'generated', text, book_id: null, style_id: styleId };
 }
 
 // Folds one read into the routing content-result slot. Within the same library-reading week the new

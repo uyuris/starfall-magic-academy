@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { cpSync, lstatSync, promises as fs, readFileSync, readdirSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,7 +19,8 @@ import {
   readSlotMeta,
   resolvePlayRoot,
   resolveSlotProjectRoot,
-  resolveValidActivePlayRoot
+  resolveValidActivePlayRoot,
+  setActiveSlot
 } from '../src/playSession.mjs';
 import {
   deleteSaveSlot,
@@ -77,6 +78,7 @@ import {
 import { handleAudioSettingsApi } from '../src/server/audioSettingsApi.mjs';
 import { handleConversationPopupSettingsApi } from '../src/server/conversationPopupSettingsApi.mjs';
 import { shutdownServer, startServer } from '../src/server.mjs';
+import { loadStartupLmStudioConfig } from '../src/llm/lmStudioClient.mjs';
 import { ensureLmStudioConversationConfig, handleLmStudioSettingsApi } from '../src/server/lmStudioSettingsApi.mjs';
 import { removeStaleAuctionBidderState } from '../../scripts/remove-stale-auction-bidder-state.mjs';
 
@@ -86,29 +88,39 @@ const NOW = '2026-07-10T00:00:00.000Z';
 const MINIMAL_CHARACTER_IDS = ['lina', 'character_001', 'character_002', 'character_005'];
 
 let sharedMinimalCharactersRoot = null;
+// The slot of a new game, made once by the app. A test that only needs a save to work on takes a copy (installSlot).
+let baselineSlotRoot = null;
+let startingSharedServer = null;
+const sharedDirs = [];
+
+async function createSharedDir(prefix) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  sharedDirs.push(dir);
+  return dir;
+}
 
 test.before(async () => {
-  sharedMinimalCharactersRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'starfall-perm-chars-'));
+  sharedMinimalCharactersRoot = await createSharedDir('starfall-perm-chars-');
   for (const id of MINIMAL_CHARACTER_IDS) {
     const src = path.join(REPO_ROOT, 'content/characters', id, 'profile.json');
     const dst = path.join(sharedMinimalCharactersRoot, id, 'profile.json');
     await fs.mkdir(path.dirname(dst), { recursive: true });
     await fs.copyFile(src, dst);
   }
+  const baselineRoot = await createSharedDir('starfall-perm-baseline-');
+  await writePlayRootLayout(baselineRoot);
+  await initializeNewPlayArea({ root: baselineRoot, slotId: 'slot_001', ...ROUTING, now: NOW });
+  baselineSlotRoot = resolveSlotProjectRoot(baselineRoot, 'slot_001');
 });
 
 test.after(async () => {
-  if (sharedMinimalCharactersRoot) {
-    await fs.rm(sharedMinimalCharactersRoot, { recursive: true, force: true });
-    sharedMinimalCharactersRoot = null;
-  }
+  if (startingSharedServer) await (await startingSharedServer).stop();
+  for (const dir of sharedDirs) rmSync(dir, { recursive: true, force: true });
 });
 
 async function createTempDir(t, prefix) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
-  t.after(async () => {
-    await fs.rm(dir, { recursive: true, force: true });
-  });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
@@ -130,13 +142,12 @@ async function exists(targetPath) {
   return fs.access(targetPath).then(() => true).catch(() => false);
 }
 
-// Isolated split-layout root: definitions/seeds/content point read-only at the repository,
-// while mutableRoot lives exclusively inside the per-test temporary directory.
-async function makeIsolatedPlayRoot(t, prefix = 'starfall-perm-') {
-  const root = await createTempDir(t, prefix);
+// Split-layout root: definitions/seeds/content point read-only at the repository, while mutableRoot lives exclusively
+// inside the given temporary directory.
+async function writePlayRootLayout(root) {
   const mutableRoot = path.join(root, 'data/mutable/game_data');
   await fs.mkdir(path.join(mutableRoot, 'runtime'), { recursive: true });
-  await fs.cp(path.join(REPO_ROOT, 'data/seeds/game_data/runtime_state.json'), path.join(mutableRoot, 'runtime_state.json'));
+  await fs.copyFile(path.join(REPO_ROOT, 'data/seeds/game_data/runtime_state.json'), path.join(mutableRoot, 'runtime_state.json'));
   await writeJson(root, runtimePathsManifestFilename, {
     configRoot: path.join(root, 'app/config'),
     definitionsRoot: path.join(REPO_ROOT, 'data/definitions/game_data'),
@@ -148,22 +159,89 @@ async function makeIsolatedPlayRoot(t, prefix = 'starfall-perm-') {
     publicRoot: path.join(REPO_ROOT, 'app/public'),
     resourceRoot: root
   });
-  return { root, mutableRoot };
+  return mutableRoot;
 }
 
-async function snapshotTree(root) {
-  const files = [];
-  async function walk(current) {
-    const entries = await fs.readdir(current, { withFileTypes: true });
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      const fullPath = path.join(current, entry.name);
-      if (entry.isDirectory()) await walk(fullPath);
-      else files.push([path.relative(root, fullPath).split(path.sep).join('/'), await fs.readFile(fullPath, 'utf8')]);
-    }
-  }
-  await walk(root);
-  return files;
+async function makeIsolatedPlayRoot(t, prefix = 'starfall-perm-') {
+  const root = await createTempDir(t, prefix);
+  return { root, mutableRoot: await writePlayRootLayout(root) };
 }
+
+// Gives `root` a slot of its own, a copy of the slot at `from`, opens it and returns the play root.
+async function installSlot({ root, slotId, from = baselineSlotRoot }) {
+  const slotRoot = resolveSlotProjectRoot(root, slotId);
+  cpSync(from, slotRoot, { recursive: true });
+  await writeJson(slotRoot, 'meta.json', { ...await readJson(slotRoot, 'meta.json'), slot_id: slotId, label: slotId.replaceAll('_', ' ') });
+  await setActiveSlot(root, slotId);
+  return resolvePlayRoot(root);
+}
+
+// One server over one root for the tests that speak HTTP to a save, started by the first that asks. It starts on a root
+// that holds an open save and what a deletion stopped after its rename leaves behind; `startup` is what it made of them.
+// Each test opens saves of its own (openSaves) and sets what the model answers (onModelRequest).
+function sharedServer() {
+  startingSharedServer ??= startSharedServer();
+  return startingSharedServer;
+}
+
+async function startSharedServer() {
+  const root = await createSharedDir('starfall-perm-server-');
+  await writePlayRootLayout(root);
+  const playRoot = await installSlot({ root, slotId: 'slot_001' });
+  const leftovers = ['deleted_slots/slot_009.stopped/meta.json', 'finalize_staging/slot_009/conv_left.json'];
+  for (const leftover of leftovers) await writeJson(playRoot, leftover, {});
+
+  const shared = { root, playRoot, onModelRequest: null };
+  const model = http.createServer((req, res) => shared.onModelRequest(req, res));
+  await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
+  const { server, url } = await startServer({
+    root,
+    port: 0,
+    host: '127.0.0.1',
+    silent: true,
+    lmStudioConfigPath: path.join(root, 'app/config/lmstudio.json'),
+    lmStudioConfig: { provider: 'lmstudio', base_url: `http://127.0.0.1:${model.address().port}/v1`, chat_model: 'm', reflection_model: 'm' }
+  });
+  shared.request = (method, pathname, body) => fetch(`${url}${pathname}`, {
+    method,
+    headers: { 'content-type': 'application/json', origin: url },
+    body: body && JSON.stringify(body)
+  });
+  const restored = await shared.request('GET', '/api/state');
+  await restored.arrayBuffer();
+  shared.startup = {
+    state_status: restored.status,
+    deleted_slots: await exists(path.join(playRoot, 'deleted_slots')),
+    left_staging: await exists(path.join(playRoot, 'finalize_staging/slot_009'))
+  };
+  // Replaces every save of the root with new ones and opens the last.
+  shared.openSaves = async (slotIds) => {
+    rmSync(playRoot, { recursive: true, force: true });
+    await writePlayRootLayout(root);
+    for (const slotId of slotIds) await installSlot({ root, slotId });
+    const loaded = await shared.request('POST', '/api/slots/load', { slot_id: slotIds.at(-1) });
+    await loaded.arrayBuffer();
+    assert.equal(loaded.status, 200);
+  };
+  shared.stop = async () => {
+    await shutdownServer(server);
+    model.closeAllConnections();
+    model.close();
+  };
+  return shared;
+}
+
+// What stands under `root`: every entry with its modification time and size, read without opening a file, and the bytes
+// of the files named. Equal snapshots mean that no entry was added, removed or written.
+function snapshotFiles(root, files) {
+  const entries = readdirSync(root, { recursive: true }).sort().map((name) => {
+    const { mtimeNs, size } = lstatSync(path.join(root, name), { bigint: true });
+    return [name, `${mtimeNs}:${size}`];
+  });
+  return { entries, bytes: files.map((file) => [file, readFileSync(path.join(root, file), 'utf8')]) };
+}
+
+const SLOT_CORE_FILES = ['meta.json', 'game_data/runtime_state.json', 'game_data/player_inventory.json'];
 
 // ============================================================================
 // 1. (a) セーブスロット排他ロック・並行書込直列化・有効スロット採番・対象外スロット非破壊
@@ -234,7 +312,7 @@ test('(1) concurrent slot initializations, mutations, orphan numbering, non-targ
 
   // Snapshot non-target slot_001 before mutating other slots.
   const slot001Dir = resolveSlotProjectRoot(root, 'slot_001');
-  const slot001Before = await snapshotTree(slot001Dir);
+  const slot001Before = snapshotFiles(slot001Dir, SLOT_CORE_FILES);
 
   // Concurrent new game x delete (different targets): the new slot takes an unused ID, no orphan dirs left behind.
   const createDeleteSettled = await Promise.allSettled([
@@ -266,7 +344,7 @@ test('(1) concurrent slot initializations, mutations, orphan numbering, non-targ
   assert.equal((await readSlotMeta(root, 'slot_003')).player_note, 'second-note');
 
   // Non-target slot_001 remained untouched by delete/note mutations on other slots.
-  assert.deepEqual(await snapshotTree(slot001Dir), slot001Before);
+  assert.deepEqual(snapshotFiles(slot001Dir, SLOT_CORE_FILES), slot001Before);
 
   // Concurrent quote bookmark saves to one slot retain all bookmarks.
   await loadSaveSlot({ root, slotId: 'slot_001' });
@@ -290,8 +368,8 @@ test('(1) concurrent slot initializations, mutations, orphan numbering, non-targ
   for (let n = 1; n <= 10; n += 1) {
     await fs.mkdir(path.join(orphanMutable, 'play/slots', `slot_${String(n).padStart(3, '0')}`), { recursive: true });
   }
-  await initializeNewPlayArea({ root: orphanRoot, slotId: 'slot_011', ...ROUTING });
-  await initializeNewPlayArea({ root: orphanRoot, slotId: 'slot_012', ...ROUTING });
+  await installSlot({ root: orphanRoot, slotId: 'slot_011' });
+  await installSlot({ root: orphanRoot, slotId: 'slot_012' });
   const nextInit = await initializeNewPlayArea({ root: orphanRoot, ...ROUTING });
   assert.equal(nextInit.slot.slot_id, 'slot_013');
 
@@ -413,7 +491,7 @@ test('(2) journaled commit applies whole or not at all, interrupted commit put b
 
   // handleSaveLoadApi (POST /api/slots/load) puts an interrupted commit back before loading the slot (in-process).
   const { root } = await makeIsolatedPlayRoot(t, 'starfall-load-recover-');
-  const { root: slotPlayRoot } = await initializeNewPlayArea({ root, slotId: 'slot_001', ...ROUTING });
+  const slotPlayRoot = await installSlot({ root, slotId: 'slot_001' });
   const loadedGameData = path.join(resolveSlotProjectRoot(root, 'slot_001'), 'game_data');
   await writeJson(loadedGameData, 'characters/lina/memory/kept.json', { id: 'kept' });
   const { current_location_id: locationBefore } = await readJson(loadedGameData, 'runtime_state.json');
@@ -439,10 +517,8 @@ test('(2) journaled commit applies whole or not at all, interrupted commit put b
 test('(2) startup active-slot restore preserves active_slot.json bytes; slot creation and load preserve the progression, library collection and craft pins of each slot', async (t) => {
   const { root, mutableRoot } = await makeIsolatedPlayRoot(t, 'starfall-slot-restore-');
 
-  const { root: playRoot, slot } = await initializeNewPlayArea({ root, slotId: 'slot_001', ...ROUTING, label: '薬草園の異常前', now: NOW });
+  const playRoot = await installSlot({ root, slotId: 'slot_001' });
   const slot001Root = resolveSlotProjectRoot(root, 'slot_001');
-  assert.equal(slot.slot_id, 'slot_001');
-  assert.equal(playRoot, resolvePlayRoot(root));
 
   // Progress slot_001.
   await writeJson(slot001Root, 'game_data/gathering_stock.json', {
@@ -504,7 +580,9 @@ test('(2) startup active-slot restore preserves active_slot.json bytes; slot cre
   await writeJson(slot001Root, 'game_data/library_collection.json', { version: 3, entries: [markedBook] });
   await addCraftPin({ root: playRoot, kind: 'workshop', recipeId: 'craft_amulet_light_t3' });
 
-  await initializeNewPlayArea({ root, slotId: 'slot_002', ...ROUTING, now: NOW });
+  const created = await initializeNewPlayArea({ root, slotId: 'slot_002', ...ROUTING, now: NOW });
+  assert.equal(created.slot.slot_id, 'slot_002');
+  assert.equal(created.root, playRoot);
   await addCraftPin({ root: playRoot, kind: 'alchemy', recipeId: 'alchemy_healing_elixir' });
 
   await loadSaveSlot({ root, slotId: 'slot_001' });
@@ -529,7 +607,7 @@ test('(2) startup active-slot restore preserves active_slot.json bytes; slot cre
 
 test('(3) equipment sale and workshop reforge roll back atomically on mid-transaction write failure', async (t) => {
   const { root } = await makeIsolatedPlayRoot(t, 'starfall-atomic-equip-');
-  const { root: playRoot } = await initializeNewPlayArea({ root, slotId: 'slot_001', ...ROUTING });
+  const playRoot = await installSlot({ root, slotId: 'slot_001' });
   const slotRoot = resolveSlotProjectRoot(root, 'slot_001');
 
   const swordRecipe = getCraftRecipe('craft_weapon_sword_fire_t1');
@@ -630,7 +708,7 @@ test('(4) libraryCollection v2->v3 migration preserves all 8 fields, sets style_
     entry_id: `libentry_2026_${i}`,
     book_id: i % 3 === 0 ? null : `core_book_${i}`,
     title: `蔵書${i}`,
-    category: i % 3 === 0 ? '生成写本' : '世界の理',
+    category: i % 3 === 0 ? '随筆・紀行' : '世界の理',
     layer: i % 3 === 0 ? 'generated' : 'core',
     text: `第${i}の一節。`,
     read_week: i,
@@ -690,7 +768,7 @@ test('(4) save repair and cleanup scripts: dry-run writes nothing, apply preserv
   // 4a: repairAtelierConversationScene
   {
     const { root } = await makeIsolatedPlayRoot(t, 'starfall-repair-atelier-');
-    await initializeNewPlayArea({ root, slotId: 'slot_001', ...ROUTING });
+    await installSlot({ root, slotId: 'slot_001' });
     const slotRoot = resolveSlotProjectRoot(root, 'slot_001');
 
     const convId = 'conv_atelier_broken_001';
@@ -718,11 +796,12 @@ test('(4) save repair and cleanup scripts: dry-run writes nothing, apply preserv
       }]
     });
 
-    const beforeDry = await snapshotTree(slotRoot);
+    const watched = [...SLOT_CORE_FILES, convPath];
+    const beforeDry = snapshotFiles(slotRoot, watched);
     const plan = await repairAtelierConversationScene({ root, slotId: 'slot_001', apply: false });
     assert.deepEqual(plan.conversation_repairs.map((r) => r.conversation_id), [convId]);
     assert.equal(plan.finalization_repairs.length, 1);
-    assert.deepEqual(await snapshotTree(slotRoot), beforeDry);
+    assert.deepEqual(snapshotFiles(slotRoot, watched), beforeDry);
 
     await repairAtelierConversationScene({ root, slotId: 'slot_001', apply: true });
     const repaired = await readJson(slotRoot, convPath);
@@ -732,17 +811,17 @@ test('(4) save repair and cleanup scripts: dry-run writes nothing, apply preserv
     assert.deepEqual(repairedState.pending_finalizations.map((j) => [j.conversation_id, j.status]), [[convId, 'pending']]);
 
     // Already clean -> second apply rewrites nothing.
-    const afterRepair = await snapshotTree(slotRoot);
+    const afterRepair = snapshotFiles(slotRoot, watched);
     const cleanResult = await repairAtelierConversationScene({ root, slotId: 'slot_001', apply: true });
     assert.deepEqual(cleanResult.conversation_repairs, []);
     assert.deepEqual(cleanResult.finalization_repairs, []);
-    assert.deepEqual(await snapshotTree(slotRoot), afterRepair);
+    assert.deepEqual(snapshotFiles(slotRoot, watched), afterRepair);
   }
 
   // 4b: removeWeekEventSaveData
   {
     const { root } = await makeIsolatedPlayRoot(t, 'starfall-remove-week-event-');
-    await initializeNewPlayArea({ root, slotId: 'slot_001', ...ROUTING });
+    await installSlot({ root, slotId: 'slot_001' });
     const slotRoot = resolveSlotProjectRoot(root, 'slot_001');
     await writeJson(slotRoot, 'game_data/runtime_state.json', {
       elapsed_weeks: 9,
@@ -757,11 +836,18 @@ test('(4) save repair and cleanup scripts: dry-run writes nothing, apply preserv
     await writeJson(slotRoot, 'game_data/characters/character_005/affinity.json', { character_id: 'character_005', affinity: 35, applied_affinity_conversation_ids: ['conv_other_001', 'week_event_0030_starfall_festival'] });
     await writeJson(slotRoot, 'game_data/player_inventory.json', { money: 1000, items: [], applied_money_delta_conversation_ids: ['conv_shop_001', 'week_event_0010_exam_basic_practical'] });
 
-    const beforeDry = await snapshotTree(slotRoot);
+    const watched = [
+      ...SLOT_CORE_FILES,
+      'game_data/characters/character_005/affinity.json',
+      'game_data/characters/character_005/memory/mem_week_event_0030_starfall_festival.json',
+      'game_data/characters/character_005/memory/mem_conv_normal_001.json',
+      'game_data/logs/affinity_updates/week_event_0030_starfall_festival.json'
+    ];
+    const beforeDry = snapshotFiles(slotRoot, watched);
     const plan = await removeWeekEventSaveData({ root, slotId: 'slot_001', apply: false });
     assert.equal(plan.applied, false);
     assert.equal(plan.runtime_state_changes.removed_marker, true);
-    assert.deepEqual(await snapshotTree(slotRoot), beforeDry);
+    assert.deepEqual(snapshotFiles(slotRoot, watched), beforeDry);
 
     const applied = await removeWeekEventSaveData({ root, slotId: 'slot_001', apply: true });
     assert.equal(applied.applied, true);
@@ -807,10 +893,19 @@ test('(4) save repair and cleanup scripts: dry-run writes nothing, apply preserv
     await writeJson(root, 'data/mutable/game_data/play/slots/slot_001/game_data/characters/character_001/flags.json', { character_id: 'character_001', flags: { keep: true } });
     await writeJson(root, 'data/mutable/game_data/play/slots/slot_001/game_data/characters/character_006/skills.json', { character_id: 'character_006', skills: [{ owner: 'character_006' }] });
 
-    const beforeDry = await snapshotTree(root);
+    const watched = [
+      'app/src/characterCatalog.mjs',
+      'content/characters/delete-flags.json',
+      'content/characters/manifest.json',
+      'content/creatures/creature_001/profile.json',
+      'data/seeds/game_data/runtime_state.json',
+      'data/mutable/game_data/play/slots/slot_001/game_data/characters/character_001/flags.json',
+      'data/mutable/game_data/play/slots/slot_001/game_data/characters/character_006/skills.json'
+    ];
+    const beforeDry = snapshotFiles(root, watched);
     const plan = await createCharacterDeletionPlan({ root });
     assert.ok(plan.affected_files.includes('data/mutable/game_data/play/slots/slot_001/game_data/characters/character_006'));
-    assert.deepEqual(await snapshotTree(root), beforeDry);
+    assert.deepEqual(snapshotFiles(root, watched), beforeDry);
 
     await deleteFlaggedCharacters({ root, apply: true });
     assert.deepEqual(await readJson(root, 'content/creatures/creature_001/profile.json'), creatureBefore);
@@ -822,11 +917,11 @@ test('(4) save repair and cleanup scripts: dry-run writes nothing, apply preserv
   // 4d: removeStaleAuctionBidderState (in-process via exported function)
   {
     const { root } = await makeIsolatedPlayRoot(t, 'starfall-auction-clean-');
-    await initializeNewPlayArea({ root, slotId: 'slot_001', ...ROUTING });
+    await installSlot({ root, slotId: 'slot_001' });
     const slotRoot = resolveSlotProjectRoot(root, 'slot_001');
     const catalog = await loadAuctionCatalog({ root: REPO_ROOT });
     const roster = Array.from({ length: 8 }, (_, i) => ({ character_id: `character_${String(i + 1).padStart(3, '0')}`, display_name: `キャラ${i + 1}` }));
-    const healthySlot = buildAuctionSlot(drawWeeklyAuctionLots({ week: 2, roster, soldLedger: [], previousLotItemIds: [], catalog, atelierUnlocked: true }));
+    const healthySlot = buildAuctionSlot(drawWeeklyAuctionLots({ playSeed: '00000000000000000000000000000022', week: 2, roster, soldLedger: [], previousLotItemIds: [], catalog, atelierUnlocked: true }));
     const staleSlot = { ...healthySlot, bidders: healthySlot.bidders.slice(0, 2) };
     const state = await readJson(slotRoot, 'game_data/runtime_state.json');
     await writeJson(slotRoot, 'game_data/runtime_state.json', {
@@ -836,11 +931,11 @@ test('(4) save repair and cleanup scripts: dry-run writes nothing, apply preserv
       [AUCTION_SOLD_LEDGER_STATE_KEY]: ['auction_being_03']
     });
 
-    const beforeDry = await snapshotTree(slotRoot);
+    const beforeDry = snapshotFiles(slotRoot, SLOT_CORE_FILES);
     const dryResult = await removeStaleAuctionBidderState({ root, slotId: 'slot_001', apply: false });
     assert.equal(dryResult.applied, false);
     assert.deepEqual(dryResult.slots, [{ slot_id: 'slot_001', removed_keys: [ROUTING_AUCTION_STATE_KEY, ROUTING_AUCTION_CONSIGNMENT_STATE_KEY] }]);
-    assert.deepEqual(await snapshotTree(slotRoot), beforeDry);
+    assert.deepEqual(snapshotFiles(slotRoot, SLOT_CORE_FILES), beforeDry);
 
     const applied = await removeStaleAuctionBidderState({ root, slotId: 'slot_001', apply: true });
     assert.equal(applied.applied, true);
@@ -941,44 +1036,66 @@ test('(7) a broken lmstudio.json starts the server, answers 503 unchanged until 
     { broken: '{"provider":"lmstudio",', refused: { ...local, model: '' }, accepted: local },
     { broken: '{"chat_model":"no-provider"}', refused: { ...gemini, gemini_api_key: '' }, accepted: gemini }
   ];
-  for (const { broken, refused, accepted } of cases) {
+  // The server is started once, on the first file. The second goes through what the start reads the file with and the
+  // handler the server routes to, answered as its outer catch answers.
+  const overServer = async (options) => {
+    const { server, url } = await startServer({ ...options, host: '127.0.0.1', port: 0, silent: true });
+    t.after(() => shutdownServer(server));
+    return async (method, pathname, body) => {
+      const response = await fetch(`${url}${pathname}`, { method, headers: { origin: url, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+      return { status: response.status, payload: await response.json() };
+    };
+  };
+  const inProcess = async (options) => {
+    const { config, unavailableReason } = await loadStartupLmStudioConfig(options.lmStudioConfigPath);
+    assert.equal(config, null);
+    assert.match(unavailableReason, /is broken \(not a valid connection config\) and was left unchanged/);
+    const context = { ...options, lmStudioConfig: config };
+    return async (method, pathname, body) => {
+      let answered = null;
+      try {
+        await handleLmStudioSettingsApi({
+          req: { method },
+          res: {},
+          url: new URL(pathname, 'http://127.0.0.1'),
+          context,
+          sendJson: (_res, payload, status = 200) => { answered = { status, payload }; },
+          readBody: async () => body
+        });
+      } catch (error) {
+        return { status: error.statusCode ?? 500, payload: { error_code: error.errorCode } };
+      }
+      return answered;
+    };
+  };
+  for (const [{ broken, refused, accepted }, connect] of [[cases[0], overServer], [cases[1], inProcess]]) {
     const dir = await createTempDir(t, 'starfall-broken-settings-');
     const lmStudioConfigPath = path.join(dir, 'lmstudio.json');
+    const geminiApiKeyPath = path.join(dir, 'gemini.key');
     await fs.writeFile(lmStudioConfigPath, broken);
-    await fs.writeFile(path.join(dir, 'gemini.key'), 'broken key file');
-    const { server, url } = await startServer({
+    await fs.writeFile(geminiApiKeyPath, 'broken key file');
+    const request = await connect({
       root: dir,
       activeRoot: dir,
-      host: '127.0.0.1',
-      port: 0,
-      silent: true,
       lmStudioConfigPath,
-      geminiApiKeyPath: path.join(dir, 'gemini.key'),
+      geminiApiKeyPath,
       geminiFetchImpl: async () => Response.json({ models: [{ name: 'models/gemini-test', supportedGenerationMethods: ['generateContent'] }] })
     });
-    try {
-      const request = async (method, pathname, body) => {
-        const response = await fetch(`${url}${pathname}`, { method, headers: { origin: url, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
-        return { status: response.status, payload: await response.json() };
-      };
-      const conversationConfig = () => ensureLmStudioConversationConfig({ lmStudioConfig: null, lmStudioConfigPath });
+    const conversationConfig = () => ensureLmStudioConversationConfig({ lmStudioConfig: null, lmStudioConfigPath });
 
-      const before = await request('GET', '/api/settings/lmstudio');
-      assert.deepEqual([before.status, before.payload.error_code], [503, 'LMSTUDIO_CONFIG_REQUIRED']);
-      await assert.rejects(conversationConfig(), { statusCode: 503, errorCode: 'LMSTUDIO_CONFIG_REQUIRED' });
-      const models = await request('POST', '/api/settings/gemini/models', { api_key: newKey });
-      assert.deepEqual([models.status, models.payload.models.map(({ id }) => id)], [200, ['gemini-test']]);
-      assert.equal((await request('PATCH', '/api/settings/lmstudio', refused)).status, 400);
-      assert.equal(await fs.readFile(lmStudioConfigPath, 'utf8'), broken);
+    const before = await request('GET', '/api/settings/lmstudio');
+    assert.deepEqual([before.status, before.payload.error_code], [503, 'LMSTUDIO_CONFIG_REQUIRED']);
+    await assert.rejects(conversationConfig(), { statusCode: 503, errorCode: 'LMSTUDIO_CONFIG_REQUIRED' });
+    const models = await request('POST', '/api/settings/gemini/models', { api_key: newKey });
+    assert.deepEqual([models.status, models.payload.models.map(({ id }) => id)], [200, ['gemini-test']]);
+    assert.equal((await request('PATCH', '/api/settings/lmstudio', refused)).status, 400);
+    assert.equal(await fs.readFile(lmStudioConfigPath, 'utf8'), broken);
 
-      assert.equal((await request('PATCH', '/api/settings/lmstudio', accepted)).status, 200);
-      assert.equal((await readJson(dir, 'lmstudio.json')).provider, accepted.provider);
-      const after = await request('GET', '/api/settings/lmstudio');
-      assert.deepEqual([after.status, after.payload.provider], [200, accepted.provider]);
-      assert.equal((await conversationConfig()).provider, accepted.provider);
-    } finally {
-      await shutdownServer(server);
-    }
+    assert.equal((await request('PATCH', '/api/settings/lmstudio', accepted)).status, 200);
+    assert.equal((await readJson(dir, 'lmstudio.json')).provider, accepted.provider);
+    const after = await request('GET', '/api/settings/lmstudio');
+    assert.deepEqual([after.status, after.payload.provider], [200, accepted.provider]);
+    assert.equal((await conversationConfig()).provider, accepted.provider);
   }
 });
 
@@ -1158,7 +1275,7 @@ test('(9) a graduated save made at one app location reads the same 星の歩み 
       'data/seeds/game_data',
       'app/config/lmstudio.example.json',
       ...['character_001', 'character_123', 'character_152'].map((id) => `content/characters/${id}/profile.json`)
-    ]) await fs.cp(path.join(REPO_ROOT, relativePath), path.join(appA, relativePath), { recursive: true });
+    ]) cpSync(path.join(REPO_ROOT, relativePath), path.join(appA, relativePath), { recursive: true });
     // The root a launch from `app` works on: the repository itself, or the desktop app's workspace outside it.
     const launchRoot = async (app) => (config === 'repository'
       ? app
@@ -1170,18 +1287,25 @@ test('(9) a graduated save made at one app location reads the same 星の歩み 
 
     const rootA = await launchRoot(appA);
     await initializeNewPlayArea({ root: rootA, slotId: 'slot_001', ...ROUTING, now: NOW });
+    await installSlot({ root: rootA, slotId: 'slot_002', from: resolveSlotProjectRoot(rootA, 'slot_001') });
     const slotStorage = createSlotStorageApi({ root: rootA, slotId: 'slot_001' });
     for (const [file, value] of Object.entries(graduated.files)) await slotStorage.writeJson(file, value);
     const state = { ...await slotStorage.readJson('game_data/runtime_state.json'), ...graduated.state };
     for (const [key, records] of Object.entries(graduated.stateRecords)) state[key] = { ...state[key], ...records };
     await slotStorage.writeJson('game_data/runtime_state.json', state);
-    await initializeNewPlayArea({ root: rootA, slotId: 'slot_002', ...ROUTING, now: NOW });
     const before = await readJourney(rootA);
     assert.equal(before.summary.star_journey.events.length, 3);
     assert.equal(before.summary.star_journey.concert_pieces.length, 3);
-    const slotFiles = await snapshotTree(resolveSlotProjectRoot(rootA, 'slot_001'));
-    assert.deepEqual(slotFiles.map(([name]) => name).filter((name) => !name.startsWith('game_data/')), ['meta.json']);
-    assert.deepEqual(slotFiles.filter(([, text]) => text.includes(dir)), []);
+    const slotRootA = resolveSlotProjectRoot(rootA, 'slot_001');
+    const watched = [...SLOT_CORE_FILES, ...Object.keys(graduated.files)];
+    const slotBefore = snapshotFiles(slotRootA, watched);
+    assert.deepEqual((await fs.readdir(slotRootA)).sort(), ['game_data', 'meta.json']);
+    // No file of the graduated slot, whoever wrote it, names the place of the app.
+    for (const entry of await fs.readdir(slotRootA, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const file = path.join(entry.parentPath, entry.name);
+      assert.equal((await fs.readFile(file, 'utf8')).includes(dir), false, file);
+    }
 
     await fs.rename(appA, appB);
     const rootB = await launchRoot(appB);
@@ -1194,7 +1318,7 @@ test('(9) a graduated save made at one app location reads the same 星の歩み 
     assert.equal(await resolveValidActivePlayRoot(rootB), null);
     assert.equal(await exists(path.join(playRoot, runtimePathsManifestFilename)), false);
     assert.deepEqual(await readJourney(rootB), before);
-    assert.deepEqual(await snapshotTree(resolveSlotProjectRoot(rootB, 'slot_001')), slotFiles);
+    assert.deepEqual(snapshotFiles(resolveSlotProjectRoot(rootB, 'slot_001'), watched), slotBefore);
   }
 });
 
@@ -1206,7 +1330,7 @@ test('(10) authoring and debug writes take turns with the deletion of the open s
   const { root, mutableRoot } = await makeIsolatedPlayRoot(t, 'starfall-debug-hold-');
   // The profile edit writes the authored side, so this root has authored characters of its own.
   const characterContentRoot = path.join(root, 'content/characters');
-  await fs.cp(sharedMinimalCharactersRoot, characterContentRoot, { recursive: true });
+  cpSync(sharedMinimalCharactersRoot, characterContentRoot, { recursive: true });
   await writeJson(root, runtimePathsManifestFilename, { ...await readJson(root, runtimePathsManifestFilename), characterContentRoot });
   const context = { root, activeRoot: null, worldSettingsWriteTarget: 'config' };
   const request = async (handler, method, pathname, body) => {
@@ -1231,7 +1355,7 @@ test('(10) authoring and debug writes take turns with the deletion of the open s
     [handleFlagDebugApi, '/api/debug/weeks', { elapsed_weeks: 3 }],
     [handleInteractionContinuityApi, '/api/records/reset', { character_id: 'character_001', target: 'all' }]
   ].map(([handler, pathname, body]) => request(handler, 'POST', pathname, ready.then(() => body)));
-  const openSlot = async (slotId) => { context.activeRoot = (await initializeNewPlayArea({ root, slotId, ...ROUTING, now: NOW })).root; };
+  const openSlot = async (slotId) => { context.activeRoot = await installSlot({ root, slotId }); };
   const playRoot = resolvePlayRoot(root);
   const assertDeletedAndEdited = async (label) => {
     assert.deepEqual(await listSlotIds(root), []);
@@ -1269,10 +1393,10 @@ test('(10) authoring and debug writes take turns with the deletion of the open s
 test('(11) a wrong request answers 400 and writes nothing, and a fault of the server stays 500', async (t) => {
   const { root } = await makeIsolatedPlayRoot(t, 'starfall-request-input-');
   const characterContentRoot = path.join(root, 'content/characters');
-  await fs.cp(sharedMinimalCharactersRoot, characterContentRoot, { recursive: true });
+  cpSync(sharedMinimalCharactersRoot, characterContentRoot, { recursive: true });
   await writeJson(root, runtimePathsManifestFilename, { ...await readJson(root, runtimePathsManifestFilename), characterContentRoot });
   const context = { root, activeRoot: null, worldSettingsWriteTarget: 'config', publicRoot: root, canonicalAssetsRoot: root };
-  context.activeRoot = (await initializeNewPlayArea({ root, slotId: 'slot_001', ...ROUTING, now: NOW })).root;
+  context.activeRoot = await installSlot({ root, slotId: 'slot_001' });
   // The answer the server's outer catch gives: the status a handler sends, or the one its error carries.
   const request = async (handler, method, pathname, text = '') => {
     let status = null;
@@ -1288,10 +1412,12 @@ test('(11) a wrong request answers 400 and writes nothing, and a fault of the se
     }
     return status;
   };
-  const stamps = async () => Object.fromEntries(await Promise.all((await fs.readdir(root, { recursive: true })).sort().map(async (name) => {
-    const { mtimeNs, size } = await fs.lstat(path.join(root, name), { bigint: true });
-    return [name, `${mtimeNs}:${size}`];
-  })));
+  const watched = [
+    'content/characters/character_001/profile.json',
+    'data/mutable/game_data/runtime_state.json',
+    'data/mutable/game_data/play/active_slot.json',
+    ...SLOT_CORE_FILES.map((file) => `data/mutable/game_data/play/slots/slot_001/${file}`)
+  ];
 
   const profile = [handleAuthoringApi, 'POST', '/api/characters/profile'];
   const wrong = [
@@ -1312,11 +1438,11 @@ test('(11) a wrong request answers 400 and writes nothing, and a fault of the se
     [handleProgressionEconomyApi, 'POST', '/api/shop/buy', '{"item_id":"zz","quantity":1}'],
     [handleFlagDebugApi, 'POST', '/api/debug/weeks', '{"elapsed_weeks":-1}']
   ];
-  const before = await stamps();
+  const before = snapshotFiles(root, watched);
   for (const [handler, method, pathname, text] of wrong) {
     assert.equal(await request(handler, method, pathname, text), 400, `${method} ${pathname} ${text}`);
   }
-  assert.deepEqual(await stamps(), before);
+  assert.deepEqual(snapshotFiles(root, watched), before);
   assert.equal(await request(handleInteractionContinuityApi, 'POST', '/api/interaction/start'), 200);
 
   // The same requests in their right form meet a broken save.
@@ -1331,53 +1457,34 @@ test('(11) a wrong request answers 400 and writes nothing, and a fault of the se
 });
 
 test('(12) the reads of a save end before it is deleted or another one opens, beside each other and never waiting for a model', async (t) => {
-  const { root } = await makeIsolatedPlayRoot(t, 'starfall-save-reads-');
-  for (const slotId of ['slot_002', 'slot_001']) await initializeNewPlayArea({ root, slotId, ...ROUTING, now: NOW });
-  const playRoot = resolvePlayRoot(root);
-  // What a deletion stopped after its rename leaves behind.
-  await writeJson(playRoot, 'deleted_slots/slot_009.stopped/meta.json', {});
-  await writeJson(playRoot, 'finalize_staging/slot_009/conv_left.json', {});
+  // The start restored the open save and removed what a stopped deletion had left.
+  const shared = await sharedServer();
+  assert.deepEqual(shared.startup, { state_status: 200, deleted_slots: false, left_staging: false });
+  const { root, playRoot } = shared;
 
-  // What the test holds back; the end of the test lets all of it go, so that the server can shut down.
+  // What the test holds back; the end of the test lets all of it go, so that the server can go on and shut down.
   const held = [];
   const { readFile } = fs;
   let answerModel;
   let modelAsked;
   const asked = new Promise((resolve) => { modelAsked = resolve; });
-  const model = http.createServer((req, res) => {
+  shared.onModelRequest = (req, res) => {
     answerModel = () => res.end('{}');
     held.push(answerModel);
     modelAsked();
-  });
-  await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
-  const started = await startServer({
-    root,
-    port: 0,
-    host: '127.0.0.1',
-    silent: true,
-    lmStudioConfigPath: path.join(root, 'app/config/lmstudio.json'),
-    lmStudioConfig: { provider: 'lmstudio', base_url: `http://127.0.0.1:${model.address().port}/v1`, chat_model: 'm', reflection_model: 'm' }
-  });
-  t.after(async () => {
+  };
+  t.after(() => {
     fs.readFile = readFile;
     for (const letGo of held) letGo();
-    await shutdownServer(started.server);
-    model.closeAllConnections();
-    model.close();
   });
+  await shared.openSaves(['slot_002', 'slot_001']);
   const request = async (method, pathname, body) => {
-    const response = await fetch(`${started.url}${pathname}`, {
-      method,
-      headers: { 'content-type': 'application/json', origin: started.url },
-      body: body && JSON.stringify(body)
-    });
+    const response = await shared.request(method, pathname, body);
     const answer = await response.json();
     return answer.error_code ?? response.status;
   };
   const settledWithin = async (promise) => await Promise.race([promise, new Promise((resolve) => { setTimeout(resolve, 40, 'waiting'); })]);
   assert.equal(await request('GET', '/api/state'), 200);
-  assert.equal(await exists(path.join(playRoot, 'deleted_slots')), false);
-  assert.equal(await exists(path.join(playRoot, 'finalize_staging/slot_009')), false);
 
   // Stops the next read of a file of the slot until the returned function is called.
   const stopNextRead = (suffix) => {
@@ -1426,28 +1533,15 @@ test('(12) the reads of a save end before it is deleted or another one opens, be
 });
 
 test('(13) a request that names another conversation, another actor or a taken id is refused before the save, the model or a stream is touched', async (t) => {
-  const { root } = await makeIsolatedPlayRoot(t, 'starfall-conversation-overwrite-');
-  await initializeNewPlayArea({ root, slotId: 'slot_001', ...ROUTING, now: NOW });
-  const slotRoot = resolveSlotProjectRoot(root, 'slot_001');
+  const shared = await sharedServer();
+  const { root } = shared;
   let modelRequests = 0;
-  const model = http.createServer((req, res) => {
+  shared.onModelRequest = (req, res) => {
     modelRequests += 1;
     res.end('{}');
-  });
-  await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
-  const started = await startServer({
-    root,
-    port: 0,
-    host: '127.0.0.1',
-    silent: true,
-    lmStudioConfigPath: path.join(root, 'app/config/lmstudio.json'),
-    lmStudioConfig: { provider: 'lmstudio', base_url: `http://127.0.0.1:${model.address().port}/v1`, chat_model: 'm', reflection_model: 'm' }
-  });
-  t.after(async () => {
-    await shutdownServer(started.server);
-    model.closeAllConnections();
-    model.close();
-  });
+  };
+  await shared.openSaves(['slot_001']);
+  const slotRoot = resolveSlotProjectRoot(root, 'slot_001');
 
   const record = (id, characterId, extra = {}) => writeJson(slotRoot, `game_data/logs/conversations/${id}.json`, {
     id, character_id: characterId, source_type: 'field', academy_elapsed_weeks_at_start: 1, messages: [{ role: 'assistant', content: '最初の言葉' }], ...extra
@@ -1458,19 +1552,16 @@ test('(13) a request that names another conversation, another actor or a taken i
   await record('conv_dungeon_dr_7', 'character_001', { source_type: 'dungeon' });
   const statePath = 'game_data/runtime_state.json';
   const state = { ...await readJson(slotRoot, statePath), current_screen: 'interaction', current_interaction_character_id: 'character_002', last_conversation_id: 'conv_now' };
+  const watched = [...SLOT_CORE_FILES, ...['conv_left', 'conv_now', 'conv_ended', 'conv_dungeon_dr_7'].map((id) => `game_data/logs/conversations/${id}.json`)];
   const refuses = async (code, requests) => {
-    const before = await snapshotTree(slotRoot);
+    const before = snapshotFiles(slotRoot, watched);
     for (const [pathname, body] of requests) {
       const label = `${pathname} ${JSON.stringify(body)}`;
-      const response = await fetch(`${started.url}${pathname}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', origin: started.url },
-        body: JSON.stringify(body)
-      });
+      const response = await shared.request('POST', pathname, body);
       assert.match(response.headers.get('content-type'), /json/, label);
       assert.deepEqual([response.status, (await response.json()).error_code], [409, code], label);
     }
-    assert.deepEqual(await snapshotTree(slotRoot), before);
+    assert.deepEqual(snapshotFiles(slotRoot, watched), before);
     assert.equal(modelRequests, 0);
   };
   const onBothRoutes = (pathname, bodies) => [pathname, `${pathname}/stream`].flatMap((route) => bodies.map((body) => [route, body]));
@@ -1536,11 +1627,7 @@ test('(13) a request that names another conversation, another actor or a taken i
     const given = [];
     for (const [pathname, body] of starts) {
       await writeJson(slotRoot, statePath, stateOfRun);
-      const response = await fetch(`${started.url}${pathname}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', origin: started.url },
-        body: JSON.stringify(body)
-      });
+      const response = await shared.request('POST', pathname, body);
       given.push((await response.json()).error_code ?? response.status);
     }
     return given;
@@ -1552,11 +1639,7 @@ test('(13) a request that names another conversation, another actor or a taken i
   // The dungeon is entered on the week that departed there, and while no tournament is fought.
   const entries = [['/api/dungeon/enter', { seed: 8 }], ['/api/dungeon/enter', { seed: 8, with_companion: false }]];
   await writeJson(slotRoot, statePath, { ...state, ...departed('dungeon', 1) });
-  const arena = await fetch(`${started.url}/api/arena/enter`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', origin: started.url },
-    body: JSON.stringify({ mode: 'solo' })
-  });
+  const arena = await shared.request('POST', '/api/arena/enter', { mode: 'solo' });
   assert.equal(arena.status, 200);
   await refuses('DUNGEON_ENTRY_NOT_THIS_WEEK', entries);
   const strays = [departed('arena', 1), departed('dungeon', 0), { elapsed_weeks: 1, routing_week_progressions: [] }];
@@ -1570,7 +1653,7 @@ test('(13) a request that names another conversation, another actor or a taken i
     for (const run of [exploredRun, { ...exploredRun, pending_finalize: { outcome: 'retreated' } }]) {
       await writeJson(slotRoot, statePath, { ...state, ...stray, dungeon_run: run });
       await refuses(stray === strays[0] ? 'PRE_ENTRY_RETURN_CONTENT_ENTERED' : 'PRE_ENTRY_RETURN_PROGRESSION_MISMATCH', [['/api/routing/pre-entry/return', {}]]);
-      assert.equal((await (await fetch(`${started.url}/api/slots`)).json()).dungeon_resume, true);
+      assert.equal((await (await shared.request('GET', '/api/slots')).json()).dungeon_resume, true);
       const loaded = await loadSaveSlot({ root, slotId: 'slot_001' });
       assert.deepEqual(
         [loaded.state.current_screen, loaded.state.elapsed_weeks, loaded.state.dungeon_run, loaded.routing_week_return],
@@ -1583,9 +1666,9 @@ test('(13) a request that names another conversation, another actor or a taken i
   // breaks the conversation off and gives no week back.
   const talk = { conversation_id: 'conv_now', week: 1, started_at: NOW, type_id: 't', title: '題', situation: '机に本が積まれている。', prompt_tail_context: '文脈', condition_text: '条件', reward_money: 1 };
   const talks = {
-    routing_active_errand: { ...talk, errand_id: 'errand', client_character_id: 'character_002', client_display_name: '名' },
+    routing_active_errand: { ...talk, errand_id: 'errand', location_id: 'library_reading_room', client_character_id: 'character_002', client_display_name: '名' },
     routing_active_study_circle: {
-      ...talk, study_circle_id: 't', theme_id: 'theme', theme_name: '題', host_character_id: 'character_002', host_display_name: '名', venue: '場',
+      ...talk, study_circle_id: 't', theme_id: 'theme', theme_name: '題', host_character_id: 'character_002', host_display_name: '名', location_id: 'library_reading_room',
       reward_params: [{ group: 'magic', key: 'light', label: '光', amount: 1 }]
     },
     routing_atelier_active_conversation: { conversation_id: 'conv_now', homunculus_id: 'homunculus_001', display_name: '名', face_id: 'hp_001', week: 1 }

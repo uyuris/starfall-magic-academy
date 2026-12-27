@@ -22,6 +22,7 @@ import { buildCharacterPrompt } from './promptBuilder.mjs';
 import { buildConversationActorContextSnapshot } from './conversationActorContext.mjs';
 import { buildContinuityPromptContext, sortMemoriesByChronology } from './continuityPromptContext.mjs';
 import { normalizeDialogueActorSkillsFile, resolveDialogueActor } from './dialogueActor.mjs';
+import { readSpeechSamples } from './speechSamples.mjs';
 import { normalizeEmotionChoice } from './conversationPipeline.mjs';
 import { parseLoungeContinuationChoice } from './lmStudioClient.mjs';
 import { listLoungeInviteCandidates, selectLoungeParticipants } from './loungeParticipants.mjs';
@@ -31,6 +32,7 @@ import {
   validateLoungeGroupRecord,
   currentLoungeSpeaker,
   loungeActorContextFor,
+  loungeSpeechSamplesFor,
   applyLoungeAssistantTurn,
   appendLoungePlayerMessage
 } from './loungeGroupRecord.mjs';
@@ -79,8 +81,10 @@ async function writeLoungeGroupRecord({ root, record }) {
 }
 
 // The prompt-facing scene for a lounge turn: the shared world fields (academy / world description / player) plus the
-// record's authored lounge 舞台. The world fields are required (loadWorldSettings always resolves them) — a missing
-// one is a corrupt world surface, not a case to paper over.
+// record's authored lounge 舞台 and the names of the three seated participants. The names come from the original
+// participants array, which never shrinks, so the line they render as stays the same for the whole conversation. The
+// world fields are required (loadWorldSettings always resolves them) — a missing one is a corrupt world surface, not
+// a case to paper over.
 function loungeScene(world, record) {
   return {
     academy_name: requiredString(world.academy_name, 'world academy_name'),
@@ -88,7 +92,8 @@ function loungeScene(world, record) {
     player_name: requiredString(world.player_name, 'world player_name'),
     player_parameters: world.player_parameters,
     location_name: record.location_name,
-    visible_situation: record.visible_situation
+    visible_situation: record.visible_situation,
+    seated_character_names: record.participants.map((participant) => participant.character_name)
   };
 }
 
@@ -186,20 +191,21 @@ function loungeRelationshipSection(rosterEntry) {
 }
 
 // Seats the week's three participants (the player's 0..2 invited 縁のある生徒 plus the week draw for the rest),
-// snapshots each one's actor context (系統知識 + 好感度 + 主人公との関係), draws the week's
+// snapshots each one's actor context (系統知識 + 好感度 + 主人公との関係) and speech samples, draws the week's
 // authored scene, and persists the initial record (empty transcript, cursor at round 1 / first NPC). Returns the
 // created record. The participant draw (a 縁あり + 面識薄 mix over the roster's player relationship state) and the
-// scene draw are week-seed deterministic, so re-entering the same week with unchanged relationships and the same
-// invitations reconstructs the same three participants and scene. An invalid invitation (selectLoungeParticipants)
+// scene draw are deterministic in (play seed, week), so re-entering the same week with unchanged relationships and
+// the same invitations reconstructs the same three participants and scene. An invalid invitation (selectLoungeParticipants)
 // throws before the record is written.
-export async function startLoungeGroupConversation({ root, authoringRoot = root, id, week, invitedCharacterIds = [] }) {
+export async function startLoungeGroupConversation({ root, authoringRoot = root, id, playSeed, week, invitedCharacterIds = [] }) {
   if (!root) throw new Error('root is required');
   const conversationId = assertConversationId(id);
-  const scene = await resolveLoungeScene({ root, week });
+  const scene = await resolveLoungeScene({ root, playSeed, week });
   const roster = await loungeRelationshipRoster({ root, authoringRoot });
   const rosterById = new Map(roster.map((entry) => [entry.character_id, entry]));
-  const participants = selectLoungeParticipants({ roster, week, invitedCharacterIds });
+  const participants = selectLoungeParticipants({ roster, playSeed, week, invitedCharacterIds });
   const conversationActorContexts = [];
+  const speechSamples = [];
   for (const participant of participants) {
     const profile = await selectableCharacterPromptProfile({ root, authoringRoot, characterId: participant.character_id });
     const conversationActorContext = await buildConversationActorContextSnapshot({
@@ -217,12 +223,15 @@ export async function startLoungeGroupConversation({ root, authoringRoot = root,
         ? conversationActorContext
         : { sections: [...conversationActorContext.sections, relationshipSection] }
     });
+    const samples = await readSpeechSamples({ storage: createStorageApi({ root }), actorId: participant.character_id });
+    if (samples.length > 0) speechSamples.push({ character_id: participant.character_id, samples });
   }
   const record = createLoungeGroupRecord({
     id: conversationId,
     week,
     participants,
     conversationActorContexts,
+    speechSamples,
     locationName: scene.location_name,
     visibleSituation: scene.visible_situation
   });
@@ -295,6 +304,7 @@ export async function runLoungeGroupTurn({
     workRecords: continuity.workRecords,
     characterSpeechConstraints,
     conversationActorContext,
+    speechSamples: loungeSpeechSamplesFor(record, speaker.character_id),
     currentConversation,
     playerInput: null
   };
@@ -302,7 +312,9 @@ export async function runLoungeGroupTurn({
   const emotionPrompt = buildCharacterPrompt({ ...promptArgs, turnType: 'emotion_choice' });
   const emotion = normalizeEmotionChoice(await emotionProvider({ prompt: emotionPrompt, profile, playerInput: null, currentConversation }));
   onEmotion?.(emotion);
-  const prompt = buildCharacterPrompt(promptArgs);
+  // Both utterances of the turn are shown with the chosen face, so their prompts state it; the judgment's does not.
+  const replyPromptArgs = { ...promptArgs, replyExpression: emotion.expression };
+  const prompt = buildCharacterPrompt(replyPromptArgs);
   const content = await chatProvider({ prompt, profile, playerInput: null, emotion });
   onAssistantComplete?.({ content, emotion });
 
@@ -330,7 +342,7 @@ export async function runLoungeGroupTurn({
   let departurePrompt = null;
   if (!continueParticipation) {
     departurePrompt = buildCharacterPrompt({
-      ...promptArgs,
+      ...replyPromptArgs,
       turnType: 'lounge_departure_reply',
       generatedAssistantText: content
     });

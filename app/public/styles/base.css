@@ -2,7 +2,6 @@
   /* ── 単一舞台フレーム・基本書体 ── */
   --stage-w: 1440px;
   --stage-h: 900px;
-  --stage-zoom: 1;
   --stage-outer-bg: #05060f;
   --stage-font: ui-serif, "Hiragino Mincho ProN", "Yu Mincho", serif;
   --runtime-reading-font: var(--stage-font);

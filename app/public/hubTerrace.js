@@ -35,6 +35,12 @@ const DESTINATION_ART = Object.freeze({
   title: '/canonical/title/title_night.jpg'
 });
 
+// 学園マップの側（map_region）→ その側の地図の画面が敷く絵（styles/academy-map.css の .academy-map-canvas と同じ一枚）。
+const ACADEMY_MAP_REGION_ART = Object.freeze({
+  academy: DESTINATION_ART['academy-map'],
+  sanrin: '/canonical/backgrounds/sanrin_overview_map.jpg'
+});
+
 // 行き先 → 場所プレビューがその絵のどこを中心に切り取るか（絵の左上を 0・右下を 1 とした点）。その場所が何か分かる所
 // （建物の顔・部屋の主な調度・入口）を指す。プレビュー枠は絵を額いっぱいに敷いてはみ出しを切るので、はみ出す向きにだけ作用し、
 // 絵の端より外へは寄らない。絵の表と行き先の集合に過不足があれば throw する。
@@ -500,10 +506,23 @@ function returnedDestinationId(state) {
   return latest.destination_id;
 }
 
-// 行き先の場所の絵。行き先の画面の地と、入るときの待機幕の地は、この画像を引く。
+// 行き先の場所の絵。行き先の画面の地は、この画像を引く。
 export function destinationArt(id) {
   if (!Object.hasOwn(DESTINATION_ART, id)) throw new Error(`hub terrace: no art entry for the destination ${JSON.stringify(id)}`);
   return DESTINATION_ART[id];
+}
+
+// 学園マップの側の地図の絵。学園マップへ入る待機幕と、学園マップから帰る待機幕の地は、どちらもここから引く。知らない側は throw。
+export function academyMapRegionArt(mapRegion) {
+  if (!Object.hasOwn(ACADEMY_MAP_REGION_ART, mapRegion)) throw new Error(`hub terrace: no map art for the map_region ${JSON.stringify(mapRegion)}`);
+  return ACADEMY_MAP_REGION_ART[mapRegion];
+}
+
+// 行き先へ入るときの待機幕の地の絵。学園マップへは出発の側（mapRegion）の地図の絵で、側が告げられていない出発（null）は学園の絵。
+// ほかの行き先は場所の絵そのもの。
+export function sendoffArt(id, mapRegion) {
+  if (id !== 'academy-map' || mapRegion === null) return destinationArt(id);
+  return academyMapRegionArt(mapRegion);
 }
 
 // 行き先からハブへ戻る遷移の待機幕の地にする、今週行ってきた場所の絵。行き先から戻る遷移でしか呼ばないので、

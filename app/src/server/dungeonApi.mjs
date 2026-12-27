@@ -1,5 +1,6 @@
 import { prepareDungeonRun, commitEnteredRun, dungeonRunView, dungeonAction, dungeonConversationAwaitingFinalize, dungeonFinalizeRun, getDungeonView, loadDungeonRun, loadStoredRunState, loadFloor6EntryUnlocked, assertDungeonStartFloorAllowed } from '../dungeon/dungeonEngine.mjs';
 import { evaluateDungeonLlmAvailability } from '../dungeon/dungeonAvailability.mjs';
+import { floorObservation } from '../dungeon/dungeonObservedFacts.mjs';
 import { loadRunConsumables } from '../dungeon/combatConsumables.mjs';
 import { isLlmBusy } from '../llm/llmActivity.mjs';
 import { assertConversationIdIsNew, companionPostTurnStatePolicy, runDungeonCompanionCallout } from '../llm/conversationPipeline.mjs';
@@ -102,15 +103,19 @@ function dungeonSceneLocationName(floor) {
   return `ダンジョン 第${floor}層`;
 }
 
-// Scene context for the companion's opening at dungeon entry: frames the
-// utterance as an in-dungeon encounter that starts the run together. source_type
+// Scene context for the companion's opening at dungeon entry: a buddy walked in together with
+// the hero, anyone else was met inside, and the run starts together on the floor as it is
+// physically observed. source_type
 // marks this as a dungeon record so the conversation record stamps the dungeon
 // 舞台 (location_name / visible_situation) instead of the residual field location.
-function dungeonEncounterSceneContext(floor) {
+function dungeonEncounterSceneContext(floor, companion) {
+  const start = companion.entered_as_buddy
+    ? '主人公と連れ立ってダンジョンへ入り、一緒に探索を始めたところである。'
+    : '探索の途中で主人公と出会い、ここから一緒に探索することになった。';
   return {
     source_type: DUNGEON_SOURCE_TYPE,
     location_name: dungeonSceneLocationName(floor),
-    visible_situation: `ダンジョンの第${floor}層。探索の途中で主人公と出会い、ここから一緒に探索することになった。`
+    visible_situation: `ダンジョンの第${floor}層。${start}${floorObservation(floor)}`
   };
 }
 
@@ -121,7 +126,7 @@ function dungeonExplorationSceneContext(floor) {
   return {
     source_type: DUNGEON_SOURCE_TYPE,
     location_name: dungeonSceneLocationName(floor),
-    visible_situation: `ダンジョンの第${floor}層を主人公と一緒に探索している。`
+    visible_situation: `ダンジョンの第${floor}層を主人公と一緒に探索している。${floorObservation(floor)}`
   };
 }
 
@@ -217,10 +222,12 @@ export async function handleDungeonApi({
           let selected = null;
           let conversationId = null;
           let companionFaceUrl = null;
+          let enteredAsBuddy = false;
           if (availability.available && wantCompanion) {
             const { storage } = openingSave;
             const state = await storage.readJson('game_data/runtime_state.json');
             const buddyId = state.current_buddy_character_id ?? null;
+            enteredAsBuddy = buddyId !== null;
             if (buddyId && isHomunculusIdFormat(buddyId)) {
               // The buddy is a homunculus: it IS the companion (fixed, no roll). Resolve its active actor
               // (display name + face + C-12 normalized parameters); a non-active buddy id throws — surfaced as
@@ -237,7 +244,7 @@ export async function handleDungeonApi({
           }
           // faceUrl is threaded only for a homunculus companion; a selectable companion keeps the exact
           // prior descriptor (no face_url), so the persisted run.companion stays byte-identical.
-          const companion = selected ? companionDescriptor(selected, conversationId, { faceUrl: companionFaceUrl }) : null;
+          const companion = selected ? companionDescriptor(selected, conversationId, { enteredAsBuddy, faceUrl: companionFaceUrl }) : null;
           // Build the run WITHOUT persisting it yet, so the board can render the moment
           // the opening starts streaming; if the opening fails, no run is committed.
           const prepareRun = async () => {
@@ -267,14 +274,14 @@ export async function handleDungeonApi({
             });
             // The opening is a real LLM call, streamed token by token. A failure throws
             // (surfaced as an SSE error) and the run is NOT committed — never a silent
-            // drop to solo. The encounter scene frames the floor the run starts on.
+            // drop to solo. The entry scene frames the floor the run starts on.
             const opening = await runConversationOpening({
               root,
               save: entrySave,
               id: conversationId,
               characterId: selected.character_id,
               now: new Date().toISOString(),
-              dungeonSceneContext: dungeonEncounterSceneContext(run.floor),
+              dungeonSceneContext: dungeonEncounterSceneContext(run.floor, companion),
               onAssistantComplete: ({ content }) => sendSseEvent(res, 'assistant_complete', { content }),
               withinCommit: () => commitEnteredRun({ root, storage: openingSave.storage, run }),
               ...providers
@@ -412,7 +419,7 @@ export async function handleDungeonApi({
 }
 
 // The utterances the talk column shows, from the run companion's conversation record in record order: the player's lines
-// and the companion's lines (with their expression), never a system record. [] for a run without a companion. A record
+// and the companion's lines (with their expressions), never a system record. [] for a run without a companion. A record
 // that is missing or is not this companion's dungeon conversation throws, so it never passes for an empty column.
 async function loadCompanionTalk(root, companion) {
   if (!companion) return [];
@@ -427,7 +434,9 @@ async function loadCompanionTalk(root, companion) {
   }
   return conversation.messages
     .filter((message) => message.role === 'user' || message.role === 'assistant')
-    .map(({ role, content, expression, face_emotion_variant_id }) => ({ role, content, expression, face_emotion_variant_id }));
+    .map(({ role, content, expression, face_emotion_variant_id, end_expression, end_face_emotion_variant_id }) => (
+      { role, content, expression, face_emotion_variant_id, end_expression, end_face_emotion_variant_id }
+    ));
 }
 
 // The run on the save the request was accepted on. Reading it may set the companion's place right (dungeonEngine.mjs

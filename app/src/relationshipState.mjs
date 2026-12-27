@@ -108,8 +108,9 @@ async function setHomunculusFileFlag(storage, homunculusId, flagId, value) {
 // (a selectable character or an active homunculus) and next enemies (selectable only). The replacement is
 // exclusive across BOTH rosters — every previous buddy flag (characters or homunculi) is cleared, so
 // switching a buddy between an academy character and a homunculus clears the old side's flag. Enemies stay
-// selectable-only. Nothing is silently accepted: a non-active homunculus / non-selectable id fails fast (400)
-// before any write.
+// selectable-only, and buddy and enemy are mutually exclusive (a character appearing in both fails fast with
+// 400 before any write). Nothing is silently accepted: a non-active homunculus / non-selectable id also fails
+// fast (400) before any write.
 export async function setRelationshipDebugState({ root, buddyCharacterId = null, enemyCharacterIds = [] }) {
   const storage = createStorageApi({ root });
   const state = await readJson(storage, 'game_data/runtime_state.json');
@@ -118,6 +119,11 @@ export async function setRelationshipDebugState({ root, buddyCharacterId = null,
   const activeHomunculusIds = await loadActiveHomunculusIdSet({ storage });
   if (nextBuddyCharacterId !== null) requireBuddyRelationshipId(nextBuddyCharacterId, activeHomunculusIds);
   for (const enemyId of nextEnemyCharacterIds) requireSelectableRelationshipId('enemy', enemyId);
+  if (nextBuddyCharacterId !== null && nextEnemyCharacterIds.includes(nextBuddyCharacterId)) {
+    const error = new Error(`character cannot be both buddy and enemy: ${nextBuddyCharacterId}`);
+    error.statusCode = 400;
+    throw error;
+  }
 
   // Previous buddy ids across BOTH rosters, so a cross-roster switch clears the old side's flag. Enemies are
   // selectable-only, so only the characters collection carries an enemy flag.

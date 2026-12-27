@@ -33,12 +33,16 @@ export function selectCompanion({ characters, currentBuddyCharacterId = null, se
 // homunculus, both carrying normalized parameters). A homunculus companion cannot be resolved from the
 // selectable roster on the frontend, so its face_url is threaded through here; a selectable companion omits
 // it (the frontend resolves its face from the roster) so the persisted run.companion stays byte-identical.
-export function companionDescriptor(character, conversationId, { faceUrl = null } = {}) {
+// enteredAsBuddy says whether this companion walked in from the entrance as the buddy (true) or was met inside
+// (false). The entry log line and the opening's scene both read it from here; the run does not store it.
+export function companionDescriptor(character, conversationId, { enteredAsBuddy, faceUrl = null }) {
+  if (typeof enteredAsBuddy !== 'boolean') throw new Error('enteredAsBuddy must be a boolean');
   return {
     character_id: character.character_id,
     name: character.display_name ?? character.character_id,
     parameters: character.parameters,
     conversation_id: conversationId,
+    entered_as_buddy: enteredAsBuddy,
     ...(faceUrl ? { face_url: faceUrl } : {})
   };
 }

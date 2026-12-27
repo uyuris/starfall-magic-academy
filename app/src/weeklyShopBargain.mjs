@@ -1,5 +1,5 @@
 // 今週の掘り出し物 (weekly shop bargain): one item a week on a corner of the shop shelf, chosen from
-// the save's seed identity and the academy week, bought at most once that week.
+// the save's play seed and the academy week, bought at most once that week.
 //
 // This module owns the candidate pool, the progression bands, and the deterministic pick. It reads
 // nothing and writes nothing: economy.mjs loads the authored catalogs, hands them to
@@ -12,10 +12,9 @@
 // equipment and grown star-cradle creatures are not inventory items of these catalogs, so the pool
 // cannot name them.
 
-import path from 'node:path';
-
-import { createRng, deriveSeed } from './dungeon/dungeonRng.mjs';
+import { createRng } from './dungeon/dungeonRng.mjs';
 import { MATERIAL_ELEMENTS, materialItemId } from './dungeonMaterialCatalog.mjs';
+import { playDrawSeed } from './playSeed.mjs';
 
 // Candidate groups, in the fixed order the pick draws from. The group is drawn first, then the item
 // within it, so a large group (eleven shelf elixirs) does not crowd out the small ones.
@@ -102,8 +101,6 @@ export const WEEKLY_BARGAIN_BANDS = Object.freeze([
   })
 ]);
 
-const BARGAIN_SEED_BASE = 0x0ba7_6a1e;
-
 function assertElapsedWeeks(elapsedWeeks) {
   if (!Number.isInteger(elapsedWeeks) || elapsedWeeks < 0) {
     throw new Error(`weekly shop bargain requires elapsed_weeks to be a non-negative integer: ${elapsedWeeks}`);
@@ -117,23 +114,6 @@ export function weeklyBargainBand(elapsedWeeks) {
   const band = WEEKLY_BARGAIN_BANDS.find((candidate) => week >= candidate.first_week && (candidate.last_week === null || week <= candidate.last_week));
   if (!band) throw new Error(`weekly shop bargain has no band for elapsed_weeks: ${week}`);
   return band;
-}
-
-// The save slot's stable identifier: the directory holding the active save's game_data (the slot id
-// in routing play). The same identity equipmentCraft seeds its rolls with.
-export function slotSeedIdentity(storage) {
-  const mutableRoot = storage?.paths?.mutableRoot;
-  if (typeof mutableRoot !== 'string' || !mutableRoot) throw new Error('weekly shop bargain requires storage.paths.mutableRoot');
-  return path.basename(path.dirname(mutableRoot));
-}
-
-function stringSeed(value) {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0) || 1;
 }
 
 function definitionMap(definitions, label) {
@@ -210,15 +190,14 @@ export function resolveWeeklyBargainPool({ shopItems, dungeonMaterials, alchemyI
   });
 }
 
-// The week's bargain for one save: pure over (slotIdentity, elapsedWeeks) and the resolved pool — no
+// The week's bargain for one save: pure over (playSeed, elapsedWeeks) and the resolved pool — no
 // Math.random, no clock. Draws the group, then the item within it.
-export function selectWeeklyBargain({ pool, slotIdentity, elapsedWeeks }) {
-  if (typeof slotIdentity !== 'string' || !slotIdentity) throw new Error('weekly shop bargain requires a slotIdentity string');
+export function selectWeeklyBargain({ pool, playSeed, elapsedWeeks }) {
   const week = assertElapsedWeeks(elapsedWeeks);
   const bandName = weeklyBargainBand(week).band;
   const band = pool.find((candidate) => candidate.band === bandName);
   if (!band) throw new Error(`weekly shop bargain pool has no band: ${bandName}`);
-  const rng = createRng(deriveSeed(stringSeed(`${BARGAIN_SEED_BASE}|${slotIdentity}`), week));
+  const rng = createRng(playDrawSeed({ playSeed, salt: 'weekly-shop-bargain', index: week }));
   const category = rng.pick(WEEKLY_BARGAIN_CATEGORIES);
   return structuredClone(rng.pick(band.groups[category]));
 }

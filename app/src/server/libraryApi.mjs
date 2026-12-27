@@ -4,6 +4,7 @@ import { requireRoutingContentWeek } from '../routingContentResult.mjs';
 import { captureSave, runExclusiveGeneration } from './conversationTurnExclusion.mjs';
 import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
 import {
+  LIBRARY_PERIPHERY_CATEGORIES,
   isLibraryBookReadable,
   libraryCatalogIndex,
   loadLibraryCatalog,
@@ -16,6 +17,7 @@ import {
   removeLibraryCollectionEntry,
   setLibraryCollectionFavorite
 } from '../libraryCollection.mjs';
+import { libraryRealEntityIdsProblem } from '../libraryRealEntities.mjs';
 import {
   LIBRARY_TITLE_RETRY_LIMIT,
   buildLibrarySearch,
@@ -30,8 +32,9 @@ import {
   generateLibraryFragmentText,
   generateLibrarySkeleton,
   generateLibraryTitles,
-  selectLibraryBookIds,
-  selectLibraryStyle
+  selectLibraryBooksAndEntities,
+  selectLibraryStyle,
+  selectLibraryStyleAndCategory
 } from '../llm/libraryGeneration.mjs';
 
 const PLAYER_PARAMETERS_PATH = 'game_data/runtime/player_parameters.json';
@@ -67,6 +70,16 @@ function requiredTheme(value) {
     throw statusError('theme must be a non-empty string', 400, { errorCode: 'LIBRARY_THEME_REQUIRED' });
   }
   return value.trim();
+}
+
+// The real things a generated book is about, as the search handed them out with its title. Required beside
+// generated_title ([] for a book about none) and refused beside book_id, whose text is the catalog's own.
+function requiredReadEntityIds(body, { generated }) {
+  const problem = generated
+    ? libraryRealEntityIdsProblem(body.entity_ids)
+    : (body.entity_ids === undefined ? null : 'entity_ids goes only with generated_title');
+  if (problem) throw statusError(problem, 400, { errorCode: 'LIBRARY_READ_ENTITY_IDS_INVALID' });
+  return generated ? body.entity_ids : null;
 }
 
 export function canHandleLibraryApiRoute(method, pathname) {
@@ -126,23 +139,26 @@ function requiredFavorite(value) {
   return value;
 }
 
-// The mock style choice: a deterministic pick from the closed set by the title's code points, so
-// the same title always reads under the same style and different titles spread over the 4 ids.
-function mockLibraryStyleId(title) {
+// The mock choice from a closed set: a deterministic pick by the title's code points, so the same
+// title always reads under the same style and 分類 and different titles spread over the set.
+function mockLibraryChoice(title, choices) {
   let hash = 0;
   for (const char of title) hash = (hash * 31 + char.codePointAt(0)) % 0x7fffffff;
-  return LIBRARY_STYLE_IDS[hash % LIBRARY_STYLE_IDS.length];
+  return choices[hash % choices.length];
 }
 
 // The mock generators produce deterministic, gate-clean output without touching the LLM (the
 // ?provider=mock affordance for tests). Selection picks the leading readable candidates so a
-// search covers both catalog rows and generation-fill; titles are theme-bound for both the fill and
+// search covers both catalog rows and generation-fill, and names no real thing; titles are theme-bound for both the fill and
 // the free row (the two rows are told apart by their presentation column, not by the title text);
-// the style is a title hash over the closed set.
+// the style and a generated book's 分類 are a title hash over their closed sets.
 function mockLibraryGenerators() {
   const MOCK_SELECT_COUNT = 3;
   return {
-    selectBookIds: async ({ candidates }) => candidates.slice(0, MOCK_SELECT_COUNT).map((candidate) => candidate.id),
+    selectBooksAndEntities: async ({ candidates }) => ({
+      book_ids: candidates.slice(0, MOCK_SELECT_COUNT).map((candidate) => candidate.id),
+      entity_ids: []
+    }),
     generateTitles: async ({ count, excludedTitles }) => {
       const titles = [];
       for (let number = 1; titles.length < count; number += 1) {
@@ -152,7 +168,11 @@ function mockLibraryGenerators() {
       return titles;
     },
     generateSkeleton: async ({ title }) => `『${title}』の緩い骨子。何の本か・眼差し・味わいを端的に示す短いスケッチ。`,
-    selectStyle: async ({ title }) => mockLibraryStyleId(title),
+    selectStyle: async ({ title }) => mockLibraryChoice(title, LIBRARY_STYLE_IDS),
+    selectStyleAndCategory: async ({ title }) => ({
+      style_id: mockLibraryChoice(title, LIBRARY_STYLE_IDS),
+      category: mockLibraryChoice(title, LIBRARY_PERIPHERY_CATEGORIES)
+    }),
     generateFragment: async ({ title, category }) => `${title}（${category}）の一節。羊皮紙の頁に鉄褐色の文字が静かに並んでいる。`,
     // Three references covering the two reference kinds and both catalog layers: the leading core
     // book (whose gate the projection then decides), the leading periphery book, and one
@@ -183,17 +203,31 @@ function resolveLibraryGenerators({ requestedProvider, resolveLmStudioConfig }) 
     return configPromise;
   };
   return {
-    selectBookIds: async ({ theme, candidates }) => selectLibraryBookIds({ config: await config(), theme, candidates }),
-    generateTitles: async ({ theme, count, excludedTitles }) => generateLibraryTitles({ config: await config(), theme, count, excludedTitles }),
-    generateSkeleton: async ({ title }) => generateLibrarySkeleton({ config: await config(), title }),
+    selectBooksAndEntities: async ({ theme, candidates, realEntities }) => selectLibraryBooksAndEntities({
+      config: await config(),
+      theme,
+      candidates,
+      realEntities
+    }),
+    generateTitles: async ({ theme, count, excludedTitles, entities, categories }) => generateLibraryTitles({
+      config: await config(),
+      theme,
+      count,
+      excludedTitles,
+      entities,
+      categories
+    }),
+    generateSkeleton: async ({ title, entities }) => generateLibrarySkeleton({ config: await config(), title, entities }),
     selectStyle: async ({ title, category, skeleton }) => selectLibraryStyle({ config: await config(), title, category, skeleton }),
-    generateFragment: async ({ title, category, skeleton, backbone, style_id }) => generateLibraryFragmentText({
+    selectStyleAndCategory: async ({ title, skeleton }) => selectLibraryStyleAndCategory({ config: await config(), title, skeleton }),
+    generateFragment: async ({ title, category, skeleton, backbone, style_id, entities }) => generateLibraryFragmentText({
       config: await config(),
       title,
       category,
       skeleton,
       backbone,
-      style_id
+      style_id,
+      entities
     }),
     generateFootnotes: async ({ title, category, text, candidates, selfBookId }) => generateLibraryFootnotes({
       config: await config(),
@@ -336,6 +370,7 @@ export async function handleLibraryApi({
     if (!bookId && !generatedTitle) {
       throw statusError('book_id or generated_title is required', 400, { errorCode: 'LIBRARY_READ_TARGET_REQUIRED' });
     }
+    const entityIds = requiredReadEntityIds(body, { generated: Boolean(generatedTitle) });
     // The same book asked for again while it is being written is refused before anything is read.
     return await runExclusiveGeneration({ save, name: `library-read:${bookId ? `book:${bookId}` : `title:${generatedTitle}`}` }, async () => {
       // The visit this read is asked in (the 大書庫 or the hub's 収蔵庫 drawer; any other screen is refused here, before a
@@ -353,6 +388,7 @@ export async function handleLibraryApi({
       // 同題解決: a `generated_title` that exactly names a catalog book IS that book, so the lazy
       // generation chain never produces a second copy of an authored 題 — and a 禁書 cannot be walked
       // around by asking for its title as though it were catalog-external (the gate below still runs).
+      // Such a book is the catalog's, so the entity_ids sent beside its title are not used.
       let book = null;
       if (bookId) {
         book = index.byId.get(bookId);
@@ -371,7 +407,7 @@ export async function handleLibraryApi({
         }
         readResult = await readLibraryCatalogBook({ book, generators });
       } else {
-        readResult = await readLibraryGeneratedBook({ generatedTitle, generators });
+        readResult = await readLibraryGeneratedBook({ generatedTitle, entityIds, generators });
       }
 
       const commit = await commitLibraryRead({

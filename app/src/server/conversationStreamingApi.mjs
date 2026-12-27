@@ -2,7 +2,7 @@ import { academyPostTurnStatePolicy, companionPostTurnStatePolicy } from '../llm
 import { buildRoutingErrandSceneContext } from '../routingErrands.mjs';
 import { buildRoutingStudyCircleSceneContext } from '../routingStudyCircle.mjs';
 import { atelierInjectedSceneContext } from '../homunculusScene.mjs';
-import { academyOpeningName, assertOpeningAllowed, attachRoutingErrandCompletion, attachRoutingGraduationGuideSelection, attachRoutingStudyCircleCompletion, attachRoutingTurnDispatch, requestedOpening, requestedTurn, resolveConversationLifecycleRoot, resolveConversationTurnRequest, resolveRoutingGraduationGuideContext } from './conversationLifecycleApi.mjs';
+import { academyOpeningName, assertOpeningAllowed, attachRoutingErrandCompletion, attachRoutingGraduationGuideSelection, attachRoutingStudyCircleCompletion, attachRoutingTurnDispatch, graduationOpeningSceneContext, requestedOpening, requestedTurn, resolveConversationLifecycleRoot, resolveConversationTurnRequest, resolveRoutingGraduationGuideContext } from './conversationLifecycleApi.mjs';
 import { ROUTING_PERSONA_CHARACTER_ID } from '../routingPersona.mjs';
 import { captureSave, runExclusiveConversationOpening, runExclusiveConversationWork } from './conversationTurnExclusion.mjs';
 import { openAcademyMapConversation } from '../routingUnstartedWeek.mjs';
@@ -122,6 +122,7 @@ export async function streamConversationTurnSse({
       graduationPersonaVariant,
       onEmotion: (emotion) => sendSseEvent(res, 'assistant_emotion', emotion),
       onAssistantComplete: ({ content, emotion }) => sendSseEvent(res, 'assistant_complete', { content, ...emotion }),
+      onEndEmotion: (endEmotion) => sendSseEvent(res, 'assistant_end_emotion', endEmotion),
       onStageMove: (stageMove) => sendSseEvent(res, 'stage_move', stageMove),
       postTurnStatePolicy
     });
@@ -129,9 +130,10 @@ export async function streamConversationTurnSse({
     // finalizeTurnResult (attachRoutingTurnDispatch) after the send-off has already streamed. Emit a
     // routing_draining signal here — after the send-off (assistant_complete), before the drain — so the
     // client shows the loading screen WHILE the drain runs (the send-off is shown first, not hidden),
-    // matching the loading-during-drain of the conversation-end path.
+    // matching the loading-during-drain of the conversation-end path. It carries the academy map's side too: the finalized
+    // record keeps none, so an exit answered after the drain cannot tell it.
     if (result?.routing_destination) {
-      sendSseEvent(res, 'routing_draining', { destination_id: result.routing_destination.destination_id ?? null });
+      sendSseEvent(res, 'routing_draining', { destination_id: result.routing_destination.destination_id ?? null, map_region: result.routing_destination.map_region });
     }
     // Drain-on-exit for an achievement auto-end: an achieved errand / study circle turn runs its completion
     // drain in finalizeTurnResult (attachRoutingErrandCompletion / attachRoutingStudyCircleCompletion) after
@@ -146,8 +148,8 @@ export async function streamConversationTurnSse({
     if (result?.errand_achievement || result?.study_circle_achievement) {
       sendSseEvent(res, 'achievement_draining', { kind: result.errand_achievement ? 'errand' : 'study_circle' });
     }
-    // Drain-on-exit for the graduation guide selection of an academy person (routing phase 2): finalizeTurnResult
-    // (attachRoutingGraduationGuideSelection) drains the hub conversation and starts that person's graduation event
+    // Drain-on-exit for the graduation guide selection of a partner other than the 案内人 (routing phase 2): finalizeTurnResult
+    // (attachRoutingGraduationGuideSelection) drains the hub conversation and starts that partner's graduation event
     // after the reply has streamed. Emit a graduation_guide_draining signal here — after the reply, before the drain
     // — so the client covers the drain with the loading screen, the same流儀 as routing_draining. Choosing the 案内人
     // herself drains nothing (the conversation goes on on the terrace), so it sends no such signal.
@@ -206,6 +208,7 @@ export async function handleConversationStreamingApi({
           id: conversationId,
           characterId,
           now: new Date().toISOString(),
+          dungeonSceneContext: await graduationOpeningSceneContext({ root, characterId, readJson }),
           graduationPersonaVariant: activePlayMode.routing_persona_variant,
           onAssistantComplete: ({ content }) => sendSseEvent(res, 'assistant_complete', { content }),
           ...await resolveRuntimeProviders({
@@ -232,14 +235,14 @@ export async function handleConversationStreamingApi({
     return await runExclusiveConversationWork({ root, conversationId: turn.conversationId }, async () => {
       const turnRequest = await resolveConversationTurnRequest({ root, turn, readJson, readJsonIfExists });
       // An injected-scene conversation takes its 舞台 anew every turn, as on the non-stream route.
-      const { activeErrand, activeStudyCircle, activeAtelierConversation, guideGraduationScene } = turnRequest;
+      const { activeErrand, activeStudyCircle, activeAtelierConversation, graduationScene } = turnRequest;
       const injectedScene = activeErrand
         ? buildRoutingErrandSceneContext(activeErrand)
         : activeStudyCircle
           ? buildRoutingStudyCircleSceneContext(activeStudyCircle)
           : activeAtelierConversation
             ? atelierInjectedSceneContext()
-            : guideGraduationScene;
+            : graduationScene;
       openSse(res);
       await streamConversationTurnSse({
         res,

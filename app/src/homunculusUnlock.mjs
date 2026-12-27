@@ -33,3 +33,7 @@ export function isAtelierUnlocked(playerParameters) {
 export function unlockedGatedDestinationIdsForParameters(playerParameters) {
   return isAtelierUnlocked(playerParameters) ? ['homunculus'] : [];
 }
+
+// The synthesis cost is player-chosen dungeon materials totaling EXACTLY this many (no money). Any of the 24
+// element×tier ids, tier-mixed, duplicates allowed — the only constraint is the combined total.
+export const HOMUNCULUS_SYNTHESIS_REQUIRED_MATERIAL_TOTAL = 10;

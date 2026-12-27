@@ -8,10 +8,13 @@ import {
   validateStudyCircleDefinitions
 } from './studyCircleDefinitions.mjs';
 import { abilityParameterDefinitions, magicParameterDefinitions, normalizeParameters } from './parameters.mjs';
+import { academyStageName, requiredAcademyStageId } from './academyStages.mjs';
 import { loadWorldSettings, updatePlayerParameters } from './worldSettings.mjs';
 import { trainingDefinitions } from './training.mjs';
 import { STUDY_CIRCLE_SOURCE_TYPE } from './routingMetaContext.mjs';
-import { routingRewardStage, validateRoutingRewardStages } from './routingErrands.mjs';
+import { drawWeeklyFromCycles, routingRewardStage, validateRoutingRewardStages } from './routingErrands.mjs';
+import { createRng } from './dungeon/dungeonRng.mjs';
+import { playDrawSeed, readPlaySeed } from './playSeed.mjs';
 
 // The authored themes are the training definitions' ids: the study circle grows the same
 // parameters a week of that training would. Derived here (single source of truth) so the
@@ -95,25 +98,6 @@ function validateSituation(value, label) {
   const normalized = requiredString(value, label);
   if (BANNED_SITUATION_PATTERN.test(normalized)) throw new Error(`${label} contains non-scene wording`);
   return normalized;
-}
-
-function stableHash(value) {
-  let hash = 2166136261;
-  for (const char of String(value)) {
-    hash ^= char.codePointAt(0);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
-
-function rotatedDeterministicItems(items, { elapsedWeeks, namespace, idFor }) {
-  const ordered = [...items].sort((a, b) => {
-    const scoreA = stableHash(`${namespace}:${idFor(a)}`);
-    const scoreB = stableHash(`${namespace}:${idFor(b)}`);
-    return scoreA - scoreB || String(idFor(a)).localeCompare(String(idFor(b)));
-  });
-  const start = elapsedWeeks % ordered.length;
-  return [...ordered.slice(start), ...ordered.slice(0, start)];
 }
 
 // ----- study circle type catalog -----
@@ -228,26 +212,24 @@ function rewardParamsForTheme({ themeId, amount }) {
 }
 
 // Deterministic per-parameter growth amount for a type this week: an integer inside the
-// type's band, seeded by (type id, week). Same (type, week) always yields the same amount.
-export function studyCircleRewardAmount({ band, week, typeId }) {
+// type's band, drawn from the save's seed. Same (save, type, week) always yields the same amount.
+export function studyCircleRewardAmount({ band, playSeed, week, typeId }) {
   const min = positiveInteger(band?.min, 'study circle reward band.min');
   const max = positiveInteger(band?.max, 'study circle reward band.max');
   if (min > max) throw new Error('study circle reward band.min must not exceed band.max');
-  const span = max - min + 1;
-  return min + (stableHash(`routing-study-circle-reward:${requiredString(typeId, 'typeId')}:${nonNegativeInteger(week, 'week')}`) % span);
+  return createRng(playDrawSeed({ playSeed, salt: `study-circle-reward:${requiredString(typeId, 'typeId')}`, index: week })).int(min, max);
 }
 
 // Deterministic activity grant (活動助成金) for a type this week: an integer inside the week's stage
-// money band, seeded by (type id, week) on its own namespace (independent of the parameter roll).
-export function studyCircleRewardMoney({ band, week, typeId }) {
+// money band, drawn from the save's seed with its own salt (independent of the parameter roll).
+export function studyCircleRewardMoney({ band, playSeed, week, typeId }) {
   const min = positiveInteger(band?.min, 'study circle reward money band.min');
   const max = positiveInteger(band?.max, 'study circle reward money band.max');
   if (min > max) throw new Error('study circle reward money band.min must not exceed band.max');
-  const span = max - min + 1;
-  return min + (stableHash(`routing-study-circle-reward-money:${requiredString(typeId, 'typeId')}:${nonNegativeInteger(week, 'week')}`) % span);
+  return createRng(playDrawSeed({ playSeed, salt: `study-circle-reward-money:${requiredString(typeId, 'typeId')}`, index: week })).int(min, max);
 }
 
-// ----- loaded definitions (theme skeleton: venue + resolved hosts) -----
+// ----- loaded definitions (theme skeleton: resolved hosts) -----
 
 function validateLoadedStudyCircleDefinitions(definitions) {
   const raw = validateStudyCircleDefinitions(definitions);
@@ -275,23 +257,13 @@ function validateLoadedStudyCircleDefinitions(definitions) {
   });
 }
 
-// Host order for a theme this week is a full deterministic permutation keyed by (theme_id, week,
-// candidate_id) — NOT a fixed order rotated by (week % candidate_count). A rotation start of the form
-// `week % N` couples the weeks a theme is actually offered (fixed by week % 20 via the theme rotation) to
-// which host lands at the front, so when the theme count (20) and a candidate-list length N share a factor
-// only a subset of list residues is ever sampled and some candidates are unreachable. Re-sorting the whole
-// list by stableHash(...:<week>:<candidate>) reshuffles it independently every week, so over the full cycle
-// every candidate reaches the front of some offered week — reachability no longer depends on gcd(20, N).
-function orderedHostsForDefinition({ definition, week }) {
-  return [...definition.host_candidates].sort((a, b) => {
-    const scoreA = stableHash(`routing-study-circle-host:${definition.theme_id}:${week}:${a.character_id}`);
-    const scoreB = stableHash(`routing-study-circle-host:${definition.theme_id}:${week}:${b.character_id}`);
-    return scoreA - scoreB || a.character_id.localeCompare(b.character_id);
-  });
+// The host order of a theme this week: a whole shuffle per (save, theme, week), so every candidate can come first.
+function orderedHostsForDefinition({ definition, playSeed, week }) {
+  return createRng(playDrawSeed({ playSeed, salt: `study-circle-host:${definition.theme_id}`, index: week })).shuffle(definition.host_candidates);
 }
 
-function assignUniqueHosts({ definitions, week }) {
-  const candidateOrders = definitions.map((definition) => orderedHostsForDefinition({ definition, week }));
+function assignUniqueHosts({ definitions, playSeed, week }) {
+  const candidateOrders = definitions.map((definition) => orderedHostsForDefinition({ definition, playSeed, week }));
   const assigned = [];
   function search(index, usedCharacterIds) {
     if (index >= candidateOrders.length) return true;
@@ -316,12 +288,13 @@ function weekFromState(state) {
   return assertElapsedWeeks(state.elapsed_weeks);
 }
 
-// Draws the deterministic skeleton for the week: three distinct themes, a type drawn from
-// each theme's authored catalog, a unique host per theme (host selection unchanged), and a
+// Draws the deterministic skeleton for the week from the save's seed: three distinct themes (none of them last
+// week's), a type drawn from each theme's authored catalog, a unique host per theme, and a
 // band-rolled per-parameter reward plus the stage-banded activity grant. No LLM, no prose — this
 // is the economy part the design keeps out of the model's hands. Returns { week, skeletons: [...] }.
 export function drawWeeklyStudyCircleSkeletons({ state, catalog, definitions }) {
   const week = weekFromState(state);
+  const playSeed = readPlaySeed(state);
   const { reward_bands: bands, reward_money_bands: moneyBands, types } = validateStudyCircleTypeCatalog(catalog);
   const moneyBand = moneyBands[routingRewardStage(week)];
   const normalizedDefinitions = validateLoadedStudyCircleDefinitions(definitions);
@@ -335,25 +308,24 @@ export function drawWeeklyStudyCircleSkeletons({ state, catalog, definitions }) 
     typesByTheme.get(type.theme_id).push(type);
   }
 
-  const selectedDefinitions = rotatedDeterministicItems(normalizedDefinitions, {
-    elapsedWeeks: week,
-    namespace: 'routing-study-circle-theme',
-    idFor: (definition) => definition.theme_id
-  }).slice(0, STUDY_CIRCLE_WEEKLY_OFFER_COUNT);
+  const selections = drawWeeklyFromCycles({
+    items: normalizedDefinitions,
+    playSeed,
+    salt: 'study-circle-theme',
+    week,
+    count: STUDY_CIRCLE_WEEKLY_OFFER_COUNT
+  });
+  const hosts = assignUniqueHosts({ definitions: selections.map(({ item }) => item), playSeed, week });
 
-  const hosts = assignUniqueHosts({ definitions: selectedDefinitions, week });
-
-  const skeletons = selectedDefinitions.map((definition, index) => {
+  const skeletons = selections.map(({ item: definition, cycle }, index) => {
     const themeTypes = typesByTheme.get(definition.theme_id);
     if (!Array.isArray(themeTypes) || themeTypes.length === 0) {
       throw new Error(`study circle theme has no catalog types: ${definition.theme_id}`);
     }
-    const chosenType = rotatedDeterministicItems(themeTypes, {
-      elapsedWeeks: week,
-      namespace: `routing-study-circle-type:${definition.theme_id}`,
-      idFor: (type) => type.id
-    })[0];
-    const amount = studyCircleRewardAmount({ band: bands[chosenType.reward_band], week, typeId: chosenType.id });
+    // The theme comes round once per cycle, so taking its types in turn by cycle uses each of them before any repeats.
+    const chosenType = createRng(playDrawSeed({ playSeed, salt: `study-circle-type:${definition.theme_id}`, index: 0 }))
+      .shuffle(themeTypes)[cycle % themeTypes.length];
+    const amount = studyCircleRewardAmount({ band: bands[chosenType.reward_band], playSeed, week, typeId: chosenType.id });
     const training = studyCircleTrainingDefinition(definition.theme_id);
     return {
       study_circle_id: chosenType.id,
@@ -365,8 +337,7 @@ export function drawWeeklyStudyCircleSkeletons({ state, catalog, definitions }) 
       condition_text: chosenType.condition_text,
       reward_band: chosenType.reward_band,
       reward_params: rewardParamsForTheme({ themeId: definition.theme_id, amount }),
-      reward_money: studyCircleRewardMoney({ band: moneyBand, week, typeId: chosenType.id }),
-      venue: definition.venue,
+      reward_money: studyCircleRewardMoney({ band: moneyBand, playSeed, week, typeId: chosenType.id }),
       host_character_id: hosts[index].character_id,
       host_display_name: hosts[index].display_name
     };
@@ -412,7 +383,7 @@ function validatePersistedStudyCircleOffer(value, index) {
     condition_text: requiredString(value.condition_text, `weekly study circle offer[${index}].condition_text`),
     reward_params: validateRewardParams(value.reward_params, `weekly study circle offer[${index}].reward_params`),
     reward_money: positiveInteger(value.reward_money, `weekly study circle offer[${index}].reward_money`),
-    venue: requiredString(value.venue, `weekly study circle offer[${index}].venue`),
+    location_id: requiredAcademyStageId(value.location_id, `weekly study circle offer[${index}].location_id`),
     host_character_id: requiredString(value.host_character_id, `weekly study circle offer[${index}].host_character_id`),
     host_display_name: requiredString(value.host_display_name, `weekly study circle offer[${index}].host_display_name`)
   };
@@ -466,7 +437,7 @@ export function findPersistedStudyCircleOffer({ offers, themeId }) {
 // (`condition_text`) stay internal: the motivation is the scene-injection tail, and the condition
 // is the authored judgment value the achievement check uses — neither is display text and neither
 // is shown to the player. The appeal (主催者当人の語り) is the card's主表示; situation stays public
-// because the daytime scene detail popup (会場) reads it as its pure-scene description — the offer
+// because the daytime scene detail popup reads it as its pure-scene description — the offer
 // card itself renders neither situation nor a condition.
 export function toPublicStudyCircleOffer(offer) {
   const normalized = validatePersistedStudyCircleOffer(offer, 0);
@@ -475,7 +446,7 @@ export function toPublicStudyCircleOffer(offer) {
     type_id: normalized.type_id,
     theme_name: normalized.theme_name,
     title: normalized.title,
-    venue: normalized.venue,
+    location_id: normalized.location_id,
     situation: normalized.situation,
     appeal: normalized.appeal,
     reward_params: normalized.reward_params,
@@ -511,7 +482,7 @@ export function buildActiveRoutingStudyCircle({ offer, conversationId, week, sta
     title: normalizedOffer.title,
     host_character_id: normalizedOffer.host_character_id,
     host_display_name: normalizedOffer.host_display_name,
-    venue: normalizedOffer.venue,
+    location_id: normalizedOffer.location_id,
     situation: normalizedOffer.situation,
     prompt_tail_context: normalizedOffer.motivation,
     condition_text: normalizedOffer.condition_text,
@@ -533,7 +504,7 @@ export function validateActiveRoutingStudyCircle(record) {
     'title',
     'host_character_id',
     'host_display_name',
-    'venue',
+    'location_id',
     'situation',
     'prompt_tail_context',
     'condition_text',
@@ -551,7 +522,7 @@ export function validateActiveRoutingStudyCircle(record) {
     title: requiredString(record.title, 'active routing study circle title'),
     host_character_id: requiredString(record.host_character_id, 'active routing study circle host_character_id'),
     host_display_name: requiredString(record.host_display_name, 'active routing study circle host_display_name'),
-    venue: requiredString(record.venue, 'active routing study circle venue'),
+    location_id: requiredAcademyStageId(record.location_id, 'active routing study circle location_id'),
     situation: validateSituation(record.situation, 'active routing study circle situation'),
     prompt_tail_context: requiredString(record.prompt_tail_context, 'active routing study circle prompt_tail_context'),
     condition_text: requiredString(record.condition_text, 'active routing study circle condition_text'),
@@ -586,6 +557,8 @@ export function withActiveStudyCircleInterrupted(state) {
 
 // source_type marks this as a study circle record so the conversation record stamps the study circle 舞台
 // (location_name / visible_situation) instead of the residual field location, and finalization reads it back.
+// The scene names the 舞台 only by its display name: a location_id on the record would make the conversation a field
+// one, whose stage flags are judged after it.
 // prompt_tail_context is a host-framed study circle statement: a framing block (framing + title + motivation)
 // so the host knows they are running THIS study circle and drives the activity from their side, followed by a
 // goal block that names the achievement condition (condition_text, verbatim third-person), forbids meta speech
@@ -597,7 +570,7 @@ export function buildRoutingStudyCircleSceneContext(activeStudyCircle) {
   const active = validateActiveRoutingStudyCircle(activeStudyCircle);
   return {
     source_type: STUDY_CIRCLE_SOURCE_TYPE,
-    location_name: active.venue,
+    location_name: academyStageName(active.location_id),
     visible_situation: active.situation,
     prompt_tail_context: [
       'あなたは今、この研究会を主催していて、目の前の主人公はその参加者である。この会話はその研究会の活動を一緒に進めるための場である。',

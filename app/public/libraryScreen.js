@@ -843,6 +843,47 @@ function glyphText(text) {
   return fragment;
 }
 
+// 行の頭に置かない字（句読点・中点・疑問符と感嘆符・閉じ括弧・長音と波線・繰り返しの記号・小書きの仮名・三点リーダとダッシュ・
+// 前の字に付く結合文字）と、行の末に置かない字（開き括弧）。頁の頭と末にも同じ字を置かない。
+const NOT_AT_LINE_START = /[、。，．・：；？！､｡･,.:;?!‼⁇⁈⁉」』）］｝〉》】〕〙〗｠»｣)\]}’”〟ーｰ〜～‐–゠々〻ゝゞヽヾ゛゜ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰ-ㇿｧ-ｯ…‥—―\p{M}]/u;
+const NOT_AT_LINE_END = /[「『（［｛〈《【〔〘〖｟«｢([{‘“〝]/u;
+
+// text を at で切る所が一字（サロゲートペア）の途中か。
+const splitsLetter = (text, at) => at > 0 && text.codePointAt(at - 1) > 0xffff;
+
+// text を at で切ってよいか。頁の境の改行は頁の頭にも末にも見えないので、改行を飛ばした両側の字で決める。
+function canBreakPage(text, at) {
+  if (splitsLetter(text, at)) return false;
+  let next = at;
+  while (text[next] === '\n') next += 1;
+  let last = at - 1;
+  while (text[last] === '\n') last -= 1;
+  return !(next < text.length && NOT_AT_LINE_START.test(String.fromCodePoint(text.codePointAt(next))))
+    && !(last >= 0 && NOT_AT_LINE_END.test(text[last]));
+}
+
+// text の at の手前が文の終わりか: 改行の直後か、句点（閉じ括弧などが続くときはその末尾まで）の直後。
+function endsSentence(text, at) {
+  if (text[at - 1] === '\n') return true;
+  let last = at - 1;
+  while (last >= 0 && text[last] !== '。' && NOT_AT_LINE_START.test(text[last])) last -= 1;
+  return text[last] === '。';
+}
+
+// 頁の切れ目。頁に収まる長さ reach から手前へだけ探すので、切った頁は必ず収まる。切ってよい所のうち、40 字以内に文の
+// 終わりがあればそこ、無ければ reach にいちばん近い所で切る。切ってよい所が一つも無い（記号だけが続く）ときは、一字の途中を避けて
+// 収まるだけ入れて先へ進む。
+function pageBreak(text, reach) {
+  if (reach === text.length) return reach;
+  let nearest = null;
+  for (let at = reach; at > 0 && (nearest === null || reach - at < 40); at -= 1) {
+    if (!canBreakPage(text, at)) continue;
+    if (endsSentence(text, at)) return at;
+    nearest ??= at;
+  }
+  return nearest ?? (splitsLetter(text, reach) ? reach - 1 : reach);
+}
+
 // 頁の上の細い線（題の下・脚注の上）。線は頁を紙へ載せるときに墨シートへ書く。
 function pageRule() {
   const rule = document.createElement('span');
@@ -1262,6 +1303,7 @@ export function createLibraryScreen(deps) {
     reading: $('.academy-library-reading'),
     book: $('.academy-library-book'),
     spread: $('.academy-library-spread'),
+    morePress: $('.academy-library-more-press'),
     pageLeft: $('.academy-library-page-left'),
     pageRight: $('.academy-library-page-right'),
     sketchLeft: $('.academy-library-sketch-left'),
@@ -2892,6 +2934,8 @@ export function createLibraryScreen(deps) {
     delete els.book.dataset.spread;
     delete els.book.dataset.sealed;
     delete els.book.dataset.more;
+    delete els.pageLeft.dataset.turns;
+    delete els.pageRight.dataset.turns;
     els.book.dataset.ink = 'waiting';
     reading.pageNote = null;
   }
@@ -3005,7 +3049,8 @@ export function createLibraryScreen(deps) {
   }
 
   // 頁に収まる本文の長さ（text の頭から）。見積もり（page.reach）から一字・二字・四字…と広げて収まる長さと収まらない長さで挟み、
-  // 挟んだ間を二分して境を決める。一回組んで測るごとに yield する。
+  // 挟んだ間を二分して、切ってよい所のうち収まる最大の長さを決める。頁の切れ目はその長さから pageBreak が
+  // 決める。一回組んで測るごとに yield する。
   function* largestFit(page, text, withHead) {
     const fits = function* (count) {
       if (count === 0) return true;
@@ -3017,12 +3062,24 @@ export function createLibraryScreen(deps) {
     yield;
     let lo = 0;
     let hi = text.length;
+    // 頁を切れない所は測らない: 探す長さを、切ってよい所まで hi の側・lo の側へ寄せる。最初に切ってよい所（first）が収まると
+    // 分かるまでは寄せない（切ってよい所が一つも収まらない頁には、一字でも多く入る長さを探す）。
+    let first = 1;
+    while (first < text.length && !canBreakPage(text, first)) first += 1;
+    const breakFrom = (at) => {
+      while (lo >= first && at < hi && !canBreakPage(text, at)) at += 1;
+      return at;
+    };
+    const breakUpTo = (at) => {
+      while (lo >= first && at > lo && !canBreakPage(text, at)) at -= 1;
+      return at;
+    };
     if (yield* fits(guess)) {
       lo = guess;
       for (let step = 1; lo < hi; step *= 2) {
-        const next = Math.min(hi, lo + step);
+        const next = breakFrom(Math.min(hi, lo + step));
         if (!(yield* fits(next))) {
-          hi = next - 1;
+          hi = breakUpTo(next - 1);
           break;
         }
         lo = next;
@@ -3039,16 +3096,11 @@ export function createLibraryScreen(deps) {
       }
     }
     while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
+      const mid = breakFrom(Math.ceil((lo + hi) / 2));
       if (yield* fits(mid)) lo = mid;
-      else hi = mid - 1;
+      else hi = breakUpTo(mid - 1);
     }
-    // 行の途中で切れるときは、直前の句点・改行までさかのぼる（さかのぼりは 40 字まで）。
-    if (lo < text.length) {
-      const cut = Math.max(text.lastIndexOf('。', lo - 1), text.lastIndexOf('\n', lo - 1));
-      if (cut >= 0 && lo - cut <= 40) return cut + 1;
-    }
-    return lo;
+    return pageBreak(text, lo);
   }
 
   function* paginate(result) {
@@ -3195,6 +3247,9 @@ export function createLibraryScreen(deps) {
     els.book.dataset.spreads = String(spreadCount());
     // 続きの手掛かり: 見開きが二つ以上ある本の一つ目の見開きだけ、右の頁の小口に残りの頁の重なりが見え、右下の角がわずかに反る。
     els.book.dataset.more = String(index === 0 && spreadCount() >= 2);
+    // 押すとめくれる側: 左の頁は前の見開きが、右の頁は次の見開きがあるとき。
+    els.pageLeft.dataset.turns = String(index > 0);
+    els.pageRight.dataset.turns = String(index < spreadCount() - 1);
   }
 
   function renderSpread() {
@@ -3549,10 +3604,14 @@ export function createLibraryScreen(deps) {
   });
   els.exit.addEventListener('click', () => { leaveLibrary().catch(quietly); });
   els.close.addEventListener('click', () => { closeBook().catch(quietly); });
-  // 頁を押すとめくる。脚注の中を押したとき・字を選んだときはめくらない。
-  const turnsPage = (event) => !event.target.closest('.academy-library-footnotes') && window.getSelection().isCollapsed;
+  // 頁と、続きの手掛かりの角の反りを押すとめくる。脚注の中を押したとき・字を選んだとき・押し始めに選択が残っていたとき（選択が解けるだけ）はめくらない。
+  // 字の選択は click の前に解けるので、押し始めのたびに、選択があったかを書き直す。
+  let pressedOnSelection = false;
+  els.spread.addEventListener('pointerdown', () => { pressedOnSelection = !window.getSelection().isCollapsed; }, { capture: true });
+  const turnsPage = (event) => !pressedOnSelection && !event.target.closest('.academy-library-footnotes') && window.getSelection().isCollapsed;
   els.pageRight.addEventListener('click', (event) => { if (turnsPage(event)) turn('forward').catch(quietly); });
   els.pageLeft.addEventListener('click', (event) => { if (turnsPage(event)) turn('backward').catch(quietly); });
+  els.morePress.addEventListener('click', (event) => { if (turnsPage(event)) turn('forward').catch(quietly); });
   document.addEventListener('keydown', (event) => {
     if (!isActive() || els.reading.hidden) return;
     if (event.key === 'ArrowRight') turn('forward').catch(quietly);

@@ -8,6 +8,7 @@ import { ROUTING_PLAY_MODE, validateRoutingPersonaVariant } from './playMode.mjs
 import { emptyLibraryCollection } from './libraryCollection.mjs';
 import { emptyConcertHallPieces } from './concertHallPieces.mjs';
 import { addRoutingOpeningEvent } from './routingOpeningEvent.mjs';
+import { PLAY_SEED_STATE_KEY, assertPlaySeed, createPlaySeed } from './playSeed.mjs';
 import { withSlotMutationLock } from './slotMutationLock.mjs';
 
 export const playAreaRelativeRoot = 'game_data/play';
@@ -74,9 +75,10 @@ export function normalizeSlotActivePlayModeForRead({ playMode, routingPersonaVar
   return { mode, routing_persona_variant: routingPersonaVariant };
 }
 
-function freshRuntimeState({ currentLocationId = 'herbology_garden', disabledStageFlagJudgmentFlows = {} } = {}) {
+function freshRuntimeState({ playSeed, currentLocationId = 'herbology_garden', disabledStageFlagJudgmentFlows = {} }) {
   return {
     version: 1,
+    [PLAY_SEED_STATE_KEY]: assertPlaySeed(playSeed),
     current_location_id: currentLocationId,
     time_slot: 'after_school',
     current_screen: 'academy-map',
@@ -366,8 +368,10 @@ export async function refreshSlotMetaFromRuntime(root, slotId) {
   return nextMeta;
 }
 
-export async function initializeNewPlayArea({ root, slotId, label, routingPersonaVariant, now = new Date().toISOString() }) {
+// `playSeed` is the save's own random seed: a fresh one per save, or the one a verification run names.
+export async function initializeNewPlayArea({ root, slotId, label, routingPersonaVariant, playSeed = createPlaySeed(), now = new Date().toISOString() }) {
   if (!root) throw new Error('root is required');
+  assertPlaySeed(playSeed);
   return await withSlotMutationLock(root, async () => {
     const normalizedSlotId = slotId || await nextGeneratedSlotId(root);
     const personaVariant = assertValidSlotRoutingPersonaVariant(routingPersonaVariant, normalizedSlotId);
@@ -376,6 +380,7 @@ export async function initializeNewPlayArea({ root, slotId, label, routingPerson
     await copyDefinitionsToSlot(root, normalizedSlotId);
     // A new game opens on the 案内人's hub greeting.
     const state = addRoutingOpeningEvent(freshRuntimeState({
+      playSeed,
       disabledStageFlagJudgmentFlows: parentRuntimeState.disabled_stage_flag_judgment_flows ?? {}
     }), now);
     const playerParameters = freshPlayerParameters();

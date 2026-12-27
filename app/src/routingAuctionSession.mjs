@@ -21,9 +21,11 @@ import { listSelectableCharacterChoices, selectableCharacterPersona } from './ch
 import { loadInventory } from './economy.mjs';
 import { loadEquipmentSurface, findEquipmentInstance } from './equipment.mjs';
 import { equipmentSellPrice, equippedInstanceIds } from './equipmentSale.mjs';
+import { readPlaySeed } from './playSeed.mjs';
 import { loadWorldSettings } from './worldSettings.mjs';
 import { resolveCharacterSpeechConstraints } from './llm/characterSpeechConstraints.mjs';
 import { buildConversationActorContextSnapshot } from './llm/conversationActorContext.mjs';
+import { readSpeechSamples } from './llm/speechSamples.mjs';
 import {
   ROUTING_AUCTION_STATE_KEY,
   AUCTION_SOLD_LEDGER_STATE_KEY,
@@ -48,6 +50,7 @@ import {
   recordConsignmentResolution,
   auctionCagedCreatureBand,
   auctionCreatureLotForWeek,
+  auctionCagedCreatureName,
   buildAuctionCreatureLot,
   selectAuctionMurmurBidder,
   auctionLotArt,
@@ -128,10 +131,14 @@ async function loadAuctionRoster({ root, authoringRoot }) {
   return choices.map((choice) => ({ character_id: choice.id, display_name: choice.display_name }));
 }
 
-// Resolves one seated bidder's conversation persona (manifest-free). The id is already verified seated by the
+// Resolves one seated bidder's conversation persona (manifest-free) with the speech samples the save holds of them. The id is already verified seated by the
 // caller, so a resolution failure is a genuine server error, not a client 404.
 async function loadBidderPersona({ root, authoringRoot, characterId }) {
-  return selectableCharacterPersona({ root, authoringRoot, characterId });
+  const [persona, speechSamples] = await Promise.all([
+    selectableCharacterPersona({ root, authoringRoot, characterId }),
+    readSpeechSamples({ storage: createStorageApi({ root }), actorId: characterId })
+  ]);
+  return { ...persona, speech_samples: speechSamples };
 }
 
 // The murmur / bid prompts synchronize the 通常会話コンテクスト: ワールド設定 (loadWorldSettings) + モデル別
@@ -253,18 +260,19 @@ export async function enterAuction({ save, authoringRoot, postContentScreen }) {
         post_content_screen: postContentScreen
       };
     }
+    const playSeed = readPlaySeed(state);
     const catalog = await loadAuctionCatalog({ root });
     const roster = await loadAuctionRoster({ root, authoringRoot });
     const soldLedger = readAuctionSoldLedger(state);
     const previousLotItemIds = readPreviousLotItemIds(state, week);
     const atelierUnlocked = await readAuctionAtelierUnlocked({ storage });
-    const draw = drawWeeklyAuctionLots({ week, roster, soldLedger, previousLotItemIds, catalog, atelierUnlocked });
+    const draw = drawWeeklyAuctionLots({ playSeed, week, roster, soldLedger, previousLotItemIds, catalog, atelierUnlocked });
     // 星の揺り籠 connection (落札側): with a week-seed-deterministic AUCTION_CREATURE_LOT_CHANCE probability, lot 1 is
     // a generated 籠入りの生き物 lot instead of its catalog item. The catalog draw stays intact upstream (so lots 2/3
     // are unchanged from a non-creature week), and only lot 0 is overlaid — a generated one-off that is NOT sold-ledger
     // or prior-week tracked (the weekly chance + seed disperse it naturally). A non-creature week is byte-identical.
-    const lots = auctionCreatureLotForWeek(week)
-      ? [buildAuctionCreatureLot({ week, bidders: draw.bidders, catalog, starCradleCatalog: await loadStarCradleCatalog({ root }) }), ...draw.lots.slice(1)]
+    const lots = auctionCreatureLotForWeek({ playSeed, week })
+      ? [buildAuctionCreatureLot({ playSeed, week, bidders: draw.bidders, catalog, starCradleCatalog: await loadStarCradleCatalog({ root }) }), ...draw.lots.slice(1)]
       : draw.lots;
     const slot = buildAuctionSlot({ week, bidders: draw.bidders, lots });
     await storage.writeJson(RUNTIME_STATE_PATH, {
@@ -389,8 +397,9 @@ export async function streamMasterGoad({ save, config, lotIndex, current, bidder
 // slot's budgets — LM 非経由) and only that 客 speaks, as one structured line. No eligible 客 (the lot is a certain
 // 流札) skips the LM entirely and answers `skipped`. The budgets never leave the server.
 export async function resolveLotMurmur({ save, authoringRoot, config, lotIndex, fetchImpl }) {
-  const { week, slot, lot } = await loadSlotForStep({ save, lotIndex });
+  const { state, week, slot, lot } = await loadSlotForStep({ save, lotIndex });
   const speaker = selectAuctionMurmurBidder({
+    playSeed: readPlaySeed(state),
     week,
     saltKey: `auction-murmur:lot:${lot.lot_index}:${lot.item.item_id}`,
     bidders: slot.bidders,
@@ -463,7 +472,8 @@ function bidderDisplayName(slot, characterId) {
 
 // Resolves one NPC bid turn. The economic authority is the slot: minNext = current + lot.min_increment and the
 // bidder's budget = lot.npc_budgets[characterId]. The LLM proposes { utterance, action, amount }; the system
-// re-validation (resolveAuctionBidDecision) drops an out-of-range amount to a pass. `current` / `highestBidder`
+// re-validation (resolveAuctionBidDecision) drops an out-of-range amount to a pass. A bidder whose budget is below
+// minNext always passes, and the LLM writes only the parting line. `current` / `highestBidder`
 // are the client-carried standing bid (re-validated: current >= initial_price). Returns the resolved decision
 // and the new standing bid.
 export async function resolveNpcBidTurn({ save, authoringRoot, config, lotIndex, characterId, current, highestBidder, highestBidderName, history, fetchImpl }) {
@@ -561,7 +571,7 @@ export async function resolveAuctionLot({ save, config, lotIndex, winner, amount
       bidderDisplayName(slot, winner); // fail-fast if the winner is not a seated bidder
       return await commitLotResolution(resolution);
     }
-    const awarded = await writePlayerAward({ save, item: auctionAwardItem(lot, catalog), week, price, catalog, text: generated.text });
+    const awarded = await writePlayerAward({ save, playSeed: readPlaySeed(state), item: auctionAwardItem(lot, catalog), week, price, catalog, text: generated.text });
     try {
       return await commitLotResolution(resolution);
     } catch (error) {
@@ -581,12 +591,12 @@ function auctionAwardItem(lot, catalog) {
 // Generates what the player's win of the current lot needs from the model: 銘/来歴 for a weapon or an amulet, 紹介文/話し方
 // for a being, nothing for the rest. Returns { week, itemId, text } naming the lot it was generated for. Writes nothing.
 async function generateLotAward({ save, config, fetchImpl, lotIndex, amount }) {
-  const { week, lot } = await loadSlotForStep({ save, lotIndex });
+  const { state, week, lot } = await loadSlotForStep({ save, lotIndex });
   const item = auctionAwardItem(lot, await loadAuctionCatalog({ root: save.root }));
   requiredInteger(amount, 'amount', { min: lot.initial_price });
   let text = null;
   if (item.category === 'weapon_amulet') {
-    const roll = previewAuctionEquipmentRoll({ item, week });
+    const roll = previewAuctionEquipmentRoll({ playSeed: readPlaySeed(state), item, week });
     text = await generateAuctionEquipmentNaming({ config, fetchImpl, roll, seedName: item.name });
   } else if (item.category === 'being') {
     // Checked before the persona generation so a locked / full atelier spends no LM call; the writer re-checks.
@@ -596,14 +606,16 @@ async function generateLotAward({ save, config, fetchImpl, lotIndex, amount }) {
       fetchImpl,
       name: item.name,
       temperamentSeed: item.temperament_seed,
-      species: item.species
+      species: item.species,
+      element: item.element,
+      formSeed: item.form_seed
     });
   }
   return { week, itemId: lot.item.item_id, text };
 }
 
 // Runs the player's category-specific award writer with the text generated for it.
-async function writePlayerAward({ save, item, week, price, catalog, text }) {
+async function writePlayerAward({ save, playSeed, item, week, price, catalog, text }) {
   const { storage } = save;
   if (item.category === 'caged_creature') {
     // 星の揺り籠 connection: the caged instance enters star_cradle_creatures.json (name:null, feed:{}) with the money
@@ -611,7 +623,7 @@ async function writePlayerAward({ save, item, week, price, catalog, text }) {
     return await awardAuctionCagedCreatureToPlayer({ storage, item, week, price });
   }
   if (item.category === 'weapon_amulet') {
-    return await awardAuctionEquipmentToPlayer({ storage, item, week, price, name: text.name, flavor: text.flavor });
+    return await awardAuctionEquipmentToPlayer({ storage, playSeed, item, week, price, name: text.name, flavor: text.flavor });
   }
   if (item.category === 'treasure' || item.category === 'flavor') {
     return await awardAuctionItemToPlayer({ storage, catalog, itemId: item.item_id, price });
@@ -639,7 +651,7 @@ async function commitLotResolution({ save, state, slot, lotIndex, outcome, winne
 
   let contentResult = null;
   if (nextSlot.status === 'closed') {
-    contentResult = buildAuctionContentResult({ week, now, outcome: 'closed', lots: auctionResultLots(nextSlot) });
+    contentResult = buildAuctionContentResult({ week, now, outcome: 'closed', lots: auctionResultLots(nextSlot), consignment: auctionResultConsignment(nextSlot, readConsignmentForWeek(state, week)) });
     nextState[ROUTING_CONTENT_RESULT_STATE_KEY] = contentResult;
     nextState.auction_previous_lots = auctionPreviousLotsRecord(nextSlot, week);
     if (typeof postContentScreen === 'string' && postContentScreen) nextState.current_screen = postContentScreen;
@@ -684,7 +696,7 @@ export async function closeAuctionEarly({ save, postContentScreen, now = new Dat
     const slot = requireInProgressSlot(state, week);
     const closedSlot = closeAuctionSlotEarly(slot);
     const consignment = closeConsignmentForEarlyLeave(readConsignmentForWeek(state, week), week);
-    const contentResult = buildAuctionContentResult({ week, now, outcome: 'left_early', lots: auctionResultLots(closedSlot) });
+    const contentResult = buildAuctionContentResult({ week, now, outcome: 'left_early', lots: auctionResultLots(closedSlot), consignment: auctionResultConsignment(closedSlot, consignment) });
     await save.storage.writeJson(RUNTIME_STATE_PATH, {
       ...state,
       [ROUTING_AUCTION_STATE_KEY]: closedSlot,
@@ -719,6 +731,21 @@ function auctionResultLots(slot) {
       winner_display_name: wonByPlayer ? null : bidderDisplayName(slot, award.winner_character_id)
     };
   });
+}
+
+// Maps the week's consignment record (or null) to its content-result summary: null unless it resolved.
+function auctionResultConsignment(slot, record) {
+  if (record === null || record.status !== 'resolved') return null;
+  const { award, presentation } = record;
+  if (award.outcome === 'passed_in') {
+    return { item_name: presentation.name, result: 'passed_in', price: null, winner_display_name: null };
+  }
+  return {
+    item_name: presentation.name,
+    result: 'won_by_other',
+    price: award.amount,
+    winner_display_name: bidderDisplayName(slot, award.winner_character_id)
+  };
 }
 
 // ===== consignment (player-listed lot・出品側) =====
@@ -784,9 +811,9 @@ function cagedCreatureConsignment({ catalog, starCradleCatalog, instance }) {
   const band = auctionCagedCreatureBand({ variety, mutation });
   const individualName = typeof instance.name === 'string' && instance.name.trim() ? `「${instance.name.trim()}」` : '';
   const presentation = {
-    name: `籠入りの${variety.name}${individualName}`,
+    name: `${auctionCagedCreatureName({ variety, mutation })}${individualName}`,
     category_label: '籠入りの生き物',
-    blurb: mutation ? `${variety.flavor}（${mutation.name}）` : variety.flavor
+    blurb: variety.flavor
   };
   return { band, presentation, art: auctionCreatureArt({ variety, mutation }), valueAnchor: catalog.price_bands[band].price_min, variety, mutation };
 }
@@ -875,9 +902,10 @@ export async function listConsignableItems({ save }) {
   const week = auctionWeekFromState(state);
   const slot = readAuctionSlotForWeek(state, week);
   if (!slot) throw statusError('no auction is open this week', 409, { errorCode: 'AUCTION_NOT_OPEN' });
+  const playSeed = readPlaySeed(state);
   const catalog = await loadAuctionCatalog({ root });
   const lotPreview = (source, presentation, art, band, valueAnchor) => {
-    const lot = buildConsignmentLot({ week, source, presentation, art, band, valueAnchor, bidders: slot.bidders, catalog });
+    const lot = buildConsignmentLot({ playSeed, week, source, presentation, art, band, valueAnchor, bidders: slot.bidders, catalog });
     return { band: lot.band, initial_price: lot.initial_price, min_increment: lot.min_increment };
   };
   const surface = await loadEquipmentSurface({ storage });
@@ -962,6 +990,7 @@ export async function submitConsignment({ save, source }) {
     const catalog = await loadAuctionCatalog({ root: save.root });
     const resolved = await resolveConsignmentAsset({ save, state, catalog, source });
     const consignment = buildConsignmentLot({
+      playSeed: readPlaySeed(state),
       week,
       source: resolved.source,
       presentation: resolved.presentation,
@@ -1026,9 +1055,10 @@ export async function streamConsignmentOpening({ save, config, priorUtterances, 
 // The 事前の呟き of the consigned lot: the same most-interested-客 selection over the persisted consignment budgets,
 // the prompt carrying the 委託品 line. No eligible 客 skips the LM and answers `skipped`.
 export async function resolveConsignmentMurmur({ save, authoringRoot, config, fetchImpl }) {
-  const { week, slot, consignment } = await loadConsignmentForStep({ save });
+  const { state, week, slot, consignment } = await loadConsignmentForStep({ save });
   const sourceKey = consignment.source.kind === 'item' ? consignment.source.item_id : consignment.source.instance_id;
   const speaker = selectAuctionMurmurBidder({
+    playSeed: readPlaySeed(state),
     week,
     saltKey: `auction-murmur:consignment:${consignment.source.kind}:${sourceKey}`,
     bidders: slot.bidders,

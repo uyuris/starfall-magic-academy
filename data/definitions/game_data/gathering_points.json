@@ -19,7 +19,7 @@
     {
       "item_id": "star_cradle_warm_egg",
       "name": "ほのかに温かい卵",
-      "description": "手の中でほのかに脈打つ卵。何かの気配が籠もっている。",
+      "description": "手の中でほのかに脈打つ卵。何かの気配が籠もっている。星の揺り籠の巣に置くと孵る。",
       "buy_price": 0,
       "sell_price": 0,
       "icon": "/canonical/star-cradle/item-icons/star_cradle_warm_egg.png"

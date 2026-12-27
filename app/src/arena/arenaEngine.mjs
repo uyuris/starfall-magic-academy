@@ -21,6 +21,7 @@ import { applyConsumableAttack, areaWhiffEvent, consumableHealAmount, consumable
 import { MP_RESERVE_MAX, MP_RESERVE_MIN } from '../mpReserve.mjs';
 import { consumeInventoryItems } from '../economy.mjs';
 import { arenaSpawnPositions, createArenaBoard } from './arenaBoard.mjs';
+import { observeDecidingBlow, observeFighterStrike } from './arenaObservedFacts.mjs';
 
 // Combat balance (HP ×3, healing ×2) is defined once in the shared combat core
 // (combatResolution: COMBAT_HP_MULTIPLIER / COMBAT_HEAL_MULTIPLIER, combatMaxHp, and the
@@ -141,6 +142,8 @@ function buildArenaActor(descriptor, team, spawn) {
     mp: stats.max_mp,
     max_mp: stats.max_mp,
     down: false,
+    // Attacks this fighter has landed over the whole match (the log keeps only its latest entries).
+    hits: 0,
     // Caster kiting re-close guard, mutated by the shared AI (null or {target_uid, score}).
     caster_reposition_baseline: null
   };
@@ -198,6 +201,9 @@ function assertArenaMatch(match) {
   if (match === null || typeof match !== 'object' || Array.isArray(match)) throw new Error('arena match must be an object');
   if (typeof match.status !== 'string') throw new Error('arena match status is required');
   if (!Array.isArray(match.actors) || match.actors.length === 0) throw new Error('arena match actors are required');
+  for (const actor of match.actors) {
+    if (!Number.isInteger(actor.hits) || actor.hits < 0) throw new Error(`arena match actor ${actor.actor_id} hits must be a non-negative integer: ${actor.hits}`);
+  }
   if (!match.board || !Number.isInteger(match.board.width) || !Number.isInteger(match.board.height) || !Array.isArray(match.board.tiles)) {
     throw new Error('arena match board is required');
   }
@@ -667,10 +673,17 @@ async function resolvePlayerAction({ root, match, actor, rng, action }) {
 
 // ----- turn resolution -----
 
+// Adds the resolved turn's landed attacks (melee, spell, or thrown consumable; one per fighter struck) to the fighter
+// who took the turn — every event of a turn is made by that fighter.
+function countTurnHits(match, actor) {
+  actor.hits += match.turn_events.filter((event) => (event.kind === 'melee' || event.kind === 'cast') && event.hit).length;
+}
+
 function resolveAiTurn(match, actorId) {
   const actor = actorById(match, actorId);
   match.turn_events = [];
   runActorAiTurn(arenaAiField(match, actor, turnRng(match, actor)), actor);
+  countTurnHits(match, actor);
   match.turn_index += 1;
   checkVictory(match);
   return [...match.turn_events];
@@ -684,6 +697,7 @@ async function resolvePlayerTurn({ root, match, actorId, action }) {
     // An invalid action (blocked, no target, no MP) does not pass a turn.
     return { acted: false, error: result.error, events: [...match.turn_events] };
   }
+  countTurnHits(match, actor);
   match.turn_index += 1;
   checkVictory(match);
   return { acted: true, events: [...match.turn_events] };
@@ -765,6 +779,22 @@ export function arenaMatchView(match, { consumables = null } = {}) {
   return view;
 }
 
+// ----- finished-match report -----
+
+function fighterReport(match, actor) {
+  return { actor_id: actor.actor_id, name: actor.name, hits: actor.hits, hp: actor.hp, max_hp: actor.max_hp, strike: observeFighterStrike(match, actor) };
+}
+
+// How a finished match was fought: the rounds it took, whether the once-per-match revive was spent, the blow that decided
+// it, and each side's fighters with the attacks they landed, the HP they ended on and the strike seen of them
+// (arenaObservedFacts). An undecided match throws.
+export function arenaMatchReport(match) {
+  assertArenaMatch(match);
+  if (match.status === 'active') throw new Error(`arena match ${match.match_id} is not finished`);
+  const side = (team) => match.actors.filter((actor) => actor.team === team).map((actor) => fighterReport(match, actor));
+  return { rounds: match.round, revive_used: match.revive_used, deciding_blow: observeDecidingBlow(match), team_a: side('a'), team_b: side('b') };
+}
+
 // ----- public step API -----
 
 // Advances a player-controlled match by one player action, resolving any AI turns that
@@ -805,8 +835,8 @@ export async function arenaStep({ root, match, action } = {}) {
   return { match, view: arenaMatchView(match, { consumables }), events };
 }
 
-// Resolves an all-AI match to completion, deterministically. Returns the winner, the number
-// of rounds reached, and the per-turn spectator replay (each entry is the view + that turn's
+// Resolves an all-AI match to completion, deterministically. Returns the winner, the finished
+// match's report, and the per-turn spectator replay (each entry is the view + that turn's
 // events). Same input → identical output. Fails fast if any actor is player-controlled.
 export async function runArenaMatchAuto({ root, seed, teamA, teamB } = {}) {
   const match = createArenaMatch({ seed, teamA, teamB });
@@ -823,5 +853,5 @@ export async function runArenaMatchAuto({ root, seed, teamA, teamB } = {}) {
     const events = resolveAiTurn(match, actorId);
     turns.push({ view: arenaMatchView(match), events });
   }
-  return { winner: match.winner, rounds: match.round, turns };
+  return { winner: match.winner, report: arenaMatchReport(match), turns };
 }

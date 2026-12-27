@@ -223,7 +223,7 @@ function validateWorkshopOutlook(outlook, label) {
 // other unexpected key is malformed as well.
 const WORKSHOP_REFORGE_WITHHELD_KEYS = Object.freeze(['reforged', 'quality_improved', 'target_quality', 'target_bonus_effects']);
 const WORKSHOP_REFORGE_TARGET_KEYS = Object.freeze([
-  'instance_id', 'name', 'flavor', 'kind', 'weapon_type', 'element', 'tier', 'target_tier', 'quality',
+  'instance_id', 'name', 'flavor', 'kind', 'weapon_type', 'element', 'tier', 'target_tier', 'target_recipe_id', 'quality',
   'base_effects', 'target_base_effects', 'bonus_effects', 'costs', 'affordable', 'outlook', 'equipped_by'
 ]);
 
@@ -245,10 +245,11 @@ function validateWorkshopEquippedBy(equippedBy, label) {
 }
 
 // Validate + normalize one reforge target row. Strict shape: weapons carry weapon_type and amulets do not, tier is
-// 1..3 and target_tier is exactly tier+1, quality is in the frozen set, the instance's current base / bonus effects
-// follow the instance-shape contract (empty allowed), the target base_effects are recipe-fixed (never empty), and
-// any withheld reforge-roll output or unknown key throws.
-export function validateWorkshopReforgeTarget(target) {
+// 1..3 and target_tier is exactly tier+1, target_recipe_id is one of the board's own recipes (`recipeIds`, the Set of
+// the validated recipes' ids — the row's 作りたい印 pins that recipe), quality is in the frozen set, the instance's
+// current base / bonus effects follow the instance-shape contract (empty allowed), the target base_effects are
+// recipe-fixed (never empty), and any withheld reforge-roll output or unknown key throws.
+export function validateWorkshopReforgeTarget(target, recipeIds) {
   if (!target || typeof target !== 'object' || Array.isArray(target)) {
     throw new Error(`workshop: malformed reforge target ${JSON.stringify(target)}`);
   }
@@ -274,6 +275,10 @@ export function validateWorkshopReforgeTarget(target) {
   if (targetTier !== tier + 1) {
     throw new Error(`workshop: reforge target ${JSON.stringify(instanceId)} target_tier ${targetTier} must be tier + 1 (tier ${tier})`);
   }
+  const targetRecipeId = assertWorkshopString(target.target_recipe_id, 'reforge_targets[].target_recipe_id');
+  if (!recipeIds.has(targetRecipeId)) {
+    throw new Error(`workshop: reforge target ${JSON.stringify(instanceId)} target_recipe_id is not one of the recipes: ${JSON.stringify(targetRecipeId)}`);
+  }
   const quality = assertOneOf(target.quality, WORKSHOP_EQUIPMENT_QUALITIES, 'reforge_targets[].quality');
   if (typeof target.affordable !== 'boolean') throw new Error(`workshop: reforge_targets[].affordable must be a boolean (got ${JSON.stringify(target.affordable)})`);
   const { items, money } = validateWorkshopCosts(target.costs, 'reforge_targets[].costs');
@@ -287,6 +292,7 @@ export function validateWorkshopReforgeTarget(target) {
     element,
     tier,
     target_tier: targetTier,
+    target_recipe_id: targetRecipeId,
     quality,
     base_effects: workshopEffectEntries(target.base_effects, 'reforge_targets[].base_effects', { allowEmpty: true }),
     target_base_effects: workshopEffectEntries(target.target_base_effects, 'reforge_targets[].target_base_effects'),
@@ -326,7 +332,8 @@ export function validateWorkshopArrivalPayload(payload) {
   }
   const postContentScreen = assertWorkshopString(payload.post_content_screen, 'post_content_screen');
   const normalized = recipes.map((recipe) => validateWorkshopRecipe(recipe));
-  const reforgeTargets = payload.reforge_targets.map((target) => validateWorkshopReforgeTarget(target));
+  const recipeIds = new Set(normalized.map((recipe) => recipe.recipe_id));
+  const reforgeTargets = payload.reforge_targets.map((target) => validateWorkshopReforgeTarget(target, recipeIds));
   const seenInstanceIds = new Set();
   for (const target of reforgeTargets) {
     if (seenInstanceIds.has(target.instance_id)) throw new Error(`workshop arrival: reforge_targets repeats instance_id ${JSON.stringify(target.instance_id)}`);

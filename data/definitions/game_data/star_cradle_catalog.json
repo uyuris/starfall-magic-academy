@@ -23,7 +23,7 @@
     {
       "item_id": "star_cradle_yuragi_bulb",
       "name": "ゆらぎの球根",
-      "description": "深い色を宿した、ずしりと重い球根。何が咲くか読めない。深色系の草花のいずれかが育つ。",
+      "description": "深い色を宿した、ずしりと重い球根。何が咲くか読めない。星の揺り籠の鉢に植えると、深色系の草花のいずれかが育つ。",
       "kind": "plant",
       "buy_price": 260,
       "sell_price": 0,
@@ -33,7 +33,7 @@
     {
       "item_id": "star_cradle_madara_egg",
       "name": "まだらの卵",
-      "description": "まだら模様の、そっと温かい卵。中の生き物は孵るまで分からない。小動物のいずれかが孵る。",
+      "description": "まだら模様の、そっと温かい卵。中の生き物は孵るまで分からない。星の揺り籠の巣に置くと、小動物のいずれかが孵る。",
       "kind": "creature",
       "buy_price": 320,
       "sell_price": 0,
@@ -43,7 +43,7 @@
     {
       "item_id": "star_cradle_warm_egg",
       "name": "ほのかに温かい卵",
-      "description": "手の中でほのかに脈打つ卵。何かの気配が籠もっている。気配系の生き物のいずれかが孵る。",
+      "description": "手の中でほのかに脈打つ卵。何かの気配が籠もっている。星の揺り籠の巣に置くと、気配系の生き物のいずれかが孵る。",
       "kind": "creature",
       "buy_price": 0,
       "sell_price": 0,

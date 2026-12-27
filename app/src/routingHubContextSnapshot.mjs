@@ -1,10 +1,23 @@
-import { ensureSelectableCharacterStorage } from './characterCatalog.mjs';
+import { ensureSelectableCharacterStorage, isSelectableCharacterId, selectableCharacterPromptProfile } from './characterCatalog.mjs';
+import { ensureCreatureStorage, isCreatureId } from './creatureCatalog.mjs';
 import { isHomunculusIdFormat } from './companionRoster.mjs';
 import { resolveActiveHomunculusActor } from './buddyResolution.mjs';
-import { latestAppliedRoutingWeekProgression, readReturnedPreEntryVisitOfThisWeek } from './graduationEnding.mjs';
+import { atelierChildLabel, readAtelierChildProfile } from './homunculusSurface.mjs';
+import {
+  GRADUATION_ENDING_WEEK,
+  latestAppliedRoutingWeekProgression,
+  readReturnedPreEntryVisitOfThisWeek,
+  resolveAcademyWeekNumber
+} from './graduationEnding.mjs';
+import { loadWeeklyMaterialOffer } from './economy.mjs';
+import { readPlaySeed } from './playSeed.mjs';
+import { MONEY_COST_BY_TIER } from './equipmentCraft.mjs';
+import { loadAuctionCatalog } from './routingAuction.mjs';
+import { loadErrandTypeCatalog } from './routingErrands.mjs';
+import { academyMapPlaceOfLocation } from './routingDestinations.mjs';
 import { loadAlchemyDefinitions } from './alchemyDefinitions.mjs';
 import { loadStudyCircleDefinitions } from './studyCircleDefinitions.mjs';
-import { STUDY_CIRCLE_WEEKLY_OFFER_COUNT } from './routingStudyCircle.mjs';
+import { STUDY_CIRCLE_WEEKLY_OFFER_COUNT, loadStudyCircleTypeCatalog } from './routingStudyCircle.mjs';
 import { ARENA_BRACKET_UNIT_COUNT } from './arena/arenaTournament.mjs';
 import { normalizeRoutingHubContext, readUnconsumedRoutingConversationPointer } from './routingMetaContext.mjs';
 import { readRoutingContentResult, requireRoutingContentWeek } from './routingContentResult.mjs';
@@ -14,6 +27,12 @@ import { unlockedGatedDestinationIdsForParameters } from './homunculusUnlock.mjs
 import { createStorageApi } from './storage.mjs';
 
 const PLAYER_PARAMETERS_PATH = 'game_data/runtime/player_parameters.json';
+const PLAYER_INVENTORY_PATH = 'game_data/player_inventory.json';
+// The length a partner's facts line stays within: whole sentences of the way of speaking are added up to it, and the
+// first one always stands.
+const PARTNER_FACTS_TARGET_LENGTH = 120;
+const TEACHER_SCHOOL_YEAR = '教師';
+const GENDERED_NOUNS = { female: '女性', male: '男性' };
 
 function storageFor(root) {
   return createStorageApi({ root });
@@ -38,7 +57,68 @@ async function selectableCharacterSummary({ root, authoringRoot, characterId }) 
   };
 }
 
-async function buildRecentConversationContext({ storage, state }) {
+// Who an academy person is on sight. A teacher's club names no post, so the post is their identity; a student's
+// identity can tell an upbringing or a secret, so a student's post is the club alone.
+function selectableCharacterStanding(profile) {
+  const schoolYear = requireNonEmptyString(profile.school_year, `${profile.character_id} school_year`);
+  const noun = GENDERED_NOUNS[profile.gender];
+  const person = noun
+    ? `${schoolYear}の${noun}。`
+    : `${schoolYear}。男女のどちらとも決めつけず、彼とも彼女とも言わずに名前で呼ぶ。`;
+  const post = schoolYear === TEACHER_SCHOOL_YEAR ? requiredPost(profile) : `所属・役目: ${requiredPost(profile)}`;
+  return `${person}${post}。`;
+}
+
+function requiredPost(profile) {
+  const key = profile.school_year === TEACHER_SCHOOL_YEAR ? 'identity' : 'club';
+  return requireNonEmptyString(profile[key], `${profile.character_id} ${key}`);
+}
+
+// The same standing as one noun phrase, year and post, for a record that keeps who a person was (the arena's last match).
+export function selectableCharacterPost(profile) {
+  const schoolYear = requireNonEmptyString(profile.school_year, `${profile.character_id} school_year`);
+  return `${schoolYear}・${requiredPost(profile)}`;
+}
+
+function withSpeakingManner(standing, speakingBasis, targetLength = PARTNER_FACTS_TARGET_LENGTH) {
+  const sentences = String(speakingBasis ?? '').replace(/\s+/g, '').match(/[^。]+。?/g) ?? [];
+  if (sentences.length === 0) return standing;
+  let line = `${standing}話し方: ${sentences[0]}`;
+  for (const sentence of sentences.slice(1)) {
+    if (line.length + sentence.length > targetLength) break;
+    line += sentence;
+  }
+  return line;
+}
+
+// What meeting the partner once tells, as one line: year or post, gender, club and way of speaking. The rest of the
+// profile (prompt_description) holds what the partner may not have told, so it never crosses into the hub.
+export async function buildPartnerFacts({ root, authoringRoot = root, storage, characterId }) {
+  if (isSelectableCharacterId(characterId)) {
+    const profile = await selectableCharacterPromptProfile({ root, authoringRoot, characterId });
+    return withSpeakingManner(selectableCharacterStanding(profile), profile.speaking_basis);
+  }
+  if (isCreatureId(characterId)) {
+    const { profile } = await ensureCreatureStorage({ root, authoringRoot, creatureId: characterId });
+    const kindLabel = requireNonEmptyString(profile.kind_label, `${characterId} kind_label`);
+    const habitat = requireNonEmptyString(profile.habitat, `${characterId} habitat`);
+    return withSpeakingManner(`山林に棲む${kindLabel}。居場所は${habitat}。`, profile.speaking_basis);
+  }
+  if (isHomunculusIdFormat(characterId)) {
+    const profile = await readAtelierChildProfile({ storage, homunculusId: characterId });
+    return withSpeakingManner(`錬成室の${atelierChildLabel(profile, characterId)}。`, profile.speaking_basis);
+  }
+  throw new Error(`recent conversation partner is of no known kind: ${characterId}`);
+}
+
+// The same line for an academy person who is only named in someone else's conversation. Their way of speaking stops at
+// its first sentence: told at length, it leads the model to make up shared memories of them.
+export function buildNamedCharacterFacts(profile) {
+  return withSpeakingManner(selectableCharacterStanding(profile), profile.speaking_basis, 0);
+}
+
+async function buildRecentConversationContext({ root, authoringRoot, storage, state }) {
+  const partnerFacts = (characterId) => buildPartnerFacts({ root, authoringRoot, storage, characterId });
   const pointer = readUnconsumedRoutingConversationPointer(state);
   if (pointer === null) {
     return {
@@ -46,6 +126,7 @@ async function buildRecentConversationContext({ storage, state }) {
       conversation_id: null,
       character_id: null,
       character_name: null,
+      character_facts: null,
       memory_text: null
     };
   }
@@ -97,10 +178,11 @@ async function buildRecentConversationContext({ storage, state }) {
     return {
       kind: 'lounge_conversation',
       conversation_id: pointer.conversation_id,
-      participants: pointer.participants.map((participant) => ({
+      participants: await Promise.all(pointer.participants.map(async (participant) => ({
         character_id: participant.character_id,
-        character_name: participant.character_name
-      })),
+        character_name: participant.character_name,
+        character_facts: await partnerFacts(participant.character_id)
+      }))),
       memories
     };
   }
@@ -123,6 +205,7 @@ async function buildRecentConversationContext({ storage, state }) {
       conversation_id: pointer.conversation_id,
       character_id: participant.character_id,
       character_name: participant.character_name,
+      character_facts: await partnerFacts(participant.character_id),
       memory_text: null
     };
   }
@@ -135,6 +218,7 @@ async function buildRecentConversationContext({ storage, state }) {
     conversation_id: pointer.conversation_id,
     character_id: participant.character_id,
     character_name: participant.character_name,
+    character_facts: await partnerFacts(participant.character_id),
     memory_text: memoryText
   };
 }
@@ -188,7 +272,7 @@ function buildPreEntryVisitContext(state) {
 
 // The content result is the latest outing only while no returned visit stands after it: the hub that sent the
 // player out to that visit already handed the result over, so it is not handed over again.
-async function buildContentResultContext({ root, authoringRoot, state, preEntryVisitContext }) {
+async function buildContentResultContext({ root, authoringRoot, storage, state, preEntryVisitContext }) {
   if (preEntryVisitContext !== null) return null;
   const record = readRoutingContentResult(state);
   if (!record) return null;
@@ -205,7 +289,10 @@ async function buildContentResultContext({ root, authoringRoot, state, preEntryV
   const companion = companionCharacterId
     ? await resolveBuddySummary({ root, authoringRoot, buddyId: companionCharacterId })
     : null;
-  return { record, companion };
+  if (record.kind !== 'homunculus') return { record, companion };
+  const homunculusId = record.detail.homunculus_id;
+  const childLabel = atelierChildLabel(await readAtelierChildProfile({ storage, homunculusId }), homunculusId);
+  return { record, companion, atelier_child_label: childLabel };
 }
 
 // The gated-destination unlocks for this hub context, derived from the save's live player parameters. An
@@ -259,8 +346,65 @@ async function buildStarCradleContext({ storage, state }) {
     })),
     caged: view.caged.map((instance) => ({
       name: instance.name,
-      variety_name: instance.variety.name
+      variety_name: instance.variety.name,
+      mutation_name: instance.mutation ? instance.mutation.name : null
     }))
+  };
+}
+
+async function readPlayerMoney({ storage }) {
+  const inventory = await storage.readJson(PLAYER_INVENTORY_PATH);
+  return inventory.money;
+}
+
+function rangeOf(values) {
+  return { min: Math.min(...values), max: Math.max(...values) };
+}
+
+// The week's magic materials and the price ranges of the destinations money matters to. The hub stands before the
+// week's action, and the gathering points and the shop read elapsed_weeks after the dispatch advanced it, so the week
+// they will offer is the displayed academy week. In the graduation week the hub sends the player to no destination,
+// so both are null.
+async function buildWeeklyEconomyContext({ root, state }) {
+  const weekNumber = resolveAcademyWeekNumber(state, { context: 'pre_action' });
+  if (weekNumber >= GRADUATION_ENDING_WEEK) return { weekly_material_context: null, price_context: null };
+  const [offer, auctionCatalog, errandCatalog, studyCircleCatalog, alchemyDefinitions] = await Promise.all([
+    loadWeeklyMaterialOffer({ root, playSeed: readPlaySeed(state), elapsedWeeks: weekNumber }),
+    loadAuctionCatalog({ root }),
+    loadErrandTypeCatalog({ root }),
+    loadStudyCircleTypeCatalog({ root }),
+    loadAlchemyDefinitions({ root })
+  ]);
+  const auctionBands = Object.values(auctionCatalog.price_bands);
+  const errandBandLimits = (stages) => rangeOf(stages.flatMap((bands) => (
+    Object.values(bands).flatMap((band) => [band.min, band.max])
+  )));
+  return {
+    weekly_material_context: {
+      gathering: offer.gathering.map((entry) => {
+        const place = academyMapPlaceOfLocation(entry.location_id);
+        return {
+          region_name: place.region_label,
+          location_name: place.display_name,
+          point_name: entry.point_name,
+          material_name: entry.material.name
+        };
+      }),
+      absent_gathering_material_names: offer.absent_gathering_materials.map((material) => material.name),
+      shop: offer.shop.map((item) => ({ material_name: item.name, tier: item.tier, buy_price: item.buy_price }))
+    },
+    price_context: {
+      auction_initial_price: rangeOf(auctionBands.flatMap((band) => [band.price_min, band.price_max])),
+      auction_min_increment: rangeOf(auctionBands.map((band) => band.min_increment)),
+      errand_reward: errandBandLimits(Object.values(errandCatalog.reward_bands)),
+      errand_early_reward: errandBandLimits([errandCatalog.reward_bands.early]),
+      study_circle_early_reward: studyCircleCatalog.reward_money_bands.early,
+      study_circle_middle_reward: studyCircleCatalog.reward_money_bands.middle,
+      study_circle_late_reward: studyCircleCatalog.reward_money_bands.late,
+      shop_fixed_price: rangeOf(offer.fixed_shop_items.map((item) => item.buy_price)),
+      workshop_cost: rangeOf(Object.values(MONEY_COST_BY_TIER)),
+      alchemy_cost: rangeOf(alchemyDefinitions.recipes.map((recipe) => recipe.money_cost))
+    }
   };
 }
 
@@ -277,13 +421,15 @@ export async function buildRoutingHubContextSnapshot({
   return normalizeRoutingHubContext({
     persona_variant: personaVariant,
     unlocked_gated_destination_ids: await buildUnlockedGatedDestinationIds({ storage }),
-    recent_conversation_context: await buildRecentConversationContext({ storage, state }),
+    recent_conversation_context: await buildRecentConversationContext({ root, authoringRoot, storage, state }),
     relationship_context: await buildRelationshipContext({ root, authoringRoot, state }),
     alchemy_context: await buildAlchemyContext({ root }),
     study_circle_context: await buildStudyCircleContext({ root }),
     arena_context: { bracket_size: ARENA_BRACKET_UNIT_COUNT },
     star_cradle_context: await buildStarCradleContext({ storage, state }),
+    player_money: await readPlayerMoney({ storage }),
+    ...(await buildWeeklyEconomyContext({ root, state })),
     pre_entry_visit_context: preEntryVisitContext,
-    content_result_context: await buildContentResultContext({ root, authoringRoot, state, preEntryVisitContext })
+    content_result_context: await buildContentResultContext({ root, authoringRoot, storage, state, preEntryVisitContext })
   });
 }

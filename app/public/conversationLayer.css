@@ -2,10 +2,10 @@
    （学園マップから相手を選んで入る会話 field・依頼 errand・研究会 study-circle・ホムンクルス atelier・出来事 event）を立てた会話の間だけ
    適用される。どの種類も同じ一つの形で、違うのは地の絵と場所の名だけ（どちらも conversationLayer.js が置く）。印の無い会話（卒業）は製品の
    見た目のまま。
-   - 地はいまの会話の舞台の絵（学園の会話・出来事は舞台の background_url、依頼・研究会・ホムンクルスは種類ごとの stage.jpg）を全画面
+   - 地はいまの会話の舞台の絵（学園の会話・出来事・依頼・研究会は舞台の background_url、ホムンクルスは錬成室の stage.jpg）を全画面
      cover で敷く（絵の URL は conversationLayer.js が --cl-stage-art に置く）。絵はぼかさない。絵を囲む額・中身の箱・「あなた」の札・角の飾り・宙に浮く飾りはやめる。
    - 場所と言葉が主役。相手は左下の隅、左の印の列のすぐ右に一人だけ立つ。胸の上の切れ目は画面の下の縁に沈め、肩の端は下の暗がりへ
-     溶かす（宙に浮いた頭にしない）。顔の絵の地は描くときに抜き、舞台の光を薄く乗せる（conversationLayer.js の matteFace・
+     溶かす（宙に浮いた頭にしない）。顔の絵の地は描くときに抜き、舞台の光を薄く乗せる（conversationLayer.js の mattedFace・
      litFace）。返事が届くたびにその言葉の表情へ透明度で溶け替える。名は人の足もとに小さく置く（言葉と一緒に流れない）。
      顔の絵は寄せずに絵全体を顔の枠に描き（絵の下の縁が画面の下の縁）、大きさ --cl-face は画面の高さに合わせる（1440x900 で
      320px）。400px で止める。
@@ -159,7 +159,7 @@
   background-size: var(--place-art-size);
   background-position: var(--place-art-position);
   background-color: var(--cl-night-0);
-  /* 会話の途中で場所が移ると、前の場所の絵から新しい場所の絵へ溶け替わる（人の表情の移りと同じ長さ）。 */
+  /* 会話の途中で場所が移るときと、札の部屋から別の舞台の会話に着いたときに、前の場所の絵から新しい場所の絵へ溶け替わる（人の表情が替わるのと同じ長さ）。 */
   transition: background-image var(--cl-stage-fade) var(--cl-ease);
 }
 

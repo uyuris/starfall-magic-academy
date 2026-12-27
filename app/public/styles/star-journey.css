@@ -319,10 +319,11 @@
   margin-bottom: 34px;
 }
 
-/* 卒業の相手とバディ: 顔の後ろの後光（::after）と、光る下の線。相手は金、バディは星明かり。 */
+/* 卒業の相手とバディ: 顔の後ろの後光（::after）と、光る下の線。相手は金、バディは星明かり。顔と後光は札の上に置き、言葉が
+   長くても動かない（後光の中心は顔の中心）。顔より低い言葉は顔の高さの中央に置く。 */
 .star-journey-bond {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 26px;
   padding: 18px 8px 24px 12px;
   background-image: var(--star-journey-rule-lit);
@@ -335,8 +336,8 @@
 .star-journey-bond::after {
   content: '';
   position: absolute;
-  left: -30px;
-  top: calc(50% - 93px);
+  left: -29px;
+  top: -23px;
   z-index: -1;
   width: 180px;
   height: 180px;
@@ -363,6 +364,7 @@
 
 .star-journey-bond-words {
   display: grid;
+  align-self: center;
   gap: 6px;
   min-width: 0;
 }
@@ -489,6 +491,16 @@
   letter-spacing: 0.06em;
   opacity: 0.88;
   overflow-wrap: anywhere;
+}
+
+/* 卒業の相手の別れ際の言葉: 栞の一言と同じ字で全文を置き、段の間を空ける。 */
+.star-journey-bond-last-words {
+  display: grid;
+  gap: 8px;
+}
+
+.star-journey-bond-last-words-line {
+  margin: 0;
 }
 
 /* 栞: 一言ごとに、頭に星明かりの小さな星の印（::after）と、その後ろに滲む星明かり。下の線は星明かりに光る。 */

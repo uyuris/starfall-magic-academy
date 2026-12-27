@@ -6,6 +6,7 @@ import { loadWorldSettings, updatePlayerParameters } from './worldSettings.mjs';
 import { loadAlchemyDefinitions } from './alchemyDefinitions.mjs';
 import { MATERIAL_ELEMENTS, MATERIAL_TIERS, loadDungeonMaterialDefinitions, materialItemId } from './dungeonMaterialCatalog.mjs';
 import {
+  WEEKLY_GATHERING_MATERIAL_TIER,
   WEEKLY_GATHERING_SLOT_COUNT,
   WEEKLY_SHOP_SLOT_TIERS,
   weeklyGatheringMaterialIds,
@@ -13,7 +14,8 @@ import {
 } from './weeklyMaterialRotation.mjs';
 import { loadAuctionInventoryItems } from './routingAuction.mjs';
 import { loadSelfBoostDefinitions } from './auctionEffectItems.mjs';
-import { resolveWeeklyBargainPool, selectWeeklyBargain, slotSeedIdentity } from './weeklyShopBargain.mjs';
+import { readPlaySeed } from './playSeed.mjs';
+import { resolveWeeklyBargainPool, selectWeeklyBargain } from './weeklyShopBargain.mjs';
 
 const inventoryPath = 'game_data/player_inventory.json';
 const catalogPath = 'game_data/shop_catalog.json';
@@ -252,9 +254,9 @@ function normalizeGatheringDefinitions(rawDefinitions, dungeonMaterials) {
 // Resolves every point's material for the given week: a weekly slot becomes that week's
 // material_<element>_t1, carried with its dungeon_materials.json definition. The returned material
 // lookup covers exactly the materials the week's points supply.
-function resolveGatheringWeek(definitions, elapsedWeeks) {
+function resolveGatheringWeek(definitions, { playSeed, elapsedWeeks }) {
   const weeklyIds = definitions.points.some((point) => point.material.weekly_material_slot !== undefined)
-    ? weeklyGatheringMaterialIds(elapsedWeeks)
+    ? weeklyGatheringMaterialIds({ playSeed, elapsedWeeks })
     : [];
   const fixedMaterialById = new Map(definitions.materials.map((material) => [material.item_id, material]));
   const materialById = new Map();
@@ -388,9 +390,13 @@ function applyRewardGrants(inventory, rewards) {
   return nextInventory;
 }
 
-async function loadElapsedWeeks(root) {
-  const state = await readJson(root, runtimeStatePath);
-  return state.elapsed_weeks;
+// What the week's draws are made from: the save's play seed and its academy week.
+function weekDrawInputs(state) {
+  return { playSeed: readPlaySeed(state), elapsedWeeks: state.elapsed_weeks };
+}
+
+async function loadWeekDrawInputs(root) {
+  return weekDrawInputs(await readJson(root, runtimeStatePath));
 }
 
 // The week the save last bought its weekly bargain: absent / null means never; otherwise a non-negative
@@ -449,10 +455,10 @@ async function loadShopDefinitions({ root }) {
 // The week's shelf: the fixed items followed by one dungeon material per weekly slot, carried with its
 // dungeon_materials.json name / description / sell_price / icon / element / tier and the slot's buy
 // price. A buy price at or under the material's sell price would be a resale profit and is fail-fast.
-function weeklyShelf({ definitions, dungeonMaterials, elapsedWeeks }) {
+function weeklyShelf({ definitions, dungeonMaterials, playSeed, elapsedWeeks }) {
   const slots = normalizeWeeklyMaterialSlots(definitions.weekly_material_slots);
   const materialById = new Map(dungeonMaterials.map((material) => [material.item_id, material]));
-  const weeklyItems = weeklyShopMaterialIds(elapsedWeeks).map((itemId, index) => {
+  const weeklyItems = weeklyShopMaterialIds({ playSeed, elapsedWeeks }).map((itemId, index) => {
     const material = materialById.get(itemId);
     if (!material) throw new Error(`unknown_weekly_shop_material: ${itemId}`);
     if (slots[index].buy_price <= material.sell_price) {
@@ -467,12 +473,12 @@ function weeklyShelf({ definitions, dungeonMaterials, elapsedWeeks }) {
 }
 
 async function loadShopShelf({ root }) {
-  const [definitions, dungeonMaterials, elapsedWeeks] = await Promise.all([
+  const [definitions, dungeonMaterials, weekDraw] = await Promise.all([
     loadShopDefinitions({ root }),
     loadDungeonMaterialDefinitions({ root }),
-    loadElapsedWeeks(root)
+    loadWeekDrawInputs(root)
   ]);
-  return weeklyShelf({ definitions, dungeonMaterials, elapsedWeeks });
+  return weeklyShelf({ definitions, dungeonMaterials, ...weekDraw });
 }
 
 // The week's 今週の掘り出し物 for this save, resolved against the authored catalogs, plus the runtime
@@ -483,7 +489,7 @@ async function loadWeeklyBargain({ root, definitions, dungeonMaterials, state })
     loadAlchemyItems({ root }),
     readJson(root, gatheringDefinitionsPath)
   ]);
-  const elapsedWeeks = state.elapsed_weeks;
+  const { playSeed, elapsedWeeks } = weekDrawInputs(state);
   const purchasedWeek = weeklyBargainPurchasedWeek(state, elapsedWeeks);
   const pool = resolveWeeklyBargainPool({
     shopItems: definitions.items,
@@ -491,7 +497,7 @@ async function loadWeeklyBargain({ root, definitions, dungeonMaterials, state })
     alchemyItems,
     gatheringMaterials: normalizeGatheringDefinitions(rawGatheringDefinitions, dungeonMaterials).materials
   });
-  const bargain = selectWeeklyBargain({ pool, slotIdentity: slotSeedIdentity(storageApiFor(root)), elapsedWeeks });
+  const bargain = selectWeeklyBargain({ pool, playSeed, elapsedWeeks });
   return { ...bargain, sold_out: purchasedWeek === elapsedWeeks, week: elapsedWeeks };
 }
 
@@ -502,7 +508,7 @@ export async function loadShopCatalog({ root }) {
     loadDungeonMaterialDefinitions({ root }),
     readJson(root, runtimeStatePath)
   ]);
-  const shelf = weeklyShelf({ definitions, dungeonMaterials, elapsedWeeks: state.elapsed_weeks });
+  const shelf = weeklyShelf({ definitions, dungeonMaterials, ...weekDrawInputs(state) });
   const weeklyBargain = await loadWeeklyBargain({ root, definitions, dungeonMaterials, state });
   return { ...shelf, weekly_bargain: weeklyBargain };
 }
@@ -515,12 +521,42 @@ export async function loadGatheringDefinitions({ root }) {
   return loadGatheringDefinitionsWith({ root, dungeonMaterials: await loadDungeonMaterialDefinitions({ root }) });
 }
 
-async function loadGatheringWeek({ root }) {
-  const [definitions, elapsedWeeks] = await Promise.all([
-    loadGatheringDefinitions({ root }),
-    loadElapsedWeeks(root)
+// The magic materials one academy week of the save (its playSeed) offers, for a reader that stands outside that
+// week's map: the gathering points a rotation slot supplies (each with its material), the materials of the gathering tier no point supplies
+// that week, and the shop's weekly material slots with their buy prices. fixed_shop_items is the week-independent
+// shelf beside those slots.
+export async function loadWeeklyMaterialOffer({ root, playSeed, elapsedWeeks }) {
+  const [shopDefinitions, dungeonMaterials] = await Promise.all([
+    loadShopDefinitions({ root }),
+    loadDungeonMaterialDefinitions({ root })
   ]);
-  return { definitions, week: resolveGatheringWeek(definitions, elapsedWeeks) };
+  const gatheringDefinitions = await loadGatheringDefinitionsWith({ root, dungeonMaterials });
+  const { points, materialById } = resolveGatheringWeek(gatheringDefinitions, { playSeed, elapsedWeeks });
+  const gathering = points
+    .filter((point) => dungeonMaterialItemIds.has(point.material.item_id))
+    .map((point) => ({
+      location_id: point.location_id,
+      point_name: point.display_name,
+      material: materialById.get(point.material.item_id)
+    }));
+  const gatheredIds = new Set(gathering.map((entry) => entry.material.item_id));
+  return {
+    gathering,
+    absent_gathering_materials: dungeonMaterials.filter((material) => (
+      material.tier === WEEKLY_GATHERING_MATERIAL_TIER && !gatheredIds.has(material.item_id)
+    )),
+    shop: weeklyShelf({ definitions: shopDefinitions, dungeonMaterials, playSeed, elapsedWeeks }).items
+      .filter((item) => dungeonMaterialItemIds.has(item.item_id)),
+    fixed_shop_items: shopDefinitions.items
+  };
+}
+
+async function loadGatheringWeek({ root }) {
+  const [definitions, weekDraw] = await Promise.all([
+    loadGatheringDefinitions({ root }),
+    loadWeekDrawInputs(root)
+  ]);
+  return { definitions, week: resolveGatheringWeek(definitions, weekDraw) };
 }
 
 export async function loadGathering({ root }) {
@@ -623,6 +659,21 @@ export async function loadInventory({ root }) {
     loadFullExtraItemDefinitions({ root })
   ]);
   return decorateInventory(normalizeInventory(rawInventory), catalog, extraItems);
+}
+
+// The owned items the player can part with in the words of a conversation, as [{ item_id, name, quantity }]: everything in
+// the bag that has a definition, but for the unsellable one-of-a-kind items.
+export async function loadHandoverCandidates({ root, storage = createStorageApi({ root }) }) {
+  const [rawInventory, catalog, extraItems] = await Promise.all([
+    readJsonIfExists(storage, inventoryPath, fallbackInventory),
+    loadShopDefinitions({ root }),
+    loadFullExtraItemDefinitions({ root })
+  ]);
+  const itemDefinitions = sellableItemDefinitions(catalog, extraItems);
+  return normalizeInventory(rawInventory).items.flatMap(({ item_id, quantity }) => {
+    const definition = itemDefinitions.find((item) => item.item_id === item_id);
+    return definition && definition.unsellable !== true ? [{ item_id, name: definition.name, quantity }] : [];
+  });
 }
 
 // ----- inventory writes -----
@@ -777,8 +828,8 @@ export async function sellShopItem({ root, storage = createStorageApi({ root }),
 // fails, so the inventory write and the side write are never partially applied. Equipment
 // craft uses this to bundle material spend + surface append; equipment sale uses moneyReward
 // to bundle the sale credit + surface removal. moneyReward defaults to 0, so a pure consume
-// caller is unaffected.
-export async function consumeInventoryItems({ root, storage = createStorageApi({ root }), itemCosts, moneyCost, moneyReward = 0, rewards, beforeWrite = null, rollbackBeforeWrite = null }) {
+// caller is unaffected. appliedConversationId puts a conversation on the money-delta ledger in the same inventory write.
+export async function consumeInventoryItems({ root, storage = createStorageApi({ root }), itemCosts, moneyCost, moneyReward = 0, rewards, appliedConversationId = null, beforeWrite = null, rollbackBeforeWrite = null }) {
   if (!root) throw new Error('root is required');
   if (beforeWrite !== null && typeof beforeWrite !== 'function') throw new Error('beforeWrite must be a function');
   if (rollbackBeforeWrite !== null && typeof rollbackBeforeWrite !== 'function') throw new Error('rollbackBeforeWrite must be a function');
@@ -806,6 +857,12 @@ export async function consumeInventoryItems({ root, storage = createStorageApi({
   }
   for (const grant of grants) {
     nextInventory = setItemQuantity(nextInventory, grant.item_id, itemQuantity(nextInventory, grant.item_id) + grant.quantity);
+  }
+  if (appliedConversationId !== null) {
+    nextInventory = {
+      ...nextInventory,
+      applied_money_delta_conversation_ids: [...inventory.applied_money_delta_conversation_ids, requiredString(appliedConversationId, 'applied_conversation_id')].sort()
+    };
   }
   const changed = JSON.stringify(nextInventory) !== JSON.stringify(inventory);
   let beforeWriteResult = null;
@@ -960,7 +1017,10 @@ export async function useInventoryItem({ root, storage = createStorageApi({ root
   throw new Error(known ? 'item_is_not_usable' : 'unknown_inventory_item');
 }
 
-export async function applyPlayerMoneyDelta({ root, storage = createStorageApi({ root }), conversationId = null, delta }) {
+// Applies what a conversation moved, once per conversation id: the money delta, and the items the player handed over
+// (handedOver: [{ item_id, quantity }], each taken up to the quantity owned now). The money, the items and the ledger entry
+// are one inventory write. handed_over_items is what left the bag, with what the client draws an item from.
+export async function applyPlayerMoneyDelta({ root, storage = createStorageApi({ root }), conversationId = null, delta, handedOver = [] }) {
   const [catalog, rawInventory] = await Promise.all([
     loadShopDefinitions({ root }),
     readJsonIfExists(storage, inventoryPath, fallbackInventory)
@@ -974,7 +1034,33 @@ export async function applyPlayerMoneyDelta({ root, storage = createStorageApi({
       delta: amount,
       after_money: inventory.money,
       already_applied: true,
+      handed_over_items: [],
       inventory: decorateInventory(inventory, catalog)
+    };
+  }
+  const itemCosts = handedOver
+    .map(({ item_id, quantity }) => ({ item_id, quantity: Math.min(quantity, itemQuantity(inventory, item_id)) }))
+    .filter(({ quantity }) => quantity > 0);
+  if (itemCosts.length > 0) {
+    const applied = await consumeInventoryItems({
+      root,
+      storage,
+      itemCosts,
+      moneyCost: Math.min(Math.max(0, -amount), inventory.money),
+      moneyReward: Math.max(0, amount),
+      rewards: [],
+      appliedConversationId: normalizedConversationId
+    });
+    return {
+      before_money: inventory.money,
+      delta: amount,
+      after_money: applied.inventory.money,
+      already_applied: false,
+      handed_over_items: applied.item_costs.map(({ item_id, quantity }) => {
+        const { name, icon, stat_effect } = applied.before_inventory.items.find((item) => item.item_id === item_id);
+        return { item_id, name, quantity, ...(icon ? { icon } : {}), ...(stat_effect ? { stat_effect } : {}) };
+      }),
+      inventory: applied.inventory
     };
   }
   const nextAppliedIds = normalizedConversationId
@@ -991,6 +1077,7 @@ export async function applyPlayerMoneyDelta({ root, storage = createStorageApi({
     delta: amount,
     after_money: next.money,
     already_applied: false,
+    handed_over_items: [],
     inventory: decorateInventory(next, catalog)
   };
 }

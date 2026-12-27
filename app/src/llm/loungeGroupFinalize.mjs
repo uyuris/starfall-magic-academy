@@ -34,7 +34,9 @@ import path from 'node:path';
 
 import { captureSave } from '../server/conversationTurnExclusion.mjs';
 import { runIndependentBundle } from './llmConcurrency.mjs';
+import { continuityFactsRule, continuityPlainWordingRule } from './lmStudioClient.mjs';
 import { resolveDialogueActor } from './dialogueActor.mjs';
+import { carrySpeechSamples, speechSamplesPath } from './speechSamples.mjs';
 import { validateConversationRecordUpdates } from './validator.mjs';
 import { applyCharacterAffinityDelta, parseAffinityDeltaAnswer } from '../affinityState.mjs';
 import { runOutsideRoutingReadScope, trackFinalization } from '../routingFinalizeQueue.mjs';
@@ -164,7 +166,7 @@ function buildLoungeMemoryUpdatePrompt({ record, participant, workRecordId }) {
     record,
     participant,
     workRecordId,
-    finalInstruction: `memory_recordの本文だけを平文で出力する。memory_recordの責務は、${participant.character_name}の主人公との関係性変化と、その変化がどの経験・会話から生じたかを残すこと。textは最大5文。可能な限り具体的な情報を盛り込み、誰が何を言った・したか、どの場面や対象から変化が生じたかを省略しすぎない。${loungeContinuitySubjectRule(record, participant)}`
+    finalInstruction: `memory_recordの本文だけを平文で出力する。memory_recordの責務は、${participant.character_name}の主人公との関係性変化と、その変化がどの経験・会話から生じたかを残すこと。textは最大5文。可能な限り具体的な情報を盛り込み、誰が何を言った・したか、どの場面や対象から変化が生じたかを省略しすぎない。${continuityFactsRule}${continuityPlainWordingRule}${loungeContinuitySubjectRule(record, participant)}`
   });
 }
 
@@ -182,7 +184,7 @@ function buildLoungeSkillUpdatePrompt({ record, participant, workRecordId }) {
     record,
     participant,
     workRecordId,
-    finalInstruction: `skill_recordのタイトルと本文を平文で出力する。出力形式は必ず「タイトル: ...」改行「本文: ...」だけにする。責務は、${participant.character_name}自身の変化と、その変化がどの経験・会話から生じたかを残すこと。descriptionは必ず1文。${loungeContinuitySubjectRule(record, participant)}`
+    finalInstruction: `skill_recordのタイトルと本文を平文で出力する。出力形式は必ず「タイトル: ...」改行「本文: ...」だけにする。責務は、${participant.character_name}自身の変化と、その変化がどの経験・会話から生じたかを残すこと。descriptionは必ず1文。${continuityPlainWordingRule}${loungeContinuitySubjectRule(record, participant)}`
   });
 }
 
@@ -191,7 +193,7 @@ function buildLoungeWorkRecordUpdatePrompt({ record, participant, workRecordId }
     record,
     participant,
     workRecordId,
-    finalInstruction: `work_recordのタイトルと本文を平文で出力する。出力形式は必ず「タイトル: ...」改行「本文: ...」だけにする。work_recordの責務は、この談話で${participant.character_name}を中心に行われたやり取りを、タイトルと最大20文の本文として残すこと。タイトルは1行。summaryは最大20文。誰が何を言った・したか、どの場面・対象・判断・変化があったかを省略しない。${loungeContinuitySubjectRule(record, participant)}`
+    finalInstruction: `work_recordのタイトルと本文を平文で出力する。出力形式は必ず「タイトル: ...」改行「本文: ...」だけにする。work_recordの責務は、この談話で${participant.character_name}を中心に話した中身と起きた出来事を、タイトルと最大20文の本文として残すこと。タイトルは1行。summaryは最大20文。どの話題と出来事も落とさず、誰が何を伝えた・したか、どの場面・対象・判断・変化があったかを具体的に記述する。${continuityFactsRule}${continuityPlainWordingRule}${loungeContinuitySubjectRule(record, participant)}`
   });
 }
 
@@ -262,12 +264,13 @@ export function buildLoungeEventFlagJudgmentPrompt({ record, candidateFlags }) {
     '判定するイベントフラグ:',
     loungeEventFlagCandidateText(candidateFlags),
     '',
-    '各イベントフラグについて、質問に答える。談話内で具体的に成立している場合だけachievedをtrueにする。会話が行われた舞台は問わないが、曖昧な連想やこれから確認するだけの話はfalse。',
-    '質問が名指す物事そのものが談話の中で話題になった場合だけtrueとし、性質・見た目・働きが似た別の物事は質問の物事として含めずfalseにする。',
-    '質問が名指す物事の名が舞台や場所の情報にだけ現れる場合もfalseにする。',
-    'achievedがtrueのフラグには、source_character_idにその話題を出した参加者のidを、上の参加者の括弧内のidから1つ選んで書く。主人公が話題を出した場合は、その話題に最も深く応じた参加者のidを書く。achievedがfalseのフラグのsource_character_idは空文字にする。',
-    'reasonには判定の根拠を1文で書く。',
-    '回答は {"flag_results":[{"flag_id":"...","achieved":true,"source_character_id":"...","reason":"..."}]} の形のJSONだけを返し、判定するイベントフラグごとに1件ずつ入れる。Markdownコードブロック、説明、補足は出力しない。'
+    '各イベントフラグの質問を談話に照らし、談話内で具体的に条件を満たしたものだけを成立とする。会話が行われた舞台は問わないが、曖昧な連想やこれから確認するだけの話は成立に含めない。',
+    '質問が名指す物事そのものが談話の中で話題になった場合だけ成立とし、性質・見た目・働きが似た別の物事は質問の物事として含めない。',
+    '質問が名指す物事の名が舞台や場所の情報にだけ現れる場合も成立に含めない。',
+    '回答はflag_resultsという配列だけを持つJSONで返す。成立したイベントフラグだけを1件ずつ入れ、各要素にはflag_idとsource_character_idだけを書く。成立したものが1件も無ければ {"flag_results":[]} を返す。',
+    'source_character_idには、その話題を出した参加者のidを、上の参加者の括弧内のidから1つ選んで書く。主人公が話題を出した場合は、その発言に最も深く応じた参加者のidを書く。',
+    '1つのflag_idは配列に1回だけ入れる。同じイベントフラグに複数の参加者が関わっていても要素を分けず、最も深く関わった1人だけをsource_character_idに書く。',
+    'Markdownコードブロック、説明、補足は出力しない。'
   ].join('\n');
 }
 
@@ -276,10 +279,13 @@ function plainObject(value, label) {
   return value;
 }
 
-// Strict shape of the judgment response. A broken shape (not an object, no flag_results array, an entry that is
-// not an object, a missing flag id, a non-boolean achieved, a non-string source/reason, a repeated flag id) throws,
-// failing the whole finalization so nothing is written. A well-formed entry whose source is missing or names
-// someone outside the table is NOT a shape break — it is judged and rejected at application.
+const LOUNGE_EVENT_FLAG_RESULT_KEYS = ['flag_id', 'source_character_id'];
+
+// Strict shape of the judgment response: `flag_results` lists the raised flags only, one entry per flag, each with
+// exactly a flag id and the participant it is attributed to. A broken shape (not an object, no flag_results array, an
+// entry that is not an object, a key outside the two, a value that is not a non-empty string, a repeated flag id)
+// throws, failing the whole finalization so nothing is written. A well-formed entry naming a non-candidate flag or
+// someone outside the table is NOT a shape break — it is rejected at application.
 function parseLoungeEventFlagJudgmentResponse(raw) {
   const response = plainObject(raw, 'lounge event flag judgment response');
   if (!Array.isArray(response.flag_results)) throw new Error('lounge event flag judgment response flag_results must be an array');
@@ -287,19 +293,15 @@ function parseLoungeEventFlagJudgmentResponse(raw) {
   return response.flag_results.map((entry, index) => {
     const label = `lounge event flag judgment response flag_results[${index}]`;
     const result = plainObject(entry, label);
-    if (typeof result.flag_id !== 'string' || !result.flag_id.trim()) throw new Error(`${label}.flag_id must be a non-empty string`);
-    if (typeof result.achieved !== 'boolean') throw new Error(`${label}.achieved must be a boolean`);
-    if (result.source_character_id != null && typeof result.source_character_id !== 'string') throw new Error(`${label}.source_character_id must be a string`);
-    if (result.reason != null && typeof result.reason !== 'string') throw new Error(`${label}.reason must be a string`);
-    const flagId = result.flag_id.trim();
-    if (seen.has(flagId)) throw new Error(`lounge event flag judgment response repeats flag_id: ${flagId}`);
-    seen.add(flagId);
-    return {
-      flag_id: flagId,
-      achieved: result.achieved,
-      source_character_id: (result.source_character_id ?? '').trim(),
-      reason: result.reason ?? ''
-    };
+    for (const key of Object.keys(result)) {
+      if (!LOUNGE_EVENT_FLAG_RESULT_KEYS.includes(key)) throw new Error(`${label} has an unknown field ${key}`);
+    }
+    for (const key of LOUNGE_EVENT_FLAG_RESULT_KEYS) {
+      if (typeof result[key] !== 'string' || !result[key].trim()) throw new Error(`${label}.${key} must be a non-empty string`);
+    }
+    if (seen.has(result.flag_id)) throw new Error(`lounge event flag judgment response repeats flag_id: ${result.flag_id}`);
+    seen.add(result.flag_id);
+    return { flag_id: result.flag_id, source_character_id: result.source_character_id };
   });
 }
 
@@ -312,10 +314,10 @@ async function generateLoungeEventFlagJudgment({ record, candidateFlags, now, pr
   return { flag_results: parseLoungeEventFlagJudgmentResponse(raw) };
 }
 
-// Application of the table-wide judgment, once, after every participant: a raised candidate flag whose named
-// source is one of the seated three is accepted with that participant as its event_flag_sources owner; a missing or
-// outside source, a non-candidate flag id, or a not-achieved answer is rejected (with its reason) and not written.
-// The log is the 1:1 `event_flag_judgments` shape, keyed by the group conversation id.
+// Application of the table-wide judgment, once, after every participant: a returned candidate flag whose source is one
+// of the seated three is accepted with that participant as its event_flag_sources owner; a non-candidate flag id or an
+// outside source is rejected (with its reason) and not written. A candidate the answer does not return was not raised:
+// it stays readable from `candidate_flags`, not from `rejected`. The log is keyed by the group conversation id.
 async function applyLoungeEventFlagJudgment({ storage, record, state, candidateFlags, generated, now }) {
   const participantIds = new Set(record.participants.map((participant) => participant.character_id));
   const candidateIds = new Set(candidateFlags.map((flag) => flag.id));
@@ -326,16 +328,11 @@ async function applyLoungeEventFlagJudgment({ storage, record, state, candidateF
       rejected.push({ ...result, reason: 'not a candidate because prerequisites were missing, the flag is already raised, or its fixed counterpart is not seated at this table' });
       continue;
     }
-    const judged = { ...result, character_id: null, conversation_id: record.id, achieved_at: now };
-    if (!result.achieved) {
-      rejected.push(judged);
-    } else if (!result.source_character_id) {
-      rejected.push({ ...judged, reason: 'source_character_id is missing' });
-    } else if (!participantIds.has(result.source_character_id)) {
-      rejected.push({ ...judged, reason: `source_character_id is not a seated participant: ${result.source_character_id}` });
-    } else {
-      accepted.push({ ...judged, character_id: result.source_character_id });
+    if (!participantIds.has(result.source_character_id)) {
+      rejected.push({ ...result, reason: `source_character_id is not a seated participant: ${result.source_character_id}` });
+      continue;
     }
+    accepted.push({ flag_id: result.flag_id, character_id: result.source_character_id, conversation_id: record.id, achieved_at: now });
   }
   const judgment = {
     conversation_id: record.id,
@@ -618,7 +615,8 @@ function loungeFinalizationFiles(record) {
       const { basePath } = resolveDialogueActor(characterId);
       return [
         ...['memory_updates', 'skill_updates', 'work_record_updates', 'validator', 'affinity_updates'].map((dir) => `game_data/logs/${dir}/${participantLogKey(record.id, characterId)}.json`),
-        ...['flags.json', 'skills.json', 'affinity.json', 'memory', 'work_records'].map((leaf) => `${basePath}/${leaf}`)
+        ...['flags.json', 'skills.json', 'affinity.json', 'memory', 'work_records'].map((leaf) => `${basePath}/${leaf}`),
+        speechSamplesPath(characterId)
       ];
     })
   ];
@@ -671,6 +669,15 @@ async function applyLoungeGroupFinalization({ root, storage, record, projections
     participants: participantResults.map((result) => ({ character_id: result.participant_id, work_record_id: result.work_record_id }))
   };
   await storage.writeJson(`game_data/logs/finalization/${record.id}.json`, finalizationMarker);
+
+  // Each participant keeps their own lines only.
+  for (const { character_id: characterId } of record.participants) {
+    await carrySpeechSamples({
+      storage,
+      actorId: characterId,
+      utterances: record.messages.filter((message) => message.character_id === characterId).map((message) => message.content)
+    });
+  }
 
   // One transcript discard for the whole talk: the shared transcript is the finalization input, so it is dropped
   // exactly once after all three participants have consumed it. `discardLoungeGroupRecord` resets messages,

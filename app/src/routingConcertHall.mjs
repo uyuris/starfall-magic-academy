@@ -29,7 +29,7 @@ import { isSelectableCharacterId } from './characterCatalog.mjs';
 import { loadQuoteBookmarks } from './quoteBookmarks.mjs';
 import { memoryChronologyKey } from './llm/continuityPromptContext.mjs';
 import { loadLibraryCollection } from './libraryCollection.mjs';
-import { loadHomunculiSurface } from './homunculusSurface.mjs';
+import { atelierChildLabel, loadHomunculiSurface, readAtelierChildProfile } from './homunculusSurface.mjs';
 import { isHomunculusIdFormat } from './companionRoster.mjs';
 import {
   CONCERT_HALL_INSPIRATION_KINDS,
@@ -261,9 +261,27 @@ function requireComposeInputs({ freeText, inspiration }) {
   return { text, inspiration };
 }
 
+// How many pieces of one workshop action an event label names before it only counts the rest.
+const WORKSHOP_LABEL_NAMED_MAX = 3;
+const WORKSHOP_ACTION_LABELS = Object.freeze({ crafted: 'を新しく作った', reforged: 'を打ち直した' });
+
+// The pieces of one workshop stay, those made new and those reforged apart, each lent one with whom it is lent to.
+function workshopEventLabel(pieces) {
+  const actions = [...new Set(pieces.map((piece) => piece.action))];
+  return `工房で${actions.map((action) => {
+    const verb = WORKSHOP_ACTION_LABELS[action];
+    if (!verb) throw new Error(`concert hall event label has no workshop action: ${action}`);
+    const worked = pieces.filter((piece) => piece.action === action);
+    const named = worked.slice(0, WORKSHOP_LABEL_NAMED_MAX)
+      .map((piece) => `「${piece.name}」${piece.lent_to === null ? '' : `（${piece.lent_to}に貸している品）`}`).join('・');
+    const rest = worked.length - WORKSHOP_LABEL_NAMED_MAX;
+    return `${named}${rest > 0 ? `ほか${rest}品` : ''}${verb}`;
+  }).join('。また、')}`;
+}
+
 // One line naming what the latest content result was, as a material the performer may draw on. Every
 // kind of the closed content-result vocabulary has a branch; a kind without one is a desync and throws.
-function contentResultEventLabel(record) {
+async function contentResultEventLabel({ record, storage }) {
   const { detail } = record;
   switch (record.kind) {
     case 'training':
@@ -280,13 +298,15 @@ function contentResultEventLabel(record) {
     case 'study_circle':
       return detail.achieved ? `研究会「${detail.theme_name}」で成果を得た` : `研究会「${detail.theme_name}」に加わった`;
     case 'workshop':
-      return `工房で「${detail.name}」を打ち上げた`;
+      return workshopEventLabel(detail.pieces);
     case 'library':
       return `大書庫で${detail.books.map((book) => `『${book.title}』`).join('・')}を読んだ`;
     case 'homunculus': {
       const action = { created: 'を錬成した', conversation: 'と言葉を交わした', farewell: 'に別れを告げた' }[detail.action];
       if (!action) throw new Error(`concert hall event label has no homunculus action: ${detail.action}`);
-      return `錬成室でホムンクルス${detail.display_name}${action}`;
+      const homunculusId = detail.homunculus_id;
+      const childLabel = atelierChildLabel(await readAtelierChildProfile({ storage, homunculusId }), homunculusId);
+      return `錬成室で${childLabel}${detail.display_name}${action}`;
     }
     case 'arena': {
       const outcome = {
@@ -344,7 +364,7 @@ export async function buildConcertHallCandidates({ state, storage, root } = {}) 
   if (!root) throw new Error('concert hall candidates require root');
   const week = requireRoutingContentWeek(state);
   const record = readRoutingContentResult(state);
-  const events = record ? [{ id: `event_${record.kind}`, label: contentResultEventLabel(record) }] : [];
+  const events = record ? [{ id: `event_${record.kind}`, label: await contentResultEventLabel({ record, storage }) }] : [];
   const inventory = await loadInventory({ root });
   const items = inventory.items.map((item) => ({ id: `item_${item.item_id}`, label: requireNonEmptyString(item.name, `inventory ${item.item_id} name`) }));
   const collection = await loadLibraryCollection({ storage });
@@ -389,7 +409,8 @@ export async function readConcertHallComposeVisit({ storage } = {}) {
 // readConcertHallComposeVisit) to still be the current one — same screen, same week — before anything is written
 // (409 CONCERT_HALL_COMPOSE_VISIT_CHANGED otherwise, nothing written); then ① append it to 収蔵 (the permanent
 // surface, written first), ② fold its identity into the routing content-result slot of that same freshly read save
-// (append within the same concert-hall week, else a fresh record). `inspiration` (null or the resolved 由来) is stored
+// (append within the same concert-hall week, else a fresh record). The entry's direction_id is the direction the piece
+// arrives at. `inspiration` (null or the resolved 由来) is stored
 // on the entry as is. When the append throws, the content result is not written. Returns { entry, content_result, week }.
 export async function commitConcertHallPiece({ save, visit, catalog, piece, inspiration, now } = {}) {
   if (!save) throw new Error('concert hall commit requires the save');
@@ -419,7 +440,7 @@ export async function commitConcertHallPiece({ save, visit, catalog, piece, insp
     const entry = {
       entry_id: makeConcertHallEntryId({ now: recordedAt, seq: surface.entries.length }),
       title: piece.score.title,
-      direction_id: piece.direction.direction_id,
+      direction_id: piece.direction.arrival_direction_id,
       subject_id: piece.direction.subject_id,
       motif_category_id: piece.direction.motif_category_id,
       materials: [...piece.materials.materials],

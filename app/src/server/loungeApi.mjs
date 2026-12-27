@@ -9,7 +9,7 @@
 // The persisted group record is the authoritative transcript + cursor: every request carries its cursor view and
 // the server re-validates it against the record before generating, so a stale/duplicated client request fails
 // fast instead of desyncing the round. There is NO reload resume — re-entering the same week starts a fresh
-// conversation (same three participants via the week seed, new transcript); a save/load leaves any in-flight
+// conversation (same three participants via the play seed and the week, new transcript); a save/load leaves any in-flight
 // record abandoned (never finalized). Every LM-backed route resolves the LM config first so an unconfigured LM
 // fails fast (503) with nothing generated (the errand/study/auction contract). All routes are routing-only.
 
@@ -18,6 +18,7 @@ import { assertNoDungeonExploration } from '../dungeonExploration.mjs';
 import { createStorageApi } from '../storage.mjs';
 import { runRoutingReadBatch } from '../routingFinalizeQueue.mjs';
 import { captureSave, runExclusiveConversationWork, runExclusiveGeneration } from './conversationTurnExclusion.mjs';
+import { readPlaySeed } from '../playSeed.mjs';
 import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
 import {
   listLoungeInviteCandidatesForRoot,
@@ -456,10 +457,10 @@ export async function handleLoungeApi({
           const week = requireLoungeWeek(state);
           const now = new Date().toISOString();
           // Always start FRESH: re-entering the same week with the same invitations reconstructs the same three
-          // participants (week seed) with a new transcript and overwrites any prior active-lounge pointer. There is no
+          // participants (the save's play seed and the week) with a new transcript and overwrites any prior active-lounge pointer. There is no
           // resume of an in-flight record.
           const conversationId = makeLoungeConversationId({ now, week });
-          const record = await startLoungeGroupConversation({ root, authoringRoot, id: conversationId, week, invitedCharacterIds });
+          const record = await startLoungeGroupConversation({ root, authoringRoot, id: conversationId, playSeed: readPlaySeed(state), week, invitedCharacterIds });
           const nextState = {
             ...state,
             current_screen: 'academy-lounge',

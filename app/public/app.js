@@ -3,7 +3,7 @@ import { computeDungeonCellSize, computeFollowMargin, computeDungeonCamera, refr
 import { dungeonIcon, dungeonIconUrl, DUNGEON_WEAPON_ICONS, companyTetherSvg, dungeonSpellSigilSvg, dungeonControlSigilSvg } from './dungeonMarks.js';
 import { findDungeonPath, shouldStopDungeonAutoMove, computeDungeonSpellLine, hasDungeonLineOfSight } from './dungeonPathing.js';
 import { createDungeonSePlayer } from './dungeonSe.js';
-import { abilitySigilLabel, createHubTerrace, destinationArt, dressSigilButton, fillWithEmptyArt, loadAbilitySigils, returnedPlaceArt, searchField } from './hubTerrace.js';
+import { abilitySigilLabel, academyMapRegionArt, createHubTerrace, destinationArt, dressSigilButton, fillWithEmptyArt, loadAbilitySigils, returnedPlaceArt, searchField, sendoffArt } from './hubTerrace.js';
 import { startAcademyMapLayer } from './academyMapLayer.js';
 import { createDaySigilSvg, dayAbilitySigilLabel, dressDaySigilButton, loadDaySigils } from './daySigils.js';
 import { lightResultSpecial, resultGainList, resultItemRow, resultSpecialLine, resultSpecialReward } from './resultType.js';
@@ -102,7 +102,6 @@ import {
   craftPinStarSvg
 } from './craftPinsClient.js';
 import {
-  ARENA_MODES,
   ARENA_MODE_LABELS,
   ARENA_ROUND_NAMES,
   arenaModeSubLabel,
@@ -137,7 +136,7 @@ import {
 } from './libraryCollectionViewClient.js';
 import { LIBRARY_FOOTNOTES_REQUEST_PATH, parseLibraryFootnotes, libraryFootnoteReadTarget } from './libraryFootnotesClient.js';
 import { createLibraryScreen } from './libraryScreen.js';
-import { parseGraduationPhase2Reentry } from './graduationPhase2ReentryClient.js';
+import { parseGraduationAtelier, parseGraduationPhase2Reentry } from './graduationPhase2ReentryClient.js';
 import { createConversationStage, createStarfieldAmbient, conversationStageWeek, conversationStageActiveWeek, conversationStageGraduationWeek, conversationStageMoonPhase, conversationStageMoonImageUrl, buildConversationStageStars, resolveConversationStageInfoCategoryTitle } from './conversationStage.js';
 import { createLoadingConstellation } from './loadingConstellation.js';
 import { startMetaJourney } from './metaJourney.js';
@@ -202,11 +201,26 @@ function computeStageZoom() {
   return Math.min(1, window.innerWidth / STAGE_FRAME_WIDTH, availableHeight / STAGE_FRAME_HEIGHT);
 }
 
+// The conversation logs that give up their height to the composer below them: composer textarea → { log, isAtEnd }, where
+// isAtEnd is the screen's own at-the-end judgement. The other composers stand apart from their log and have no entry.
+const composerLogs = new Map();
+
+function readLogPlace({ log, isAtEnd }) {
+  return { log, atEnd: isAtEnd(log), scrollTop: log.scrollTop, clientHeight: log.clientHeight };
+}
+
+// After a change of layout: a log read at its end stays at its end when its height changed; any other keeps its position.
+function restoreLogPlace({ log, atEnd, scrollTop, clientHeight }) {
+  log.scrollTop = atEnd && log.clientHeight !== clientHeight ? log.scrollHeight : scrollTop;
+}
+
+// The zoom rounds the heights of the boxes around a log, so the log's own height moves with it.
 function syncStageFrameZoom() {
   const zoom = computeStageZoom();
   const stage = getStageFrameElement();
+  const places = [...composerLogs.values()].map(readLogPlace);
   stage.style.zoom = String(zoom);
-  document.documentElement.style.setProperty('--stage-zoom', String(zoom));
+  places.forEach(restoreLogPlace);
   return zoom;
 }
 
@@ -739,6 +753,13 @@ async function setCustomBgmPiece(pieceId, { line = null } = {}) {
   });
 }
 
+// The screen whose track plays. A graduation with a child of the atelier is held in the atelier on the daytime screen, and
+// takes the atelier's track.
+function bgmScreenName() {
+  const screen = currentActiveScreenName();
+  return screen === 'conversation-day' && isAtelierGraduationConversation() ? 'academy-atelier' : screen;
+}
+
 // Recompute the desired BGM track from the current UI state (active screen + 星の揺り籠 overlay open) and hand it
 // to the controller. The overlay is a hub-only override that wins over the screen's own track. Daily target screens
 // play the selected custom 奏楽堂 piece when one is active. A known screen with no mapped track resolves to null → silence.
@@ -747,7 +768,7 @@ function syncBgmForUiState() {
     graduationRoadMusic,
     starCradleOpen: isRoutingHubStarCradleOpen(),
     placeVeilWaiting: placeVeilWaiting(),
-    activeScreen: currentActiveScreenName(),
+    activeScreen: bgmScreenName(),
     screenTracks: dungeonDeepFloorPlaying() ? BGM_SCREEN_TRACKS_DUNGEON_DEEP : BGM_SCREEN_TRACKS,
     graduationTrack: BGM_GRADUATION_ROAD_TRACK,
     starCradleTrack: BGM_STAR_CRADLE_TRACK,
@@ -933,6 +954,9 @@ let routingHubConversationId = null;
 // the exit's request (or the drain signal of the turn that exits by itself) until its result has been checked. A failed exit
 // leaves it set: the conversation waits on that screen for its exit to be run again. null otherwise.
 let unfinishedExitScreen = null;
+// The academy map's side the hub conversation's own departure was judged to open on (the drain signal's map_region), held
+// until the hub conversation is left. It answers for a dispatch rebuilt after the drain, whose map_region is null.
+let sendoffMapRegion = null;
 // Whether the daytime conversation has been achieved and only its end is left: the turn that achieved it is saved, and its
 // own end failed (runConversationDayConversation). Dropped by clearVisibleConversation.
 let conversationDayAchieved = false;
@@ -948,6 +972,10 @@ let routingHubForestThanks = null;
 // completeStudyCircleFromTurnResult）が達成の完了の応答から置く。画面の側だけのもので、会話の履歴にも要求にも入らない。ハブを離れると
 // （clearRoutingHubConversation）null に戻る。kindled は行が一度表示されたか。
 let routingHubAchievementReward = null;
+// 学園マップ・山林の会話で手放した品: その会話の終了の帰り道が着くハブの言葉の列の先頭に置く地の文の行の中身（{ items, moneyChange, kindled }。
+// items は減った品と個数、moneyChange は同じ会話で動いた所持金で、動かなければ 0）。endRoutingConversation が終了の応答から置く。画面の側
+// だけのもので、会話の履歴にも要求にも入らない。ハブを離れると（clearRoutingHubConversation）null に戻る。kindled は行が一度表示されたか。
+let routingHubItemHandover = null;
 // The active routing errand conversation id, non-null exactly while the player is inside an errand
 // client's conversation (a selectable-roster character on the daytime conversation screen, entered from
 // the errand arrival screen). Unlike the routing hub id it does NOT hold a special actor identity (the
@@ -957,8 +985,8 @@ let routingHubAchievementReward = null;
 // interactions.
 let activeErrandConversationId = null;
 // The active errand's scene data (POST /api/errand/start's `errand`), held as the single source for the
-// daytime errand stage frame (依頼主 standee) + detail popup (依頼 + title/situation). The errand scene
-// is independent of the field's current stage. Set AFTER clearVisibleConversation in startErrandConversation; dropped
+// daytime errand stage frame (依頼主 standee) + detail popup (舞台 + title/situation). The errand scene
+// stands on the errand's own 舞台 (location_id), independent of the field's current stage. Set AFTER clearVisibleConversation in startErrandConversation; dropped
 // by clearVisibleConversation in lockstep with activeErrandConversationId so a stale scene never leaks.
 let activeErrandScene = null;
 // The active routing study circle conversation id, non-null exactly while the player is inside a study
@@ -970,14 +998,17 @@ let activeErrandScene = null;
 // Hub / errand / study circle are mutually exclusive.
 let activeStudyCircleConversationId = null;
 // The active study circle's scene data (POST /api/study-circle/start's `study_circle`, the decorated offer),
-// held as the single source for the daytime study circle stage frame (主催 standee) + detail popup (研究会の会場
-// + theme/situation). The scene is independent of the field's current stage. Set AFTER clearVisibleConversation
+// held as the single source for the daytime study circle stage frame (主催 standee) + detail popup (舞台
+// + theme/situation). The scene stands on the study circle's own 舞台 (location_id), independent of the field's current stage. Set AFTER clearVisibleConversation
 // in startStudyCircleConversation; dropped by clearVisibleConversation in lockstep with activeStudyCircleConversationId so a
 // stale scene never leaks.
 let activeStudyCircleScene = null;
 // 依頼・研究会の会話の画面に札の部屋から持ち込んで左上に留めている札（{ room, item, leaving }・留めていなければ null）。
 // 札の部屋の作り（chooseRoomCard / dismissHeldRoomCard / clearHeldRoomCard）が持ち、会話の画面を離れる showScreen が片づける。
 let heldRoomCard = null;
+
+// いま来ている札の部屋（enterRoomCards が作り、その画面を離れる showScreen が閉じる）。来ていないあいだは null。
+let roomCardsVisit = null;
 // The active 錬成室 (homunculus atelier) conversation id, non-null exactly while the player is inside a ホムンクルス
 // conversation on the daytime screen (entered from the atelier stay screen). Like the errand / study
 // circle ids it IS sent as the explicit turn conversation id (the backend routes an active-atelier turn by the
@@ -985,14 +1016,15 @@ let heldRoomCard = null;
 // Unlike them the actor is NOT a roster character — it is the per-slot homunculus, resolved from activeAtelierActor
 // below. null in the hub, in an errand / study circle, and in normal field interactions.
 let activeAtelierConversationId = null;
-// The active atelier conversation's scene (the injected 錬成室 scene held from the conversation-start response's
-// conversation.location_name / visible_situation — the server-authoritative injected scene, NOT a frontend copy),
+// The scene of the conversation held in the atelier (the injected 錬成室 scene held from the conversation-start response's
+// conversation.location_name / visible_situation, or from the graduation's atelier contract — the server-authoritative
+// injected scene, NOT a frontend copy),
 // the single source for the daytime stage frame (錬成室 1:1 stage image, no standee) + detail popup. Set AFTER
-// clearVisibleConversation in startAtelierConversation; dropped by clearVisibleConversation in lockstep with
-// activeAtelierConversationId so a stale scene never leaks.
+// clearVisibleConversation in startAtelierConversation and holdGraduationAtelier; dropped by clearVisibleConversation in
+// lockstep with activeAtelierConversationId so a stale scene never leaks.
 let activeAtelierScene = null;
-// The homunculus non-selectable actor visual summary ({ character_id, display_name, visual_set_id, face_url },
-// registered from the conversation-start response's homunculus). Like the routing persona, the homunculus is
+// The homunculus non-selectable actor visual summary ({ character_id, display_name, visual_set_id, face_url }, and in a
+// graduation its parameters; registered from the conversation-start response's homunculus or the graduation's atelier). Like the routing persona, the homunculus is
 // absent from the selectable roster, so its face / name in the daytime conversation resolve from HERE (before the
 // selectable-roster fallback) rather than borrowing a roster head. Dropped in lockstep with the atelier id.
 let activeAtelierActor = null;
@@ -1025,6 +1057,10 @@ let slotLoadActivePlayMode = null;
 // response: load/resume reopens that screen instead of landing on the routing hub. null when the week has nothing
 // to resume.
 let slotLoadWeekResumeScreen = null;
+// The side ('academy' / 'sanrin') of the academy map the active save stands on after the event met on the way to it, from the
+// same GET /api/slots response: the resume and a reloaded page open that map again, without looking for an event. null when
+// the save stands on no such map.
+let slotLoadAcademyMapRegion = null;
 // true when the active save slot is a degraded (incompatible) slot: GET /api/slots reports
 // active_slot_incompatible with active_play_mode / post_content_screen / graduation_phase2_reentry
 // explicitly null. refreshSaveSlots must NOT read those fields in that state, and the resume ("プレイに戻る")導線 must be
@@ -1058,6 +1094,7 @@ const SLOT_LOAD_OLD_SHAPE_REASON = 'このセーブは古い形のままのた�
 const SLOT_LOAD_DEGRADED_REASONS = Object.freeze({
   slot_play_mode_missing: SLOT_LOAD_OLD_SHAPE_REASON,
   slot_routing_persona_variant_missing: SLOT_LOAD_OLD_SHAPE_REASON,
+  slot_play_seed_invalid: SLOT_LOAD_OLD_SHAPE_REASON,
   slot_routing_conversation_pointer_missing: SLOT_LOAD_OLD_SHAPE_REASON,
   slot_footprint_summary_incompatible: SLOT_LOAD_OLD_SHAPE_REASON,
   slot_concert_hall_pieces_incompatible: SLOT_LOAD_OLD_SHAPE_REASON,
@@ -1095,6 +1132,9 @@ function createSendGate() {
 let conversationFinalizationInFlight = false;
 let processingToastTimer = null;
 let economyMessageTimer = null;
+// The star cradle rewards the economy message is showing (item_id → { name, icon, quantity }, in the order received);
+// null while it shows anything else or nothing.
+let economyMessageCradleRewards = null;
 // Sanrin creature candidates are resolved from the encounter payload, never from
 // the academy roster. The registry persists candidates for the session so an
 // in-flight creature conversation still resolves after the encounter clears.
@@ -1265,6 +1305,7 @@ function enterRoutingHubConversation(conversation) {
     throw new Error(`routing hub conversation is missing a conversation id: ${JSON.stringify(conversationId)}`);
   }
   routingHubConversationId = conversationId;
+  sendoffMapRegion = null;
   activeCharacterId = conversation.character_id;
 }
 
@@ -1274,9 +1315,11 @@ function enterRoutingHubConversation(conversation) {
 function clearRoutingHubConversation() {
   routingHubConversationId = null;
   unfinishedExitScreen = null;
+  sendoffMapRegion = null;
   routingHubStage.surface.setHistory([]);
   routingHubForestThanks = null;
   routingHubAchievementReward = null;
+  routingHubItemHandover = null;
   markTerraceGraduation(false);
 }
 
@@ -1287,7 +1330,7 @@ function markTerraceGraduation(on) {
   screens['routing-hub'].toggleAttribute('data-graduation', on);
 }
 
-// A routing turn confirmed an academy person as the graduation partner (routing phase 2 begins off the terrace): the
+// A routing turn confirmed an academy person or a child of the atelier as the graduation partner (routing phase 2 begins off the terrace): the
 // backend attached routing_graduation_guide_selection naming someone other than the 案内人. The turn handler that consumes it has already navigated to the character's graduation event
 // on the daytime screen, so the caller must not auto-end / refresh the closed hub (same discipline as
 // isRoutingTurnDispatch). Choosing the 案内人 herself is not a hand-off: the conversation goes on on the terrace.
@@ -1296,8 +1339,8 @@ function isRoutingGraduationHandOff(result) {
   return Boolean(selection) && selection.character_id !== ROUTING_PERSONA_CHARACTER_ID;
 }
 
-// The active conversation is a graduation conversation (routing phase 2: an academy person's event on the daytime
-// screen, or the 案内人's on the terrace) when the runtime pending-interaction context points at the graduation ending
+// The active conversation is a graduation conversation (routing phase 2: an academy person's event or a child's in the
+// atelier on the daytime screen, or the 案内人's on the terrace) when the runtime pending-interaction context points at the graduation ending
 // event flag. In routing mode this is the one conversation that must end through the shared graduation title route
 // (graduation-ending-complete → title), not the routing hub drain-on-exit.
 function isRoutingGraduationEndingConversation() {
@@ -1362,9 +1405,30 @@ function routingActorById(characterId) {
   return routingPersonaActor();
 }
 
-// True while the player is inside a ホムンクルス conversation on the daytime screen.
+// True while the player is inside a ホムンクルス conversation of an atelier visit on the daytime screen: its turns carry its
+// own id and its end returns to the atelier.
 function isActiveAtelierConversation() {
   return typeof activeAtelierConversationId === 'string' && activeAtelierConversationId !== '';
+}
+
+// True while the daytime conversation is held in the atelier with one of its children: an atelier visit's, or the graduation
+// with a child. The stage, the 相手's name and face and what the screen offers follow from this.
+function isAtelierStageConversation() {
+  return activeAtelierScene !== null;
+}
+
+// True while that conversation is the graduation: it is held in the atelier without being a visit's. Read from what the
+// screen holds, so it stays true through the last line, after the end has already taken the graduation off the state.
+function isAtelierGraduationConversation() {
+  return isAtelierStageConversation() && !isActiveAtelierConversation();
+}
+
+// Hold the atelier of a graduation with one of its children (parseGraduationAtelier) as the stage and the actor of the
+// daytime conversation.
+function holdGraduationAtelier(atelier) {
+  activeAtelierScene = { locationName: atelier.locationName, visibleSituation: atelier.visibleSituation };
+  registerAtelierActorVisual(atelier.homunculus);
+  activeAtelierActor.parameters = atelier.homunculus.parameters;
 }
 
 // Register the homunculus non-selectable actor visual from the atelier conversation-start response. The summary
@@ -1387,11 +1451,11 @@ function registerAtelierActorVisual(summary) {
   };
 }
 
-// Resolve the homunculus visual actor for a character id, but only while its atelier conversation is active
+// Resolve the homunculus visual actor for a character id, but only while its conversation in the atelier is active
 // (scoped like routingActorById): the homunculus is a per-slot surface actor absent from the selectable roster, so
 // a later conversation on a different actor must never inherit a stale homunculus visual.
 function atelierActorById(characterId) {
-  if (!isActiveAtelierConversation() || !activeAtelierActor) return null;
+  if (!isAtelierStageConversation() || !activeAtelierActor) return null;
   if (activeAtelierActor.character_id !== characterId) return null;
   return activeAtelierActor;
 }
@@ -1474,6 +1538,7 @@ function showScreen(name, { rerollAcademyMap = false, skipDungeonRefresh = false
   lightScreenTab(name);
   if (!screens[name].classList.contains('active')) screenChanges += 1;
   if (conversationOpeningStay !== null && !conversationOpeningStay.screens.has(name)) conversationOpeningStay.abort();
+  if (roomCardsVisit !== null && name !== roomCardsVisit.room.screen) endRoomCardsVisit();
   for (const [screenName, element] of Object.entries(screens)) element.classList.toggle('active', screenName === name);
   // Every screen opens at its top: the page, the frame and the layout around the screens are shared by all of them, so a
   // scroll made on the screen before would shift this one. A screen that opens at an end of its own (a conversation stream)
@@ -1511,7 +1576,7 @@ function showScreen(name, { rerollAcademyMap = false, skipDungeonRefresh = false
     conversationDayStage.closeInfo();
     closeConversationDayShowcasePopup();
   }
-  // 札の部屋（依頼の札・研究会の札）に着いた: 待機幕の層の下で今週の札を要求し、揃ったら札の部屋が現れる（enterRoomCards）。
+  // 札の部屋（依頼の札・研究会の札）に着いた: 待機幕の層の下で今週の札を要求し、最初の札が届いたら札の部屋が現れる（enterRoomCards）。
   const roomCardsRoom = roomCardsRoomOfScreen(name);
   if (roomCardsRoom) {
     roomCardsVisitArrivals.set(roomCardsRoom.kind, routingArrival);
@@ -1802,38 +1867,8 @@ function placeArtPlacement(screenName) {
   return { size, position, edge: mask === '' ? null : { mask, maskComposite } };
 }
 
-function raisePlaceVeil({ art, dim, until, ending, heldForArrival = false, fromNight = false, riseHeld = false, riseOverScreen = false, placementFrom = null, returning = false }) {
-  if (placeVeilWait !== null) throw new Error('place veil: a wait is already under way');
-  if (art !== null && (typeof art !== 'string' || art === '')) throw new Error(`place veil: art must be an image url or null (the screen as it is), got ${JSON.stringify(art)}`);
-  if (typeof dim !== 'boolean') throw new Error(`place veil: dim must be a boolean, got ${JSON.stringify(dim)}`);
-  if (!Object.hasOwn(screens, until)) throw new Error(`place veil: unknown screen ${JSON.stringify(until)} to wait for`);
-  if (!PLACE_VEIL_ENDINGS.has(ending)) throw new Error(`place veil: ending must be one of ${[...PLACE_VEIL_ENDINGS].join(', ')}, got ${JSON.stringify(ending)}`);
-  if (typeof heldForArrival !== 'boolean') throw new Error(`place veil: heldForArrival must be a boolean, got ${JSON.stringify(heldForArrival)}`);
-  if (typeof fromNight !== 'boolean') throw new Error(`place veil: fromNight must be a boolean, got ${JSON.stringify(fromNight)}`);
-  if (fromNight && (art === null || !dim)) throw new Error(`place veil: a wait rising from the night needs an art ground under the dim (art ${JSON.stringify(art)}, dim ${dim})`);
-  if (typeof riseHeld !== 'boolean') throw new Error(`place veil: riseHeld must be a boolean, got ${JSON.stringify(riseHeld)}`);
-  if (riseHeld && !fromNight) throw new Error('place veil: only a wait rising from the night can hold its rise');
-  if (typeof riseOverScreen !== 'boolean') throw new Error(`place veil: riseOverScreen must be a boolean, got ${JSON.stringify(riseOverScreen)}`);
-  if (riseOverScreen && fromNight) throw new Error('place veil: a wait rises either from the night or over the screen, not both');
-  if (placementFrom !== null && (art === null || !Object.hasOwn(screens, placementFrom))) throw new Error(`place veil: the art placement is read from a screen only for an art ground (art ${JSON.stringify(art)}, placementFrom ${JSON.stringify(placementFrom)})`);
-  if (typeof returning !== 'boolean') throw new Error(`place veil: returning must be a boolean, got ${JSON.stringify(returning)}`);
-  if (returning && (art === null || placementFrom === null)) throw new Error('place veil: a return wait needs the art of the place it leaves and the screen it reads the placement from');
-  const artScreen = art === null ? null : (placementFrom ?? (until === 'routing-hub' ? currentActiveScreenName() : until));
-  const placement = artScreen === null ? null : placeArtPlacement(artScreen);
-  takeDownPlaceVeil();
-  const raisedAt = Date.now();
-  placeVeilWait = { until, ending, heldForArrival, artScreen, raisedAt, holdUntil: returning ? placeVeilReturnHoldFrom(raisedAt) : null };
-  placeVeilScreens.inert = true;
-  placeVeil.dataset.veilGround = art === null ? 'screen' : 'art';
-  // 層を上げたときに出ていた画面（地が画面そのままのとき、待機アイコンの配置ルールが参照する。styles/wait-sigil.css）。
-  placeVeil.dataset.veilOver = currentActiveScreenName();
-  placeVeil.dataset.veilDim = dim ? 'night' : 'none';
-  if (fromNight) placeVeil.dataset.veilFrom = 'night';
-  else if (riseOverScreen) placeVeil.dataset.veilFrom = 'screen';
-  else delete placeVeil.dataset.veilFrom;
-  if (riseHeld) placeVeil.dataset.veilRise = 'held';
-  else delete placeVeil.dataset.veilRise;
-  placeVeil.style.setProperty('--place-veil-art', art === null ? 'none' : `url('${art}')`);
+// 読んだ置き方（地が画面そのままなら null）を層の地の絵に写す。
+function layPlaceVeilArt(placement) {
   if (placement === null) {
     placeVeil.style.removeProperty('--place-veil-art-size');
     placeVeil.style.removeProperty('--place-veil-art-position');
@@ -1848,6 +1883,42 @@ function raisePlaceVeil({ art, dim, until, ending, heldForArrival = false, fromN
     placeVeil.style.setProperty('--place-veil-art-mask', placement.edge.mask);
     placeVeil.style.setProperty('--place-veil-art-mask-composite', placement.edge.maskComposite);
   }
+}
+
+function raisePlaceVeil({ art, dim, until, ending, heldForArrival = false, fromNight = false, riseHeld = false, riseOverScreen = false, placementFrom = null, placementRead = null, returning = false }) {
+  if (placeVeilWait !== null) throw new Error('place veil: a wait is already under way');
+  if (art !== null && (typeof art !== 'string' || art === '')) throw new Error(`place veil: art must be an image url or null (the screen as it is), got ${JSON.stringify(art)}`);
+  if (typeof dim !== 'boolean') throw new Error(`place veil: dim must be a boolean, got ${JSON.stringify(dim)}`);
+  if (!Object.hasOwn(screens, until)) throw new Error(`place veil: unknown screen ${JSON.stringify(until)} to wait for`);
+  if (!PLACE_VEIL_ENDINGS.has(ending)) throw new Error(`place veil: ending must be one of ${[...PLACE_VEIL_ENDINGS].join(', ')}, got ${JSON.stringify(ending)}`);
+  if (typeof heldForArrival !== 'boolean') throw new Error(`place veil: heldForArrival must be a boolean, got ${JSON.stringify(heldForArrival)}`);
+  if (typeof fromNight !== 'boolean') throw new Error(`place veil: fromNight must be a boolean, got ${JSON.stringify(fromNight)}`);
+  if (fromNight && (art === null || !dim)) throw new Error(`place veil: a wait rising from the night needs an art ground under the dim (art ${JSON.stringify(art)}, dim ${dim})`);
+  if (typeof riseHeld !== 'boolean') throw new Error(`place veil: riseHeld must be a boolean, got ${JSON.stringify(riseHeld)}`);
+  if (riseHeld && !fromNight) throw new Error('place veil: only a wait rising from the night can hold its rise');
+  if (typeof riseOverScreen !== 'boolean') throw new Error(`place veil: riseOverScreen must be a boolean, got ${JSON.stringify(riseOverScreen)}`);
+  if (riseOverScreen && fromNight) throw new Error('place veil: a wait rises either from the night or over the screen, not both');
+  if (placementFrom !== null && (art === null || !Object.hasOwn(screens, placementFrom))) throw new Error(`place veil: the art placement is read from a screen only for an art ground (art ${JSON.stringify(art)}, placementFrom ${JSON.stringify(placementFrom)})`);
+  if (placementRead !== null && placementFrom === null) throw new Error('place veil: a placement read beforehand needs the screen it was read from');
+  if (typeof returning !== 'boolean') throw new Error(`place veil: returning must be a boolean, got ${JSON.stringify(returning)}`);
+  if (returning && (art === null || placementFrom === null)) throw new Error('place veil: a return wait needs the art of the place it leaves and the screen it reads the placement from');
+  const artScreen = art === null ? null : (placementFrom ?? (until === 'routing-hub' ? currentActiveScreenName() : until));
+  const placement = artScreen === null ? null : (placementRead ?? placeArtPlacement(artScreen));
+  takeDownPlaceVeil();
+  const raisedAt = Date.now();
+  placeVeilWait = { until, ending, heldForArrival, artScreen, raisedAt, holdUntil: returning ? placeVeilReturnHoldFrom(raisedAt) : null };
+  placeVeilScreens.inert = true;
+  placeVeil.dataset.veilGround = art === null ? 'screen' : 'art';
+  // 層を上げたときに出ていた画面（地が画面そのままのとき、待機アイコンの配置ルールが参照する。styles/wait-sigil.css）。
+  placeVeil.dataset.veilOver = currentActiveScreenName();
+  placeVeil.dataset.veilDim = dim ? 'night' : 'none';
+  if (fromNight) placeVeil.dataset.veilFrom = 'night';
+  else if (riseOverScreen) placeVeil.dataset.veilFrom = 'screen';
+  else delete placeVeil.dataset.veilFrom;
+  if (riseHeld) placeVeil.dataset.veilRise = 'held';
+  else delete placeVeil.dataset.veilRise;
+  placeVeil.style.setProperty('--place-veil-art', art === null ? 'none' : `url('${art}')`);
+  layPlaceVeilArt(placement);
   placeVeil.dataset.veil = 'waiting';
   placeVeil.hidden = false;
   if (dim) placeVeilStarfield.start();
@@ -1880,9 +1951,11 @@ function continuePlaceVeilTo(until) {
   if (placeVeilWait.holdUntil === null) placeVeilWait.holdUntil = placeVeilReturnHoldFrom(placeVeilWait.raisedAt);
 }
 
-// 夜に留めていた待機幕の絵を浮かび上がらせ、落ち着いた姿になったところで解決する（動きを減らす設定では待たない）。
+// 夜に留めていた待機幕の絵を浮かび上がらせ、落ち着いた姿になったところで解決する（動きを減らす設定では待たない）。学園マップの絵の
+// 置き方は側のピンの広がりで決まり、層を上げたときはまだ出発の側で描かれていないので、浮かべる前に読み直す。
 async function risePlaceVeil() {
   if (placeVeilWait === null || placeVeil.dataset.veilRise !== 'held') throw new Error('place veil: no wait holding its rise in the night');
+  layPlaceVeilArt(placeArtPlacement(placeVeilWait.artScreen));
   delete placeVeil.dataset.veilRise;
   const art = placeVeil.querySelector('.place-veil-art');
   await Promise.all(art.getAnimations().map((animation) => animation.finished));
@@ -2119,8 +2192,8 @@ async function showAcademyLoadingScreenUntilReady({ readiness, nextScreen = null
 // conversation) is preserved by the backend load, so the phase-2 conversation resumes in place instead of the
 // graduation flow restarting after the next action.
 //
-// The 案内人 re-enters on the terrace (reenterGuideGraduationOnTerrace). An academy person's routing graduation
-// re-enters like any event conversation (openEventConversationDay: the passage onto the daytime screen marked event),
+// The 案内人 re-enters on the terrace (reenterGuideGraduationOnTerrace). The graduation of an academy person, or of a child
+// in the atelier (reentry.atelier), re-enters like any event conversation (openEventConversationDay: the passage onto the daytime screen marked event),
 // whichever screen the slot was saved under. The opening runs with no explicit conversation id: the backend
 // re-uses the active conversation (messages present → the existing conversation is returned and its full history is
 // restored to the stream; absent → a fresh opening is generated). /api/event-flags/start is never re-issued.
@@ -2191,7 +2264,7 @@ async function reenterGraduationPhase2(reentry) {
   const started = await readPreservedGraduationPhase2(reentry);
   activeCharacterId = started.character_id;
   currentRuntimeState = started.state;
-  await openEventConversationDay(async () => started, { loader: 'own' });
+  await openEventConversationDay(async () => started, { loader: 'own', atelier: reentry.atelier });
 }
 
 // Completed training returns to the hub over the training ground's art (returnToRoutingHubFromPlace). An unexpected
@@ -3452,37 +3525,96 @@ function renderCharacterDetailStandee(character = activeCharacter()) {
   image.alt = `${character.display_name ?? character.character_id}の一枚絵`;
 }
 
-function splitMessageContent(message, makeNarrationPart) {
+// 言葉に付く記号: 句読点・終わりの記号・中黒と波線・文末の飾りと、リーダ、閉じ括弧の類。
+const SPEECH_MARKS = '、。，．､｡,.：；:;！!？?‼⁇⁈⁉・･〜～♪♫♬♡♥☆★';
+const SPEECH_LEADERS = '…‥';
+const SPEECH_CLOSERS = '」』｣）)］\\]】〕〉》';
+
+// 発言の丸括弧を地の文の行に切り出す。staysInSpeech(括弧の中の文, 閉じ括弧の後の文) が真の括弧は、前後の言葉と一続きのまま残る。
+// takeMarksAfterParen(そこまでの行, 閉じ括弧の後の文) は、括弧の直後の記号を引き取り、引き取った長さを返す。
+function splitMessageContent(message, makeNarrationPart, staysInSpeech, takeMarksAfterParen) {
   const content = message.content ?? '';
   const parts = [];
   let index = 0;
   const matcher = /（([^（）]+)）|\(([^()]+)\)/g;
   for (const match of content.matchAll(matcher)) {
+    const narration = (match[1] ?? match[2] ?? '').trim();
+    const end = match.index + match[0].length;
+    if (staysInSpeech(narration, content.slice(end))) continue;
     const before = content.slice(index, match.index).trim();
     if (before) parts.push({ ...message, content: before });
-    const narration = (match[1] ?? match[2] ?? '').trim();
     if (narration) parts.push(makeNarrationPart(narration));
-    index = match.index + match[0].length;
+    index = end + takeMarksAfterParen(parts, content.slice(end));
   }
   const after = content.slice(index).trim();
   if (after) parts.push({ ...message, content: after });
   return parts.length ? parts : [message];
 }
 
-function splitAssistantContent(message) {
-  return splitMessageContent(message, (narration) => ({
+function splitAssistantContent({ end_expression, end_face_emotion_variant_id, ...message }) {
+  const segments = splitMessageContent(message, (narration) => ({
     role: 'narration',
     content: narration,
     face_emotion_variant_id: 'narration_face',
     expression: 'narration'
-  }));
+  }), () => false, joinMarksToSpeechBefore);
+  if (end_expression !== undefined) putEndFace(segments, { end_expression, end_face_emotion_variant_id });
+  return segments;
+}
+
+// 一つの返事の顔: 段落（segments）に付く顔のうち、最後の顔が言い終わりの表情になり、それより前は出だしの表情のまま。
+// 表情が替わった段落を返す（顔の付く段落が無い・同じ表情なら null）。
+function putEndFace(segments, { end_expression: expression, end_face_emotion_variant_id: variantId }) {
+  if (typeof expression !== 'string' || typeof variantId !== 'string') {
+    throw new Error(`the end face of a reply requires its expression and variant (got ${JSON.stringify({ expression, variantId })})`);
+  }
+  const last = segments.findLast((segment) => segment.role === 'assistant');
+  if (last === undefined || last.expression === expression) return null;
+  return Object.assign(last, { expression, face_emotion_variant_id: variantId });
+}
+
+// 記録の発言が持つ言い終わりの表情（持たない発言では空）。
+function endFaceFields({ end_expression, end_face_emotion_variant_id }) {
+  return end_expression === undefined ? {} : { end_expression, end_face_emotion_variant_id };
+}
+
+// 相手の仕草の直後に、水平の空白だけを挟んで続く記号の列。仕草の前の台詞の終わりに付く（続けて並ぶ仕草では、先頭の仕草の前の台詞）。
+// リーダは次の台詞の言いよどみなので、記号の列に入れず次の台詞に残す。前の台詞がもう記号で閉じていれば閉じ括弧の類だけを付け、前に台詞が無ければ表示しない。「）」と「)」は、台詞に付けると
+// 台詞の中の開きと組んで仕草に読めてしまうので表示しない。
+// 卒業の最後の一言（app/src/graduationLastWords.mjs の speechLines）も同じ規則である。
+const MARKS_AFTER_GESTURE = new RegExp(`^(?:[\\p{Zs}\\t]*[${SPEECH_MARKS}${SPEECH_CLOSERS}][\\uFE0E\\uFE0F]?)+`, 'u');
+const SPEECH_ENDS_WITH_MARK = new RegExp(`[${SPEECH_MARKS}${SPEECH_LEADERS}][\\uFE0E\\uFE0F]?[${SPEECH_CLOSERS}]*$`, 'u');
+const NOT_JOINED_TO_SPEECH = /[\p{Zs}\t）)]/gu;
+const NOT_JOINED_TO_CLOSED_SPEECH = new RegExp(`[${SPEECH_MARKS}\\uFE0E\\uFE0F]`, 'gu');
+
+function marksAfterGesture(rest) {
+  return rest.match(MARKS_AFTER_GESTURE)?.[0] ?? '';
+}
+
+function joinMarksToSpeechBefore(parts, rest) {
+  const marks = marksAfterGesture(rest);
+  const speech = parts.findLast((part) => part.role === 'assistant');
+  if (marks && speech) {
+    const joined = marks.replace(NOT_JOINED_TO_SPEECH, '');
+    speech.content += SPEECH_ENDS_WITH_MARK.test(speech.content) ? joined.replace(NOT_JOINED_TO_CLOSED_SPEECH, '') : joined;
+  }
+  return marks.length;
+}
+
+// 主人公の言葉の中の括弧: 中が 1 文字（「（笑）」「(w)」・絵文字 1 字。見た目の 1 文字 = 書記素の単位）か、閉じ括弧の後に
+// 水平の空白だけを挟んで句読点・終わりの記号・閉じ括弧の類が続くもの。どちらでもない括弧は仕草である。
+const graphemeSegmenter = new Intl.Segmenter('ja', { granularity: 'grapheme' });
+const SPEECH_CONTINUES_AFTER_PAREN = new RegExp(`^[\\p{Zs}\\t]*[${SPEECH_MARKS}${SPEECH_LEADERS}${SPEECH_CLOSERS}]`, 'u');
+
+function isParenInPlayerSpeech(inner, rest) {
+  return [...graphemeSegmenter.segment(inner)].length === 1 || SPEECH_CONTINUES_AFTER_PAREN.test(rest);
 }
 
 function splitPlayerContent(message) {
   return splitMessageContent(message, (narration) => ({
     role: 'player-narration',
     content: narration
-  }));
+  }), isParenInPlayerSpeech, () => 0);
 }
 
 function displayMessages(messages) {
@@ -3496,17 +3628,25 @@ function displayMessages(messages) {
   });
 }
 
+// 逐次表示で確定した行までの本文。台詞とそれに続く仕草は、直後に届く記号が台詞に付きうるので、次の台詞が始まるまで確定しない
+// （残りは発言の完了で確定する）。閉じていない丸括弧は、閉じて仕草になりうるので次の台詞とみなさない。
 function completedAssistantPrefix(content) {
   let completedEnd = 0;
   let index = 0;
-  const matcher = /（([^（）]+)）|\(([^()]+)\)/g;
+  let hasSpeech = false;
+  const matcher = /（([^（）]+)）|\(([^()]+)\)|（[^（）]*$|\([^()]*$/g;
   for (const match of content.matchAll(matcher)) {
-    if (match.index > index) completedEnd = match.index;
+    if (content.slice(index, match.index).trim()) {
+      completedEnd = index;
+      hasSpeech = true;
+    }
+    const closed = (match[1] ?? match[2]) !== undefined;
+    if (!closed) return content.slice(0, completedEnd).trim();
     index = match.index + match[0].length;
-    completedEnd = index;
+    index += marksAfterGesture(content.slice(index)).length;
+    if (!hasSpeech) completedEnd = index;
   }
-  const nextParen = content.slice(index).search(/[（(]/);
-  if (nextParen >= 0) completedEnd = index + nextParen;
+  if (content.slice(index).trim()) completedEnd = index;
   return content.slice(0, completedEnd).trim();
 }
 
@@ -3828,10 +3968,10 @@ function routingHubQuoteBookmarkContext(stage) {
 function conversationDayQuoteBookmarkContext(stage) {
   let locationName;
   if (isActiveErrandConversation()) {
-    locationName = ERRAND_SCENE_LOCATION_NAME;
+    locationName = conversationDayErrandResolvedScene().stage.displayName;
   } else if (isActiveStudyCircleConversation()) {
-    locationName = conversationDayStudyCircleResolvedScene().venue;
-  } else if (isActiveAtelierConversation()) {
+    locationName = conversationDayStudyCircleResolvedScene().stage.displayName;
+  } else if (isAtelierStageConversation()) {
     locationName = conversationDayAtelierResolvedScene().locationName;
   } else {
     locationName = conversationDayResolvedStage().display_name;
@@ -3973,6 +4113,25 @@ async function loadQuoteBookmarksIntoPanel(panelEl, { popupSelector }) {
   renderQuoteBookmarksListInto(panelEl, bookmarks);
 }
 
+// The face of a partner row. The row also carries the expression its face shows, so a consumer (the conversation layer)
+// reads the expression from the row's value rather than from the face's accessible name.
+function setMessageRowFace(row, message) {
+  const expression = message.expression ?? 'neutral';
+  const face = row.querySelector('.message-face img');
+  face.alt = `${message.character_name ?? activeCharacter().display_name} ${message.face_emotion_variant_id ?? 'face_neutral'}`;
+  setActorImageSource(face, sourceSheetImageUrl({ expression, view: 'face', characterId: message.character_id ?? activeCharacterId }));
+  row.dataset.expression = expression;
+}
+
+// Turn the row of `segment`, the newest partner words revealed, to the face it now has, in place: the row keeps its
+// appearing motion and the stream its reading position. A stream laid out anew since then (the player left the screen)
+// does not end on that row, and nothing is repainted.
+function refaceNewestRow(stream, segment) {
+  const row = [...stream.querySelectorAll('.chat-message.character-message')].at(-1);
+  if (row?.querySelector('.message-bubble p').textContent !== segment.content) return;
+  setMessageRowFace(row, segment);
+}
+
 function createMessageRows(displayList, popFromDisplayIndex, options = null) {
   const quoteBookmarkContext = typeof options?.quoteBookmark === 'function' ? options.quoteBookmark : null;
   const initialBookmarkCtx = quoteBookmarkContext ? quoteBookmarkContext() : null;
@@ -3986,17 +4145,11 @@ function createMessageRows(displayList, popFromDisplayIndex, options = null) {
       // WHICH participant a clicked bubble belongs to. Single-speaker consumers read the same id they render the
       // face/name from, so this is inert for them (byte-equivalent behaviour; only a data-* attribute is added).
       row.dataset.characterId = message.character_id ?? activeCharacterId;
-      // The row also carries the expression its face shows, so a consumer (the conversation layer) reads the
-      // expression from the row's value rather than from the face's accessible name.
-      const expression = message.expression ?? 'neutral';
-      row.dataset.expression = expression;
       const faceFrame = document.createElement('div');
       faceFrame.className = 'message-face';
-      const face = document.createElement('img');
-      face.alt = `${message.character_name ?? activeCharacter().display_name} ${message.face_emotion_variant_id ?? 'face_neutral'}`;
-      setActorImageSource(face, sourceSheetImageUrl({ expression, view: 'face', characterId: message.character_id ?? activeCharacterId }));
-      faceFrame.append(face);
+      faceFrame.append(document.createElement('img'));
       row.append(faceFrame);
+      setMessageRowFace(row, message);
     }
     const bubble = document.createElement('div');
     bubble.className = 'message-bubble';
@@ -4046,7 +4199,8 @@ function messagesFromConversation(conversation) {
         character_name: activeCharacter().display_name,
         content: message.content ?? '',
         face_emotion_variant_id: message.face_emotion_variant_id ?? 'face_neutral',
-        expression: message.expression ?? 'neutral'
+        expression: message.expression ?? 'neutral',
+        ...endFaceFields(message)
       };
     }
     return { role: 'user', content: message.content ?? '' };
@@ -4069,17 +4223,19 @@ function showProcessingToast() {
 }
 
 // message is the toast's words (a string) or its laid-out content (a Node, e.g. the ally_boost gift's gain list).
-function showEconomyMessage(message) {
+function showEconomyMessage(message, { durationMs = 1800 } = {}) {
   if (typeof message !== 'string' && !(message instanceof Node)) throw new Error(`economy message must be a string or a Node, got ${JSON.stringify(message)}`);
   const box = document.querySelector('#economy-message-box');
   if (!box) return;
+  economyMessageCradleRewards = null;
   box.replaceChildren(message);
   box.classList.add('visible');
   if (economyMessageTimer) clearTimeout(economyMessageTimer);
   economyMessageTimer = setTimeout(() => {
     box.classList.remove('visible');
     economyMessageTimer = null;
-  }, 1800);
+    economyMessageCradleRewards = null;
+  }, durationMs);
 }
 
 function setAcademyMapNavigationDisabled(disabled) {
@@ -5932,6 +6088,15 @@ function setActiveMapRegion(region) {
   renderAcademyMap(currentField);
 }
 
+// A departure settles the side before the map is drawn: the arrival's own refresh and reroll draw it, with no switch flourish.
+function openAcademyMapOnRegion(region) {
+  if (!ACADEMY_MAP_REGIONS.some((entry) => entry.id === region)) {
+    throw new Error(`routing dispatch: unknown map_region ${JSON.stringify(region)}`);
+  }
+  activeMapRegion = region;
+  applyAcademyMapRegionChrome(region);
+}
+
 function renderAcademyMap(field) {
   const layer = document.querySelector('#academy-map-stage-layer');
   if (!layer) return;
@@ -6595,10 +6760,12 @@ async function refreshSaveSlots() {
     slotLoadActivePlayMode = null;
     slotLoadGraduationPhase2Reentry = null;
     slotLoadWeekResumeScreen = null;
+    slotLoadAcademyMapRegion = null;
   } else {
     slotLoadActivePlayMode = response.active_play_mode;
     slotLoadGraduationPhase2Reentry = parseGraduationPhase2Reentry(response, '/api/slots');
     slotLoadWeekResumeScreen = parseWeekResumeScreen(response, '/api/slots');
+    slotLoadAcademyMapRegion = parseAcademyMapResumeRegion(response, '/api/slots');
   }
   updateSlotLoadResumeButton();
 
@@ -6890,7 +7057,10 @@ function selectedRelationshipDebugCharacterId() {
 async function setSelectedDebugBuddy() {
   const characterId = selectedRelationshipDebugCharacterId();
   if (!characterId) return;
-  await setDebugRelationships(() => ({ buddyCharacterId: characterId }));
+  await setDebugRelationships(({ enemyCharacterIds }) => ({
+    buddyCharacterId: characterId,
+    enemyCharacterIds: enemyCharacterIds.filter((id) => id !== characterId)
+  }));
 }
 
 async function clearDebugBuddy() {
@@ -6900,7 +7070,8 @@ async function clearDebugBuddy() {
 async function addSelectedDebugEnemy() {
   const characterId = selectedRelationshipDebugCharacterId();
   if (!characterId) return;
-  await setDebugRelationships(({ enemyCharacterIds }) => ({
+  await setDebugRelationships(({ buddyCharacterId, enemyCharacterIds }) => ({
+    buddyCharacterId: buddyCharacterId === characterId ? null : buddyCharacterId,
     enemyCharacterIds: [...enemyCharacterIds.filter((id) => id !== characterId), characterId]
   }));
 }
@@ -7589,7 +7760,9 @@ async function runAssistantSseStream({ surface, endpoint, body, finalAssistantMo
   let finalResult = null;
   const baseMessages = [...surface.getHistory()];
   const visibleAssistantSegments = [];
+  // The segments still to reveal, in order. A function among them is a step that runs once everything before it is shown.
   const pendingAssistantSegments = [];
+  let replySegments = [];
   let assistantRevealPromise = Promise.resolve();
   let assistantRevealRunning = false;
   let assistantRevealStopped = false;
@@ -7622,12 +7795,14 @@ async function runAssistantSseStream({ surface, endpoint, body, finalAssistantMo
       .filter((segment) => (segment.content ?? '').trim());
     const newSegments = completedSegments.slice(currentAssistantQueuedSegmentCount);
     pendingAssistantSegments.push(...newSegments);
+    replySegments.push(...newSegments);
     currentAssistantQueuedSegmentCount += newSegments.length;
   }
 
   function beginNextAssistantMessage() {
     assistantText = '';
     currentAssistantQueuedSegmentCount = 0;
+    replySegments = [];
   }
 
   function queueCompletedAssistantSegments() {
@@ -7641,6 +7816,11 @@ async function runAssistantSseStream({ surface, endpoint, body, finalAssistantMo
     assistantRevealRunning = true;
     try {
       while (pendingAssistantSegments.length > 0) {
+        if (assistantRevealStopped) return;
+        if (typeof pendingAssistantSegments[0] === 'function') {
+          pendingAssistantSegments.shift()();
+          continue;
+        }
         // Enforce the cooldown between every popup, including segments queued by
         // assistant_complete. The gate carries the remaining cooldown across loop
         // restarts so no popup ever appears sooner than the cooldown after the prior one.
@@ -7726,6 +7906,14 @@ async function runAssistantSseStream({ surface, endpoint, body, finalAssistantMo
       }
       queueAssistantSegments(assistantText);
       assistantCompleteCount += 1;
+      assistantRevealPromise = revealNextAssistantSegment();
+    }
+    if (event === 'assistant_end_emotion') {
+      const segments = replySegments;
+      pendingAssistantSegments.push(() => {
+        const refaced = putEndFace(segments, data);
+        if (refaced) surface.reface(refaced);
+      });
       assistantRevealPromise = revealNextAssistantSegment();
     }
     // finalization_progress: a block boundary of the post-turn drain (memory / skill / work_record /
@@ -7841,28 +8029,29 @@ function showRoutingDrainLoadingScreen() {
 // 行き先の画面が現れる。談話室・競売場・札の部屋（依頼・研究会）は着いた画面が自分の入りの要求を待つので、層は行き先の画面が出ても
 // 残り、入りが整ったところで終わる（placeVeilArrived）。
 const SCREENS_ENTERED_UNDER_THEIR_OWN_WAIT = new Set(['academy-lounge', 'academy-auction', 'academy-errand', 'academy-study-circle']);
-function raiseSendoffPlaceVeil(destinationId) {
+function raiseSendoffPlaceVeil(destinationId, mapRegion) {
   if (destinationId === 'title' || !Object.hasOwn(ROUTING_DISPATCH_SCREENS, destinationId)) {
     throw new Error(`routing send-off wait: no destination screen to wait for (destination_id ${JSON.stringify(destinationId)})`);
   }
   const until = ROUTING_DISPATCH_SCREENS[destinationId];
+  const art = sendoffArt(destinationId, mapRegion);
   hubTerrace.holdCurtainForWait();
   // 学園マップでは着いた所で出来事が始まることがあり、そのときは会話へ移るあいだが夜から満ちる。出来事が無いと分かるまで
   // （arriveAtRoutingAcademyMap）学園マップの絵を夜に留める。
-  raisePlaceVeil({ art: destinationArt(destinationId), dim: true, until, ending: 'fade', heldForArrival: SCREENS_ENTERED_UNDER_THEIR_OWN_WAIT.has(until), fromNight: true, riseHeld: until === 'academy-map' });
+  raisePlaceVeil({ art, dim: true, until, ending: 'fade', heldForArrival: SCREENS_ENTERED_UNDER_THEIR_OWN_WAIT.has(until), fromNight: true, riseHeld: until === 'academy-map' });
 }
 
-// Loading screen for the graduation guide selection turn when the partner is an academy person (routing phase 2
-// hand-off): shown on the graduation_guide_draining SSE signal when the backend drain outlasts the 見送り読みポーズ. Their
+// Loading screen for the graduation guide selection turn when the partner is an academy person or a child of the atelier
+// (routing phase 2 hand-off): shown on the graduation_guide_draining SSE signal when the backend drain outlasts the 見送り読みポーズ. Their
 // graduation opens like any event conversation, so the loading screen comes up as the conversation passage in the night
-// (the front gate is placed once the event is set up). Choosing the 案内人 herself has no hand-off: the conversation goes
+// (the front gate or the atelier is placed once the event is set up). Choosing the 案内人 herself has no hand-off: the conversation goes
 // on on the terrace.
 function showGraduationEventPassageLoadingScreen() {
   beginConversationPassage(null);
   showScreen('academy-loading');
 }
 
-// Start (and display) the selected academy person's graduation event conversation from a routing graduation guide
+// Start (and display) the graduation event conversation of the selected academy person or child of the atelier from a routing graduation guide
 // selection result (routing phase 2). The backend already finalized the hub (guide) conversation and started the
 // character's graduation event server-side (pending_interaction_context = event.graduation_ending.ready,
 // current_interaction_character_id = the chosen character), so this only adopts the selected character +
@@ -7874,8 +8063,9 @@ function showGraduationEventPassageLoadingScreen() {
 async function startRoutingGraduationEndingFromSelection({ result, loadingAlreadyVisible }) {
   const characterId = result?.graduation_ending?.character_id;
   if (typeof characterId !== 'string' || characterId === '' || characterId === ROUTING_PERSONA_CHARACTER_ID) {
-    throw new Error(`routing graduation guide selection must name an academy person in graduation_ending.character_id (got ${JSON.stringify(result?.graduation_ending)})`);
+    throw new Error(`routing graduation guide selection must name an academy person or a homunculus in graduation_ending.character_id (got ${JSON.stringify(result?.graduation_ending)})`);
   }
+  const atelier = parseGraduationAtelier({ characterId, atelier: result.graduation_ending.atelier, source: 'routing graduation guide selection' });
   if (!result.state || typeof result.state !== 'object') {
     throw new Error(`routing graduation guide selection is missing post-selection state (got ${JSON.stringify(result.state)})`);
   }
@@ -7885,7 +8075,7 @@ async function startRoutingGraduationEndingFromSelection({ result, loadingAlread
     flag_id: 'event.graduation_ending.ready',
     location_id: result.state?.pending_interaction_context?.location_id ?? null
   };
-  await openEventConversationDay(async () => started, { loader: loadingAlreadyVisible ? 'passage' : 'own' });
+  await openEventConversationDay(async () => started, { loader: loadingAlreadyVisible ? 'passage' : 'own', atelier });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -8010,14 +8200,17 @@ const routingHubStage = createConversationStage({
 }, {
   displayMessages,
   // The terrace marks the destination names in the guide's words as the rows are drawn (and watches for the send-off's
-  // last piece to be lit). 依頼・研究会の達成で戻った着地は達成の報酬の行を、森のお礼の品が届いた週はその行を、言葉の列の先頭（案内人の
-  // 迎えより前）にこの順で置く。
+  // last piece to be lit). 依頼・研究会の達成で戻った着地は達成の報酬の行を、品を手放した会話から戻った着地は手放した品の行を、森のお礼の
+  // 品が届いた週はその行を、言葉の列の先頭（案内人の迎えより前）にこの順で置く。
   createMessageRows: (displayList, popFromDisplayIndex, options) => continueRoutingHubKindles([
     ...routingHubAchievementRewardRows(),
+    ...routingHubItemHandoverRows(),
     ...routingHubForestThanksRows(),
     ...hubTerrace.markRows(createMessageRows(displayList, popFromDisplayIndex, options))
   ]),
   messagesFromConversation,
+  putEndFace,
+  refaceNewestRow,
   conversationPopupCooldownMs,
   sleep,
   setActorImageSource
@@ -8099,6 +8292,7 @@ async function runRoutingHubTurnStream({ playerInput, provider, turn }) {
   let expression = 'neutral';
   let assistantText = '';
   let assistantSegmentCount = 0;
+  let replySegments = [];
   let finalResult = null;
   // 見送り読みポーズ (行き先確定ターン) の並行制御。sendoffReadingPause は routing_draining で1回だけ起動する
   // 読みポーズの promise、drainLoadingShown はそのポーズが drain ロード画面を先に出したか (result より先にポーズが
@@ -8131,6 +8325,8 @@ async function runRoutingHubTurnStream({ playerInput, provider, turn }) {
     if (!source.trim()) return;
     const segments = displayMessages([{ ...assistantMessage(source), __message_index: baseMessages.length + 1 }]).filter((segment) => (segment.content ?? '').trim());
     const fresh = segments.slice(assistantSegmentCount);
+    if (assistantSegmentCount === 0) replySegments = [];
+    replySegments.push(...fresh);
     assistantSegmentCount += fresh.length;
     reveal.enqueue(fresh);
   }
@@ -8153,7 +8349,7 @@ async function runRoutingHubTurnStream({ playerInput, provider, turn }) {
       // 遷移する。error で終わった stream は自分でハブを復元するので、その後に待機幕を出さない。
       if (!finalResult && !streamFailed) {
         if (sendoffDestinationId === 'title') showRoutingDrainLoadingScreen();
-        else raiseSendoffPlaceVeil(sendoffDestinationId);
+        else raiseSendoffPlaceVeil(sendoffDestinationId, sendoffMapRegion);
         drainLoadingShown = true;
         turn.read = true;
       }
@@ -8168,7 +8364,7 @@ async function runRoutingHubTurnStream({ playerInput, provider, turn }) {
   function beginGraduationSelectionPause(characterId) {
     if (graduationSelectionPause) return;
     if (typeof characterId !== 'string' || characterId === '' || characterId === ROUTING_PERSONA_CHARACTER_ID) {
-      throw new Error(`routing hub stream: graduation_guide_draining must name an academy person (got ${JSON.stringify(characterId)})`);
+      throw new Error(`routing hub stream: graduation_guide_draining must name an academy person or a homunculus (got ${JSON.stringify(characterId)})`);
     }
     graduationSelectionPause = (async () => {
       await reveal.drain();
@@ -8203,6 +8399,10 @@ async function runRoutingHubTurnStream({ playerInput, provider, turn }) {
       assistantText = '';
       assistantSegmentCount = 0;
     }
+    if (event === 'assistant_end_emotion') {
+      reveal.endReply(replySegments, data);
+      Object.assign(turnMessages.at(-1), endFaceFields(data));
+    }
     // routing_draining marks mid-stream that this is a 行き先確定 (dispatch) turn: the send-off 吹き出し are all
     // enqueued and the backend now runs its pending-finalization drain before the result. Start the 見送り読み
     // ポーズ NOW so the ~5s read runs concurrently with that drain instead of serially after it; the pause raises
@@ -8213,6 +8413,7 @@ async function runRoutingHubTurnStream({ playerInput, provider, turn }) {
       hubTerrace.beginSendoff(data.destination_id);
       if (data.destination_id !== 'title') playSe('hub-depart');
       sendoffDestinationId = data.destination_id;
+      sendoffMapRegion = data.map_region;
       unfinishedExitScreen = 'routing-hub';
       beginSendoffReadingPause();
       notifyAcademyLoadingProgress();
@@ -8289,13 +8490,13 @@ async function runRoutingHubTurnStream({ playerInput, provider, turn }) {
   // graduation 見送り読みポーズ) is emitted iff this turn confirmed an academy person as the partner, i.e. iff the result
   // carries routing_graduation_guide_selection naming someone other than the 案内人. A half-signalled selection stream
   // fails fast the same way.
-  const academyPersonSelection = Boolean(guideSelection) && guideSelection.character_id !== ROUTING_PERSONA_CHARACTER_ID;
-  if (academyPersonSelection !== Boolean(graduationSelectionPause)) {
+  const handOffSelection = Boolean(guideSelection) && guideSelection.character_id !== ROUTING_PERSONA_CHARACTER_ID;
+  if (handOffSelection !== Boolean(graduationSelectionPause)) {
     throw new Error(`routing hub stream: graduation_guide_draining / routing_graduation_guide_selection mismatch (draining=${Boolean(graduationSelectionPause)}, selection=${JSON.stringify(guideSelection?.character_id ?? null)})`);
   }
 
-  if (academyPersonSelection) {
-    // 学園の人を締めくくり相手に確定したターン (routing phase 2). The graduation 見送り読みポーズ has been running concurrently
+  if (handOffSelection) {
+    // 学園の人か錬成室の子を締めくくり相手に確定したターン (routing phase 2). The graduation 見送り読みポーズ has been running concurrently
     // with the backend drain (hub finalize + graduation event start) since graduation_guide_draining. Await it: either
     // the result arrived within the ~5s pause (hub stayed visible) or the pause elapsed first and already began the
     // conversation passage (drainLoadingShown). Drop the hub actor/id, then open the selected character's event.
@@ -9647,6 +9848,10 @@ const STAR_CRADLE_FED_ICON_ROOT = '/canonical/dungeon/material-icons';
 // lower lawn. A view with more slots than seats is broken state and throws.
 const STAR_CRADLE_POT_SPOTS = Object.freeze([{ x: 25.625, y: 44.444 }, { x: 40.625, y: 41.333 }, { x: 55.625, y: 44.444 }]);
 const STAR_CRADLE_CREATURE_SPOTS = Object.freeze([{ x: 27.5, y: 75.111 }, { x: 43.75, y: 78.222 }, { x: 59.375, y: 75.111 }]);
+// How long the rewards of a harvest / byproduct claim stay: long enough to read six kinds at once.
+const STAR_CRADLE_REWARDS_MS = 3400;
+// The wheel events of one turn (and a trackpad's trailing ones) within this time count as one move of the caged list.
+const STAR_CRADLE_CAGED_STEP_MS = 250;
 // The gold star mark (金色変異 / 変貌): the same four-point star the sigils carry.
 const STAR_CRADLE_GOLD_STAR = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1 L9.7 6.3 L15 8 L9.7 9.7 L8 15 L6.3 9.7 L1 8 L6.3 6.3 Z" fill="#e8c877" /></svg>';
 
@@ -9801,6 +10006,9 @@ function openRoutingHubStarCradle() {
   if (wasHidden) playSe('cradle-open');
   starCradleSelected = null;
   starCradleNamingSlot = null;
+  // Every visit starts at the head of the 籠 (the previous visit's garden is still in the overlay until the view arrives).
+  const cagedList = overlay.querySelector('.routing-hub-star-cradle-caged-list');
+  if (cagedList) cagedList.scrollTop = 0;
   syncBgmForUiState(); // overlay override: v6-cradle takes over while the garden is open
   loadRoutingHubStarCradleView().catch(reportError);
 }
@@ -9811,6 +10019,7 @@ function closeRoutingHubStarCradle({ silent = false } = {}) {
   if (!overlay) throw new Error('routing hub star cradle overlay #routing-hub-star-cradle is missing (broken markup wiring)');
   const wasOpen = !overlay.hidden;
   overlay.hidden = true;
+  clearStarCradleRewards();
   if (wasOpen && !silent) playSe('cradle-close');
   syncBgmForUiState(); // overlay closed: fall back to the current screen's track
 }
@@ -9846,12 +10055,14 @@ function renderRoutingHubStarCradleView(view) {
   starCradleView = view;
   if (starCradleSelected !== null && !starCradleRecordAt(view, starCradleSelected)?.feedable) starCradleSelected = null;
   if (starCradleNamingSlot !== null && !starCradleRecordAt(view, { kind: 'creature', slotIndex: starCradleNamingSlot })?.adult) starCradleNamingSlot = null;
+  const cagedPlace = starCradleCagedPlace(garden);
   garden.replaceChildren(
     ...starCradleSpots(view.pot_slots, view.pots, STAR_CRADLE_POT_SPOTS, 'pot', starCradlePlantSpot),
     ...starCradleSpots(view.creature_slots, view.creatures, STAR_CRADLE_CREATURE_SPOTS, 'nest', starCradleCreatureSpot),
     starCradleStation(view),
     starCradleCagedStand(view)
   );
+  restoreStarCradleCagedPlace(garden, cagedPlace);
 }
 
 function starCradleRecordAt(view, { kind, slotIndex }) {
@@ -10145,7 +10356,8 @@ function starCradleFreeItem(art, label, count) {
 }
 
 // The 籠 on the round stone stand: each one-off caged creature as its adult art, name and 放す sigil (backend 409s a
-// full garden near the action). An empty cage is the empty cage picture, read out as its note.
+// full garden near the action), three to a row. The list stays inside the stand and scrolls when the rows outgrow it.
+// An empty cage is the empty cage picture, read out as its note.
 function starCradleCagedStand(view) {
   const cage = document.createElement('div');
   cage.className = 'routing-hub-star-cradle-cage';
@@ -10153,6 +10365,9 @@ function starCradleCagedStand(view) {
     cage.append(fillWithEmptyArt(document.createElement('span'), 'cage', '籠に入れた子はいません。'));
     return cage;
   }
+  cage.classList.add('is-occupied');
+  const list = document.createElement('div');
+  list.className = 'routing-hub-star-cradle-caged-list';
   for (const instance of view.caged) {
     const row = document.createElement('div');
     row.className = 'routing-hub-star-cradle-caged';
@@ -10161,9 +10376,54 @@ function starCradleCagedStand(view) {
     img.alt = instance.mutation ? `${instance.variety.name}・${instance.mutation.name}` : instance.variety.name;
     const name = instance.name ?? (instance.mutation ? instance.mutation.name : instance.variety.name);
     row.append(img, starCradleNameRow(name), starCradleActionButton('release', '放す', () => starCradleRelease(instance.instance_id)));
-    cage.append(row);
+    list.append(row);
   }
+  list.addEventListener('scroll', () => syncStarCradleCagedEdges(cage, list), { passive: true });
+  let nextStepAt = 0;
+  cage.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    if (event.deltaY === 0 || event.timeStamp < nextStepAt) return;
+    nextStepAt = event.timeStamp + STAR_CRADLE_CAGED_STEP_MS;
+    stepStarCradleCagedRow(list, event.deltaY > 0);
+  }, { passive: false });
+  // The keyboard brings the whole creature into sight, not only its sigil. A pressed pointer never moves the list under itself.
+  list.addEventListener('focusin', (event) => {
+    if (event.target.matches(':focus-visible')) event.target.closest('.routing-hub-star-cradle-caged').scrollIntoView({ block: 'nearest' });
+  });
+  cage.append(list);
   return cage;
+}
+
+// One wheel move is one row, whatever its distance: the browser's own wheel distance skips a short row, and a row is the
+// whole of what the stand shows at once.
+function stepStarCradleCagedRow(list, down) {
+  const tops = [...list.children].map((row) => row.offsetTop);
+  const top = down ? tops.find((at) => at > list.scrollTop + 1) : tops.findLast((at) => at < list.scrollTop - 1);
+  if (top === undefined) return;
+  list.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+}
+
+// Which ends of the caged list have more creatures beyond them (the stand fades that end and marks it).
+function syncStarCradleCagedEdges(cage, list) {
+  cage.toggleAttribute('data-caged-above', list.scrollTop > 1);
+  cage.toggleAttribute('data-caged-below', list.scrollHeight - list.clientHeight - list.scrollTop > 1);
+}
+
+// Where the player is in the caged list: its scroll position and the place of the focused release sigil (-1 when none is focused).
+function starCradleCagedPlace(garden) {
+  const list = garden.querySelector('.routing-hub-star-cradle-caged-list');
+  if (!list) return { scrollTop: 0, focusedIndex: -1 };
+  return { scrollTop: list.scrollTop, focusedIndex: [...list.children].findIndex((row) => row.contains(document.activeElement)) };
+}
+
+// Put the re-rendered caged list back where it was. After a release, the focus goes to the creature that moved up into the
+// released one's place (the last one when the end was released).
+function restoreStarCradleCagedPlace(garden, { scrollTop, focusedIndex }) {
+  const list = garden.querySelector('.routing-hub-star-cradle-caged-list');
+  if (!list) return;
+  list.scrollTop = scrollTop;
+  if (focusedIndex !== -1) list.children[Math.min(focusedIndex, list.children.length - 1)].querySelector('button').focus({ preventScroll: true });
+  syncStarCradleCagedEdges(list.parentElement, list);
 }
 
 // A star cradle action button: the action's sigil, its words on aria-label; the claimable week count of the byproduct
@@ -10205,8 +10465,52 @@ function starCradleMaterialCandidates() {
   return items.filter((item) => STAR_CRADLE_MATERIAL_ITEM_PATTERN.test(item.item_id));
 }
 
+// What a harvest or a byproduct claim just gave, shown on the garden for a moment as each item's art, name and count.
+// While it is still showing, the next rewards join it (the same item adds up, a new one goes to the end) and the time
+// starts over.
+function showStarCradleRewards(rewards, inventory) {
+  const shown = new Map(economyMessageCradleRewards ?? []);
+  for (const { item_id: itemId, quantity } of rewards) {
+    const item = inventory.items.find((entry) => entry.item_id === itemId);
+    if (!item) throw new Error(`star cradle reward ${JSON.stringify(itemId)} is not in the inventory`);
+    if (typeof item.icon !== 'string' || item.icon === '') throw new Error(`star cradle reward ${JSON.stringify(itemId)} has no item icon`);
+    const before = shown.has(itemId) ? shown.get(itemId).quantity : 0;
+    shown.set(itemId, { name: item.name, icon: item.icon, quantity: before + quantity });
+  }
+  const list = document.createElement('div');
+  list.className = 'routing-hub-star-cradle-rewards';
+  for (const { name, icon, quantity } of shown.values()) {
+    const reward = document.createElement('span');
+    reward.className = 'routing-hub-star-cradle-reward';
+    const art = document.createElement('img');
+    art.src = icon;
+    art.alt = '';
+    const word = document.createElement('span');
+    word.textContent = name;
+    const count = document.createElement('span');
+    count.className = 'routing-hub-star-cradle-reward-count';
+    count.textContent = `×${quantity.toLocaleString('ja-JP')}`;
+    reward.append(art, word, count);
+    list.append(reward);
+  }
+  showEconomyMessage(list, { durationMs: STAR_CRADLE_REWARDS_MS });
+  economyMessageCradleRewards = shown;
+}
+
+// Take the rewards off at once with the garden they were shown on. Any other message stays.
+function clearStarCradleRewards() {
+  if (economyMessageCradleRewards === null) return;
+  clearTimeout(economyMessageTimer);
+  economyMessageTimer = null;
+  economyMessageCradleRewards = null;
+  const box = document.querySelector('#economy-message-box');
+  box.classList.remove('visible');
+  box.replaceChildren();
+}
+
 // The shared op runner: single-flight POST → adopt the authoritative inventory (when the op returns one) →
-// re-render from the response view (bumping the view token so a late initial fetch can't clobber it). A
+// re-render from the response view (bumping the view token so a late initial fetch can't clobber it) → show the
+// rewards the op granted (harvest / byproduct) while the garden is still open. A
 // 400/404/409 surfaces on the overlay status line near the action; anything else re-throws to reportError.
 async function runStarCradleAction(request) {
   if (starCradleActionInFlight) return;
@@ -10217,6 +10521,7 @@ async function runStarCradleAction(request) {
     if (result.inventory) currentInventory = result.inventory;
     starCradleViewToken += 1;
     renderRoutingHubStarCradleView(result.view);
+    if (result.rewards?.length > 0 && isRoutingHubStarCradleOpen()) showStarCradleRewards(result.rewards, result.inventory);
   } catch (error) {
     if (!isStarCradleClientError(error)) { reportError(error); return; }
     setStarCradleStatus(errorDisplayMessage(error), { tone: 'error' });
@@ -11130,7 +11435,7 @@ async function followRoutingHubLibraryFootnote(reference) {
   try {
     let reading;
     try {
-      reading = validateLibraryReadResult(await postJson('/api/library/read', target));
+      reading = validateLibraryReadResult(await postJson('/api/library/read', libraryReadBody(target, new Map())));
     } catch (error) {
       const message = errorDisplayMessage(error, '関連する本を開けませんでした。');
       if (routingHubLibraryViewIsLive()) setRoutingHubLibraryError(message);
@@ -11643,7 +11948,7 @@ let conversationShowcaseCandidates = null;
 let conversationShowcaseLoadToken = 0;
 
 function conversationDayShowcaseEligible() {
-  return conversationGiftEligibleActor() && !isActiveAtelierConversation();
+  return conversationGiftEligibleActor() && !isAtelierStageConversation();
 }
 
 function syncConversationDayShowcaseTrigger() {
@@ -12189,6 +12494,8 @@ const conversationDayStage = createConversationStage({
   displayMessages,
   createMessageRows,
   messagesFromConversation,
+  putEndFace,
+  refaceNewestRow,
   conversationPopupCooldownMs,
   sleep,
   setActorImageSource
@@ -12222,40 +12529,27 @@ function conversationDayResolvedStage() {
   return location;
 }
 
-// The fixed errand scene location label — mirrors the backend's server-built errand scene location_name
-// (依頼), which is independent of the field's current stage.
-const ERRAND_SCENE_LOCATION_NAME = '依頼';
-// The 依頼 舞台画像: the new 1:1 content stage art shown in the errand detail popup (a fixed scene image,
-// independent of the field's current stage). The stage frame keeps the 依頼主 standee as the clickable face; the
-// detail popup it opens shows THIS 1:1 stage image instead of the standee. It is the errand destination's art (the
-// entering wait and the card room's ground: one image from hubTerrace.js).
-const ERRAND_SCENE_STAGE_IMAGE_URL = destinationArt('errand');
-// The 研究会 会場 舞台画像: the 1:1 content stage art shown in the study circle detail popup (the errand mirror — a
-// fixed scene image, independent of the field's current stage). The stage frame keeps the 主催 standee as the
-// clickable face; the detail popup it opens shows THIS 1:1 stage image instead of the standee. It is the study circle
-// destination's art (the entering wait and the card room's ground: one image from hubTerrace.js).
-const STUDY_CIRCLE_SCENE_STAGE_IMAGE_URL = destinationArt('study_circle');
 // The 錬成室 舞台名 — mirrors the backend's injected atelier scene location_name (homunculusScene.ATELIER_LOCATION_NAME),
 // the title shown in the atelier stage-detail popup.
 const ATELIER_SCENE_LOCATION_NAME = '錬成室';
-// The 錬成室 舞台画像: the fixed 1:1 stage art for a ホムンクルス conversation. Unlike errand / study — whose
-// stage frame shows the 依頼主 / 主催 standee and whose popup shows the fixed 1:1 image — the homunculus has NO standee
+// The 錬成室 舞台画像: the fixed 1:1 stage art for a ホムンクルス conversation. Unlike errand / study circle — whose
+// stage frame shows the 依頼主 / 主催 standee and whose popup shows the 舞台's own art — the homunculus has NO standee
 // (the pool is face-sheet only), so the stage FRAME itself shows this 1:1 錬成室 image, and the detail popup shows the
-// same image (the errand fixed-1:1 mechanism applied to the frame). The scene text is the server-authoritative
+// same image. The scene text is the server-authoritative
 // injected scene (held on activeAtelierScene), never a frontend copy.
 const ATELIER_SCENE_STAGE_IMAGE_URL = '/canonical/atelier/stage.jpg';
 
 // Resolve AND validate the active errand's daytime scene (the stage frame + detail popup). The errand scene
-// is independent of the field's current stage (依頼 fixed): the frame shows the 依頼主 standee and the
-// detail popup shows 依頼 + the errand's title / situation, held from the start response's `errand` as the
+// stands on the errand's own 舞台, independent of the field's current stage: the frame shows the 依頼主 standee and the
+// detail popup shows that 舞台 + the errand's title / situation, held from the start response's `errand` as the
 // single source. Fail-fast, no placeholder / other-stage substitution: a missing held scene, a missing/empty
-// title / situation / client_character_id, an unresolvable client roster character, or an unresolvable 依頼主
+// title / situation / client_character_id, an unresolvable 舞台 or client roster character, or an unresolvable 依頼主
 // standee is broken state, surfaced explicitly (no default-value fallback).
 function conversationDayErrandResolvedScene() {
   if (!activeErrandScene || typeof activeErrandScene !== 'object') {
     throw new Error('conversation day errand scene is not held (no active errand scene resolved from the errand start)');
   }
-  const { title, situation, client_character_id: clientId } = activeErrandScene;
+  const { title, situation, location_id: locationId, client_character_id: clientId } = activeErrandScene;
   if (typeof title !== 'string' || title.trim() === '') {
     throw new Error(`conversation day errand scene has no title (errand display field missing — no placeholder fallback)`);
   }
@@ -12273,25 +12567,22 @@ function conversationDayErrandResolvedScene() {
   if (!standeeUrl) {
     throw new Error(`conversation day errand 依頼主 ${clientId} has no standee (依頼主 standee unresolvable — no placeholder fallback)`);
   }
-  return { title, situation, standeeUrl };
+  return { title, situation, standeeUrl, stage: academyFieldReading.location(locationId) };
 }
 
 // Resolve AND validate the active study circle's daytime scene (the stage frame + detail popup). Like the errand
-// scene it is independent of the field's current stage: the frame shows the 主催 (host) standee and the detail
-// popup shows the study circle 会場 (venue) + theme name / situation, held from the start response's study_circle
+// scene it stands on its own 舞台, independent of the field's current stage: the frame shows the 主催 (host) standee and
+// the detail popup shows that 舞台 + theme name / situation, held from the start response's study_circle
 // (the decorated offer) as the single source. Fail-fast, no placeholder / other-stage substitution: a missing held
-// scene, a missing/empty theme name / venue / situation / host_character_id, an unresolvable host roster character,
+// scene, a missing/empty theme name / situation / host_character_id, an unresolvable 舞台 or host roster character,
 // or an unresolvable 主催 standee is broken state, surfaced explicitly (no default-value fallback).
 function conversationDayStudyCircleResolvedScene() {
   if (!activeStudyCircleScene || typeof activeStudyCircleScene !== 'object') {
     throw new Error('conversation day study circle scene is not held (no active study circle scene resolved from the study circle start)');
   }
-  const { theme_name: themeName, venue, situation, host_character_id: hostId } = activeStudyCircleScene;
+  const { theme_name: themeName, situation, location_id: locationId, host_character_id: hostId } = activeStudyCircleScene;
   if (typeof themeName !== 'string' || themeName.trim() === '') {
     throw new Error(`conversation day study circle scene has no theme_name (study circle display field missing — no placeholder fallback)`);
-  }
-  if (typeof venue !== 'string' || venue.trim() === '') {
-    throw new Error(`conversation day study circle scene has no venue (study circle display field missing — no placeholder fallback)`);
   }
   if (typeof situation !== 'string' || situation.trim() === '') {
     throw new Error(`conversation day study circle scene has no situation (study circle display field missing — no placeholder fallback)`);
@@ -12307,7 +12598,7 @@ function conversationDayStudyCircleResolvedScene() {
   if (!standeeUrl) {
     throw new Error(`conversation day study circle 主催 ${hostId} has no standee (主催 standee unresolvable — no placeholder fallback)`);
   }
-  return { themeName, venue, situation, standeeUrl };
+  return { themeName, situation, standeeUrl, stage: academyFieldReading.location(locationId) };
 }
 
 // Resolve AND validate the active 錬成室 (homunculus) conversation's daytime scene. Unlike errand / study there is
@@ -12342,7 +12633,7 @@ function conversationDaySquareStageUrl(backgroundUrl) {
 // Paint the standee frame with the current conversation's stage image (no text label). Called on daytime
 // landing and after every turn, reading the freshly-refreshed currentField (a 舞台移動 is already painted mid-turn,
 // before the new-stage opening line, by runConversationDayTurnStream). During an errand the frame instead shows
-// the 依頼主 standee (the errand scene is independent of the field's current stage — 依頼 fixed), never a
+// the 依頼主 standee (the errand scene stands on the errand's own 舞台, not the field's current stage), never a
 // field stage image. The stage / 舞台名 / background art
 // fail-fast lives in conversationDayResolvedStage; the errand scene / standee fail-fast in
 // conversationDayErrandResolvedScene.
@@ -12355,20 +12646,20 @@ function renderConversationDayStage() {
   if (isActiveErrandConversation()) {
     const scene = conversationDayErrandResolvedScene();
     image.style.backgroundImage = `url('${scene.standeeUrl}')`;
-    image.setAttribute('aria-label', `${ERRAND_SCENE_LOCATION_NAME}の詳細を見る`);
+    image.setAttribute('aria-label', `${scene.stage.displayName}の詳細を見る`);
     return;
   }
-  // During a study circle the frame instead shows the 主催 standee (the study circle scene is independent of the
-  // field's current stage — the venue is fixed), never a field stage image.
+  // During a study circle the frame instead shows the 主催 standee (the study circle scene stands on the study circle's
+  // own 舞台, not the field's current stage), never a field stage image.
   if (isActiveStudyCircleConversation()) {
     const scene = conversationDayStudyCircleResolvedScene();
     image.style.backgroundImage = `url('${scene.standeeUrl}')`;
-    image.setAttribute('aria-label', `${scene.venue}の詳細を見る`);
+    image.setAttribute('aria-label', `${scene.stage.displayName}の詳細を見る`);
     return;
   }
   // During a ホムンクルス conversation the frame shows the fixed 錬成室 1:1 stage image itself (the pool is
   // face-sheet only — there is NO standee to show), never a field stage image.
-  if (isActiveAtelierConversation()) {
+  if (isAtelierStageConversation()) {
     const scene = conversationDayAtelierResolvedScene();
     image.style.backgroundImage = `url('${ATELIER_SCENE_STAGE_IMAGE_URL}')`;
     image.setAttribute('aria-label', `${scene.locationName}の詳細を見る`);
@@ -12436,45 +12727,40 @@ function openConversationDayStagePopup() {
     popup.hidden = false;
     if (wasHidden) playSe('ui-open');
   };
-  // The scene marker scopes the errand 1:1 stage-image sizing (data-scene="errand"). Reset it on every open so a
-  // prior errand popup never leaks its square sizing onto a later normal / study circle popup (the errand branch
-  // re-sets it below; the other branches stay on the 16:9 base image, byte-equal).
+  // The scene marker scopes the 1:1 stage-image sizing of the 錬成室 (data-scene). Reset it on every open so a
+  // prior square popup never leaks its sizing onto a later 16:9 one (the 錬成室 branch re-sets it below).
   delete popup.dataset.scene;
-  // Errand conversation: the detail popup shows 依頼 (the fixed errand location, mirroring the backend
-  // scene location_name) + the errand's title / situation over the 依頼 1:1 stage image (errand/stage.jpg),
-  // held from the errand scene as the single source. The stage frame keeps the 依頼主 standee (the clickable
-  // face); this popup shows the stage image instead. Fail-fast lives in conversationDayErrandResolvedScene
-  // (missing scene / display fields / standee — no placeholder).
+  // Errand conversation: the detail popup shows the errand's 舞台 (the backend scene location_name) + the errand's
+  // title / situation over that 舞台's background art, held from the errand scene as the single source. The stage
+  // frame keeps the 依頼主 standee (the clickable face); this popup shows the stage image instead. Fail-fast lives in
+  // conversationDayErrandResolvedScene (missing scene / display fields / 舞台 / standee — no placeholder).
   if (isActiveErrandConversation()) {
     const scene = conversationDayErrandResolvedScene();
-    title.textContent = ERRAND_SCENE_LOCATION_NAME;
-    image.style.backgroundImage = `url('${ERRAND_SCENE_STAGE_IMAGE_URL}')`;
-    image.setAttribute('aria-label', `${ERRAND_SCENE_LOCATION_NAME}の画像`);
-    popup.dataset.scene = 'errand';
+    title.textContent = scene.stage.displayName;
+    image.style.backgroundImage = `url('${scene.stage.backgroundUrl}')`;
+    image.setAttribute('aria-label', `${scene.stage.displayName}の画像`);
     text.textContent = `${scene.title}\n\n${scene.situation}`;
     revealPopup();
     return;
   }
-  // Study circle conversation: the detail popup shows the study circle 会場 (venue, as the title) + the theme name /
-  // situation over the new 1:1 study circle stage image (study_circle/stage.jpg, marked data-scene="study-circle" for
-  // the square sizing — the errand branch's mirror), held from the study circle scene as the single source. The stage
+  // Study circle conversation: the detail popup shows the study circle's 舞台 (the backend scene location_name) + the
+  // theme name / situation over that 舞台's background art, held from the study circle scene as the single source. The stage
   // frame keeps the 主催 standee (the clickable face); this popup shows the stage image instead. Fail-fast lives in
-  // conversationDayStudyCircleResolvedScene (missing scene / display fields / standee).
+  // conversationDayStudyCircleResolvedScene (missing scene / display fields / 舞台 / standee).
   if (isActiveStudyCircleConversation()) {
     const scene = conversationDayStudyCircleResolvedScene();
-    title.textContent = scene.venue;
-    image.style.backgroundImage = `url('${STUDY_CIRCLE_SCENE_STAGE_IMAGE_URL}')`;
-    image.setAttribute('aria-label', `${scene.venue}の画像`);
-    popup.dataset.scene = 'study-circle';
+    title.textContent = scene.stage.displayName;
+    image.style.backgroundImage = `url('${scene.stage.backgroundUrl}')`;
+    image.setAttribute('aria-label', `${scene.stage.displayName}の画像`);
     text.textContent = `${scene.themeName}\n\n${scene.situation}`;
     revealPopup();
     return;
   }
   // ホムンクルス conversation: the detail popup shows 錬成室 (the injected scene location_name, matching the
   // backend scene) + the injected 情景 over the 錬成室 1:1 stage image (atelier/stage.jpg, data-scene="atelier" for the
-  // square sizing — the errand branch's mirror), held from the server-authoritative injected scene as the single
+  // square sizing), held from the server-authoritative injected scene as the single
   // source. Fail-fast lives in conversationDayAtelierResolvedScene (missing scene / fields — no placeholder).
-  if (isActiveAtelierConversation()) {
+  if (isAtelierStageConversation()) {
     const scene = conversationDayAtelierResolvedScene();
     title.textContent = scene.locationName;
     image.style.backgroundImage = `url('${ATELIER_SCENE_STAGE_IMAGE_URL}')`;
@@ -12555,8 +12841,8 @@ function closeConversationDayCharacterPopup() {
 
 // The daytime ホムンクルス popup: opened from the 相手 speaker name while a 錬成室 conversation is active.
 // The homunculus is a per-slot non-selectable actor absent from the roster, so its parameters come from the 錬成室
-// arrival active entry (atelierArrivalView, held from GET /api/atelier) matched by the live homunculus id, and its
-// face from the registered atelier actor visual (activeAtelierActor.face_url), drawn with its ground taken out (the
+// arrival active entry (atelierArrivalView, held from GET /api/atelier) matched by the live homunculus id — a graduation is
+// entered without the arrival, and its actor carries them (holdGraduationAtelier) — and its face from the registered atelier actor visual (activeAtelierActor.face_url), drawn with its ground taken out (the
 // conversation layer's mattedFace) so the face stands on the band's night instead of a disc of its pale ground; the
 // band opens at once and the face fills in when the matte is ready. Its 11 parameters (魔法6＋基礎能力5)
 // reuse the atelier rows in the 相手 window's two headed groups (renderAtelierParameterGroups) with the same ability
@@ -12569,7 +12855,9 @@ async function openConversationDayHomunculusPopup() {
     throw new Error('conversation day homunculus popup opened with no active atelier actor (broken 錬成室 conversation state)');
   }
   const homunculusId = activeAtelierActor.character_id;
-  const entry = atelierArrivalView?.active?.find((item) => item.homunculus_id === homunculusId);
+  const entry = isAtelierGraduationConversation()
+    ? activeAtelierActor
+    : atelierArrivalView?.active?.find((item) => item.homunculus_id === homunculusId);
   if (!entry) {
     throw new Error(`conversation day homunculus not found in atelier arrival view: ${homunculusId} (broken 錬成室 arrival state — no blank popup)`);
   }
@@ -12605,7 +12893,7 @@ function closeConversationDayHomunculusPopup() {
 // The drain-on-exit wait of an achievement auto-end: raised by the achievement_draining reading pause (after the
 // wrap-up streamed, before the completion result arrives) ONLY if the backend completion drain outlasts the read —
 // so the post-processing drain runs over the errand / study circle stage's art (the conversation's own ground) and the
-// hub return (completeErrand/StudyCircleFromTurnResult → returnToRoutingHubFromPlace) continues under it with no break.
+// hub return (completeErrand/StudyCircleFromTurnResult → returnToRoutingHub) continues under it with no break.
 function raiseAchievementDrainPlaceVeil() {
   beginPlaceReturn({ until: 'routing-hub', place: conversationStagePlace });
 }
@@ -12636,12 +12924,12 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
   let expression = 'neutral';
   let assistantText = '';
   let assistantSegmentCount = 0;
+  let replySegments = [];
   let finalResult = null;
   // 達成読みポーズ (達成自動終了ターン) の並行制御。hub の 見送り読みポーズ と同型: achievementReadingPause は
-  // achievement_draining で1回だけ起動する読みポーズの promise、achievementLoadingShown はそのポーズが drain の待ち
-  // (場所の絵の上) を先に出したか (result より先にポーズが満了したか) の記録、streamFailed は error 後にその表示を抑止するフラグ。
+  // achievement_draining で1回だけ起動する読みポーズの promise、streamFailed は error 後に drain の待ち (場所の絵の上) の
+  // 表示を抑止するフラグ。
   let achievementReadingPause = null;
-  let achievementLoadingShown = false;
   let streamFailed = false;
   // このターンに出た相手の発言（assistant_complete ごとの全文）。達成読みポーズの長さはこの字数で決まる。
   const turnAssistantTexts = [];
@@ -12688,6 +12976,8 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
     if (!source.trim()) return;
     const segments = displayMessages([{ ...assistantMessage(source), __message_index: baseMessages.length + 1 }]).filter((segment) => (segment.content ?? '').trim());
     const fresh = segments.slice(assistantSegmentCount);
+    if (assistantSegmentCount === 0) replySegments = [];
+    replySegments.push(...fresh);
     assistantSegmentCount += fresh.length;
     enqueueReveal(fresh);
   }
@@ -12708,7 +12998,6 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
       await holdClosingReadingPause(pauseMs, { signal: achievementReadingAbort.signal });
       if (!finalResult && !streamFailed) {
         raiseAchievementDrainPlaceVeil();
-        achievementLoadingShown = true;
         turn.read = true;
       }
     })();
@@ -12735,6 +13024,10 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
       turnAssistantTexts.push(assistantText);
       assistantText = '';
       assistantSegmentCount = 0;
+    }
+    if (event === 'assistant_end_emotion') {
+      reveal.endReply(replySegments, data);
+      Object.assign(turnMessages.at(-1), endFaceFields(data));
     }
     // achievement_draining marks mid-stream that this is a 達成自動終了 (errand / study_circle) turn: the wrap-up
     // 吹き出し are all enqueued and the backend now runs its completion drain before the result. Start the 達成読み
@@ -12812,7 +13105,7 @@ async function runConversationDayTurnStream({ playerInput, provider, onStageMove
     // 達成自動終了ターン。達成読みポーズ has run concurrently with the backend completion drain since achievement_draining.
     // Await it: either the result arrived first and the daytime screen stayed visible for the whole read (the
     // completion helper then goes straight to the hub-return wait — 会話画面へ戻る瞬間なし), or the pause elapsed
-    // first and already raised the drain wait over the stage's art (achievementLoadingShown) and we are here now that the
+    // first and already raised the drain wait over the stage's art and we are here now that the
     // drain delivered the result (the hub-return wait continues under it — 待機が連続). Adopt the authoritative
     // conversation, then let the caller's completion helper take the hub-return transition.
     await achievementReadingPause;
@@ -12872,7 +13165,7 @@ async function autoEndConversationDayAfterFinalReply(result) {
 // shared cadence AND been held readable by the turn's 達成読みポーズ (runConversationDayTurnStream, started on
 // achievement_draining and run concurrently with the backend drain — it also raised the drain loading screen
 // if the completion drain outlasted the read), so this helper adds NO second serial wait: it takes the SAME
-// content-return transition the content exits take (returnToRoutingHubFromPlace), minus the
+// content-return transition the content exits take (returnToRoutingHub over the errand's 舞台), minus the
 // /api/conversation/end round-trip the server already ran. Returns true when it consumed an errand completion
 // so the caller skips the normal refresh/repaint of a conversation that is closing. The achievement signal and
 // the completion result are paired: a turn that carries one but not the other is a broken backend contract and
@@ -12893,6 +13186,8 @@ async function completeErrandFromTurnResult(result) {
     throw new Error(`errand completion is missing post-finalization state (got ${JSON.stringify(result.state)})`);
   }
   currentRuntimeState = result.state;
+  // The errand's own 舞台 is the ground of the way back; it is read before the scene it comes from is dropped.
+  const place = conversationStagePlace();
   clearVisibleConversation();
   // An errand is routing-only, so its completion always returns to the hub ('interaction'); fail fast on any
   // other post_content_screen rather than mis-routing (same contract as returnToRoutingHubFromContent).
@@ -12901,14 +13196,14 @@ async function completeErrandFromTurnResult(result) {
   }
   // 着いたハブの言葉の列の先頭に、この完了が運んできた報酬の行を置く（読みポーズの内でも後でも、完了の応答はここで手元にある）。
   routingHubAchievementReward = readErrandAchievementReward(result.errand_result);
-  // Cover the non-streaming hub-start wait with the errand stage's art (the same returnToRoutingHubFromPlace 流儀 as
+  // Cover the non-streaming hub-start wait with the errand stage's art (the same returnToRoutingHub 流儀 as
   // the content exits; it continues the drain wait when the reading pause already raised it) instead of a bare
   // enterRoutingHub under the still-visible daytime screen, which reads as a freeze. This consumption runs inside the daytime turn's still-in-flight window
   // (runConversationDayConversation set conversationRequestInFlight and its finally has not cleared it yet), so the
   // hub re-open opts in explicitly — the same allowDuringInFlight 流儀 as the cutoff auto-end's endConversationDay —
   // threaded through to enterRoutingHub's re-entry gate. The shared helper keeps the wait from ever being terminal
   // (a failed hub start lands on the hub without a conversation).
-  await returnToRoutingHubFromPlace({ allowDuringInFlight: true });
+  await returnToRoutingHub({ place: () => place, allowDuringInFlight: true });
   return true;
 }
 
@@ -12918,7 +13213,7 @@ async function completeErrandFromTurnResult(result) {
 // post_content_screen resolved). The host's wrap-up 発話 has already revealed on the shared cadence AND been held
 // readable by the turn's 達成読みポーズ (started on achievement_draining kind 'study_circle', run concurrently with
 // the backend drain), so this helper adds NO second serial wait: it takes the SAME content-return transition the
-// content exits take (returnToRoutingHubFromPlace), minus the /api/conversation/end round-trip the
+// content exits take (returnToRoutingHub over the study circle's 舞台), minus the /api/conversation/end round-trip the
 // server already ran. Returns true when it consumed a study circle completion so the caller skips the normal
 // refresh/repaint. The achievement signal and the completion result are paired: a turn that carries one but not
 // the other is a broken backend contract and fails fast. A non-study-circle turn, or a study circle turn that
@@ -12937,6 +13232,8 @@ async function completeStudyCircleFromTurnResult(result) {
     throw new Error(`study circle completion is missing post-finalization state (got ${JSON.stringify(result.state)})`);
   }
   currentRuntimeState = result.state;
+  // The study circle's own 舞台 is the ground of the way back; it is read before the scene it comes from is dropped.
+  const place = conversationStagePlace();
   clearVisibleConversation();
   // A study circle is routing-only, so its completion always returns to the hub ('interaction'); fail fast on
   // any other post_content_screen rather than mis-routing (same contract as the errand completion).
@@ -12944,7 +13241,7 @@ async function completeStudyCircleFromTurnResult(result) {
     throw new Error(`study circle completion: unexpected post_content_screen ${JSON.stringify(result.post_content_screen)}`);
   }
   routingHubAchievementReward = readStudyCircleAchievementReward(result.study_circle_result);
-  await returnToRoutingHubFromPlace({ allowDuringInFlight: true });
+  await returnToRoutingHub({ place: () => place, allowDuringInFlight: true });
   return true;
 }
 
@@ -13088,10 +13385,11 @@ async function runConversationDayConversation() {
     // the study circle is the conversation's last: only the end stays open, which finishes what this turn's own end left.
     // Every other failure restores the history and the input.
     const keptHistory = turn.saved ? turn.heard : turn.base;
+    // The text goes back first: the log then has its height from before the send when its place comes back.
+    if (!turn.saved) putComposerTextBack(input, inputSnapshot);
     conversationDayStage.surface.setHistory(keptHistory);
     conversationDayStage.renderStream(keptHistory);
     if (unfinishedExitScreen === 'conversation-day') conversationDayAchieved = true;
-    if (!turn.saved) putComposerTextBack(input, inputSnapshot);
     conversationDayStage.setStatus('');
     let stageReturnFailure = null;
     if (stageMoveShown) await returnConversationDayStageToCurrentLocation().catch((failure) => { stageReturnFailure = failure; });
@@ -13427,7 +13725,7 @@ function reopenConversationDayControls() {
 
 // 昼の会話の種別の印。#conversation-day-screen の data-conversation-kind に、入口ごとの種類を立てる: 学園マップから相手を選んで
 // 入る会話（学園の人・山林の生き物＝startConversationDay）は field、依頼は errand、研究会は study-circle、ホムンクルスは atelier、
-// 出来事は event（学園の人との routing の卒業も出来事として event）。会話の見せ方の層（conversationLayer.*）は印の立った会話の見せ方を一つの形で受け持ち、
+// 出来事は event（学園の人との routing の卒業も出来事として event。錬成室の子との卒業は atelier）。会話の見せ方の層（conversationLayer.*）は印の立った会話の見せ方を一つの形で受け持ち、
 // 種類ごとに違うのは地にする場所の絵と場所の名だけ（academyFieldReading.conversationStage）。印の無い会話は製品の見た目と振る舞いのまま。
 const CONVERSATION_DAY_KINDS = new Set(['field', 'errand', 'study-circle', 'atelier', 'event']);
 
@@ -13548,13 +13846,15 @@ async function startConversationDayFromPendingEvent(flagId, { loadingAlreadyVisi
 // it has run, so the passage begins in the night and readiness places the event location after the refresh.
 // loader names the loading screen the passage runs on: 'own' raises it here, 'box' takes over a box loader that is
 // already up, 'passage' continues a passage the caller has already begun in the night.
-async function openEventConversationDay(setUp, { loader }) {
+// atelier: the atelier of a graduation with one of its children (parseGraduationAtelier). The conversation is then marked
+// atelier and held on that fixed stage instead of the event's location.
+async function openEventConversationDay(setUp, { loader, atelier = null }) {
   if (!['own', 'box', 'passage'].includes(loader)) throw new Error(`event conversation: unknown loader ${JSON.stringify(loader)}`);
   conversationRequestInFlight = true;
   conversationDayStage.setControlsDisabled(true);
   conversationDayStage.setStatus('');
   graduationOpeningFailure = null;
-  markConversationDayKind('event');
+  markConversationDayKind(atelier === null ? 'event' : 'atelier');
   let openingStreamStartedResolve = null;
   let openingStreamStartedResolved = false;
   const openingStreamStarted = new Promise((resolve) => {
@@ -13579,6 +13879,7 @@ async function openEventConversationDay(setUp, { loader }) {
     activeCharacterId = started.character_id;
     currentRuntimeState = started.state ?? currentRuntimeState;
     clearVisibleConversation();
+    if (atelier !== null) holdGraduationAtelier(atelier);
     conversationDayStage.surface.setHistory([]);
     writeDebugLog({
       started_event_interaction: started.flag_id,
@@ -14415,7 +14716,8 @@ function buildWorkshopRow(recipe) {
 // the 種別 mark, the 属性 sigil, the equipment's name with who holds it under it (equipmentHolderText: 装備中 for the hero,
 // 「<名前> 装備中」 for the borrowing companion; nothing when it is only carried), the tier step 「T1 → T2」, the
 // materials, the money and the S-derived outlook (never the reforge roll, which the arrival withholds). An affordable
-// row carries the gold line and reforges on press; an unaffordable one is sunk (data-lack) and not pressable.
+// row carries the gold line and reforges on press; an unaffordable one is sunk (data-lack) and not pressable. The star
+// at the right end pins the target recipe — the same pin as that recipe's own row in the 新しく鍛える list.
 function buildWorkshopReforgeRow(target) {
   const item = document.createElement('li');
   item.className = 'table-room-row academy-workshop-reforge-row';
@@ -14461,7 +14763,7 @@ function buildWorkshopReforgeRow(target) {
   if (target.affordable) {
     button.addEventListener('click', () => reforgeWorkshopTarget(target).catch(reportWorkshopScreenError));
   }
-  item.append(button);
+  item.append(button, buildCraftPinToggle('workshop', target.target_recipe_id, reportWorkshopScreenError));
   return item;
 }
 
@@ -15639,7 +15941,7 @@ concertHallNode('#academy-concert-hall-stop').addEventListener('click', () => {
 const exitConcertHallFromSigil = () => exitConcertHall().catch((error) => reportConcertHallScreenError(error, exitConcertHallFromSigil));
 concertHallNode('#academy-concert-hall-exit').addEventListener('click', exitConcertHallFromSigil);
 
-// ── 星の歩み (star-journey): a graduated save slot's fifty weeks, opened from the 足跡の広間 ───────────────────────────
+// ── 星の歩み (star-journey): a graduated save slot's fifty weeks, opened at the graduation road's end and from the 足跡の広間 ───────────────────────────
 // A graduated slot's card (renderSlotCard) carries 「星の歩みを開く」; pressing it reads GET /api/slots/:slotId/star-journey
 // (read-only, no LM), validates the whole response before any DOM change, and shows #star-journey-screen: an index of the
 // seven fields (縁・出来事・栞・自作曲・一点物・うちの子・収蔵本) beside the page of the chosen one. A field the run never made stays
@@ -15709,9 +16011,9 @@ function validateStarJourneyBookmarkedLine(line, label) {
   return line;
 }
 
-function validateStarJourneyBond(bond, kinds, label) {
+function validateStarJourneyBond(bond, kinds, label, keys = STAR_JOURNEY_BOND_KEYS) {
   if (bond === null) return null;
-  starJourneyExactKeys(bond, STAR_JOURNEY_BOND_KEYS, label);
+  starJourneyExactKeys(bond, keys, label);
   starJourneyString(bond.character_id, `${label}.character_id`);
   if (!kinds.includes(bond.kind)) throw new Error(`star journey ${label}.kind is not in ${kinds.join('/')}: ${bond.kind}`);
   starJourneyString(bond.display_name, `${label}.display_name`);
@@ -15725,9 +16027,16 @@ function validateStarJourneyBond(bond, kinds, label) {
   return bond;
 }
 
+// The graduation partner's card: a bond that also carries last_words, the parting words by paragraph ([] without any).
+function validateStarJourneyEndingPartner(partner, label) {
+  if (validateStarJourneyBond(partner, ['character', 'guide', 'homunculus'], label, [...STAR_JOURNEY_BOND_KEYS, 'last_words']) === null) return null;
+  starJourneyList(partner.last_words, `${label}.last_words`).forEach((line, index) => starJourneyString(line, `${label}.last_words[${index}]`));
+  return partner;
+}
+
 function validateStarJourneyBonds(bonds) {
   starJourneyExactKeys(bonds, ['ending_partner', 'buddy', 'notable_students'], 'bonds');
-  validateStarJourneyBond(bonds.ending_partner, ['character', 'guide'], 'bonds.ending_partner');
+  validateStarJourneyEndingPartner(bonds.ending_partner, 'bonds.ending_partner');
   validateStarJourneyBond(bonds.buddy, ['character', 'homunculus'], 'bonds.buddy');
   starJourneyList(bonds.notable_students, 'bonds.notable_students').forEach((student, index) => {
     const label = `bonds.notable_students[${index}]`;
@@ -15896,6 +16205,17 @@ function appendStarJourneyBookmarkedLine(words, line) {
   if (line !== null) words.append(starJourneyElement('blockquote', 'star-journey-bond-bookmark', `「${line.text}」`));
 }
 
+// The graduation partner's parting words, whole and paragraph by paragraph, quoted like the 栞 line and in its place.
+function starJourneyLastWords(lines) {
+  const words = starJourneyElement('blockquote', 'star-journey-bond-bookmark star-journey-bond-last-words');
+  words.append(...lines.map((line, index) => starJourneyElement(
+    'p',
+    'star-journey-bond-last-words-line',
+    `${index === 0 ? '「' : ''}${line}${index === lines.length - 1 ? '」' : ''}`
+  )));
+  return words;
+}
+
 function renderStarJourneyBondCard(bond, role) {
   const card = starJourneyElement('figure', 'star-journey-bond');
   card.dataset.role = role;
@@ -15905,7 +16225,8 @@ function renderStarJourneyBondCard(bond, role) {
     starJourneyElement('span', 'star-journey-bond-role', role === 'partner' ? '卒業の相手' : 'バディ'),
     starJourneyElement('strong', 'star-journey-bond-name', bond.display_name)
   );
-  appendStarJourneyBookmarkedLine(caption, bond.bookmarked_line);
+  if (role === 'partner' && bond.last_words.length > 0) caption.append(starJourneyLastWords(bond.last_words));
+  else appendStarJourneyBookmarkedLine(caption, bond.bookmarked_line);
   if (bond.affinity !== null) caption.append(starJourneyAffinityLine(bond.affinity));
   card.append(starJourneyFace(bond.face_url, 'star-journey-bond-face'), caption);
   return card;
@@ -16199,8 +16520,23 @@ function renderStarJourney(journey) {
   selectStarJourneyField(first);
 }
 
-// 「星の歩みを開く」: read and validate the slot's journey, draw every field, then show the screen (a failed read leaves the
-// 足跡の広間 as it was and reports the error).
+// Read and validate the slot's journey.
+async function readStarJourney(slotId) {
+  if (slotId === null) throw new Error('star journey: no save slot is in play');
+  return validateStarJourneyPayload(await getJson(`/api/slots/${encodeURIComponent(slotId)}/star-journey`), slotId);
+}
+
+// Draw every field of a read journey, then show the screen.
+function showStarJourney(slotId, journey) {
+  stopStarJourneyPlayback();
+  starJourneySlotId = slotId;
+  renderStarJourney(journey);
+  starJourneyNode('#star-journey-screen').dataset.slotId = slotId;
+  setJourneyStatus('star-journey', '');
+  showScreen('star-journey');
+}
+
+// 「星の歩みを開く」 in the 足跡の広間: a failed read leaves the hall as it was and reports the error.
 async function openStarJourney(slotId) {
   if (starJourneyOpenInFlight) {
     showProcessingToast();
@@ -16208,14 +16544,7 @@ async function openStarJourney(slotId) {
   }
   starJourneyOpenInFlight = true;
   try {
-    const payload = await getJson(`/api/slots/${encodeURIComponent(slotId)}/star-journey`);
-    const journey = validateStarJourneyPayload(payload, slotId);
-    stopStarJourneyPlayback();
-    starJourneySlotId = slotId;
-    renderStarJourney(journey);
-    starJourneyNode('#star-journey-screen').dataset.slotId = slotId;
-    setJourneyStatus('star-journey', '');
-    showScreen('star-journey');
+    showStarJourney(slotId, await readStarJourney(slotId));
   } finally {
     starJourneyOpenInFlight = false;
   }
@@ -16261,6 +16590,25 @@ let libraryArrivalFromRouting = null;
 // Single-flight guard on POST /api/library/read: the scene never asks for two bodies at once, so a second read while
 // one is in flight is broken wiring (fail fast rather than racing two 収蔵 commits).
 let libraryReadInFlight = false;
+// The real things each generated book of the shelf is about (title → entity_ids), as the latest search handed them out:
+// the server keeps nothing between a search and a read, so the read hands them back. The free row's books have none.
+let libraryShelfEntityIds = new Map();
+let librarySearchCount = 0;
+
+async function searchLibrary(theme) {
+  librarySearchCount += 1;
+  const search = librarySearchCount;
+  const result = await postJson('/api/library/search', { theme });
+  if (search === librarySearchCount) libraryShelfEntityIds = new Map(result.generated_books.map((book) => [book.title, book.entity_ids]));
+  return result;
+}
+
+// The body of a read: a generated title goes with the real things its 請求票 named, [] when it came from no such 請求票
+// (the free row, a 関連する本 link).
+function libraryReadBody(target, entityIdsByTitle) {
+  if (target.generated_title === undefined) return target;
+  return { ...target, entity_ids: entityIdsByTitle.get(target.generated_title) ?? [] };
+}
 
 function validateLibraryArrivalPayload(payload) {
   if (!payload || typeof payload !== 'object') throw new Error('library arrival: malformed payload');
@@ -16312,7 +16660,7 @@ async function readLibraryBook(target) {
   if (libraryReadInFlight) throw new Error('library read: a body read is already in flight (the scene must not ask twice)');
   libraryReadInFlight = true;
   try {
-    const result = await postJson('/api/library/read', target);
+    const result = await postJson('/api/library/read', libraryReadBody(target, libraryShelfEntityIds));
     // The read is shelved and recorded as this week's library result: the exit now spends the week.
     libraryContentEntered = true;
     return result;
@@ -16336,7 +16684,7 @@ function exitLibrary() {
 
 const libraryScreen = createLibraryScreen({
   loadArrival: loadLibraryArrival,
-  search: (theme) => postJson('/api/library/search', { theme }),
+  search: searchLibrary,
   read: readLibraryBook,
   footnotes: (entryId) => postJson(LIBRARY_FOOTNOTES_REQUEST_PATH, { entry_id: entryId }),
   redirectRuntimeError: (error) => handleRuntimeApiError(error, { allowSettingsRedirect: true }),
@@ -16817,12 +17165,12 @@ function closeAtelierSynthesisConfirm() {
   if (popup) popup.hidden = true;
 }
 
-// ── 錬成する時の動き: 錬成室に居たまま、選んだ素材の残光が器へ注がれ、光が満ちて輝き、結果ダイアログが生まれる ──────────────
+// ── 錬成する時の動き: 錬成室に居たまま、選んだ素材の星脈の微光が器へ注がれ、光が満ちて輝き、結果ダイアログが生まれる ──────────────
 // 読み込みの画面へは移らない。六こま（確定 → 注ぐ → 満ちる → 満ち続ける → 輝く → 生まれる）を、部屋の絵と同じ座標（絵の
 // 画素）の二枚の svg に requestAnimationFrame で描く: #academy-atelier-forge-dim は器の周りを残して部屋を沈める暗がり、
 // #academy-atelier-forge-light は光そのもので screen で重ねる（足すのは明るさだけ — 器の硝子と奥の絵は透けたまま。不透明な
-// 塗りは使わない）。満ちる段は応答が届くまで満ちきらずに上がり続け、残光の巡りは途切れない。応答が「注ぐ」より先に届いたら
-// 注ぎ終えてから輝く。失敗のときは光が引き、残光が席へ戻って消えてから、部屋の失敗の印を出す。視差を減らす設定では移動と
+// 塗りは使わない）。満ちる段は応答が届くまで満ちきらずに上がり続け、星脈の微光の巡りは途切れない。応答が「注ぐ」より先に届いたら
+// 注ぎ終えてから輝く。失敗のときは光が引き、星脈の微光が席へ戻って消えてから、部屋の失敗の印を出す。視差を減らす設定では移動と
 // 拡大を外し、器の光が出て短く濃くなる → 結果ダイアログが不透明度で出る、の二段にする。
 
 // 器の座標は錬成室の地の絵（/canonical/atelier/stage.jpg・2000×2000）の画素: 中央奥の大きな丸い硝子の器・その口・部屋の
@@ -16832,8 +17180,8 @@ const ATELIER_STAGE_ART_SIZE = 2000;
 const ATELIER_VESSEL = Object.freeze({ x: 1206, y: 597, r: 150 });
 const ATELIER_VESSEL_MOUTH = Object.freeze({ x: 1206, y: 440 });
 const ATELIER_ROOM_LAMPS = Object.freeze([[496, 847, 47], [451, 1330, 56], [1618, 833, 42], [1833, 1472, 83], [1194, 854, 36]]);
-// 段の長さ（ms）。確定で表が退き（settle）、残光が一つずつ pourGap おきに pourFlight かけて器の口へ落ちる。発光（kindle）・
-// 生まれる（birth・styles/atelier.css の atelier-result-rise と同じ長さ）・失敗で光が引く（recede）と残光が席へ戻る（moteReturn ＋
+// 段の長さ（ms）。確定で表が退き（settle）、星脈の微光が一つずつ pourGap おきに pourFlight かけて器の口へ落ちる。発光（kindle）・
+// 生まれる（birth・styles/atelier.css の atelier-result-rise と同じ長さ）・失敗で光が引く（recede）と星脈の微光が席へ戻る（moteReturn ＋
 // moteFade）・結果ダイアログをとじて光が退く（standDown）。reduced は視差を減らす設定の二段の長さ。
 const ATELIER_FORGE_MS = Object.freeze({ settle: 300, pourGap: 90, pourFlight: 500, kindle: 1000, birth: 600, recede: 700, moteGap: 20, moteReturn: 500, moteFade: 200, standDown: 300 });
 const ATELIER_FORGE_REDUCED_MS = Object.freeze({ appear: 200, kindle: 400, deepen: 150, birth: 300, recede: 250, standDown: 150 });
@@ -16874,7 +17222,7 @@ function atelierArtPlacement(screen) {
   return { scale, left, top, toArt: (x, y) => ({ x: (x - left) / scale, y: (y - top) / scale }) };
 }
 
-// The seats of the chosen materials: each unit's afterglow sits on its material's cell in the (still open) synthesis box,
+// The seats of the chosen materials: each unit's starvein light sits on its material's cell in the (still open) synthesis box,
 // the units of one material side by side around the cell's centre. Read before the box steps aside.
 function atelierForgeSeats(materials, placement) {
   const grid = atelierNode('#academy-atelier-materials');
@@ -16888,7 +17236,7 @@ function atelierForgeSeats(materials, placement) {
 }
 
 // A point on the pouring arc from a seat to the vessel mouth (a quadratic curve lifted above both ends), and the part of
-// the arc travelled so far (the afterglow's tail).
+// the arc travelled so far (the starvein light's tail).
 function atelierPourArc(seat) {
   const control = { x: (seat.x + ATELIER_VESSEL_MOUTH.x) / 2, y: Math.min(seat.y, ATELIER_VESSEL_MOUTH.y) - 153 };
   const at = (p) => ({
@@ -16904,7 +17252,7 @@ function atelierPourArc(seat) {
 }
 
 // Start the forge on the room: the table and the exit step aside, the light layers are built and the frame loop runs.
-// The returned handle advances the six frames: poured (resolves when every afterglow has fallen into the vessel; until a
+// The returned handle advances the six frames: poured (resolves when all the starvein light has fallen into the vessel; until a
 // response the vessel keeps filling on its own), kindle() / birth(cardRect) on success, recede() on failure, standDown()
 // when the result window is closed, dispose() to clear at once.
 function startAtelierForge({ materials }) {
@@ -16935,7 +17283,7 @@ function startAtelierForge({ materials }) {
     { gradientUnits: 'userSpaceOnUse', cx: C.x, cy: C.y + 55, r: 583 });
   const dim = atelierForgeSvg(dimLayer, 'rect', { x: -ATELIER_STAGE_ART_SIZE, y: -ATELIER_STAGE_ART_SIZE, width: ATELIER_STAGE_ART_SIZE * 3, height: ATELIER_STAGE_ART_SIZE * 3, fill: 'url(#atelier-forge-dim)', opacity: 0 });
 
-  // The light: the afterglow motes (amber), the glow filling the vessel (pale glass blue from a bright core), the warmth
+  // The light: the starvein motes (amber), the glow filling the vessel (pale glass blue from a bright core), the warmth
   // pooled at its bottom, the glass rim lit from within, the halo round the vessel, the kindled core and its rays.
   const defs = atelierForgeSvg(lightLayer, 'defs');
   atelierForgeGradient(defs, 'radialGradient', 'atelier-forge-mote', [[0, '#fffbe8', 1], [0.35, '#f3d9a6', 0.9], [1, '#e8c877', 0]]);
@@ -16982,7 +17330,7 @@ function startAtelierForge({ materials }) {
   const marks = { kindle: null, birth: null, recede: null, standDown: null, threadTo: null };
 
   // The vessel while it fills (a pure function of the time since 確定): reach of the glow (0–1 of the vessel's height) and
-  // its brightness. Each fallen afterglow lifts the floor a little; after the pour the glow keeps rising towards — never
+  // its brightness. Each fallen starvein light lifts the floor a little; after the pour the glow keeps rising towards — never
   // reaching — the full vessel, so a long wait still shows the light moving.
   const filling = (t) => {
     if (reduced) return { level: 0.66, strength: 0.6 * forgeClamp(t / timing.appear), dim: 0.5 * forgeClamp(t / timing.appear), halo: 0.45 * forgeClamp(t / timing.appear) };
@@ -17061,7 +17409,7 @@ function startAtelierForge({ materials }) {
       mote.node.setAttribute('opacity', String(half > 0 && reach > 0 ? mote.alpha * Math.min(1, strength + 0.2) : 0));
     }
 
-    // The afterglow circling in the light: an ellipse that widens and climbs as the glow rises, gathering into the core
+    // The starvein light circling in the light: an ellipse that widens and climbs as the glow rises, gathering into the core
     // when the response kindles it.
     const spread = Math.min(1, Math.max(-0.8, (level - 0.34) / 0.32));
     const rx = (97 + 11 * spread) * (1 - orbitGather);
@@ -17079,7 +17427,7 @@ function startAtelierForge({ materials }) {
       tail.setAttribute('opacity', String(0.45 * orbitShow * (1 - orbitGather)));
     });
 
-    // The afterglow pouring from its seat into the vessel mouth one by one — and, on a failure, rising back out of the
+    // The starvein light pouring from its seat into the vessel mouth one by one — and, on a failure, rising back out of the
     // mouth to its seat and fading there.
     pour.forEach(({ seat, arc, tail, mote }, index) => {
       let position = null;
@@ -17200,11 +17548,11 @@ function dismissAtelierForge() {
   atelierForge = null;
 }
 
-// Run the synthesis on the room itself: the forge pours the chosen materials' afterglow into the vessel and keeps it
+// Run the synthesis on the room itself: the forge pours the chosen materials' starvein light into the vessel and keeps it
 // filling until the response. On success the room behind is re-read while the light kindles, then the 錬成結果ビュー
-// rises from the vessel; the table returns (with the newborn's slot in its birth afterglow) when that window is closed.
+// rises from the vessel; the table returns (with the newborn's slot in its birth starvein light) when that window is closed.
 // On failure (400 name/mode/所持不足 / 409 満枠/pool / 503 LM / 403 locked — nothing is consumed) the light recedes and the
-// afterglow returns to its seats before the room shows its failure glyph.
+// starvein light returns to its seats before the room shows its failure glyph.
 async function submitAtelierSynthesis() {
   if (atelierActionInFlight) {
     showProcessingToast();
@@ -17250,7 +17598,7 @@ async function submitAtelierSynthesis() {
 }
 
 // 迎える on the 錬成結果ビュー: the forge stands down and the table returns, the newborn's slot filling with its birth
-// afterglow once. The result window only ever stands over a forge, so a missing forge is a broken flow.
+// starvein light once. The result window only ever stands over a forge, so a missing forge is a broken flow.
 async function closeAtelierBirth() {
   const forge = atelierForge;
   if (!forge) throw new Error('atelier result: closed with no forge standing (the 錬成結果ビュー opens only from a synthesis)');
@@ -17479,16 +17827,19 @@ document.querySelector('#academy-atelier-farewell-speech-close').addEventListene
 // 二つの画面は一つの構造を共有し、違うのは地の絵・場所の名・札の値の形の三つだけ（ROOM_CARD_ROOMS の行）。部屋の絵（入場時の待機幕と
 // 同じ一枚・hubTerrace.js の destinationArt）を画面いっぱいに敷き、左上に会話の層と同じ場所・同じ字で週と場所の
 // 名を置き、今週の三枚の札を画面の上半分の中ほどに横に並べる。札は部屋の掲示の紙と同じ生成りの紙。
-// - 入る: 今週の札の要求（GET）は、送り出しから続く場所の絵の上の待機幕（placeVeilForArrival）の下で待ち、札が揃ったところで待機幕が
-//   薄れて札の部屋が現れる。失敗は待機幕が夜へ沈んでから、失敗通知（アイコンと行き先の名）ともう一度のアイコンのボタンを札の場所に出す。
-// - 選ぶ: 1 枚を押すと、ほかの二枚は退き、押した札は舞台の光を帯びて息をしながら、その場で会話の始まり（POST・1回で会話と最初の
-//   言葉）を待つ。始まったら同じ部屋の絵の会話の画面へ移り、札の列ごと会話の画面へ持ち込む（札は同じ場所に残る）。会話の層の
+// - 入る: 今週の札の要求（GET・札が 1 枚できるごとに届く流れ）は、送り出しから続く場所の絵の上の待機幕（placeVeilForArrival）の下で
+//   待ち、最初の札が届いたところで待機幕が薄れて札の部屋が現れる。残りの札は、できたものから自分の列に静かに現れる（列は三つ分
+//   が初めから決まっていて、出ている札は動かない）。待つあいだは右下で待機アイコンが回る。最初の札より前の失敗は、待機幕が夜へ沈んで
+//   から、失敗通知（アイコンと行き先の名）ともう一度のアイコンのボタンを札の場所に出す。後の札の失敗は、出ている札を残したまま、札の
+//   上の行に同じものを出し、もう一度で残りの札だけを作る。
+// - 選ぶ: 出ている札は、三枚揃う前でも押せる。1 枚を押すと、ほかの札は退き、押した札は舞台の光を帯びて息をしながら、その場で三枚が
+//   保存されるのと会話の舞台の絵が読み込まれるのを待ち、続けて会話の始まり（POST・1回で会話と最初の言葉）を待つ。保存の前に残りの札が失敗したら、札は元に戻る。始まったら会話の画面へ部屋の絵のまま移り（着いたところで部屋の絵から会話の舞台の絵へ溶け替わる）、札の列ごと会話の画面へ持ち込む（札は同じ場所に残る）。会話の層の
 //   相手が左下の隅に光の中から現れて最初の言葉を出す。残った札は左上に留まり、依頼や題目を読み返せる。札が退くのは、プレイヤーが
 //   最初の返事を送った瞬間か、それより前に札そのものを押した瞬間（どちらも静かに退くだけ）。会話の画面を離れるときは留まった札を
-//   片づける。研究会は選んだときに場所の名が札の集まる所へ移る（会話の画面の場所の名と同じ）。始まりに失敗したら、札は三枚に戻り、
+//   片づける。選んだときに場所の名が会話の舞台の名へ移る（会話の画面の場所の名と同じ）。始まりに失敗したら、札は三枚に戻り、
 //   失敗通知を出す（設定の画面への誘いは設定の画面へ）。
-// - 戻る: 札を選ぶまでは、右上の角の帰還ボタンで週を使わずにハブへ戻れる（returnToRoutingHubBeforeEntry・今週の三枚はサーバーが
-//   保つので、同じ週にまた来れば同じ札が並ぶ）。札を選ぶと帰還ボタンは隠れ、ハブへは会話を終えて戻る。
+// - 戻る: 札を選ぶまでは、右上の角の帰還ボタンで札の要求を打ち切り、週を使わずにハブへ戻れる（returnToRoutingHubBeforeEntry・できた札は
+//   サーバーが保つので、同じ週にまた来れば同じ札が並ぶ）。札を選ぶと帰還ボタンは隠れ、ハブへは会話を終えて戻る。
 const ROOM_CARDS_OFFER_COUNT = 3;
 const ROOM_CARDS_MOON_PHASE_COUNT = 8;
 // 依頼の札の値のアイコン: 会話の画面の左の印の列の「お金」の絵。
@@ -17562,25 +17913,26 @@ function studyCircleCardWorth(room, offer) {
 }
 
 // 部屋ごとの違い（地の絵・場所の名・札の値の形）と、部屋ごとの要求の口。prefix は画面の要素の id の頭（#<prefix>-screen など）。
-// 札の中身の読み方（readOffer）は、札の字（人・題・集まる所・語り）と始まりに渡すものを返す。
+// 札の中身の読み方（readOffer）は、札の字（人・題・舞台の名・語り）と始まりに渡すもの、選んだ後の会話の場所（talkPlace: 名と地の絵）を返す。
 const ROOM_CARD_ROOMS = Object.freeze({
   errand: Object.freeze({
     kind: 'errand',
     screen: 'academy-errand',
     prefix: 'academy-errand',
     destinationId: 'errand',
-    placeName: ERRAND_SCENE_LOCATION_NAME,
+    placeName: '依頼',
     offersUrl: '/api/errand',
     offersFailedLine: '今は、依頼を読み込めませんでした',
-    offersOf: (payload) => payload.errands,
     readOffer: (room, offer) => {
       const clientId = assertRoomCardString(room, offer.client_character_id, 'client_character_id');
+      const stage = academyFieldReading.location(offer.location_id);
       return {
         startId: assertRoomCardString(room, offer.errand_id, 'errand_id'),
         whoName: assertRoomCardString(room, offer.client_display_name, 'client_display_name'),
         whoFaceUrl: errandClientFaceUrl(clientId),
         title: assertRoomCardString(room, offer.title, 'title'),
-        venue: null,
+        stageName: null,
+        talkPlace: { name: stage.displayName, art: stage.backgroundUrl },
         appeal: assertRoomCardString(room, offer.appeal, 'appeal')
       };
     },
@@ -17595,16 +17947,19 @@ const ROOM_CARD_ROOMS = Object.freeze({
     placeName: '研究会',
     offersUrl: '/api/study-circle',
     offersFailedLine: '今は、研究会を読み込めませんでした',
-    offersOf: (payload) => payload.offers,
-    readOffer: (room, offer) => ({
-      startId: assertRoomCardString(room, offer.theme_id, 'theme_id'),
-      whoName: assertRoomCardString(room, offer.host_display_name, 'host_display_name'),
-      // 主催の顔は札の要求が飾った host_face_url（サーバーが引いた顔）。
-      whoFaceUrl: assertRoomCardString(room, offer.host_face_url, 'host_face_url'),
-      title: assertRoomCardString(room, offer.title, 'title'),
-      venue: assertRoomCardString(room, offer.venue, 'venue'),
-      appeal: assertRoomCardString(room, offer.appeal, 'appeal')
-    }),
+    readOffer: (room, offer) => {
+      const stage = academyFieldReading.location(offer.location_id);
+      return {
+        startId: assertRoomCardString(room, offer.theme_id, 'theme_id'),
+        whoName: assertRoomCardString(room, offer.host_display_name, 'host_display_name'),
+        // 主催の顔は札の要求が飾った host_face_url（サーバーが引いた顔）。
+        whoFaceUrl: assertRoomCardString(room, offer.host_face_url, 'host_face_url'),
+        title: assertRoomCardString(room, offer.title, 'title'),
+        stageName: stage.displayName,
+        talkPlace: { name: stage.displayName, art: stage.backgroundUrl },
+        appeal: assertRoomCardString(room, offer.appeal, 'appeal')
+      };
+    },
     worth: studyCircleCardWorth,
     start: (card) => startStudyCircleConversation(card.startId)
   })
@@ -17636,7 +17991,7 @@ function clearRoomCardsTrouble(room) {
 }
 
 // 失敗通知（アイコンと行き先の名と、何ができなかったかの文 line）を出す。場所は札の有無で決まる（room-cards.css の .room-cards-trouble）。
-// retry は札の要求の失敗のときだけ（札が無いまま止まらないよう、もう一度のアイコンのボタン）。
+// retry は札の要求の失敗のときだけ（札が欠けたまま止まらないよう、もう一度のアイコンのボタン）。
 function showRoomCardsTrouble(room, { line, retry }) {
   writeRoutingFailureNotice(roomCardsNode(room, 'status'), { destinationLabel: roomCardsDestinationLabel(room), line });
   roomCardsNode(room, 'retry').hidden = !retry;
@@ -17682,11 +18037,11 @@ function buildRoomCard(room, offer) {
   title.className = 'room-card-title';
   title.textContent = card.title;
   button.append(who, title);
-  if (card.venue !== null) {
-    const venue = document.createElement('span');
-    venue.className = 'room-card-venue';
-    venue.textContent = card.venue;
-    button.append(venue);
+  if (card.stageName !== null) {
+    const stageName = document.createElement('span');
+    stageName.className = 'room-card-stage';
+    stageName.textContent = card.stageName;
+    button.append(stageName);
   }
   const appeal = document.createElement('span');
   appeal.className = 'room-card-appeal';
@@ -17701,21 +18056,96 @@ function buildRoomCard(room, offer) {
   return item;
 }
 
-function renderRoomCards(room, payload) {
-  if (!payload || typeof payload !== 'object') {
-    throw new Error(`${room.kind} offers: malformed response ${JSON.stringify(payload)}`);
+// 届いた札を自分の列に置く。もう出ている札は、もう一度の要求でまた届いても置き直さない。部屋が開いた後の札は静かに現れ（data-arriving）、
+// 札を選んで待っているあいだに届いた札は、選び直せるようになるまで現れない（room-cards.css）。
+function placeRoomCard(visit, { week, slot, card }) {
+  const { room } = visit;
+  if (week !== visit.week) throw new Error(`${room.kind} offers: a card of week ${week} arrived in week ${visit.week}`);
+  if (!Number.isInteger(slot) || slot < 0 || slot >= ROOM_CARDS_OFFER_COUNT) {
+    throw new Error(`${room.kind} offers: no slot ${JSON.stringify(slot)}`);
   }
-  const offers = room.offersOf(payload);
-  if (!Array.isArray(offers) || offers.length !== ROOM_CARDS_OFFER_COUNT) {
-    throw new Error(`${room.kind} offers: expected exactly ${ROOM_CARDS_OFFER_COUNT} offers, got ${JSON.stringify(offers)}`);
-  }
-  roomCardsNode(room, 'offers').replaceChildren(...offers.map((offer) => buildRoomCard(room, offer)));
+  if (visit.slots.has(slot)) return;
+  const item = buildRoomCard(room, card);
+  item.dataset.slot = String(slot);
+  if (visit.open) item.dataset.arriving = '';
+  item.querySelector('.room-card-button').disabled = visit.choosing;
+  visit.slots.add(slot);
+  roomCardsNode(room, 'offers').append(item);
 }
 
-// 札の部屋に着く（showScreen）。地の絵・場所の名・舞台の光を置き、札を空にして、待機幕の層の下で今週の札を要求する。札と光が揃ったら
-// 待機幕が薄れる。失敗は待機幕が夜へ沈んでから（awaitUnderPlaceVeil が通知経路へ渡す）画面の中ほどに失敗通知ともう一度を出す。設定の画面への
-// 誘いは待ちごと設定の画面へ去る。
+// 今週の札の要求を、三枚が保存されるまで読む。札は onCard へ渡す。
+async function readRoomOffers(room, { signal, onCard }) {
+  const url = room.offersUrl;
+  const response = await fetch(url, { cache: 'no-store', signal });
+  if (!response.ok) {
+    const text = await response.text();
+    throw createApiError({ url, status: response.status, payload: parseJsonText(text), fallbackText: text });
+  }
+  let saved = false;
+  const handleBlock = (block) => {
+    const event = block.split('\n').find((line) => line.startsWith('event: '))?.slice(7);
+    const dataText = block.split('\n').find((line) => line.startsWith('data: '))?.slice(6);
+    const data = dataText ? JSON.parse(dataText) : null;
+    if (event === 'card') onCard(data);
+    if (event === 'saved') saved = true;
+    if (event === 'error') {
+      if (!Number.isInteger(data?.status) || typeof data.error !== 'string') throw new Error(`${url}: malformed error event ${JSON.stringify(data)}`);
+      throw createApiError({ url, status: data.status, payload: data });
+    }
+  };
+  try {
+    await readSseBlocks(response, { handleBlock, answered: () => saved, signal });
+  } catch (error) {
+    // 本文の途中で切った接続は、切った理由ではなくブラウザ自身の中断で落ちる。
+    signal.throwIfAborted();
+    throw error;
+  }
+  if (!saved) throw new Error(`${url}: the stream ended before the offers were saved`);
+}
+
+// 訪問 visit の札の要求を始める（入ったとき・もう一度・失敗の後に札を選んだとき）。visit.saved は三枚が保存されると済み、失敗か、部屋を
+// 離れる（ConversationOpeningLeft）と落ちる。出ている札があるときの失敗は、札を残したままここで通知する（設定の画面へは移らない）。
+function followRoomCards(visit) {
+  const { room } = visit;
+  clearRoomCardsTrouble(room);
+  const following = new AbortController();
+  const waitMark = screenWaitMark();
+  if (!visit.choosing) screens[room.screen].append(waitMark);
+  visit.following = following;
+  visit.waitMark = waitMark;
+  visit.step = 'following';
+  visit.saved = readOfPlaySave(() => readRoomOffers(room, {
+    signal: following.signal,
+    onCard: (data) => {
+      placeRoomCard(visit, data);
+      visit.firstCardArrived();
+    }
+  })).then(() => {
+    if (visit.slots.size !== ROOM_CARDS_OFFER_COUNT) throw new Error(`${room.kind} offers: saved with ${visit.slots.size} of ${ROOM_CARDS_OFFER_COUNT} cards`);
+    visit.step = 'saved';
+    waitMark.remove();
+  });
+  visit.saved.catch((error) => {
+    visit.step = 'failed';
+    waitMark.remove();
+    if (isConversationOpeningLeft(error) || roomCardsVisit !== visit || visit.slots.size === 0) return;
+    showRoomCardsTrouble(room, { line: room.offersFailedLine, retry: true });
+    reportError(error);
+  });
+}
+
+// 札の部屋の訪問を閉じる: 札の要求の途中なら接続を切る。
+function endRoomCardsVisit() {
+  const { following } = roomCardsVisit;
+  roomCardsVisit = null;
+  following.abort(new ConversationOpeningLeft());
+}
+
+// 札の部屋に着く（showScreen）。地の絵・場所の名・舞台の光を置き、札を空にして、待機幕の層の下で今週の札を要求する。最初の札と光が
+// 揃ったら待機幕が薄れる。それまでの失敗は待機幕が夜へ沈んでから（awaitUnderPlaceVeil が通知経路へ渡す）画面の中ほどに失敗通知ともう一度を
+// 出す。設定の画面への誘いは待ちごと設定の画面へ去る。
 async function enterRoomCards(room) {
+  if (roomCardsVisit !== null) endRoomCardsVisit();
   const screen = screens[room.screen];
   const art = destinationArt(room.destinationId);
   screen.style.setProperty('--room-cards-art', `url('${art}')`);
@@ -17724,21 +18154,34 @@ async function enterRoomCards(room) {
   const offers = roomCardsNode(room, 'offers');
   delete offers.dataset.step;
   offers.replaceChildren();
-  clearRoomCardsTrouble(room);
   roomCardsNode(room, 'exit').hidden = false;
   placeVeilForArrival(room.screen);
+  const visit = { room, week: currentRuntimeState.elapsed_weeks, slots: new Set(), open: false, choosing: false, step: null, saved: null, following: null, waitMark: null, firstCardArrived: null };
+  const firstCard = new Promise((resolve) => { visit.firstCardArrived = resolve; });
+  roomCardsVisit = visit;
+  followRoomCards(visit);
   try {
     await awaitUnderPlaceVeil((async () => {
-      const [payload, light] = await Promise.all([getJson(room.offersUrl), stageLight(art)]);
+      const [, light] = await Promise.all([Promise.race([firstCard, visit.saved]), stageLight(art)]);
       screen.style.setProperty('--cl-light-rgb', light.join(' '));
-      renderRoomCards(room, payload);
     })(), { onFailure: 'sink' });
   } catch (error) {
+    // 待つあいだに部屋を離れた（設定の画面への誘いを含む）: 札の列には触れない。
+    if (roomCardsVisit !== visit) return;
+    endRoomCardsVisit();
     offers.replaceChildren();
-    if (settingsRedirectErrorMessage(error) == null) showRoomCardsTrouble(room, { line: room.offersFailedLine, retry: true });
+    showRoomCardsTrouble(room, { line: room.offersFailedLine, retry: true });
     return;
   }
+  if (roomCardsVisit !== visit) return;
+  visit.open = true;
   placeVeilArrived();
+}
+
+// もう一度: 出ている札があれば残りの札だけを、無ければ部屋の入りからやり直す。
+async function retryRoomCards(room) {
+  if (roomCardsVisit === null) await enterRoomCards(room);
+  else followRoomCards(roomCardsVisit);
 }
 
 // 札の列を札の部屋へ戻して空にする。
@@ -17779,7 +18222,8 @@ function clearHeldRoomCard() {
   putAwayRoomCards(room);
 }
 
-// 札を選んだ。ほかの二枚が退き、選んだ札が光を帯びて会話の始まりを待つ。始まったら札の列を会話の画面へ持ち込んで移り、選んだ札を
+// 札を選んだ。ほかの札が退き、選んだ札が光を帯びて、三枚の保存と会話の舞台の絵の読み込み、会話の始まりを待つ（残りの札の要求が失敗していたら、選んだところで
+// もう一度要求する）。始まったら札の列を会話の画面へ持ち込んで移り、選んだ札を
 // 押せるようにして左上に留めたまま最初の言葉を出し揃える。conversationRequestInFlight は二重クリックを止める（二度目は処理中通知・札のボタンも押せなくなる）。
 async function chooseRoomCard(room, card, item) {
   if (conversationRequestInFlight) {
@@ -17789,28 +18233,37 @@ async function chooseRoomCard(room, card, item) {
   conversationRequestInFlight = true;
   conversationDayStage.setControlsDisabled(true);
   markConversationDayKind(room.kind);
+  const visit = roomCardsVisit;
+  visit.choosing = true;
+  visit.waitMark.remove();
   const offers = roomCardsNode(room, 'offers');
   const place = roomCardsNode(room, 'place');
   clearRoomCardsTrouble(room);
+  for (const shown of offers.children) delete shown.dataset.arriving;
   item.dataset.chosen = '';
   offers.dataset.step = 'chosen';
   for (const button of offers.querySelectorAll('.room-card-button')) button.disabled = true;
   const exit = roomCardsNode(room, 'exit');
   exit.hidden = true;
-  if (card.venue !== null) place.textContent = card.venue;
+  place.textContent = card.talkPlace.name;
   try {
     let result;
     try {
+      if (visit.step === 'failed') followRoomCards(visit);
+      await Promise.all([visit.saved, stageLight(card.talkPlace.art)]);
       result = await room.start(card);
     } catch (error) {
       // 始まりを待つあいだに札の部屋を離れた: 札の列には触れない（部屋に着き直せば enterRoomCards が置き直す）。
       if (isConversationOpeningLeft(error)) return;
-      // 始まりに失敗した: 札を三枚に戻す。設定の画面への誘いはそちらへ、ほかは札の列の上に失敗通知（会話の画面へは移らない）。
+      visit.choosing = false;
+      // 始まりに失敗した: 札を元に戻す。設定の画面への誘いはそちらへ、ほかは札の列の上に失敗通知（会話の画面へは移らない）。
       delete item.dataset.chosen;
       delete offers.dataset.step;
       for (const button of offers.querySelectorAll('.room-card-button')) button.disabled = false;
       exit.hidden = false;
       place.textContent = room.placeName;
+      // 三枚の保存の前に落ちた: 通知ともう一度は followRoomCards が出した。
+      if (visit.step === 'failed') return;
       if (!handleRuntimeApiError(error, { allowSettingsRedirect: true })) showRoomCardsTrouble(room, { line: CONVERSATION_START_FAILED_LINE, retry: false });
       throw error;
     }
@@ -17849,12 +18302,16 @@ async function startErrandConversation(errandId) {
   if (typeof clientCharacterId !== 'string' || clientCharacterId.trim() === '') {
     throw new Error(`errand start: response is missing the client character id (got ${JSON.stringify(clientCharacterId)})`);
   }
-  // 依頼の題と様子は舞台の詳細の小窓（依頼）に出る。欠けた題・様子は壊れた状態。
+  // 依頼の題と様子は舞台の詳細の小窓に出る。欠けた題・様子は壊れた状態。
   if (typeof errand.title !== 'string' || errand.title.trim() === '') {
     throw new Error(`errand start: response errand is missing a title (got ${JSON.stringify(errand.title)})`);
   }
   if (typeof errand.situation !== 'string' || errand.situation.trim() === '') {
     throw new Error(`errand start: response errand is missing a situation (got ${JSON.stringify(errand.situation)})`);
+  }
+  // 会話の地と場所の名は依頼の舞台。
+  if (typeof errand.location_id !== 'string' || errand.location_id === '') {
+    throw new Error(`errand start: response errand is missing a location_id (got ${JSON.stringify(errand.location_id)})`);
   }
   const errandConversationId = result.conversation.id;
   if (typeof errandConversationId !== 'string' || errandConversationId === '') {
@@ -17871,7 +18328,7 @@ async function startErrandConversation(errandId) {
 }
 
 // 研究会の始まり（依頼の始まりと同じ形）: POST /api/study-circle/start は会話と最初の言葉を1回で返す。相手は応答の主催に結び、
-// 会話を消してから研究会の会話 id と場面（会の種類の名・集まる所・様子）を持つ。
+// 会話を消してから研究会の会話 id と場面（会の種類の名・舞台・様子）を持つ。
 async function startStudyCircleConversation(themeId) {
   const result = await postConversationStart('/api/study-circle/start', { theme_id: themeId }, new Set(['academy-study-circle']));
   if (!result.conversation || typeof result.conversation !== 'object') {
@@ -17888,15 +18345,16 @@ async function startStudyCircleConversation(themeId) {
   if (typeof hostCharacterId !== 'string' || hostCharacterId.trim() === '') {
     throw new Error(`study circle start: response is missing the host character id (got ${JSON.stringify(hostCharacterId)})`);
   }
-  // 会の種類の名・集まる所・様子は舞台の詳細の小窓に出る。欠けたものは壊れた状態。
+  // 会の種類の名と様子は舞台の詳細の小窓に出る。欠けたものは壊れた状態。
   if (typeof studyCircle.theme_name !== 'string' || studyCircle.theme_name.trim() === '') {
     throw new Error(`study circle start: response study_circle is missing a theme_name (got ${JSON.stringify(studyCircle.theme_name)})`);
   }
-  if (typeof studyCircle.venue !== 'string' || studyCircle.venue.trim() === '') {
-    throw new Error(`study circle start: response study_circle is missing a venue (got ${JSON.stringify(studyCircle.venue)})`);
-  }
   if (typeof studyCircle.situation !== 'string' || studyCircle.situation.trim() === '') {
     throw new Error(`study circle start: response study_circle is missing a situation (got ${JSON.stringify(studyCircle.situation)})`);
+  }
+  // 会話の地と場所の名は研究会の舞台。
+  if (typeof studyCircle.location_id !== 'string' || studyCircle.location_id === '') {
+    throw new Error(`study circle start: response study_circle is missing a location_id (got ${JSON.stringify(studyCircle.location_id)})`);
   }
   const studyCircleConversationId = result.conversation.id;
   if (typeof studyCircleConversationId !== 'string' || studyCircleConversationId === '') {
@@ -17912,24 +18370,30 @@ async function startStudyCircleConversation(themeId) {
   return result;
 }
 
-// 札を選ぶ前の帰還（右上の角の帰還ボタン）: 週を返してハブへ戻る。返すあいだは札を押せない（選ぶ始まりと帰還が重ならない）。週を返せ
-// なかったら札は元どおり押せる。札の始まりを待っているあいだは処理中のトーストを出す。
+// 札を選ぶ前の帰還（右上の角の帰還ボタン）: 札の要求の途中なら接続を切り、週を返してハブへ戻る。返すあいだは札を押せない（選ぶ始まりと
+// 帰還が重ならない）。週を返せなかったら札は元どおり押せ、切った要求は続きから始め直す。札の始まりを待っているあいだは処理中のトーストを出す。
 async function leaveRoomCards(room) {
   if (conversationRequestInFlight) {
     showProcessingToast();
     return;
   }
-  const buttons = [...roomCardsNode(room, 'offers').querySelectorAll('.room-card-button'), roomCardsNode(room, 'exit')];
+  const visit = roomCardsVisit;
+  const cut = visit !== null && visit.step === 'following';
+  if (cut) visit.following.abort(new ConversationOpeningLeft());
+  const buttons = [...roomCardsNode(room, 'offers').querySelectorAll('.room-card-button'), roomCardsNode(room, 'exit'), roomCardsNode(room, 'retry')];
   for (const button of buttons) button.disabled = true;
   try {
     await returnToRoutingHubBeforeEntry(room.screen);
+  } catch (error) {
+    if (cut && roomCardsVisit === visit) followRoomCards(visit);
+    throw error;
   } finally {
     for (const button of buttons) button.disabled = false;
   }
 }
 
 for (const room of Object.values(ROOM_CARD_ROOMS)) {
-  roomCardsNode(room, 'retry').addEventListener('click', () => enterRoomCards(room).catch(reportError));
+  roomCardsNode(room, 'retry').addEventListener('click', () => retryRoomCards(room).catch(reportError));
   roomCardsNode(room, 'exit').addEventListener('click', () => leaveRoomCards(room).catch(reportError));
 }
 
@@ -17942,9 +18406,9 @@ for (const room of Object.values(ROOM_CARD_ROOMS)) {
 // screen).
 async function endRoutingConversation() {
   // How the end waits, read before anything is cleared: a content conversation's end returns over the stage the
-  // conversation stood on (an academy-map conversation's stage, not the map's overview) — to the terrace, or for a 錬成室
-  // conversation back to the 錬成室 — and the graduation guide week's 「今日はここまで」 stays on the terrace, so its wait
-  // is the terrace itself. The other hub ends (the wrap-up and the conversationless hub's end, both to the title) keep
+  // conversation stood on (an academy-map conversation's stage, not the map's overview) — to the terrace, for a 錬成室
+  // conversation back to the 錬成室, or for an event met on the way to the academy map on to that map (its answer tells) —
+  // and the graduation guide week's 「今日はここまで」 stays on the terrace, so its wait is the terrace itself. The other hub ends (the wrap-up and the conversationless hub's end, both to the title) keep
   // the loading screen.
   // The content conversation's end enters the return entry (beginPlaceReturn) over the conversation's stage: to the terrace with
   // the placement of the conversation screen it leaves, or to the 錬成室 with the 錬成室's own placement (the stage is the 錬成室's).
@@ -17969,6 +18433,7 @@ async function endRoutingConversation() {
   // server-side and goes on to the title gate (the conversationless branch below). Captured pre-clear like hubActive.
   const hubStartFailure = routingHubStartFailure;
   const endingAtelierConversation = isActiveAtelierConversation();
+  const endingEvent = !hubActive && !hubStartFailure && screens['conversation-day'].dataset.conversationKind === 'event';
   const dayConversationId = hubActive || hubStartFailure ? null : openConversationDayId();
   const endActorId = endingAtelierConversation ? activeAtelierActor.character_id : activeCharacterId;
   const putConversationBack = keepVisibleConversation();
@@ -18086,6 +18551,7 @@ async function endRoutingConversation() {
         throw new Error(`routing dispatch: conversation end is missing post-dispatch state (got ${JSON.stringify(result.state)})`);
       }
       currentRuntimeState = result.state;
+      const mapRegion = dispatch.map_region ?? sendoffMapRegion;
       // The hub conversation is over; drop the routing actor/id so the destination screen and any later
       // normal interaction are not treated as a routing hub.
       clearRoutingHubConversation();
@@ -18098,7 +18564,8 @@ async function endRoutingConversation() {
       }
       await navigateToDispatchScreen(dispatchScreen, {
         loadingCopy: routingDispatchLoadingCopy(dispatch),
-        routingArrival: routingArrivalFromDispatch(dispatch)
+        routingArrival: routingArrivalFromDispatch(dispatch),
+        mapRegion
       });
       return;
     }
@@ -18117,6 +18584,13 @@ async function endRoutingConversation() {
     const unnamedSkip = dayConversationId === null && result.skipped === true ? result.reason : null;
     const neverOpened = unnamedSkip === 'no_active_conversation';
     if (!neverOpened && unnamedSkip !== 'already_finalized') assertDrainedRoutingFinalization(result.finalization_status);
+    // The event met on the way to the academy map goes on to that map, under the same wait; no event is looked for there.
+    if (endingEvent && result.transition?.next_screen === 'academy-map') {
+      currentRuntimeState = result.state;
+      clearRoutingHubConversation();
+      await arriveAtAcademyMapAfterEvent(result.transition.map_region);
+      return;
+    }
     // The 錬成室 conversation returns to the 錬成室 and every other one to the hub, over the wait raised for it (endWait): a
     // disagreeing transition fail-fasts rather than landing elsewhere under that wait.
     const returnScreen = endingAtelierConversation ? 'academy-atelier' : 'interaction';
@@ -18128,6 +18602,7 @@ async function endRoutingConversation() {
     const achievementReward = result.errand_result?.achieved === true
       ? readErrandAchievementReward(result.errand_result)
       : result.study_circle_result?.achieved === true ? readStudyCircleAchievementReward(result.study_circle_result) : null;
+    const itemHandover = Object.hasOwn(result, 'item_handover') ? readItemHandover(result.item_handover) : null;
     currentRuntimeState = result.state ?? currentRuntimeState;
     const weekKept = neverOpened && !(await giveUnenteredWeekBack());
     clearRoutingHubConversation();
@@ -18136,6 +18611,7 @@ async function endRoutingConversation() {
       return;
     }
     routingHubAchievementReward = achievementReward;
+    routingHubItemHandover = itemHandover;
     await returnToRoutingHub({ place: null });
     // A hub that failed to start already holds its own notice.
     if (weekKept && isRoutingHubActive()) {
@@ -18217,6 +18693,27 @@ async function returnToAtelierUnderPlaceVeil() {
   }
 }
 
+// Open the academy map the week was heading for once its event is over: on the side of the departure and on the strictly
+// refreshed field, like a routing arrival, but without looking for an event, so the week holds one at most.
+async function openAcademyMapAfterEvent(mapRegion) {
+  openAcademyMapOnRegion(mapRegion);
+  await refresh({ strictField: true });
+  await placeVeilReturnHeld();
+  showScreen('academy-map', { rerollAcademyMap: true });
+}
+
+// The event's end goes on to that map under the wait over the event's stage. A failed refresh never renders the map on a stale
+// field: short of a settings redirect, the same wait goes on to the hub.
+async function arriveAtAcademyMapAfterEvent(mapRegion) {
+  continuePlaceVeilTo('academy-map');
+  try {
+    await openAcademyMapAfterEvent(mapRegion);
+  } catch (error) {
+    reportLoadingError(error);
+    if (settingsRedirectErrorMessage(error) == null) await returnToRoutingHubAfterFailure({ failedArrival: { screen: 'academy-map' }, screen: 'academy-map' });
+  }
+}
+
 // A routing turn result carries an in-turn dispatch when the decided hub turn attached routing_dispatch. The backend
 // only attaches it on a decided routing turn.
 function isRoutingTurnDispatch(result) {
@@ -18250,6 +18747,7 @@ async function performRoutingTurnDispatch({ result, dispatch, overSendoff }) {
     throw new Error(`routing dispatch: turn result is missing post-dispatch state (got ${JSON.stringify(result.state)})`);
   }
   currentRuntimeState = result.state;
+  const mapRegion = dispatch.map_region ?? sendoffMapRegion;
   // The decided turn ends the hub conversation and dispatches onward; drop the routing actor/id so the
   // destination screen and any later normal interaction are not treated as a hub.
   clearRoutingHubConversation();
@@ -18261,7 +18759,7 @@ async function performRoutingTurnDispatch({ result, dispatch, overSendoff }) {
     return;
   }
   if (!overSendoff) playSe('hub-depart');
-  if (overSendoff && !placeVeilWaiting()) raiseSendoffPlaceVeil(dispatch.destination_id);
+  if (overSendoff && !placeVeilWaiting()) raiseSendoffPlaceVeil(dispatch.destination_id, mapRegion);
   if (!overSendoff && currentActiveScreenName() === 'routing-hub') await hubTerrace.sinkForLoadingBox();
   if (dispatchScreen === 'academy-map') {
     // A map dispatch satisfies the routing arrival's strict field refresh + placement reroll contract, then
@@ -18269,7 +18767,7 @@ async function performRoutingTurnDispatch({ result, dispatch, overSendoff }) {
     // loading screen.
     // The originating hub turn is still in-flight, so the event start opts into allowDuringInFlight (the
     // errand achievement auto-end 流儀).
-    await arriveAtRoutingAcademyMap({ loadingCopy: routingDispatchLoadingCopy(dispatch), allowDuringInFlight: true, routingArrival: routingArrivalFromDispatch(dispatch), overSendoff });
+    await arriveAtRoutingAcademyMap({ mapRegion, loadingCopy: routingDispatchLoadingCopy(dispatch), allowDuringInFlight: true, routingArrival: routingArrivalFromDispatch(dispatch), overSendoff });
     return;
   }
   // The remaining content destinations (鍛錬 / ダンジョン / 依頼 / 調合 / 工房 / 研究会 / 週イベント): the dispatch
@@ -18360,7 +18858,7 @@ function dropClosedGraduation() {
 // notice's 「もう一度」 or the end button on the terrace, by the end button on the daytime screen.
 function showClosedGraduationFailure(error, from) {
   if (from === 'hub') {
-    showRoutingExitUnfinished(error, () => walkGraduationRoadToTitle({ allowDuringInFlight: false }));
+    showRoutingExitUnfinished(error, () => walkGraduationRoadToStarJourney({ allowDuringInFlight: false }));
     setRoutingHubControlsDisabled(false);
     return;
   }
@@ -18395,10 +18893,10 @@ async function endConversation({ allowDuringInFlight = false } = {}) {
   }
   if (unsettledHubConversationId !== null && unsettledHubConversationId === routingHubConversationId && !routingFinalizeBlockedExit && await settleHubBeforeEnd()) return;
   // The graduation conversation (routing phase 2: an academy person's event on the daytime screen, or the 案内人's on the
-  // terrace — its end button 今日はここまで and its auto-end both come here) walks the graduation road to the title. Every
+  // terrace — its end button 今日はここまで and its auto-end both come here) walks the graduation road to 『星の歩み』. Every
   // other conversation (the hub end, a content conversation's return) ends through the drain-on-exit.
   if (closedGraduation || isRoutingGraduationEndingConversation()) {
-    await walkGraduationRoadToTitle({ allowDuringInFlight });
+    await walkGraduationRoadToStarJourney({ allowDuringInFlight });
     return;
   }
   // A hub whose exit waits to be run again has one way on: 「今日はここまで」 takes it like 「もう一度」, to where the
@@ -18446,12 +18944,13 @@ function endGraduationConversation() {
 }
 
 // routing の卒業の終わり（学園の人の昼の会話・案内人のハブ。終えるのボタンと相手が切り上げた自動の終わりの両方がここへ来る）:
-// 最後の一言が残り、場所が暮れて（ハブは沈んで）星路になり、一年に出会った人が現れて終端で相手が迎え、タイトルへ戻る
+// 最後の一言が残り、場所が暮れて（ハブは沈んで）星路になり、一年に出会った人が現れて終端で相手が迎え、そのセーブの『星の歩み』が開く
 // （夜の道行きの層の walkGraduationRoad）。星路の人と最後の一言を読んでから会話を終える（終えたあとは星路を読めない）。星路も終える要求も
-// LM を呼ばない。終える要求は星路と並行して走り、終端の場面で、それが済むのを待ってからタイトルへ移る。「卒業しました。」の箱は出さない。
+// LM を呼ばない。終える要求は星路と並行して走り、終端の場面で、それが済むのと『星の歩み』の読み取りを待ってから移る（セーブの id は、
+// 終えたあとの読み直しが持つ今のセーブ）。『星の歩み』を開けなければタイトルに着いて失敗の文を出す。「卒業しました。」の箱は出さない。
 // 相手が切り上げた卒業（closedGraduation）は、終える要求の応答を受けてから星路へ入る。材料の読み取りか終える要求が失敗したら、会話の
 // 画面に言葉を残したまま失敗を出し、終わりだけをやり直せるようにする。
-async function walkGraduationRoadToTitle({ allowDuringInFlight }) {
+async function walkGraduationRoadToStarJourney({ allowDuringInFlight }) {
   if (conversationRequestInFlight && !allowDuringInFlight) {
     showProcessingToast();
     return;
@@ -18480,10 +18979,17 @@ async function walkGraduationRoadToTitle({ allowDuringInFlight }) {
       if (!isConversationOpeningLeft(error)) showClosedGraduationFailure(error, from);
       return;
     }
+    let slotId;
+    let reading;
     await metaJourney.walkGraduationRoad({
       road,
       from,
-      ending: () => end.settled,
+      ending: async () => {
+        await end.settled;
+        slotId = currentActiveSlotId;
+        reading = readStarJourney(slotId);
+        await Promise.allSettled([reading]);
+      },
       onDusk: () => {
         graduationRoadMusic = true;
         syncBgmForUiState();
@@ -18491,11 +18997,19 @@ async function walkGraduationRoadToTitle({ allowDuringInFlight }) {
       onStarLit: playGraduationRoadNote
     });
     document.body.classList.remove('play-mode');
-    // 案内人の卒業はハブの会話の id を持ったまま進んだので、タイトルの終わりで外す。
+    // 案内人の卒業はハブの会話の id を持ったまま進んだので、星の道の終わりで外す。
     clearRoutingHubConversation();
     dropClosedGraduation();
+    // 終えたセーブに戻る遊びは無い: 『星の歩み』の「戻る」が着く広間は「プレイに戻る」を出さない。
+    slotLoadCanResumePlay = false;
+    // 『星の歩み』は無音の画面なので、曲の印は画面を出す前に下ろす。
     graduationRoadMusic = false;
-    showScreen('title');
+    try {
+      showStarJourney(slotId, await reading);
+    } catch (error) {
+      showScreen('title');
+      reportJourneyFailure(error, STAR_JOURNEY_FAILURE_LINE);
+    }
   } finally {
     graduationRoadMusic = false;
     conversationRequestInFlight = false;
@@ -18642,6 +19156,61 @@ function routingHubAchievementRewardRows() {
   return [row];
 }
 
+// 会話の終了の応答の item_handover から、手放した品の行の中身を読む: 減った品（一つ以上・名と正の個数、印の元になる icon か stat_effect）と、
+// 同じ会話で動いた所持金（整数）。形が違えば止まる。
+function readItemHandover(handover) {
+  const items = handover?.items;
+  if (!Array.isArray(items) || items.length === 0 || !Number.isInteger(handover.money_change)) {
+    throw new Error(`item handover: item_handover must carry items and an integer money_change, got ${JSON.stringify(handover)}`);
+  }
+  for (const item of items) {
+    if (typeof item?.name !== 'string' || item.name.trim() === '' || !Number.isInteger(item.quantity) || item.quantity < 1) {
+      throw new Error(`item handover: an item must have a name and a positive integer quantity, got ${JSON.stringify(item)}`);
+    }
+  }
+  return { items, moneyChange: handover.money_change, kindled: false };
+}
+
+// 品を手放した会話から戻った着地のハブの言葉の列の先頭の行: 減った品ごとの組（品の印・品名・減った数）を並べ、所持金も動いた会話では
+// 金のアイコンと動いた額の組を最後に添える。最初に描かれたときだけ表示演出される。
+function routingHubItemHandoverRows() {
+  const handover = routingHubItemHandover;
+  if (handover === null) return [];
+  const row = document.createElement('article');
+  row.className = 'chat-message narration-message routing-hub-item-handover';
+  if (!handover.kindled) {
+    row.classList.add('pop-in');
+    handover.kindled = true;
+  }
+  const bubble = document.createElement('div');
+  bubble.className = 'message-bubble';
+  const tag = document.createElement('p');
+  tag.className = 'routing-hub-item-handover-tag';
+  const appendEntry = (...nodes) => {
+    const entry = document.createElement('span');
+    entry.className = 'routing-hub-item-handover-entry';
+    entry.append(...nodes);
+    tag.append(entry);
+  };
+  for (const item of handover.items) {
+    const name = document.createElement('span');
+    name.textContent = item.name;
+    const count = document.createElement('span');
+    count.textContent = `−${item.quantity.toLocaleString('ja-JP')}`;
+    appendEntry(...shelfItemMarks(item), name, count);
+  }
+  if (handover.moneyChange !== 0) {
+    const [coin, money] = roomCardPurse(Math.abs(handover.moneyChange));
+    coin.alt = 'お金';
+    coin.removeAttribute('aria-hidden');
+    if (handover.moneyChange < 0) money.textContent = `−${moneyText(-handover.moneyChange)}`;
+    appendEntry(coin, money);
+  }
+  bubble.append(tag);
+  row.append(bubble);
+  return [row];
+}
+
 async function enterRoutingHub({ allowDuringInFlight = false, failedArrivalScreen = null } = {}) {
   if (conversationRequestInFlight && !allowDuringInFlight) {
     showProcessingToast();
@@ -18697,9 +19266,9 @@ async function enterRoutingHub({ allowDuringInFlight = false, failedArrivalScree
     showScreen('routing-hub');
     routingHubGreeting = createSendGate();
     unenteredNewGameSlotId = null;
-    // 達成の報酬・森のお礼の品の行がある着地は、ハブを出した描画（空の履歴の列）でその行が先にフェードイン表示され、一拍の間を置いて
+    // 達成の報酬・手放した品・森のお礼の品の行がある着地は、ハブを出した描画（空の履歴の列）でその行が先にフェードイン表示され、一拍の間を置いて
     // 案内人の迎えが続く。
-    if (routingHubAchievementReward !== null || routingHubForestThanks !== null) {
+    if (routingHubAchievementReward !== null || routingHubItemHandover !== null || routingHubForestThanks !== null) {
       await sleep(conversationPopupCooldownMs());
     }
     await revealResultSequentially(routingHubStage.surface, result);
@@ -18757,7 +19326,8 @@ async function enterRoutingHubFromPlayEntry(originScreen) {
 }
 
 // ── 帰りの入り口: 行き先から帰る経路（ハブへ・錬成室の会話から錬成室へ）は、どれもここから待機幕に入る ─────────────────────────────
-// 待機幕がまだ無ければ、いた場所の絵（place() が返す { art, screen }: 絵と、置き方を読む画面）を地にした帰り道の待機幕を上げる。送り出しの
+// 待機幕がまだ無ければ、いた場所の絵（place() が返す { art, screen, placement }: 絵と、置き方を読む画面と、先に読んである置き方。
+// placement が無ければ、層を上げるときに画面から読む）を地にした帰り道の待機幕を上げる。送り出しの
 // 幕の夜が満ちていればその夜から絵が浮かび（fromNight）、夜が無ければ層全体がいまの画面の上で浮かぶ（riseOverScreen）。待機幕が既に
 // 上がっていれば（帰りの要求の前に上げた待機幕・送り出しの層の下で着けなかった経路）、その待機幕を帰り道の待機幕にして続ける。place が null の
 // 呼び手は待機幕が上がっている前提で、無ければ throw する。行き先の画面は「出る」と言うだけで、自前の暗転を持たない。
@@ -18769,9 +19339,9 @@ function beginPlaceReturn({ until, place }) {
     return;
   }
   if (typeof place !== 'function') throw new Error(`place return: no wait is up and no place to raise it over (place ${JSON.stringify(place)})`);
-  const { art, screen } = place();
+  const { art, screen, placement = null } = place();
   const nightFull = hubTerrace.sendoffNightFull();
-  raisePlaceVeil({ art, dim: true, until, ending: 'fade', fromNight: nightFull, riseOverScreen: !nightFull, placementFrom: screen, returning: true });
+  raisePlaceVeil({ art, dim: true, until, ending: 'fade', fromNight: nightFull, riseOverScreen: !nightFull, placementFrom: screen, placementRead: placement, returning: true });
 }
 
 // 今週行ってきた場所（いまの画面）の絵: 行き先の画面・会話の画面から出る帰り道の地。
@@ -18779,11 +19349,13 @@ function thisWeeksPlace() {
   return { art: returnedPlaceArt(currentRuntimeState), screen: currentActiveScreenName() };
 }
 
-// 行き先の画面の絵（その画面の上で失敗した帰り道の地）。行き先の画面でなければ throw。
+// 行き先の画面の絵と、いまの置き方（その画面から出る・その画面の上で失敗した帰り道の地）。学園マップは開いている側の地図の絵。
+// 行き先の画面でなければ throw。
 function destinationScreenPlace(screen) {
   const destinationId = Object.keys(ROUTING_DISPATCH_SCREENS).find((id) => id !== 'title' && ROUTING_DISPATCH_SCREENS[id] === screen);
   if (destinationId === undefined) throw new Error(`place return: ${JSON.stringify(screen)} is not a destination screen`);
-  return { art: destinationArt(destinationId), screen };
+  const art = destinationId === 'academy-map' ? academyMapRegionArt(activeMapRegion) : destinationArt(destinationId);
+  return { art, screen, placement: placeArtPlacement(screen) };
 }
 
 // ハブへ帰る: 帰りの入り口から待機幕に入り、その下でハブの開始を待つ。待機幕は最短（placeVeilReturnHeld）とハブの開始の両方を待ってから、
@@ -18816,7 +19388,8 @@ async function returnToRoutingHubFromPlace({ allowDuringInFlight = false } = {})
 }
 
 // The server gives back the week the dispatch spent on a destination whose content was not entered yet, and answers the
-// state it wrote (current_screen 'interaction'). An answer that arrives after another save was entered is not adopted.
+// state it wrote (current_screen 'interaction'). The academy map after its event goes back to the hub the same way with its
+// week kept. Answers whether the week came back. An answer that arrives after another save was entered is not adopted.
 async function givePreEntryWeekBack() {
   const save = playSaveSerial;
   const result = await postJson('/api/routing/pre-entry/return', {});
@@ -18824,6 +19397,7 @@ async function givePreEntryWeekBack() {
     throw new Error(`pre-entry return answered no state: ${JSON.stringify(result)}`);
   }
   if (save === playSaveSerial) currentRuntimeState = result.state;
+  return result.routing_week_return.returned;
 }
 
 // The refusals of the pre-entry return that leave the week as it is: the content was entered, the next hub already stands on
@@ -18838,8 +19412,7 @@ const ROUTING_WEEK_KEPT_ERROR_CODES = new Set([
 // any other failure, throws.
 async function giveUnenteredWeekBack() {
   try {
-    await givePreEntryWeekBack();
-    return true;
+    return await givePreEntryWeekBack();
   } catch (error) {
     if (ROUTING_WEEK_KEPT_ERROR_CODES.has(error?.errorCode)) return false;
     throw error;
@@ -18877,6 +19450,8 @@ async function returnToRoutingHubBeforeEntry(screen) {
   }
   routingContentReturnInFlight = true;
   try {
+    // The place is read at the press: the academy map's side can still be switched while the week is given back.
+    const place = destinationScreenPlace(screen);
     try {
       await givePreEntryWeekBack();
     } catch (error) {
@@ -18889,7 +19464,7 @@ async function returnToRoutingHubBeforeEntry(screen) {
       if (!CONVERSATION_START_ROOM_SCREENS.has(screen)) throw error;
       await breakOffSavedConversationStart();
     }
-    await returnToRoutingHub({ place: () => destinationScreenPlace(screen) });
+    await returnToRoutingHub({ place: () => place });
   } finally {
     routingContentReturnInFlight = false;
   }
@@ -19180,13 +19755,13 @@ function routingDispatchLoadingCopy(dispatch) {
 // content-arrival contract: it progressed the week server-side, so the server-evaluated field (/api/field) is strictly
 // refreshed under the loading screen before the destination renders (a failed /api/field fail-fasts instead of rendering
 // a stale field). routingArrival ({ destinationLabel }) names the destination for a failed arrival.
-async function navigateToDispatchScreen(nextScreen, { loadingCopy, routingArrival }) {
+async function navigateToDispatchScreen(nextScreen, { loadingCopy, routingArrival, mapRegion }) {
   if (nextScreen === 'academy-map') {
     // The end-button arrival at the academy map: the sibling of the in-turn map dispatch (both funnel a map arrival
     // into the shared placement-reroll + pending-event-scan helper). The originating turn already released its
     // in-flight flag before navigating (endRoutingConversation), so the event auto-start needs no allowDuringInFlight
     // opt-in here.
-    await arriveAtRoutingAcademyMap({ loadingCopy, routingArrival });
+    await arriveAtRoutingAcademyMap({ mapRegion, loadingCopy, routingArrival });
     return;
   }
   try {
@@ -19214,8 +19789,8 @@ async function navigateToDispatchScreen(nextScreen, { loadingCopy, routingArriva
 // field), then (2) fresh-scans pending events over GET /api/event-flags (never from stale client state). A
 // startable pending event — an event flag carrying an interaction location + source character, or an interaction location + interaction.partner 'stage_occupant', whose
 // counterpart is taken from this arrival's rerolled line-up at its stage — keeps the loading screen up and hands off to the loading-aware
-// event start (the daytime conversation screen); the academy map is never shown, and its end returns to the hub
-// through the unchanged routing content-return contract. With no pending event the reroll'd academy map is
+// event start (the daytime conversation screen); the academy map is not shown before it, and its end goes on to the map
+// of this departure (arriveAtAcademyMapAfterEvent). With no pending event the reroll'd academy map is
 // shown, byte-equivalent to the plain routing arrival. The event scan runs AFTER the strict field refresh so
 // the routing arrival contract is fully satisfied before any divert. A failed field refresh / event scan /
 // event start is never swallowed onto the map: it surfaces through reportLoadingError (or the event start's
@@ -19225,7 +19800,10 @@ async function navigateToDispatchScreen(nextScreen, { loadingCopy, routingArriva
 // leaves it false. overSendoff: the in-turn caller's wait already stands over the send-off curtain (raiseSendoffPlaceVeil),
 // so no loading screen is raised here; a failure goes on to the hub under that wait (the return entry continues it), and a
 // pending event takes over from it with the conversation passage on its own loading screen.
-async function arriveAtRoutingAcademyMap({ loadingCopy, allowDuringInFlight = false, routingArrival, overSendoff = false }) {
+// mapRegion is the side the map opens on, settled before anything of the map is drawn; null — a departure whose judged
+// side neither the dispatch nor the drain signal told — leaves the side as it is.
+async function arriveAtRoutingAcademyMap({ mapRegion, loadingCopy, allowDuringInFlight = false, routingArrival, overSendoff = false }) {
+  if (mapRegion !== null) openAcademyMapOnRegion(mapRegion);
   if (!overSendoff) {
     setAcademyLoadingCopy(loadingCopy);
     showScreen('academy-loading');
@@ -19526,6 +20104,15 @@ function parseWeekResumeScreen(payload, source) {
   return payload.dungeon_resume ? 'academy-dungeon' : null;
 }
 
+// The academy map side of academy_map_resume ({ map_region } or null) in a GET /api/slots response. The side itself is checked
+// where the map is opened on it (openAcademyMapOnRegion).
+function parseAcademyMapResumeRegion(payload, source) {
+  const resume = payload?.academy_map_resume;
+  if (resume === null) return null;
+  if (typeof resume?.map_region !== 'string') throw new Error(`${source}: academy_map_resume must be null or hold a map_region`);
+  return resume.map_region;
+}
+
 async function loadSpecificSlot(slotId) {
   if (conversationFinalizationInFlight) {
     showProcessingToast();
@@ -19585,7 +20172,20 @@ async function resumePlayFromSlotLoad() {
     showScreen(slotLoadWeekResumeScreen);
     return;
   }
+  if (slotLoadAcademyMapRegion !== null) {
+    await openAcademyMapAfterEvent(slotLoadAcademyMapRegion);
+    return;
+  }
   await enterRoutingHubFromPlayEntry('slot-load');
+}
+
+// A page reloaded on the academy map after its event goes back to that map from the gate, unless a way into play was pressed
+// meanwhile. Opening the game anew stays on the gate.
+function returnToReloadedAcademyMap() {
+  if (performance.getEntriesByType('navigation')[0].type !== 'reload') return;
+  if (slotLoadAcademyMapRegion === null || playEntryInFlight || currentActiveScreenName() !== 'title') return;
+  slotLoadCanResumePlay = true;
+  runPlayEntry(resumePlayFromSlotLoad, RESUME_PLAY_FAILURE_LINE);
 }
 
 // From the request of a deletion until the list after it has settled, the hall takes nothing else: a press on it is refused
@@ -19900,8 +20500,17 @@ function isBottomAlignedComposerActive(textarea) {
   return true;
 }
 
+// Fits the composer to its text, and keeps the place of the log above it. The fit measures the text at the one-line height,
+// and the taller log of that moment can clamp the scroll position.
 function syncBottomAlignedComposerHeight(textarea) {
   if (!textarea) return;
+  const entry = composerLogs.get(textarea);
+  const place = entry ? readLogPlace(entry) : null;
+  fitBottomAlignedComposerHeight(textarea);
+  if (place) restoreLogPlace(place);
+}
+
+function fitBottomAlignedComposerHeight(textarea) {
   if (!isBottomAlignedComposerActive(textarea)) {
     textarea.style.removeProperty('height');
     return;
@@ -19948,6 +20557,10 @@ function bindStageAutogrowTextareas() {
 }
 
 bindStageAutogrowTextareas();
+composerLogs.set(document.querySelector('#conversation-day-input'), {
+  log: document.querySelector('#conversation-day-message-stream'),
+  isAtEnd: conversationDayStage.streamIsAtBottom
+});
 
 // Routing hub dedicated chat controls (separate from the academy session chat).
 dressSigilButton(document.querySelector('#routing-hub-send'), 'go', '送信');
@@ -20128,7 +20741,7 @@ for (const tabButton of document.querySelectorAll('#conversation-day-showcase-po
 document.querySelector('#conversation-day-message-stream').addEventListener('click', (event) => {
   if (!event.target.closest('.message-speaker')) return;
   try {
-    if (isActiveAtelierConversation()) openConversationDayHomunculusPopup().catch(reportError);
+    if (isAtelierStageConversation()) openConversationDayHomunculusPopup().catch(reportError);
     else openConversationDayCharacterPopup();
   } catch (error) { reportError(error); }
 });
@@ -20375,8 +20988,10 @@ const DUNGEON_HELP_KEYS = [
   ['M / Tab', '全体を見る'],
   ['Space', '待機'],
   ['Enter', '階段を降りる'],
-  ['隣のマスを押す', '移動・攻撃'],
-  ['自分のマスを押す', '待機・階段を降りる'],
+  ['隣のマスをクリック', '移動・攻撃'],
+  ['自分のマスをクリック', '待機・階段を降りる'],
+  ['離れた敵をクリック', '魔法で攻撃'],
+  ['離れたマスをクリック', 'そこまで移動'],
   ['Esc', '閉じる']
 ];
 const DUNGEON_RESULT_HEADINGS = { retreated: '撤退しました', cleared: 'ダンジョン制覇', dead: '力尽きました' };
@@ -22455,6 +23070,7 @@ const dungeonJournal = { talkCommitted: 0, live: null };
 function dungeonScrollAtEnd(node) {
   return node.scrollHeight - node.scrollTop - node.clientHeight < 8;
 }
+composerLogs.set(dn.talkInput, { log: dn.journal, isAtEnd: dungeonScrollAtEnd });
 
 function dungeonFloorMarkNode(floor) {
   const mark = document.createElement('p');
@@ -22558,7 +23174,8 @@ function dungeonMessagesFromConversation(conversation) {
           character_name: identity.character_name,
           content: message.content ?? '',
           face_emotion_variant_id: message.face_emotion_variant_id ?? 'face_neutral',
-          expression: message.expression ?? 'neutral'
+          expression: message.expression ?? 'neutral',
+          ...endFaceFields(message)
         };
       }
       return { role: 'user', content: message.content ?? '' };
@@ -22607,6 +23224,10 @@ const dungeonChatSurface = {
   getHistory: () => dungeonChatMessages,
   setHistory: (messages) => { dungeonChatMessages = messages; },
   render: (messages, options) => renderDungeonTalkLog(messages, options),
+  reface: (segment) => {
+    // A homunculus companion has the one face the run view carries.
+    if (!dungeonCompanionIsHomunculus(currentDungeonView?.companion)) refaceNewestRow(dn.journal, segment);
+  },
   mapMessages: (conversation) => dungeonMessagesFromConversation(conversation),
   assistantIdentity: () => dungeonCompanionIdentity(),
   commitState: (result) => {
@@ -27683,8 +28304,8 @@ const AUCTION_MASTER_ACTOR = Object.freeze({
 const AUCTION_PLAYER_WINNER_ID = 'player';
 const AUCTION_PLAYER_LABEL = 'あなた';
 // 競売場 is a routing-only destination (the auction API rejects non-routing with 409 ROUTING_MODE_REQUIRED), so its
-// post-content return is always the routing hub — the exact value resolvePostContentScreen({ mode: 'routing' })
-// yields server-side and the value returnToRoutingHubFromContent requires. Held as this invariant rather than a
+// post-content return is always the routing hub — the exact value of the server's ROUTING_HUB_SCREEN and the value
+// returnToRoutingHubFromContent requires. Held as this invariant rather than a
 // silently-defaulted screen id.
 const AUCTION_POST_CONTENT_SCREEN = 'interaction';
 // Authored 地の演出 (LLM 非関与): the 流札 line and the between-lot murmurs that fill the serial-LM gaps.
@@ -29284,7 +29905,7 @@ async function runAuctionConsignmentPhaseAfterPicker() {
 
 // ----- entry / resume / closed view -----
 
-// Clears every prior-visit view residue before an auction entry decides closed vs live. The auction is
+// Clears every leftover view state of a prior visit before an auction entry decides closed vs live. The auction is
 // lot-granular and never persists in-lot progress, so a reload / re-entry restarts the current lot's bidding from
 // the top — no prior-visit words, seat states, or hand state is ever valid on screen.
 function resetAuctionScreenView() {
@@ -29303,7 +29924,7 @@ function resetAuctionScreenView() {
   clearAuctionSpotlight({ cut: true });
   renderAuctionSeatStates();
   document.querySelector('#academy-auction-consignment-options').replaceChildren(); // clear any prior visit's 出品 options
-  setAuctionConsignmentPickerBusy(false); // clear the picker busy residue: the static skip sigil stays disabled across visits otherwise (option buttons are rebuilt, but #academy-auction-consignment-skip is the same node)
+  setAuctionConsignmentPickerBusy(false); // clear the leftover picker busy state: the static skip sigil stays disabled across visits otherwise (option buttons are rebuilt, but #academy-auction-consignment-skip is the same node)
   setAuctionConsignorBadge(false);
   setAuctionDeskConsignment(false);
   hideAuctionConsignmentPicker();
@@ -29313,7 +29934,7 @@ function resetAuctionScreenView() {
   clearAuctionWayFailure();
 }
 
-// Called by showScreen('academy-auction'). Resets the view (no prior-visit residue), then GETs the weekly slot
+// Called by showScreen('academy-auction'). Resets the view (nothing left over from a prior visit), then GETs the weekly slot
 // state: a closed week renders the closed view; a selection (未開催) / in-progress week enters-or-resumes and runs
 // the session under the wait over the auction (placeVeilForArrival) that ends on the first opening 口上 stream
 // (M-2026-07-06-001). A hub dispatch's arrival carries the send-off's wait onto the auction screen, so the state GET
@@ -30170,7 +30791,7 @@ async function runLoungeConversation({ onFirstStreamStart = null } = {}) {
 }
 
 // Strict-validate the completed-finalization payload (no default-value fallback for state / next_screen /
-// post_content_screen). Split out from promoteLoungeCompletion so callers can validate BEFORE raising any loading
+// post_content_screen). Split out from adoptLoungeCompletion so callers can validate BEFORE raising any loading
 // cover (a malformed payload throws straight into the caller's un-strand branch instead of wasting a full drain
 // cover cycle on state that is about to be rejected).
 function assertLoungeCompletion(completion) {
@@ -30188,13 +30809,13 @@ function assertLoungeCompletion(completion) {
   }
 }
 
-// Shared post-promote hub-return helper: assumes the payload has already passed assertLoungeCompletion (both
+// Shared post-commit hub-return helper: assumes the payload has already passed assertLoungeCompletion (both
 // callers validate FIRST so a malformed payload rejects without wasting a loading-cover cycle), then adopts the
 // post-finalize state, and hands off through the shared content return. Callers: exitLounge
 // (after endRequest resolves), runLoungeAutoCompletion (after the terminal utterance result arrives). Keeping the
 // adopt + handoff in ONE place is how the frontend has a SINGLE hub-return path for lounge completion, per Stage
 // 3 acceptance (auto and manual paths share the same helper — no duplicated completion path).
-async function promoteLoungeCompletion(completion) {
+async function adoptLoungeCompletion(completion) {
   assertLoungeCompletion(completion);
   currentRuntimeState = completion.state;
   await returnToRoutingHubFromContent(completion.post_content_screen);
@@ -30203,13 +30824,13 @@ async function promoteLoungeCompletion(completion) {
 // Auto completion handoff: reached when a terminal utterance SSE `result` carries the same completion fields the
 // explicit `/api/lounge/end` returns (Stage 2 backend merge), or when catchUpWithLoungeRecord finds the talk already ended.
 // Raises the wait over the lounge's art (the backend
-// has already promoted by the time this terminal result arrives — the completion payload IS the proof of promote,
-// so readiness is pre-resolved), then delegates to promoteLoungeCompletion for the strict-validate + adopt + hub
+// has already committed the finalization by the time this terminal result arrives — the completion payload IS the proof
+// of the commit, so readiness is pre-resolved), then delegates to adoptLoungeCompletion for the strict-validate + adopt + hub
 // return. returnToRoutingHubFromContent continues the same wait through the hub start (M-2026-07-06-001).
 //
-// Failure branches: this path is entered ONLY after the backend has already promoted the atomic finalization, so a
-// validation throw here is post-promote — the wait sinks into the night and the shared failed-arrival hub return
-// takes the player to the routing hub with the failure notice (same discipline as exitLounge's post-promote branch). A pre-promote failure
+// Failure branches: this path is entered ONLY after the backend has already committed the finalization, so a
+// validation throw here is post-commit — the wait sinks into the night and the shared failed-arrival hub return
+// takes the player to the routing hub with the failure notice (same discipline as exitLounge's post-commit branch). A pre-commit failure
 // surfaces as an SSE `error` event inside readLoungeUtteranceSse and stops the talk in runLoungeConversation like any failed
 // utterance; the departure is already recorded by then, so 退出 is what completes it.
 //
@@ -30229,27 +30850,27 @@ async function runLoungeAutoCompletion(result) {
   }
   routingContentReturnInFlight = true;
   try {
-    // Validate BEFORE raising the wait: a malformed payload throws straight into the post-promote un-strand branch
+    // Validate BEFORE raising the wait: a malformed payload throws straight into the post-commit un-strand branch
     // below without wasting a full wait cycle on state that is about to be rejected (review Finding 3 / Minor). The
-    // auto path is entered ONLY after the backend has already promoted (the completion payload IS the proof of
-    // promote), so a validation throw here is still post-promote un-strand semantics.
+    // auto path is entered ONLY after the backend has already committed (the completion payload IS the proof of
+    // the commit), so a validation throw here is still post-commit un-strand semantics.
     assertLoungeCompletion(result);
-    // Enter the return over the lounge's art (the backend already promoted, so readiness is pre-resolved — the wait holds
+    // Enter the return over the lounge's art (the backend already committed, so readiness is pre-resolved — the wait holds
     // only for its minimum-display window before handing off to the hub return, matching exitLounge's shape: the
     // shared content return continues the same wait through the hub start).
     beginPlaceReturn({ until: 'routing-hub', place: thisWeeksPlace });
     await awaitUnderPlaceVeil(Promise.resolve(), { onFailure: 'keep' });
-    await promoteLoungeCompletion(result);
+    await adoptLoungeCompletion(result);
   } catch (error) {
     if (settingsRedirectErrorMessage(error) != null) {
       // enterRoutingHub already redirected to the settings screen for an LM-config error — do not overwrite that
       // screen.
       reportLoungeScreenError(error);
     } else {
-      // Post-promote failure: the backend already promoted the record before sending the terminal result, so we
+      // Post-commit failure: the backend already committed the finalization before sending the terminal result, so we
       // cannot go back to the lounge (the finalizer would reject a re-finalization). The wait (raised here when it is not up)
       // goes on, and the shared failed-arrival hub return takes the player to the routing hub under it with the
-      // failure notice naming the lounge (matches exitLounge's post-promote un-strand); the cause stays on the console.
+      // failure notice naming the lounge (matches exitLounge's post-commit un-strand); the cause stays on the console.
       console.error(error);
       await returnToRoutingHubAfterFailure({ failedArrival: routingFailedArrival(loungeVisitRoutingArrival, 'academy-lounge'), screen: 'academy-lounge' });
     }
@@ -30424,7 +31045,7 @@ async function leaveLoungeInvite() {
   }
 }
 
-// Clears every prior-visit residue before an entry. The lounge never persists in-flight progress (reload/re-entry
+// Clears everything left over from a prior visit before an entry. The lounge never persists in-flight progress (reload/re-entry
 // restarts the same week's talk fresh), so no prior chat, cursor, or open popup is ever valid on screen.
 function resetLoungeScreenView() {
   loungeConversation = null;
@@ -30449,7 +31070,7 @@ function resetLoungeScreenView() {
 // utterance stream (M-2026-07-06-001). The loungeFlowInFlight guard makes a showScreen('academy-lounge') during the visit
 // a no-op re-entry.
 // The routing arrival of the lounge visit in progress ({ destinationLabel } when a routing hub dispatch landed on it,
-// null on the dev entry; set once per genuine entry): a failure after the promote names the destination by it.
+// null on the dev entry; set once per genuine entry): a failure after the commit names the destination by it.
 let loungeVisitRoutingArrival = null;
 
 async function enterLoungeScreen({ routingArrival }) {
@@ -30622,10 +31243,10 @@ async function requestLoungeEnd() {
 // await the end result, strict-validate the completed-finalization contract (no default-value fallback for state /
 // next_screen / post_content_screen), release the suspended round loop, and hand off to the shared content-return,
 // which continues the same wait through the hub start. Error un-strand splits on where the failure landed:
-//   pre-atomic-promote (endRequest reject: HTTP 4xx/5xx, LM config, participant failure): the group finalizer
-//   discarded staging; the wait sinks into the night over the lounge screen, which never left, and the player-turn
+//   pre-commit (endRequest reject: HTTP 4xx/5xx, LM config, participant failure): the group finalizer
+//   wrote nothing; the wait sinks into the night over the lounge screen, which never left, and the player-turn
 //   resolver + controls are restored for retry;
-//   post-atomic-promote (validation throw after endRequest resolves): the marker is written and the finalizer would
+//   post-commit (validation throw after endRequest resolves): the marker is written and the finalizer would
 //   reject a re-finalization, so un-strand to the routing hub with the failure notice instead of re-showing the
 //   lounge. A failed hub start lands on the hub without a conversation inside the shared return. A settings-redirect
 //   error (LM unset) is owned by the shared wait helper / enterRoutingHub and is skipped here.
@@ -30653,22 +31274,22 @@ async function exitLounge() {
     if (resolve) resolve({ ended: true });
     // Strict validation + adopt + hub return: delegated to the shared completion helper so the frontend has a
     // SINGLE hub-return path for lounge completion (both explicit 退出 and auto-exit go through
-    // promoteLoungeCompletion — no duplicated completion path per Stage 3 acceptance).
+    // adoptLoungeCompletion — no duplicated completion path per Stage 3 acceptance).
     if (result === null) await returnToRoutingHubFromPlace();
-    else await promoteLoungeCompletion(result);
+    else await adoptLoungeCompletion(result);
   } catch (error) {
     if (settingsRedirectErrorMessage(error) != null) {
       // The shared wait helper (reportLoadingError) already redirected to the settings screen for an LM-config
       // error — do not overwrite that screen.
       reportLoungeScreenError(error);
     } else if (!endResolved) {
-      // Pre-atomic-promote failure: the group finalizer discarded its staging workspace, so nothing has been
+      // Pre-commit failure: the group finalizer writes everything in one commit, so nothing has been
       // written. The wait has sunk and gone; the lounge screen stayed under it, and the suspended
       // resolver is still held, so re-opening the controls puts the talk back where it waited.
       if (loungePlayerResolve) openLoungeControls();
       reportLoungeScreenError(error);
     } else {
-      // Post-atomic-promote failure: the marker was written and the finalizer would reject a re-finalization, so
+      // Post-commit failure: the marker was written and the finalizer would reject a re-finalization, so
       // we cannot go back to the lounge. The wait goes on, and the shared failed-arrival return takes the player to the
       // routing hub under it with the failure notice naming the lounge (a hub start failure lands on the hub without a
       // conversation); the cause stays on the console.
@@ -30848,7 +31469,7 @@ const academyFieldReading = Object.freeze({
       backgroundUrl: academyFieldReadingRequired(location.background_url, 'background_url of stage ' + id)
     };
   },
-  // いまの会話の地にする舞台（会話の種類の印ごと）。依頼・研究会・ホムンクルスは種類ごとに決まった場所の絵（正方形の stage.jpg）と、
+  // いまの会話の地にする舞台（会話の種類の印ごと）。依頼・研究会はそれぞれの舞台。ホムンクルスは錬成室の絵（正方形の stage.jpg）と、
   // 舞台の詳細の小窓と同じ場所の名。学園の会話と出来事はいま居る舞台そのもの（出来事はイベントの場所）。
   // いまの会話が卒業の会話か（会話を終えても相手は消えず、星の道へ続く）。
   isGraduationConversation() {
@@ -30857,10 +31478,10 @@ const academyFieldReading = Object.freeze({
   conversationStage() {
     const kind = screens['conversation-day'].dataset.conversationKind;
     if (kind === 'errand') {
-      return { id: 'errand', displayName: ERRAND_SCENE_LOCATION_NAME, backgroundUrl: ERRAND_SCENE_STAGE_IMAGE_URL };
+      return conversationDayErrandResolvedScene().stage;
     }
     if (kind === 'study-circle') {
-      return { id: 'study-circle', displayName: conversationDayStudyCircleResolvedScene().venue, backgroundUrl: STUDY_CIRCLE_SCENE_STAGE_IMAGE_URL };
+      return conversationDayStudyCircleResolvedScene().stage;
     }
     if (kind === 'atelier') {
       return { id: 'atelier', displayName: conversationDayAtelierResolvedScene().locationName, backgroundUrl: ATELIER_SCENE_STAGE_IMAGE_URL };
@@ -30869,6 +31490,10 @@ const academyFieldReading = Object.freeze({
       return this.location(academyFieldReadingRequired(this.currentLocationId(), 'current stage of the ' + kind + ' conversation'));
     }
     throw new Error('academy field reading: no conversation stage for conversation kind ' + JSON.stringify(kind ?? null));
+  },
+  // 会話の画面に着いた瞬間の地の絵。札を留めて札の部屋から着いたら、その部屋の絵。ほかは会話の舞台の絵。
+  conversationArrivalArt() {
+    return heldRoomCard === null ? this.conversationStage().backgroundUrl : destinationArt(heldRoomCard.room.destinationId);
   },
   nodes() {
     const nodes = academyMapRegionRenderableNodes(activeMapRegion, currentField?.locations ?? []);
@@ -30997,7 +31622,8 @@ async function playPartsSettled() {
   await Promise.all([readAbilitySigils(), readDaySigils(), bootPopupSettingsSettled]);
 }
 
-// The title gate opens before anything is read, and nothing after this switches the screen. ロード opens once the first list
+// The title gate opens before anything is read, and nothing after this switches the screen but a reload on the academy map after
+// its event (returnToReloadedAcademyMap). ロード opens once the first list
 // of saves has settled (whether there is a save decides it); after a failed read it opens too, and pressing it reads the list
 // again. The play values are read by the way into play that is pressed.
 function bootTitleGate() {
@@ -31006,7 +31632,7 @@ function bootTitleGate() {
   metaJourney.openGate();
   bootPopupSettingsSettled = loadConversationPopupSettings().catch(reportBootReadFailure);
   for (const read of [readAbilitySigils, readDaySigils, readTableRoomSigils, readVenueSigils]) read().catch(reportBootReadFailure);
-  refreshSaveSlots().catch(reportBootReadFailure).then(openLoadWay);
+  refreshSaveSlots().then(returnToReloadedAcademyMap).catch(reportBootReadFailure).then(openLoadWay);
 }
 
 // A dev entry (?initialScreen=) opens its screen on the play values, and so does the calibration (?calibrate=<screen>), so both

@@ -2,7 +2,8 @@
    二つの画面は一つの作り（app.js の ROOM_CARD_ROOMS）。地は部屋の絵（送り出しの幕と同じ一枚。app.js が --room-cards-art に
    置く）を画面いっぱいに cover・中央で敷き、ぼかさない。左上の週と場所の名は会話の層と同じ場所・同じ字（conversationLayer.css の
    .room-cards-screen・場所の名は placeHeading.css の .place-heading）。札は画面の上半分の中ほどに三枚横に並び、部屋の掲示の紙と同じ生成りの紙で、絵の上に直に置いて少しずつ
-   傾ける。下の三分の一は空けておく（選んだ後に相手が現れて言葉が出る場）。
+   傾ける。三枚の列は札が届く前から決まっていて（data-slot）、札はできたものから自分の列に現れ、出ている札は動かない。下の三分の一は
+   空けておく（選んだ後に相手が現れて言葉が出る場）。
    一つを押すと（札の列の data-step="chosen"）ほかの二枚は退き、押した札は舞台の光（--cl-light-rgb）を帯びて息をしながら会話の
    始まりを待つ。会話の画面へ移るとき札の列は会話の画面へ持ち込まれ（data-step="held"）、選んだ札は元の列位置から画面右余白
    （right: 32px, top: 32px・傾き 0deg）へ滑らかに移動して留まる。最初の返事を送るか札そのものを押すと、残った札も右余白の
@@ -71,10 +72,10 @@ body:has(.room-cards-screen.active) .layout {
   top: var(--room-card-room-top);
   left: 0;
   right: 0;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, var(--room-card-width));
   justify-content: center;
-  align-items: flex-start;
+  align-items: start;
   gap: var(--room-card-gap);
   margin: 0;
   padding: 0;
@@ -84,26 +85,29 @@ body:has(.room-cards-screen.active) .layout {
 }
 
 .room-card {
-  width: var(--room-card-width);
+  grid-row: 1;
   pointer-events: auto;
   transform: var(--room-card-room-transform);
 }
 
-.room-card:nth-child(1) {
+.room-card[data-slot="0"] {
+  grid-column: 1;
   --room-card-room-transform: rotate(-1.4deg);
   --room-card-held-dx: calc(
     50cqi + 0.5 * var(--room-card-width) + var(--room-card-gap) - var(--room-card-held-right)
   );
 }
 
-.room-card:nth-child(2) {
+.room-card[data-slot="1"] {
+  grid-column: 2;
   --room-card-room-transform: rotate(0.7deg) translateY(10px);
   --room-card-held-dx: calc(
     50cqi - 0.5 * var(--room-card-width) - var(--room-card-held-right)
   );
 }
 
-.room-card:nth-child(3) {
+.room-card[data-slot="2"] {
+  grid-column: 3;
   --room-card-room-transform: rotate(-0.5deg) translateY(-4px);
   --room-card-held-dx: calc(
     50cqi - 1.5 * var(--room-card-width) - var(--room-card-gap) - var(--room-card-held-right)
@@ -171,7 +175,7 @@ body:has(.room-cards-screen.active) .layout {
   word-break: auto-phrase;
 }
 
-.room-card-venue {
+.room-card-stage {
   margin-top: 4px;
   color: var(--room-card-indigo-ink);
   font-size: var(--fs-quiet);
@@ -228,6 +232,16 @@ body:has(.room-cards-screen.active) .layout {
   white-space: nowrap;
 }
 
+/* 部屋が開いた後に届いた札は、自分の場所に静かに現れる。札を選んで待っているあいだに届いた札は、選び直せるようになるまで現れない。 */
+@keyframes room-card-arrive {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.room-cards:not([data-step]) .room-card[data-arriving] {
+  animation: room-card-arrive 0.9s var(--room-card-ease) backwards;
+}
+
 /* 選んだ: ほかの二枚は退き（透明度と少しの沈み）、選んだ札は舞台の光を帯びる。札の部屋で始まりを待つあいだは光が息をする。 */
 @keyframes room-card-retreat {
   from { opacity: 1; translate: 0 0; filter: brightness(1); }
@@ -242,6 +256,10 @@ body:has(.room-cards-screen.active) .layout {
 .room-cards[data-step="chosen"] .room-card:not([data-chosen]) {
   animation: room-card-retreat 0.7s var(--room-card-ease) both;
   pointer-events: none;
+}
+
+.room-cards[data-step="chosen"] .room-card[data-arriving]:not([data-chosen]) {
+  visibility: hidden;
 }
 
 .room-cards[data-step="chosen"] .room-card[data-chosen] .room-card-button {
@@ -302,7 +320,7 @@ body:has(.room-cards-screen.active) .layout {
 }
 
 /* 失敗の通知ともう一度のアイコンのボタン: 明るい絵の上でも読めるよう、会話の言葉と同じ影を敷いた
-   字で出す。札が出ているときは、左上の週と場所の名の行と札の列のあいだに一行で置く
+   字で出す。札が出ているときは、左上の週と場所の名の行と札の列のあいだに、通知ともう一度を横に並べて一行で置く
    （札の列の高さは文の長さで変わるので、下端は基準にしない。傾きと指を乗せた持ち上がりで札の上端は 110px まで上がる）。札が無いときは
    通知ともう一度をまとめて画面の中ほどに置く。 */
 .room-cards-trouble {
@@ -314,16 +332,17 @@ body:has(.room-cards-screen.active) .layout {
   left: 0;
   right: 0;
   display: flex;
-  flex-direction: column;
+  justify-content: center;
   align-items: center;
-  gap: 14px;
+  gap: 18px;
   pointer-events: none;
 }
 
 .room-cards-screen:has(.room-cards:empty) .room-cards-trouble {
   top: 0;
   bottom: 0;
-  justify-content: center;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .room-cards-status {
@@ -392,6 +411,7 @@ body:has(.room-cards-screen.active) .layout {
   .room-cards:is([data-step="held"], [data-step="leaving"]) .room-card[data-chosen] {
     transition: none;
   }
+  .room-cards:not([data-step]) .room-card[data-arriving],
   .room-cards[data-step] .room-card,
   .room-cards[data-step] .room-card-button,
   #conversation-day-screen[data-room-card-held] .conversation-day-backdrop::after {

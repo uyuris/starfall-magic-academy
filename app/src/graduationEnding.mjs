@@ -3,7 +3,9 @@ import path from 'node:path';
 import { createStorageApi } from './storage.mjs';
 import { startEventFlagInteraction } from './eventFlags.mjs';
 import { ensureSelectableCharacterStorage } from './characterCatalog.mjs';
+import { isHomunculusIdFormat, loadActiveHomunculusIdSet } from './companionRoster.mjs';
 import { ROUTING_PERSONA_CHARACTER_ID } from './routingPersona.mjs';
+import { ROUTING_HUB_SCREEN } from './playMode.mjs';
 import { readActiveRoutingLounge, ROUTING_ACTIVE_LOUNGE_STATE_KEY } from './routingLounge.mjs';
 import { readRoutingContentResult } from './routingContentResult.mjs';
 import { withTrainingWeekAtStart } from './training.mjs';
@@ -13,7 +15,13 @@ import {
   ROUTING_AUCTION_CONSIGNMENT_STATE_KEY,
   ROUTING_AUCTION_STATE_KEY
 } from './routingAuction.mjs';
-import { isReturnableRoutingDestination, judgeUnstartedRoutingWeek, UNSTARTED_WEEK_REASONS } from './routingUnstartedWeek.mjs';
+import {
+  isReturnableRoutingDestination,
+  judgeUnstartedRoutingWeek,
+  readAcademyMapOutingAfterEvent,
+  ROUTING_ACADEMY_MAP_OUTING_STATE_KEY,
+  UNSTARTED_WEEK_REASONS
+} from './routingUnstartedWeek.mjs';
 
 export const GRADUATION_ENDING_FLAG_ID = 'event.graduation_ending.ready';
 export const GRADUATION_ENDING_COMPLETED_FLAG_ID = 'event.graduation_ending.completed';
@@ -62,8 +70,8 @@ export function graduationConversationWeekContext(state) {
 // conversation. It is set when a routing dispatch at week 50 begins the guide and cleared when the player's
 // choice starts the character graduation event.
 export const ROUTING_GRADUATION_GUIDE_STATE_KEY = 'routing_graduation_guide';
-// How many memory-count-ranked characters the routing graduation guide presents. Fewer are presented when the
-// roster is smaller.
+// How many memory-count-ranked academy people the routing graduation guide presents. Fewer are presented when the
+// roster is smaller. The active children of the atelier are presented after them, all of them.
 export const GRADUATION_GUIDE_CANDIDATE_LIMIT = 3;
 const CHARACTER_ID_PATTERN = /^character_\d{3}$/;
 const CONVERSATION_ID_PATTERN = /^conv_[A-Za-z0-9_-]+$/;
@@ -436,6 +444,7 @@ function returnedRoutingWeekState(state, progression) {
       trades: visitFacts.trades
     })
   };
+  delete nextState[ROUTING_ACADEMY_MAP_OUTING_STATE_KEY];
   if (readActiveRoutingLounge(state)?.week === elapsedWeeks) delete nextState[ROUTING_ACTIVE_LOUNGE_STATE_KEY];
   if (readAuctionSlotForWeek(state, elapsedWeeks) !== null) delete nextState[ROUTING_AUCTION_STATE_KEY];
   if (readConsignmentForWeek(state, elapsedWeeks) !== null) delete nextState[ROUTING_AUCTION_CONSIGNMENT_STATE_KEY];
@@ -493,6 +502,8 @@ function preEntryReturnRefusal(state, { reason, held }) {
 // content has not started (routingUnstartedWeek.mjs), whichever screen the save shows, in one write. Refuses 409
 // otherwise. The errand and study circle card rooms keep this week's three offers on the save, so coming back the same
 // week shows the same cards; craft pins and the concert hall's custom BGM set or cleared there stay too.
+// The academy map whose event has ended stands on a used week: the save goes back to the hub with the week kept, so
+// `routing_week_return.returned` is what tells the two ways back apart.
 export async function revertPreEntryRoutingWeek({ root }) {
   if (!root) throw new Error('root is required');
   const storage = createStorageApi({ root });
@@ -501,6 +512,21 @@ export async function revertPreEntryRoutingWeek({ root }) {
     state,
     readJsonIfExists: (relativePath) => storage.readJsonIfExists(relativePath)
   });
+  if (!plan.returned && readAcademyMapOutingAfterEvent(state) !== null) {
+    const nextState = {
+      ...state,
+      current_screen: ROUTING_HUB_SCREEN,
+      current_interaction_character_id: null,
+      pending_interaction_context: null
+    };
+    await writeRuntimeState(storage, nextState);
+    return {
+      state: nextState,
+      elapsed_weeks: nextState.elapsed_weeks,
+      routing_week_return: routingWeekReturnSummary(plan),
+      transition: { next_screen: ROUTING_HUB_SCREEN }
+    };
+  }
   if (!plan.returned) throw preEntryReturnRefusal(state, plan);
   await writeRuntimeState(storage, plan.state);
   return {
@@ -538,7 +564,8 @@ export function compareCharacterMemoryPriority(left, right) {
 
 export async function summarizeCharacterMemory(rootOrStorage, characterId) {
   const storage = storageApiFor(rootOrStorage);
-  const memoryDir = await storage.resolveReadPath(`game_data/characters/${characterId}/memory`);
+  const collection = isHomunculusIdFormat(characterId) ? 'homunculi' : 'characters';
+  const memoryDir = await storage.resolveReadPath(`game_data/${collection}/${characterId}/memory`);
   try {
     const fileNames = (await fs.readdir(memoryDir)).filter((name) => name.endsWith('.json')).sort();
     let latestMtimeMs = 0;
@@ -553,23 +580,27 @@ export async function summarizeCharacterMemory(rootOrStorage, characterId) {
   }
 }
 
-async function sortedCharacterMemorySummaries(root) {
-  const characterIds = await characterIdsWithProfiles(root);
-  if (characterIds.length === 0) return [];
+async function sortedCharacterMemorySummaries(root, characterIds) {
   const summaries = await Promise.all(characterIds.map((characterId) => summarizeCharacterMemory(root, characterId)));
   summaries.sort(compareCharacterMemoryPriority);
   return summaries;
 }
 
-// The characters the routing graduation guide presents: the top `limit` by memory count desc, latest memory file
-// mtime desc, character id asc. Fewer than `limit` are
-// returned when the roster is smaller; an empty roster returns [].
+// Whether an id can stand as a presented candidate: an academy person or a child of the atelier.
+export function isGraduationCandidateId(id) {
+  return typeof id === 'string' && (CHARACTER_ID_PATTERN.test(id) || isHomunculusIdFormat(id));
+}
+
+// The candidates the routing graduation guide presents: the top `limit` academy people by memory count desc, latest memory
+// file mtime desc, id asc, then every active child of the atelier in the same order. Fewer than `limit` people are
+// returned when the roster is smaller; a farewelled child is not among the children.
 export async function selectGraduationEndingCharacterIds(root, { limit } = {}) {
   if (!Number.isInteger(limit) || limit <= 0) {
     throw new Error('selectGraduationEndingCharacterIds requires a positive integer limit');
   }
-  const summaries = await sortedCharacterMemorySummaries(root);
-  return summaries.slice(0, limit).map((summary) => summary.characterId);
+  const people = await sortedCharacterMemorySummaries(root, await characterIdsWithProfiles(root));
+  const children = await sortedCharacterMemorySummaries(root, [...await loadActiveHomunculusIdSet({ storage: storageApiFor(root) })]);
+  return [...people.slice(0, limit), ...children].map((summary) => summary.characterId);
 }
 
 // Reads the routing graduation guide phase state. Absent = not in the guide (null). Present-but-malformed
@@ -588,7 +619,7 @@ export function readRoutingGraduationGuide(state) {
   }
   const candidateCharacterIds = ids.map((id) => {
     const normalized = String(id ?? '').trim();
-    if (!CHARACTER_ID_PATTERN.test(normalized)) {
+    if (!isGraduationCandidateId(normalized)) {
       throw new Error(`routing_graduation_guide.candidate_character_ids has an invalid id: ${id}`);
     }
     return normalized;
@@ -644,15 +675,18 @@ function graduationStartedState(startedState, { elapsedWeeks, characterId }) {
 }
 
 // What startGraduationEndingConversationForCharacter writes besides the state, for the `undo` of its commit: the partner's
-// own storage, which it creates where the save has none.
+// own storage, which it creates where the save has none. A child of the atelier always has its own.
 export function graduationPartnerStoragePaths({ characterId }) {
+  if (isHomunculusIdFormat(characterId)) return [];
   return ['flags.json', 'skills.json', 'affinity.json', 'memory', 'work_records'].map((leaf) => `game_data/characters/${characterId}/${leaf}`);
 }
 
-// Starts the character graduation event for an academy person the guide presented (routing phase 2): starts the
+// Starts the graduation event for an academy person or a child of the atelier the guide presented (routing phase 2): starts the
 // graduation event-flag interaction and clears the guide phase state in the same runtime-state write as
 // the ending flags. Fail-fasts when the selection is not one of the presented memory-ranked candidates, so a stray
-// selection cannot start an off-list ending. The 案内人 herself starts through startGuideGraduationConversation.
+// selection cannot start an off-list ending. An academy person's graduation moves to the event's location; a child's is held
+// in the atelier, which is not a field location, so the location stays (the atelier scene is injected into the conversation).
+// The 案内人 herself starts through startGuideGraduationConversation.
 export async function startGraduationEndingConversationForCharacter({
   root,
   authoringRoot = root,
@@ -660,22 +694,28 @@ export async function startGraduationEndingConversationForCharacter({
   now = new Date().toISOString()
 }) {
   const normalizedCharacterId = String(characterId ?? '').trim();
-  if (!CHARACTER_ID_PATTERN.test(normalizedCharacterId)) {
-    throw new Error(`graduation guide selection must be a character id: ${characterId}`);
+  if (!isGraduationCandidateId(normalizedCharacterId)) {
+    throw new Error(`graduation guide selection must be a character or homunculus id: ${characterId}`);
   }
+  const isChild = isHomunculusIdFormat(normalizedCharacterId);
   const state = normalizeGraduationState(await readRuntimeState(root));
   const guide = assertGraduationGuideHandover(state);
   if (!guide.candidate_character_ids.includes(normalizedCharacterId)) {
     throw new Error(`graduation guide selection is not a presented candidate: ${normalizedCharacterId}`);
   }
-  await ensureSelectableCharacterStorage({ root, authoringRoot, characterId: normalizedCharacterId });
+  if (!isChild) {
+    await ensureSelectableCharacterStorage({ root, authoringRoot, characterId: normalizedCharacterId });
+  } else if (!(await loadActiveHomunculusIdSet({ root })).has(normalizedCharacterId)) {
+    throw new Error(`graduation guide selection is not active in the atelier: ${normalizedCharacterId}`);
+  }
 
   markGraduationEndingStarted(state, normalizedCharacterId, now);
   await writeRuntimeState(root, state);
 
   const started = await startEventFlagInteraction({
     root,
-    flagId: GRADUATION_ENDING_FLAG_ID
+    flagId: GRADUATION_ENDING_FLAG_ID,
+    keepCurrentLocation: isChild
   });
   const nextState = graduationStartedState(started.state, { elapsedWeeks: state.elapsed_weeks, characterId: normalizedCharacterId });
   await writeRuntimeState(root, nextState);
@@ -820,6 +860,12 @@ export function isInFlightGraduationPhase2(state) {
 // terrace): the single predicate the turn routes (the terrace scene) share.
 export function isGuideGraduationInFlight(state) {
   return isInFlightGraduationPhase2(state) && state.current_interaction_character_id === ROUTING_PERSONA_CHARACTER_ID;
+}
+
+// The in-flight graduation is held in the atelier with one of its children: the predicate the opening, the turns and the
+// re-entry share.
+export function isAtelierGraduationInFlight(state) {
+  return isInFlightGraduationPhase2(state) && isHomunculusIdFormat(state.current_interaction_character_id);
 }
 
 export function markGraduationEndingComplete(state) {

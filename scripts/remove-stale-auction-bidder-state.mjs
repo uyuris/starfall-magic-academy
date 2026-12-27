@@ -5,8 +5,8 @@
 // The weekly seated-bidder range moved to AUCTION_MIN_BIDDERS..AUCTION_MAX_BIDDERS. A save written under an
 // earlier range can still carry a routing_auction slot or routing_auction_consignment record whose seated
 // bidder count is now outside that range. readAuctionSlot / readConsignment run their strict validators BEFORE
-// the week-staleness check, so such residue throws on the next auction visit and blocks entry instead of being
-// rebuilt by the weekly draw. This script removes exactly that residue (planStaleAuctionBidderStateRemoval) from
+// the week-staleness check, so such a leftover record throws on the next auction visit and blocks entry instead of being
+// rebuilt by the weekly draw. This script removes exactly those leftovers (planStaleAuctionBidderStateRemoval) from
 // every valid save slot (or an explicit --slot), so the next visit rebuilds a fresh in-range week. It is dry-run
 // by default (computes the plan, writes nothing); pass --apply to write. It is idempotent (a cleaned save yields
 // an empty plan) and fail-fast (a non-object runtime_state aborts rather than being silently skipped).

@@ -22,7 +22,7 @@
 
     { "item_id": "auction_item_01", "category": "treasure", "name": "星降りの夜の蒸留酒", "description": "贈り物・好感度 +15（贈与ゲート共有・1会話1回）", "band": "A", "effect": { "category": "gift", "affinity_bonus": 15 } },
     { "item_id": "auction_item_02", "category": "treasure", "name": "月蝕の香炉", "description": "贈り物・好感度 +15", "band": "A", "effect": { "category": "gift", "affinity_bonus": 15 } },
-    { "item_id": "auction_item_03", "category": "treasure", "name": "番所の封蝋菓子", "description": "贈り物・好感度 +8（曰くつきの逸話が触れ込みになる小物）", "band": "B", "effect": { "category": "gift", "affinity_bonus": 8 } },
+    { "item_id": "auction_item_03", "category": "treasure", "name": "観測塔の封蝋菓子", "description": "贈り物・好感度 +8（曰くつきの逸話が触れ込みになる小物）", "band": "B", "effect": { "category": "gift", "affinity_bonus": 8 } },
     { "item_id": "auction_item_04", "category": "treasure", "name": "六色の秘薬・原典", "description": "自分・全能力5種 +3", "band": "S", "effect": { "category": "self_boost", "parameter_effects": [ { "group": "abilities", "key": "strength", "amount": 3 }, { "group": "abilities", "key": "agility", "amount": 3 }, { "group": "abilities", "key": "academics", "amount": 3 }, { "group": "abilities", "key": "magical_power", "amount": 3 }, { "group": "abilities", "key": "charisma", "amount": 3 } ] } },
     { "item_id": "auction_item_05", "category": "treasure", "name": "星海の霊墨", "description": "自分・学力 +8", "band": "A", "effect": { "category": "self_boost", "parameter_effects": [ { "group": "abilities", "key": "academics", "amount": 8 } ] } },
     { "item_id": "auction_item_06", "category": "treasure", "name": "竜髭の強壮酒", "description": "自分・筋力 +8", "band": "A", "effect": { "category": "self_boost", "parameter_effects": [ { "group": "abilities", "key": "strength", "amount": 8 } ] } },
@@ -48,8 +48,8 @@
     { "item_id": "auction_being_15", "category": "being", "name": "ヨバイボシ", "species": "monster", "form_seed": "星屑を齧る鼠", "face_id": "ab_015", "band": "S", "temperament_seed": "すばしこい悪戯者。夜空の低いところの星を齧った、と本人は主張している" },
 
     { "item_id": "auction_flavor_01", "category": "flavor", "name": "初代競売人の木槌", "band": "A", "appeal_seed": "百年鳴り続けたと言われる槌。柄の握りだけ飴色に光る" },
-    { "item_id": "auction_flavor_02", "category": "flavor", "name": "欠けた星の欠片", "band": "S", "appeal_seed": "役目を終えた星の残光が閉じた石。手のひらでほんのり温かい" },
-    { "item_id": "auction_flavor_03", "category": "flavor", "name": "番所の古い通行札", "band": "C", "appeal_seed": "廃止された関所の木札。裏に誰かの落書きがある" },
+    { "item_id": "auction_flavor_02", "category": "flavor", "name": "欠けた星の欠片", "band": "S", "appeal_seed": "夜空を渡っていた星の記憶が眠る石。手のひらでほんのり温かい" },
+    { "item_id": "auction_flavor_03", "category": "flavor", "name": "地下星脈層の古い通行札", "band": "C", "appeal_seed": "星脈層へ下りる者が腰に下げた木札。裏に誰かの落書きがある" },
     { "item_id": "auction_flavor_04", "category": "flavor", "name": "星図の天球儀", "band": "A", "appeal_seed": "手回しで星が巡る古い天球儀。ひとつだけ現存しない星が刻まれている" },
     { "item_id": "auction_flavor_05", "category": "flavor", "name": "大書庫の蔵書票・試し刷り", "band": "B", "appeal_seed": "刷り損じゆえに一枚きりの版。収集家が競り合う定番" },
     { "item_id": "auction_flavor_06", "category": "flavor", "name": "硝子の月の文鎮", "band": "B", "appeal_seed": "満月の晩にだけ淡く満ちる硝子玉" },

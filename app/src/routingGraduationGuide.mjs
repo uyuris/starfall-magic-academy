@@ -1,13 +1,14 @@
 // The routing graduation guide phase (routing week-50 卒業ガイド). When the guide is active, a routing hub
-// turn presents the top-N memory-ranked characters plus the guide persona (案内人自身・actor id `lina`) as a
-// permanent option, and judges which of them (a closed set of their ids plus 「none」) the player has chosen
+// turn presents the top-N memory-ranked characters and the active children of the atelier (homunculus_###), plus the
+// guide persona (案内人自身・actor id `lina`) as a permanent option, and judges which of them (a closed set of their ids plus 「none」) the player has chosen
 // to end the run with. This module owns the guide's prompt-facing context normalization, the closed-set
 // selection parse, and the decision narration — the same shape the routing destination selection uses
 // (normalize context → structured judgment → narration), but over characters instead of destinations.
 
 import { ROUTING_PERSONA_CHARACTER_ID } from './routingPersona.mjs';
+import { isHomunculusIdFormat } from './companionRoster.mjs';
+import { isGraduationCandidateId } from './graduationEnding.mjs';
 
-const CHARACTER_ID_PATTERN = /^character_\d{3}$/;
 const NONE_ANSWER = 'none';
 
 // The guide persona (案内人自身) is a permanent selection option that sits OUTSIDE the memory-ranked candidate
@@ -32,14 +33,20 @@ function normalizeCandidate(candidate, index) {
     throw new Error(`routingGraduationGuideContext.candidates[${index}] must be an object`);
   }
   const characterId = String(candidate.character_id ?? '').trim();
-  if (!CHARACTER_ID_PATTERN.test(characterId)) {
-    throw new Error(`routingGraduationGuideContext.candidates[${index}].character_id must be a character id: ${candidate.character_id}`);
+  if (!isGraduationCandidateId(characterId)) {
+    throw new Error(`routingGraduationGuideContext.candidates[${index}].character_id must be a character or homunculus id: ${candidate.character_id}`);
   }
   const displayName = String(candidate.display_name ?? '').trim();
   if (!displayName) {
     throw new Error(`routingGraduationGuideContext.candidates[${index}].display_name is required`);
   }
   return { character_id: characterId, display_name: displayName };
+}
+
+// What the guide is told a candidate is, beside the name: a child of the atelier is not on the academy roster she knows.
+// '' for an academy person.
+export function graduationGuideCandidateNote(candidate) {
+  return isHomunculusIdFormat(candidate.character_id) ? '（錬成室で主人公と過ごしてきた子）' : '';
 }
 
 // undefined passes through untouched (a non-guide turn), so a hub turn that is not in the guide phase never
@@ -79,7 +86,7 @@ export function parseGraduationGuideSelectionAnswer(answer, candidates, guidePer
   return match;
 }
 
-// The confirmed partner is either a memory-ranked candidate ({character_###, display_name}) or the guide
+// The confirmed partner is either a presented candidate ({character_### or homunculus_###, display_name}) or the guide
 // persona ({lina, variant display_name}); both carry the display name the narration names. Only the display
 // name is required here — the parse already fixed the id.
 export function buildGraduationGuideSelectionNarration(selection) {

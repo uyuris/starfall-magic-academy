@@ -133,6 +133,7 @@ function isMutableCharacterLeaf(leaf) {
     || leaf === 'skills.json'
     || leaf === 'flags.json'
     || leaf === 'affinity.json'
+    || leaf === 'speech_samples.json'
     || leaf === 'memory'
     || leaf.startsWith(`memory${path.sep}`)
     || leaf === 'work_records'
@@ -142,6 +143,7 @@ function isMutableCharacterLeaf(leaf) {
 function isMutableCreatureLeaf(leaf) {
   return leaf === 'skills.json'
     || leaf === 'flags.json'
+    || leaf === 'speech_samples.json'
     || leaf === 'memory'
     || leaf.startsWith(`memory${path.sep}`)
     || leaf === 'work_records'

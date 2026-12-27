@@ -1,7 +1,7 @@
 /* ── 錬成室 arrival screen (#academy-atelier-screen) ──────────────────────────────────────────────────
    The homunculus atelier: a table room (.table-room above) whose table holds the 新たに錬成する entry and the material
    value, the ホムンクルス slots and the 銘棚 — or, while it is open, the synthesis box in their place under the same pool. Its
-   OWN 冷たい月光の実験室 token layer (--atelier-*: 硝子器・水銀・青白い残光) colors the room's controls and, handed to the
+   OWN 冷たい月光の実験室 token layer (--atelier-*: 硝子器・水銀・青白い星脈の微光) colors the room's controls and, handed to the
    night tone's --meta-*, its four frameless windows (quietPopup.css .quiet-popup). */
 .academy-atelier-screen {
   /* Cold obsidian-indigo ground (the 実験室 base, aligned to --night-*). */
@@ -10,10 +10,10 @@
   --atelier-ink: var(--night-ink);
   --atelier-ink-strong: var(--night-ink-strong);
   --atelier-ink-dim: var(--night-ink-dim);
-  /* 青白い残光 (pale afterglow) is the sole chrome accent — the light the vessels give off; -strong is its bright core. */
+  /* 青白い星脈の微光 (pale starvein light) is the sole chrome accent — the light the vessels give off; -strong is its bright core. */
   --atelier-glow: #8fdcff;
   --atelier-glow-strong: #c7f1ff;
-  /* Afterglow-tinted hairlines, cold obsidian panel fills, soft-afterglow accents. */
+  /* Starvein-tinted hairlines, cold obsidian panel fills, soft-starvein accents. */
   --atelier-line: rgb(143 220 255 / 0.22);
   --atelier-line-strong: rgb(143 220 255 / 0.44);
   --atelier-line-faint: rgb(143 220 255 / 0.14);
@@ -30,11 +30,11 @@
   /* Dark veil over the bright stage image so the overlaid hero text stays legible. */
   --atelier-veil-strong: rgb(5 8 16 / 0.66);
   --atelier-veil-soft: rgb(10 18 30 / 0.32);
-  /* お別れ (one-way farewell) is a muted, cooled warm tone — set apart from the afterglow accent without warming the room. */
+  /* お別れ (one-way farewell) is a muted, cooled warm tone — set apart from the starvein accent without warming the room. */
   --atelier-farewell: #d79aa4;
   --atelier-farewell-strong: #e8b6bd;
   --atelier-farewell-glow: rgb(215 154 164 / 0.40);
-  /* Parameter-meter ramp: a cold monochrome afterglow ladder (dim empty track → brighter fill as the value rises), so
+  /* Parameter-meter ramp: a cold monochrome starvein ladder (dim empty track → brighter fill as the value rises), so
      the ホムンクルス's 11 stat bars read on the mercury palette instead of the native green/amber/red <meter>. */
   --atelier-meter-track: rgb(143 220 255 / 0.16);
   --atelier-meter-weak: rgb(143 220 255 / 0.42);
@@ -635,7 +635,7 @@ textarea.academy-atelier-input {
   color: var(--table-room-short);
 }
 
-/* Birth afterglow: the newly synthesized child's slot fills with 残光 (a pulse of the afterglow ring + glow) once, driven by
+/* Birth starvein light: the newly synthesized child's slot fills with 星脈の微光 (a pulse of the starvein ring + glow) once, driven by
    the class refreshAtelierScreen sets on the birthed slot. Reduced motion drops the animation to a static ring. */
 .academy-atelier-slot--birthing {
   animation: atelier-birth 1600ms ease-out 1;
@@ -901,7 +901,7 @@ textarea.academy-atelier-input {
   text-align: right;
 }
 
-/* パネルの見出し（名）と、その下の一行（墓碑の銘・誕生の通知）。銘は残光の色で表示する。 */
+/* パネルの見出し（名）と、その下の一行（墓碑の銘・誕生の通知）。銘は星脈の微光の色で表示する。 */
 .academy-atelier-result-head,
 .academy-atelier-farewell-speech-head {
   display: grid;
@@ -920,7 +920,7 @@ textarea.academy-atelier-input {
 }
 
 /* 錬成結果ビュー: the freshly synthesized child's face + name, its 11 parameters, and the consumed materials. 左の列は顔（キャラ画像の
-   共通の部品 characterFigure.css の .character-figure。箱は顔の上限 340px ÷ 0.76 = 447px まで）で、幕の深い色と残光の光を渡す。
+   共通の部品 characterFigure.css の .character-figure。箱は顔の上限 340px ÷ 0.76 = 447px まで）で、幕の深い色と星脈の微光を渡す。
    右の列はパラメーターで、顔の中ほどに置く。 */
 .academy-atelier-result-body {
   display: grid;

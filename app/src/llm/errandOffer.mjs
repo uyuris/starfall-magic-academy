@@ -1,4 +1,4 @@
-// Errand offer text: the LLM-supplied title / situation / motivation / appeal for one
+// Errand offer text: the LLM-supplied title / situation / motivation / location_id / appeal for one
 // weekly errand offer, and the only place errand generation talks to the language model.
 //
 // The deterministic skeleton (type, reward, client — the economy-bearing values) is
@@ -8,8 +8,10 @@
 //   2. buildErrandOfferPrompt turns the type, the client's persona (standing + character
 //      description + speaking basis), the world description, and the client's memory
 //      materials into a structured prompt so the model authors an errand that fits THIS
-//      client rather than a generic one; the LLM returns a { title, situation, motivation }
-//      candidate. validateErrandSkeletonText adopts and gates that candidate.
+//      client rather than a generic one; the LLM returns a { title, situation, motivation,
+//      location_id } candidate. The 舞台 (location_id) comes last, so the model writes the scene
+//      first and then names the stage it stands on, out of ACADEMY_STAGES.
+//      validateErrandSkeletonText adopts and gates that candidate.
 //   3. buildErrandAppealPrompt turns the client's persona, the SAME memory materials, and
 //      the adopted { title, situation, motivation } skeleton into a SEPARATE chat prompt,
 //      framed so the model voices the CONFIRMED errand in the client's own voice without
@@ -18,8 +20,8 @@
 //      response's token budget. The appeal thus depends on the skeleton output: the skeleton
 //      is generated and validated first, then fed into the appeal.
 //   4. validateErrandOfferText is the final gate: exact { title, situation, motivation,
-//      appeal } schema, non-empty, within the length caps, no quotation/bracket/newline
-//      symbols. The pure-scene ban applies to situation ONLY — appeal carries first-person
+//      location_id, appeal } schema, a 舞台 of ACADEMY_STAGES, and prose that is non-empty, within
+//      the length caps, with no quotation/bracket/newline symbols. The pure-scene ban applies to situation ONLY — appeal carries first-person
 //      feeling and a direct address, so the ban must never touch it.
 //
 // Each stage is gated and retried on its own through generateGatedOfferStageWithRetry.
@@ -30,9 +32,11 @@
 // Any failure — LM unconfigured or unreachable, malformed response, or a gate violation that
 // outlasts its stage's attempts — throws with nothing persisted; there is no authored-text fallback.
 
+import { ACADEMY_STAGE_ID_SCHEMA, ACADEMY_STAGE_PROMPT_LINES, isAcademyStageId } from '../academyStages.mjs';
 import { callLmStudioStructuredJson, callLmStudioChat } from './lmStudioClient.mjs';
 import { generateGatedOfferStageWithRetry } from './offerGenerationRetry.mjs';
 import { forbiddenOfferContractTerm } from './offerContractWording.mjs';
+import { renderSpeechSampleLines } from './speechSamples.mjs';
 
 // A gate/shape failure on the generated offer text is surfaced as a structured 503 (the same
 // contract library generation uses: LM未設定/不通/不正出力 は authored fallback なしの構造化エラー).
@@ -86,7 +90,7 @@ const CATEGORY_LABELS = {
 // present or speak in a third party's own voice.
 const THIRD_PARTY_CONSTRAINT = '第三者は話題・練習の想定相手としてのみ登場させる。その場に居させない。第三者本人の台詞は生成しない（依頼主による伝聞・短い引用・演技はその旨明示の地の文で可）。';
 
-// The response_format hint asks the model for a { title, situation, motivation } object.
+// The response_format hint asks the model for a { title, situation, motivation, location_id } object, in that order.
 // It is only a hint: validateErrandOfferText is the authoritative gate.
 export const ERRAND_OFFER_RESPONSE_FORMAT = {
   type: 'json_schema',
@@ -97,9 +101,10 @@ export const ERRAND_OFFER_RESPONSE_FORMAT = {
       properties: {
         title: { type: 'string' },
         situation: { type: 'string' },
-        motivation: { type: 'string' }
+        motivation: { type: 'string' },
+        location_id: ACADEMY_STAGE_ID_SCHEMA
       },
-      required: ['title', 'situation', 'motivation']
+      required: ['title', 'situation', 'motivation', 'location_id']
     }
   }
 };
@@ -220,12 +225,16 @@ export function buildErrandOfferPrompt({ type, clientDisplayName, memories, pers
     '- 報酬のことは書かない。',
     '- 依頼の内容（title・situation・motivation）は、上の依頼主の人物像・立場・世界観に噛み合った、この依頼主ならではのものにする。誰が持ちかけても成り立つ汎用的な依頼にしない。',
     '',
-    '出力は title と situation と motivation だけを持つ JSON オブジェクトを1つだけ返す。',
+    '依頼の場面の舞台（id: 名前）:',
+    ...ACADEMY_STAGE_PROMPT_LINES,
+    '',
+    '出力は title と situation と motivation と location_id だけを、この順に持つ JSON オブジェクトを1つだけ返す。',
     `title はこの依頼の短い見出し。最大${ERRAND_OFFER_TITLE_MAX_LENGTH}文字。`,
     `situation は依頼の場面の純情景文。最大${ERRAND_OFFER_SITUATION_MAX_LENGTH}文字。`,
     `motivation は依頼主がこの依頼を持ちかける動機・事情と、主人公にしてほしいことの地の文。最大${ERRAND_OFFER_MOTIVATION_MAX_LENGTH}文字。`,
-    '引用符・鉤括弧・各種括弧・改行などの記号は使わず、地の文で書く。',
-    'title と situation と motivation 以外のキーは出力しない。'
+    'location_id は situation に書いた場面の舞台。上の舞台から、屋内・屋外・地下などの様子が situation と矛盾しないものを1つ選び、その id だけを書く。',
+    'title と situation と motivation には、引用符・鉤括弧・各種括弧・改行などの記号を使わず、地の文で書く。',
+    'title と situation と motivation と location_id 以外のキーは出力しない。'
   ].join('\n');
 }
 
@@ -273,6 +282,7 @@ export function buildErrandAppealPrompt({ type, persona, memories, kosshi }) {
     `- 話し方: ${speakingBasis}`,
     `- 一人称: ${firstPerson}`,
     `- 相手の呼び方: ${secondPerson}`,
+    ...renderSpeechSampleLines({ displayName, speechSamples: persona.speech_samples }),
     '',
     `依頼の種別: ${name}`,
     `分類: ${label}`,
@@ -319,21 +329,26 @@ function assertOfferField(value, label, max) {
   return value.trim();
 }
 
+function assertOfferStage(value) {
+  if (!isAcademyStageId(value)) throw errandOfferGenerationError(`errand offer location_id must be an academy stage: got ${JSON.stringify(value)}`, 'location_id が、舞台の一覧にある id になっていなかった。');
+  return value;
+}
+
 // Adopts and gates the structured skeleton BEFORE the appeal is generated: the exact
-// { title, situation, motivation } schema, non-empty, length caps, forbidden-symbol rule,
-// and the pure-scene rule on situation. Returns the trimmed skeleton — the value the appeal
+// { title, situation, motivation, location_id } schema, non-empty, length caps, forbidden-symbol
+// rule, the pure-scene rule on situation, and the closed set of 舞台. Returns the trimmed skeleton — the value the appeal
 // is written against and that the offer ultimately adopts (so a malformed skeleton fails
 // fast here, on the offer gate's message, without spending an appeal call).
 export function validateErrandSkeletonText(candidate) {
-  if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) throw errandOfferGenerationError('errand offer skeleton must be an object', '出力が、title と situation と motivation を持つ一つのオブジェクトになっていなかった。');
+  if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) throw errandOfferGenerationError('errand offer skeleton must be an object', '出力が、title と situation と motivation と location_id を持つ一つのオブジェクトになっていなかった。');
   const keys = Object.keys(candidate);
-  const exact = keys.length === 3 && keys.includes('title') && keys.includes('situation') && keys.includes('motivation');
-  if (!exact) throw errandOfferGenerationError(`errand offer skeleton keys must be exactly {title, situation, motivation}: got {${keys.sort().join(', ')}}`, 'title と situation と motivation の三つだけがそろった形になっていなかった。');
+  const exact = keys.length === 4 && keys.includes('title') && keys.includes('situation') && keys.includes('motivation') && keys.includes('location_id');
+  if (!exact) throw errandOfferGenerationError(`errand offer skeleton keys must be exactly {title, situation, motivation, location_id}: got {${keys.sort().join(', ')}}`, 'title と situation と motivation と location_id の四つだけがそろった形になっていなかった。');
   const title = assertOfferField(candidate.title, 'title', ERRAND_OFFER_TITLE_MAX_LENGTH);
   const situation = assertOfferField(candidate.situation, 'situation', ERRAND_OFFER_SITUATION_MAX_LENGTH);
   if (BANNED_SITUATION_PATTERN.test(situation)) throw errandOfferGenerationError('errand offer situation contains non-scene wording', 'situation に、見えている場面のほかの事柄が書かれていた。依頼主と、目の前に見える物や場所だけを書く。');
   const motivation = assertOfferField(candidate.motivation, 'motivation', ERRAND_OFFER_MOTIVATION_MAX_LENGTH);
-  return { title, situation, motivation };
+  return { title, situation, motivation, location_id: assertOfferStage(candidate.location_id) };
 }
 
 // Gates the appeal stage's chat output on its own, so a violation regenerates only the appeal.
@@ -342,32 +357,33 @@ export function validateErrandAppealText(candidate) {
 }
 
 // The 2-stage gate: validates a candidate against the exact { title, situation,
-// motivation, appeal } schema, non-empty, length caps, and the forbidden-symbol rule. The
+// motivation, location_id, appeal } schema, the closed set of 舞台, non-empty, length caps, and the forbidden-symbol rule. The
 // pure-scene rule applies to situation ONLY: appeal is a first-person address whose feeling
 // words would trip that ban, so the ban must never touch it. Throws with a reason on any
 // violation; returns the trimmed fields on success.
 export function validateErrandOfferText(candidate) {
   if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) throw errandOfferGenerationError('errand offer candidate must be an object');
   const keys = Object.keys(candidate);
-  const exact = keys.length === 4 && keys.includes('title') && keys.includes('situation') && keys.includes('motivation') && keys.includes('appeal');
-  if (!exact) throw errandOfferGenerationError(`errand offer candidate keys must be exactly {title, situation, motivation, appeal}: got {${keys.sort().join(', ')}}`);
+  const exact = keys.length === 5 && keys.includes('title') && keys.includes('situation') && keys.includes('motivation') && keys.includes('location_id') && keys.includes('appeal');
+  if (!exact) throw errandOfferGenerationError(`errand offer candidate keys must be exactly {title, situation, motivation, location_id, appeal}: got {${keys.sort().join(', ')}}`);
   const title = assertOfferField(candidate.title, 'title', ERRAND_OFFER_TITLE_MAX_LENGTH);
   const situation = assertOfferField(candidate.situation, 'situation', ERRAND_OFFER_SITUATION_MAX_LENGTH);
   if (BANNED_SITUATION_PATTERN.test(situation)) throw errandOfferGenerationError('errand offer situation contains non-scene wording');
   const motivation = assertOfferField(candidate.motivation, 'motivation', ERRAND_OFFER_MOTIVATION_MAX_LENGTH);
+  const location_id = assertOfferStage(candidate.location_id);
   const appeal = assertOfferField(candidate.appeal, 'appeal', ERRAND_OFFER_APPEAL_MAX_LENGTH);
-  return { title, situation, motivation, appeal };
+  return { title, situation, motivation, location_id, appeal };
 }
 
 // ----- orchestration -----
 
-// Generates and gates one offer's text. The structured { title, situation, motivation } is
+// Generates and gates one offer's text. The structured { title, situation, motivation, location_id } is
 // one character-fit structured-JSON call, adopted and gated by validateErrandSkeletonText;
 // the appeal is a SEPARATE chat call (single-register, own token budget) written against
 // that adopted skeleton so it voices the SAME errand and carries the full length + heat the
 // bundled form would starve. The order is load-bearing: the skeleton is generated and
 // validated first, then fed into the appeal. Returns the validated { title, situation,
-// motivation, appeal }. A gate violation regenerates only the stage it happened in, so an
+// motivation, location_id, appeal }. A gate violation regenerates only the stage it happened in, so an
 // adopted skeleton survives appeal retries. The LLM transport (fetchImpl) is
 // injectable per the lmStudioClient convention. Any failure throws with nothing persisted; there is no fallback text.
 export async function generateErrandOfferText({ config, fetchImpl, type, clientDisplayName, persona, memories, world } = {}) {

@@ -31,6 +31,9 @@ export const CONCERT_HALL_TEMPO_RANGE = [40, 200];
 export const CONCERT_HALL_CHORD_PATTERN = /^([A-G])(#|b)?(m7b5|dim7|maj7|maj9|7sus4|add9|sus4|sus2|dim|aug|m7|m9|m|7|9)?(\/([A-G])(#|b)?)?$/;
 export const CONCERT_HALL_ACCOMPANIMENT_STYLES = ['block', 'arpeggio'];
 export const CONCERT_HALL_INSTRUMENTS = ['piano', 'harp', 'celesta', 'vibraphone', 'strings', 'flute'];
+export const CONCERT_HALL_INSTRUMENT_LABELS = { piano: 'ピアノ', harp: 'ハープ', celesta: 'チェレスタ', vibraphone: 'ビブラフォン', strings: '弦楽', flute: 'フルート' };
+// The wished instruments that carry chords and bass on their own play every part; the others play the melody only.
+const SOLO_INSTRUMENTS = ['piano', 'harp', 'celesta', 'vibraphone'];
 // MIDI ranges per track role (inclusive). melody G3–E6, counter G3–G5, accompaniment C3–G5, bass C2–C4.
 export const CONCERT_HALL_RANGES = {
   melody: { lo: 55, hi: 88, text: 'G3〜E6' },
@@ -361,8 +364,11 @@ export async function loadConcertHallCatalog({ root } = {}) {
 
 // ---------- S3 guidance (machine lookup over the loaded catalog) ----------
 
-const DIRECTION_FIELDS = [
+// The S2 fields that name an axis id: the mood the piece starts in, the mood it arrives at (the same id when the
+// wish does not move), the subject and the motif category.
+export const CONCERT_HALL_DIRECTION_FIELDS = [
   { field: 'direction_id', axis: 'directions' },
+  { field: 'arrival_direction_id', axis: 'directions' },
   { field: 'subject_id', axis: 'subjects' },
   { field: 'motif_category_id', axis: 'motif_categories' }
 ];
@@ -379,49 +385,89 @@ function requireInstrument(value, label) {
   return value;
 }
 
+// The half of the piece a section belongs to: the first floor(count / 2) sections are the opening, the rest the
+// arrival (2 sections: 1 + 1, 3: 1 + 2, 4: 2 + 2). The skeleton prompt, the section prompt and the machine
+// accompaniment all split a moving piece here.
+export function concertHallSectionPhase(index, count) {
+  if (!Number.isInteger(count) || !Number.isInteger(index) || index < 0 || index >= count) {
+    throw new Error(`concert hall section index is out of range: ${index} of ${count}`);
+  }
+  return index < Math.floor(count / 2) ? 'opening' : 'arrival';
+}
+
+// The parts of the piece: the arrival direction's instruments, with the wished instrument laid over them.
+function resolveInstruments({ instrument, arrivalInstruments }) {
+  if (instrument === null) return arrivalInstruments;
+  requireInstrument(instrument, 'direction instrument');
+  if (SOLO_INSTRUMENTS.includes(instrument)) return { melody: instrument, accompaniment: instrument, bass: instrument };
+  return { ...arrivalInstruments, melody: instrument };
+}
+
+// The tempo band of the one tempo a moving piece keeps: where the two bands overlap, or the gap between them.
+function sharedTempoBand(opening, arrival) {
+  return [Math.max(opening[0], arrival[0]), Math.min(opening[1], arrival[1])].sort((a, b) => a - b);
+}
+
+function requireDirectionEntry(guidanceCatalog, id) {
+  const entry = requireGuidanceEntry(guidanceCatalog, 'directions', id);
+  const { modes, tempo } = entry;
+  if (!Array.isArray(modes) || modes.length === 0 || modes.some((mode) => !CONCERT_HALL_MODES.includes(mode))) {
+    throw new Error(`concert hall generation guidance modes are invalid for ${id}`);
+  }
+  if (!Array.isArray(tempo) || tempo.length !== 2 || !Number.isInteger(tempo[0]) || !Number.isInteger(tempo[1]) || tempo[0] >= tempo[1]
+    || tempo[0] < CONCERT_HALL_TEMPO_RANGE[0] || tempo[1] > CONCERT_HALL_TEMPO_RANGE[1]) {
+    throw new Error(`concert hall generation guidance tempo is invalid for ${id}`);
+  }
+  if (!CONCERT_HALL_ACCOMPANIMENT_STYLES.includes(entry.accompaniment)) {
+    throw new Error(`concert hall generation guidance accompaniment is invalid for ${id}`);
+  }
+  if (!isObject(entry.instruments)) throw new Error(`concert hall generation guidance instruments are required for ${id}`);
+  if (!isNonEmptyString(entry.harmony)) throw new Error('concert hall generation guidance harmony is required');
+  if (!isNonEmptyString(entry.dissonance)) throw new Error('concert hall generation guidance dissonance is required');
+  return {
+    modes: [...modes],
+    tempo: [...tempo],
+    accompaniment: entry.accompaniment,
+    instruments: Object.fromEntries(INSTRUMENT_ROLES.map((role) => [role, requireInstrument(entry.instruments[role], `instruments.${role}`)])),
+    // The chord, dissonance and accompaniment sentences every direction line ends with.
+    sound: `${entry.harmony.trim()} ${entry.dissonance.trim()} 伴奏は${entry.accompaniment === 'block' ? 'ブロック和音' : '分散和音'}で付く。`
+  };
+}
+
 function requireAxisEntries(axes, axis) {
   if (!isObject(axes) || !Array.isArray(axes[axis])) throw new Error(`concert hall generation axes.${axis} must be an array`);
   return axes[axis];
 }
 
-// Looks the direction / subject / motif-category guidance up by the three chosen ids and lays out the
-// 3 guidance lines (2..4 is the contract band) that S4 and S5 carry. Returns the direction's voicing
-// too: the accompaniment style and instruments come from the authored row, never from the model.
-// `direction` is the validated S2 result ({direction_id, subject_id, motif_category_id}); `axes` and
-// `guidanceCatalog` are the loaded catalog's `axes` and `guidance`.
+// Looks the guidance up by the chosen ids and lays out the lines (2..4 is the contract band) that S4 and S5
+// carry: direction + subject + motif category, or — when the wish moves from one mood to another — the opening
+// direction + the arrival direction + subject + motif category. Returns the voicing too: the accompaniment style of
+// each half and the instruments come from the authored rows and the wished instrument, never from the notes stage.
+// `modes` are the arrival direction's (the score's key / mode name the sound the piece arrives at) and `tempo` is
+// the band of the whole piece. `direction` is the validated S2 result; `axes` and `guidanceCatalog` are the loaded
+// catalog's `axes` and `guidance`.
 export function resolveConcertHallGuidance({ direction, axes, guidanceCatalog }) {
-  const labels = Object.fromEntries(DIRECTION_FIELDS.map(({ field, axis }) => {
+  const labels = Object.fromEntries(CONCERT_HALL_DIRECTION_FIELDS.map(({ field, axis }) => {
     const entry = requireAxisEntries(axes, axis).find((candidate) => candidate?.id === direction?.[field]);
     if (!entry || !isNonEmptyString(entry.label)) throw new Error(`concert hall generation direction ${field} is not an axis id: ${direction?.[field]}`);
     return [field, entry.label];
   }));
-  const directionEntry = requireGuidanceEntry(guidanceCatalog, 'directions', direction.direction_id);
+  const opening = requireDirectionEntry(guidanceCatalog, direction.direction_id);
+  const arrival = requireDirectionEntry(guidanceCatalog, direction.arrival_direction_id);
   const subjectEntry = requireGuidanceEntry(guidanceCatalog, 'subjects', direction.subject_id);
   const motifEntry = requireGuidanceEntry(guidanceCatalog, 'motif_categories', direction.motif_category_id);
-  const modes = directionEntry.modes;
-  if (!Array.isArray(modes) || modes.length === 0 || modes.some((mode) => !CONCERT_HALL_MODES.includes(mode))) {
-    throw new Error(`concert hall generation guidance modes are invalid for ${direction.direction_id}`);
-  }
-  const tempo = directionEntry.tempo;
-  if (!Array.isArray(tempo) || tempo.length !== 2 || !Number.isInteger(tempo[0]) || !Number.isInteger(tempo[1]) || tempo[0] >= tempo[1]
-    || tempo[0] < CONCERT_HALL_TEMPO_RANGE[0] || tempo[1] > CONCERT_HALL_TEMPO_RANGE[1]) {
-    throw new Error(`concert hall generation guidance tempo is invalid for ${direction.direction_id}`);
-  }
-  if (!CONCERT_HALL_ACCOMPANIMENT_STYLES.includes(directionEntry.accompaniment)) {
-    throw new Error(`concert hall generation guidance accompaniment is invalid for ${direction.direction_id}`);
-  }
-  if (!isObject(directionEntry.instruments)) throw new Error(`concert hall generation guidance instruments are required for ${direction.direction_id}`);
-  const instruments = {
-    melody: requireInstrument(directionEntry.instruments.melody, 'instruments.melody'),
-    accompaniment: requireInstrument(directionEntry.instruments.accompaniment, 'instruments.accompaniment'),
-    bass: requireInstrument(directionEntry.instruments.bass, 'instruments.bass')
-  };
-  if (!isNonEmptyString(directionEntry.harmony)) throw new Error('concert hall generation guidance harmony is required');
-  if (!isNonEmptyString(directionEntry.dissonance)) throw new Error('concert hall generation guidance dissonance is required');
   if (!isNonEmptyString(subjectEntry.guidance)) throw new Error('concert hall generation subject guidance is required');
   if (!isNonEmptyString(motifEntry.guidance)) throw new Error('concert hall generation motif category guidance is required');
+  const moves = direction.direction_id !== direction.arrival_direction_id;
+  const tempo = moves ? sharedTempoBand(opening.tempo, arrival.tempo) : arrival.tempo;
+  const directionLines = moves
+    ? [
+      `${labels.direction_id}（始まり）: 前半の節の指南。旋法は ${opening.modes.join('・')} から選ぶ。${opening.sound}`,
+      `${labels.arrival_direction_id}（行き着く先）: 後半の節の指南。旋法は ${arrival.modes.join('・')} から選び、曲全体の速度は ${tempo[0]}〜${tempo[1]} の帯に収める。${arrival.sound}`
+    ]
+    : [`${labels.direction_id}: 旋法は ${arrival.modes.join('・')} から選び、速度は ${tempo[0]}〜${tempo[1]} の帯に収める。${arrival.sound}`];
   const lines = [
-    `${labels.direction_id}: 旋法は ${modes.join('・')} から選び、速度は ${tempo[0]}〜${tempo[1]} の帯に収める。${directionEntry.harmony.trim()} ${directionEntry.dissonance.trim()} 伴奏は${directionEntry.accompaniment === 'block' ? 'ブロック和音' : '分散和音'}で付く。`,
+    ...directionLines,
     `${labels.subject_id}: ${subjectEntry.guidance.trim()}`,
     `${labels.motif_category_id}: ${motifEntry.guidance.trim()}`
   ];
@@ -430,9 +476,9 @@ export function resolveConcertHallGuidance({ direction, axes, guidanceCatalog })
   return {
     lines,
     labels,
-    accompaniment: directionEntry.accompaniment,
-    instruments,
-    modes: [...modes],
-    tempo: [...tempo]
+    accompaniments: { opening: opening.accompaniment, arrival: arrival.accompaniment },
+    instruments: resolveInstruments({ instrument: direction.instrument, arrivalInstruments: arrival.instruments }),
+    modes: arrival.modes,
+    tempo
   };
 }

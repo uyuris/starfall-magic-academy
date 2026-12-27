@@ -166,7 +166,7 @@
         "row": 1,
         "col": 2
       },
-      "sha256": "5f34449c0ca4b37bba9c18a4db8951f55ee4291ffa70d70d1cf35b6d6fa41c36"
+      "sha256": "850fcc1d473950985cf21686195f35a226877e089342589f4b35805441500922"
     },
     {
       "id": "face_caring",
@@ -176,7 +176,7 @@
         "row": 1,
         "col": 3
       },
-      "sha256": "f4b3bebe2a004a61184d751405d07f314619e52b7636eb9c7856e1de6f644fdb"
+      "sha256": "3c0a6357b03119fde510c6abd9cfbd4eb1f4649c7ad88cf07638ba065f657a4f"
     },
     {
       "id": "face_confident",
@@ -186,7 +186,7 @@
         "row": 1,
         "col": 4
       },
-      "sha256": "79175beb7e206dab2079d878d3efb91535215789f4607b528d1f78a1ba47e152"
+      "sha256": "412fddc65f8d4ff2cb499ca48faa49917d2eb3b0b43f73920f63a0f9cdf5af1b"
     },
     {
       "id": "face_sadness",
@@ -196,7 +196,7 @@
         "row": 2,
         "col": 1
       },
-      "sha256": "27591df79f2b92f85caeb4dd02282f3ea58e8bf4c353bc13f64721358c28469e"
+      "sha256": "c00a5440ac89d867293ccab095f38d890c19c9347eadd26ca65ca28eee8bc581"
     },
     {
       "id": "face_anger",
@@ -206,7 +206,7 @@
         "row": 2,
         "col": 2
       },
-      "sha256": "2f7ed8c72b51c0f871dd189cdac0a8ac445c6e850775e5001b59715c9b8b348c"
+      "sha256": "4f2fe7f31224fa8de5dfac537d4c7ea700b380dc8f96909c824010c7078318d5"
     },
     {
       "id": "face_worried",
@@ -216,7 +216,7 @@
         "row": 2,
         "col": 3
       },
-      "sha256": "cf54c05786097f01d5ea6ab7fda1ffe6b16eb159e2d85f31a8e17d2e8a8ada82"
+      "sha256": "4039fde8937357b94410a179cfc0ad63f2fe996e9492d5086a3f5f68e494b2ad"
     },
     {
       "id": "face_surprised",
@@ -226,7 +226,7 @@
         "row": 2,
         "col": 4
       },
-      "sha256": "775ddabc50eb2c4b160645e8f47b33278af8f054210ac3dc5349845990c90e7e"
+      "sha256": "41d12226ed2d21158aeb7ccbe36e8bc592843f6f8cd6e8f0e334785723b506c2"
     },
     {
       "id": "face_embarrassed",
@@ -236,7 +236,7 @@
         "row": 3,
         "col": 1
       },
-      "sha256": "ceeb95535cc4471d912fa5a7f127fe7baca6981c08d770a1e419c508f5ba5c97"
+      "sha256": "8f3a8f322bd745f6e157a5eeb8aba3f01d38f5199e3180f450b92a3a05a677ef"
     },
     {
       "id": "face_shy",
@@ -246,7 +246,7 @@
         "row": 3,
         "col": 2
       },
-      "sha256": "0b04614e3b1e9edc0e3900af69c6670dfc4b6dc0155aa005018b730977a2cf05"
+      "sha256": "fc68dee23c50acc9200dbfcea256411c29f8644269c7699cdb954034d8e188b2"
     },
     {
       "id": "face_serious",
@@ -256,7 +256,7 @@
         "row": 3,
         "col": 3
       },
-      "sha256": "00227bc1e4c15861b8c1e71c81c6f880b0cde5ba70ad57f216b949972123b234"
+      "sha256": "d27198a4f319fff6b0214224594fde1330a0e0ef60c7708b6325f421f658673e"
     },
     {
       "id": "face_determined",
@@ -266,7 +266,7 @@
         "row": 3,
         "col": 4
       },
-      "sha256": "74359a20f259f89b7b697913b9ffeae9c7d958e010745dc83d0a02b8f57eeda5"
+      "sha256": "428f2b4ad598c704da46e66a74e5b12d05cb1a43a4d24f34b6e2a6146a554aa6"
     },
     {
       "id": "face_smug",
@@ -276,7 +276,7 @@
         "row": 4,
         "col": 1
       },
-      "sha256": "e1327d2dd60e527d081824c0a5a902f72c5c14a07e3813a425ade69be07fbbff"
+      "sha256": "ab9759fcbe06d7599efaa100823bad3c24fa4a002a8239a77093af00db4298ae"
     },
     {
       "id": "face_tired",
@@ -286,7 +286,7 @@
         "row": 4,
         "col": 2
       },
-      "sha256": "dec353ef5736389f28ec40f15df1535433a47a0fbc59461ebc6d8b382da935b4"
+      "sha256": "ea84a8ee07901d65882c2bdf1ce843c51ee7648308cf4311e8c2ef19bad9ae6d"
     },
     {
       "id": "face_panic",
@@ -296,7 +296,7 @@
         "row": 4,
         "col": 3
       },
-      "sha256": "5f6ec1e47b3952a9268710644236f0488a620d56932e53b8b37428cc93475cc1"
+      "sha256": "34a9e09261fbac70a6dc1a90f07c0986057c52bc587546a68908c85ce10b75e4"
     },
     {
       "id": "face_sick",
@@ -306,7 +306,7 @@
         "row": 4,
         "col": 4
       },
-      "sha256": "0655dff8d2977cf3cc8affebe27e42f1e8ab3add1c59b5109c2e202786d9383e"
+      "sha256": "675a5abca23378bb1f3318ddc1d9a74cbde2bab62d73db28989dcb1c6d110a03"
     }
   ],
   "generation_notes": {

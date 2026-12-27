@@ -3,12 +3,9 @@
 // The catalog is 31 core books + 500 periphery books = 531 entries authored in
 // data/definitions/game_data/library_catalog.json.
 //
-// - Core knowledge books (12) carry a `knowledge_ref` (magic element × basic/advanced)
-//   and no `text`; the body is resolved from the single actor-context source of truth
-//   (MAGIC_KNOWLEDGE_TEXTS), never duplicated into the catalog. An unresolvable ref throws.
-// - Core lore books (19) carry an authored `text`.
+// - Core books (31: 12 on the magic elements, 19 lore) carry an authored `text`.
 // - Periphery books (500 = 20 categories × 25) carry an authored `skeleton` plus a `backbone`
-//   boolean that must match the mechanical rule (星図・天文誌 category, or 星降り/残光/月夜 in the
+//   boolean that must match the mechanical rule (星図・天文誌 category, or 星降り/星脈/星核/月夜 in the
 //   title or skeleton).
 //
 // Gates use a closed three-form vocabulary: omitted (no gate), { magic, key, min }, or
@@ -21,14 +18,11 @@ import path from 'node:path';
 
 import { createStorageApi } from './storage.mjs';
 import { magicParameterDefinitions, normalizeParameters } from './parameters.mjs';
-import { MAGIC_KNOWLEDGE_TEXTS } from './llm/conversationActorContext.mjs';
 
 export const LIBRARY_CATALOG_FILENAME = 'library_catalog.json';
 
 export const LIBRARY_LAYERS = Object.freeze(['core', 'periphery']);
 export const LIBRARY_MAGIC_KEYS = Object.freeze(magicParameterDefinitions.map((definition) => definition.key));
-export const LIBRARY_KNOWLEDGE_TIERS = Object.freeze(['basic', 'advanced']);
-export const LIBRARY_KNOWLEDGE_CATEGORY = '系統知識';
 export const LIBRARY_STARCHART_CATEGORY = '星図・天文誌';
 export const LIBRARY_PERIPHERY_CATEGORIES = Object.freeze([
   '動植物誌',
@@ -54,7 +48,7 @@ export const LIBRARY_PERIPHERY_CATEGORIES = Object.freeze([
 ]);
 // The backbone flag (背骨前置き要否) is set by a mechanical rule, so the authored value is
 // re-derived and cross-checked at load: a drifted flag fails fast rather than silently persisting.
-export const LIBRARY_BACKBONE_PATTERN = /星降り|残光|月夜/;
+export const LIBRARY_BACKBONE_PATTERN = /星降り|星脈|星核|月夜/;
 
 export const EXPECTED_CORE_COUNT = 31;
 export const EXPECTED_PERIPHERY_COUNT = 500;
@@ -62,7 +56,6 @@ export const EXPECTED_PERIPHERY_COUNT = 500;
 const ID_PATTERN = /^[a-z0-9_]+$/;
 const MAGIC_KEY_SET = new Set(LIBRARY_MAGIC_KEYS);
 const LAYER_SET = new Set(LIBRARY_LAYERS);
-const KNOWLEDGE_TIER_SET = new Set(LIBRARY_KNOWLEDGE_TIERS);
 const PERIPHERY_CATEGORY_SET = new Set(LIBRARY_PERIPHERY_CATEGORIES);
 
 function requiredObject(value, label) {
@@ -110,38 +103,12 @@ export function validateLibraryGate(gate, label) {
   throw new Error(`${label} gate.kind must be one of: magic, magic_any`);
 }
 
-function resolveKnowledgeText(element, tier, label) {
-  const body = MAGIC_KNOWLEDGE_TEXTS[element]?.[tier];
-  if (typeof body !== 'string' || !body) {
-    throw new Error(`${label} knowledge_ref does not resolve to an actor-context knowledge text: ${element}.${tier}`);
-  }
-  return body;
-}
-
 function gateFor(entry, label) {
   if (!Object.prototype.hasOwnProperty.call(entry, 'gate')) return null;
   return validateLibraryGate(entry.gate, label);
 }
 
 function validateCoreEntry(entry, base, label) {
-  const hasText = Object.prototype.hasOwnProperty.call(entry, 'text');
-  const hasRef = Object.prototype.hasOwnProperty.call(entry, 'knowledge_ref');
-  if (hasText === hasRef) {
-    throw new Error(`${label} core book must have exactly one of text / knowledge_ref`);
-  }
-  if (hasRef) {
-    assertKeys(entry, ['id', 'layer', 'title', 'category', 'knowledge_ref'], ['gate'], label);
-    if (base.category !== LIBRARY_KNOWLEDGE_CATEGORY) {
-      throw new Error(`${label} knowledge book category must be ${LIBRARY_KNOWLEDGE_CATEGORY}: ${base.category}`);
-    }
-    const ref = requiredObject(entry.knowledge_ref, `${label}.knowledge_ref`);
-    assertKeys(ref, ['element', 'tier'], [], `${label}.knowledge_ref`);
-    const element = requiredString(ref.element, `${label}.knowledge_ref.element`);
-    if (!MAGIC_KEY_SET.has(element)) throw new Error(`${label}.knowledge_ref.element must be a magic key: ${element}`);
-    const tier = requiredString(ref.tier, `${label}.knowledge_ref.tier`);
-    if (!KNOWLEDGE_TIER_SET.has(tier)) throw new Error(`${label}.knowledge_ref.tier must be one of ${LIBRARY_KNOWLEDGE_TIERS.join('/')}: ${tier}`);
-    return { ...base, knowledge_ref: { element, tier }, text: resolveKnowledgeText(element, tier, label) };
-  }
   assertKeys(entry, ['id', 'layer', 'title', 'category', 'text'], ['gate'], label);
   return { ...base, text: requiredString(entry.text, `${label}.text`) };
 }
@@ -187,9 +154,8 @@ function validateEntry(raw, index, seenIds) {
 
 // Strictly validates a raw library_catalog.json object and returns the 531 normalized
 // entries in authored order. Wrong shape, id off the pattern, duplicate id, layer/category
-// outside the closed sets, a core book with neither/both of text & knowledge_ref, an
-// unresolvable knowledge_ref, a bad gate, a periphery backbone that violates the rule, or a
-// core/periphery count that is not 31/500 all throw.
+// outside the closed sets, a core book without text, a bad gate, a periphery backbone that
+// violates the rule, or a core/periphery count that is not 31/500 all throw.
 export function normalizeLibraryCatalog(raw) {
   const value = requiredObject(raw, 'library catalog');
   if (!Array.isArray(value.books)) throw new Error('library catalog books must be an array');

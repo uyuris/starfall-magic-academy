@@ -10,6 +10,7 @@ import { readFootprintSummary } from './llm/footprintSummary.mjs';
 import { isSelectableCharacterId, publicCanonicalFaceUrl, selectableCharacterDisplaySummary } from './characterCatalog.mjs';
 import { CHARACTER_AFFINITY_INITIAL_VALUE } from './affinityConstants.mjs';
 import { characterAffinityPath, finalizedConversationIds, normalizeCharacterAffinityFile } from './affinitySchema.mjs';
+import { faceUrlWithExpression, readGraduationLastWords } from './graduationLastWords.mjs';
 import { homunculusAffinityPath, normalizeHomunculusAffinityFile } from './homunculusAffinity.mjs';
 import { isHomunculusIdFormat } from './companionRoster.mjs';
 import { ROUTING_PERSONA_CHARACTER_ID, routingPersonaDisplayName } from './routingPersona.mjs';
@@ -235,7 +236,19 @@ function requireActiveHomunculus(homunculi, homunculusId, label) {
   return entry;
 }
 
-function buildEndingPartner({ endingCharacterId, playMode, displays, studentAffinity, bookmarks }) {
+function homunculusBond({ homunculusId, label, homunculi, homunculusAffinity, bookmarks }) {
+  const entry = requireActiveHomunculus(homunculi, homunculusId, label);
+  return {
+    character_id: homunculusId,
+    kind: 'homunculus',
+    display_name: entry.display_name,
+    face_url: publicCanonicalFaceUrl(entry.face_id, 'neutral'),
+    affinity: homunculusAffinity.get(homunculusId),
+    bookmarked_line: bookmarkedLine(bookmarks, homunculusId)
+  };
+}
+
+function buildEndingPartner({ endingCharacterId, playMode, displays, studentAffinity, homunculi, homunculusAffinity, bookmarks }) {
   if (endingCharacterId === null) return null;
   if (endingCharacterId === ROUTING_PERSONA_CHARACTER_ID) {
     if (playMode.mode !== 'routing') {
@@ -250,8 +263,11 @@ function buildEndingPartner({ endingCharacterId, playMode, displays, studentAffi
       bookmarked_line: bookmarkedLine(bookmarks, ROUTING_PERSONA_CHARACTER_ID)
     };
   }
+  if (isHomunculusIdFormat(endingCharacterId)) {
+    return homunculusBond({ homunculusId: endingCharacterId, label: 'ending_character_id', homunculi, homunculusAffinity, bookmarks });
+  }
   if (!isSelectableCharacterId(endingCharacterId)) {
-    throw new Error(`ending_character_id is neither a selectable character nor ${ROUTING_PERSONA_CHARACTER_ID}: ${endingCharacterId}`);
+    throw new Error(`ending_character_id is not a selectable character, a homunculus or ${ROUTING_PERSONA_CHARACTER_ID}: ${endingCharacterId}`);
   }
   const display = displays.get(endingCharacterId);
   return {
@@ -262,6 +278,39 @@ function buildEndingPartner({ endingCharacterId, playMode, displays, studentAffi
     affinity: studentAffinity.get(endingCharacterId),
     bookmarked_line: bookmarkedLine(bookmarks, endingCharacterId)
   };
+}
+
+// The graduation partner's parting words and the face they ended on: { speech, expression }, read by the rule the 卒業の星の道
+// uses from the graduation conversation runtime_state.last_conversation_id names. A slot without that conversation's record,
+// a record that holds no line of the partner, and a last line of gestures alone all read as no words on the neutral face.
+// A record of someone else's conversation, a broken last line, and words without the expression they ended on throw.
+async function readPartingWords({ root, storage, state, endingCharacterId }) {
+  const noWords = { speech: [], expression: 'neutral' };
+  const conversationId = state.last_conversation_id ?? null;
+  if (conversationId === null) return noWords;
+  const conversation = await storage.readJsonIfExists(`game_data/logs/conversations/${conversationId}.json`);
+  if (conversation === null) return noWords;
+  if (conversation.character_id !== endingCharacterId) {
+    throw new Error(`the graduation conversation ${conversationId} is not with ${endingCharacterId}: ${conversation.character_id}`);
+  }
+  const lastWords = await readGraduationLastWords({
+    root,
+    conversation,
+    brokenRecord: (message) => new Error(`graduation conversation ${conversationId}: ${message}`)
+  });
+  if (lastWords === null || lastWords.speech.length === 0) return noWords;
+  if (lastWords.expression === null) throw new Error(`graduation conversation ${conversationId}: the last line carries no expression`);
+  return lastWords;
+}
+
+// The graduation partner's card: the bond with last_words (the parting words, one entry per paragraph; [] without any)
+// and the face of those words.
+async function endingPartnerWithLastWords({ root, storage, state, partner }) {
+  if (partner === null) return null;
+  const { speech, expression } = await readPartingWords({ root, storage, state, endingCharacterId: partner.character_id });
+  const faceUrl = faceUrlWithExpression(partner.face_url, expression);
+  if (faceUrl === null) throw new Error(`the face of ${partner.character_id} is not a canonical neutral face: ${partner.face_url}`);
+  return { ...partner, face_url: faceUrl, last_words: speech };
 }
 
 function buildBuddy({ buddyId, displays, studentAffinity, homunculi, homunculusAffinity, bookmarks }) {
@@ -278,15 +327,7 @@ function buildBuddy({ buddyId, displays, studentAffinity, homunculi, homunculusA
     };
   }
   if (isHomunculusIdFormat(buddyId)) {
-    const entry = requireActiveHomunculus(homunculi, buddyId, 'current_buddy_character_id');
-    return {
-      character_id: buddyId,
-      kind: 'homunculus',
-      display_name: entry.display_name,
-      face_url: publicCanonicalFaceUrl(entry.face_id, 'neutral'),
-      affinity: homunculusAffinity.get(buddyId),
-      bookmarked_line: bookmarkedLine(bookmarks, buddyId)
-    };
+    return homunculusBond({ homunculusId: buddyId, label: 'current_buddy_character_id', homunculi, homunculusAffinity, bookmarks });
   }
   throw new Error(`current_buddy_character_id is neither a selectable character nor a homunculus: ${buddyId}`);
 }
@@ -340,8 +381,8 @@ async function concertPieceViews({ root, concertHallPieces }) {
 
 // The 『星の歩み』 summary of one graduated slot: { slot_id, label, star_journey: { bonds, bookmarks,
 // concert_pieces, equipment, homunculi, library_books, events } }. A field the slot never made reads as its empty
-// form (an empty list, or null for a single bond). Every bond person carries bookmarked_line (bookmarkedLine), and every
-// event carries memory_line (readEventMemoryLines).
+// form (an empty list, or null for a single bond). Every bond person carries bookmarked_line (bookmarkedLine), the
+// graduation partner also last_words (endingPartnerWithLastWords), and every event memory_line (readEventMemoryLines).
 export async function buildStarJourneySummary({ root, slotId }) {
   const opened = await openGraduatedSlot({ root, slotId });
   const { storage, meta, state, playMode, concertHallPieces } = opened;
@@ -379,6 +420,12 @@ export async function buildStarJourneySummary({ root, slotId }) {
   const displays = await readStudentDisplays({ storage, characterIds: namedStudentIds });
 
   const equippedBy = buildEquippedBy({ equipmentSlots, displays, homunculi });
+  const endingPartner = await endingPartnerWithLastWords({
+    root,
+    storage,
+    state,
+    partner: buildEndingPartner({ endingCharacterId, playMode, displays, studentAffinity, homunculi, homunculusAffinity, bookmarks })
+  });
   const buddy = buildBuddy({ buddyId, displays, studentAffinity, homunculi, homunculusAffinity, bookmarks });
 
   return {
@@ -386,7 +433,7 @@ export async function buildStarJourneySummary({ root, slotId }) {
     label: meta.label,
     star_journey: {
       bonds: {
-        ending_partner: buildEndingPartner({ endingCharacterId, playMode, displays, studentAffinity, bookmarks }),
+        ending_partner: endingPartner,
         buddy,
         notable_students: notableFacts
           .map((fact) => ({

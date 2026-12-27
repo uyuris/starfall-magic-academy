@@ -32,11 +32,16 @@ import {
   HOMUNCULUS_ID_PATTERN,
   MAX_ACTIVE_HOMUNCULI,
   appendActiveHomunculus,
+  atelierChildLabel,
+  atelierChildOrigin,
   farewellActiveHomunculus,
   loadHomunculiSurface,
   withdrawActiveHomunculus
 } from './homunculusSurface.mjs';
+import { HOMUNCULUS_SYNTHESIS_REQUIRED_MATERIAL_TOTAL } from './homunculusUnlock.mjs';
 import { availableFaceLanes } from './homunculusPool.mjs';
+import { resolveActiveHomunculusActor } from './buddyResolution.mjs';
+import { ATELIER_LOCATION_NAME, ATELIER_VISIBLE_SITUATION } from './homunculusScene.mjs';
 import { homunculusAffinityPath, normalizeHomunculusAffinityFile } from './homunculusAffinity.mjs';
 import {
   generateHomunculusEpitaph,
@@ -45,16 +50,11 @@ import {
   generateHomunculusSkeleton,
   selectHomunculusFace
 } from './llm/homunculusGeneration.mjs';
+import { readSpeechSamples } from './llm/speechSamples.mjs';
 
 const INVENTORY_PATH = 'game_data/player_inventory.json';
 const RUNTIME_STATE_PATH = 'game_data/runtime_state.json';
 const PLAYER_PARAMETERS_PATH = 'game_data/runtime/player_parameters.json';
-
-// ----- cost (tunable constants, not env-configurable) -----
-
-// The synthesis cost is player-chosen dungeon materials totaling EXACTLY this many (no money). Any of the 24
-// element×tier ids, tier-mixed, duplicates allowed — the only constraint is the combined total.
-export const HOMUNCULUS_SYNTHESIS_REQUIRED_MATERIAL_TOTAL = 10;
 
 // ----- parameter generation (tunable constants) -----
 
@@ -546,8 +546,8 @@ async function requireActiveHomunculus({ api, homunculusId }) {
   throw error;
 }
 
-// Farewells an active homunculus: generates the farewell speech (§6) and the short 銘文 from the child's
-// persona + affinity + verbatim memories, clears any buddy / companion-equipment reference to it (so nothing
+// Farewells an active homunculus: generates the farewell speech (§6) and the short 銘文, both from the
+// child's persona + affinity + verbatim memories, clears any buddy / companion-equipment reference to it (so nothing
 // dangles onto a now-inactive homunculus), then frees its active slot and appends its persistent nameplate.
 // One-way (no restore); the face id stays excluded from future candidates because it lives on in the
 // nameplate. A generation failure leaves the child active (fail-fast, retriable). `save` is the save the request was
@@ -560,18 +560,25 @@ export async function farewellHomunculus({ save, config, fetchImpl, homunculusId
   const normalizedId = assertHomunculusId(homunculusId);
   const activeEntry = await requireActiveHomunculus({ api, homunculusId: normalizedId });
 
-  const [profile, affinity, memories] = await Promise.all([
+  const [profile, affinity, memories, speechSamples] = await Promise.all([
     api.readJson(`game_data/homunculi/${normalizedId}/profile.json`),
     readAffinityValue(api, normalizedId),
-    readMemoryTexts(api, normalizedId)
+    readMemoryTexts(api, normalizedId),
+    readSpeechSamples({ storage: api, actorId: normalizedId })
   ]);
+
+  const origin = atelierChildOrigin(profile, normalizedId);
+  const speciesLabel = atelierChildLabel(profile, normalizedId);
 
   const farewellSpeech = await generateHomunculusFarewell({
     config,
     fetchImpl,
     name: activeEntry.display_name,
+    origin,
+    speciesLabel,
     promptDescription: profile.prompt_description,
     speakingBasis: profile.speaking_basis,
+    speechSamples,
     affinity,
     memories
   });
@@ -579,8 +586,11 @@ export async function farewellHomunculus({ save, config, fetchImpl, homunculusId
     config,
     fetchImpl,
     name: activeEntry.display_name,
+    origin,
+    speciesLabel,
     promptDescription: profile.prompt_description,
-    affinity
+    affinity,
+    memories
   });
 
   return await save.commit(async () => {
@@ -626,5 +636,20 @@ export function homunculusVisualSummary({ homunculusId, displayName, faceId }) {
     display_name: displayName,
     face_id: faceId,
     ...visualSummaryFields(faceId)
+  };
+}
+
+// What the daytime screen needs to hold a graduation in the atelier with one of its children: the child's identity, visual
+// and parameters, and the atelier scene. The hand-over of the guide's selection and the phase 2 re-entry both carry it, so
+// the conversation opens and goes on with the same stage and face. A child that is not active throws.
+export async function graduationAtelierView({ root, storage, homunculusId }) {
+  const actor = await resolveActiveHomunculusActor({ root, storage, homunculusId });
+  return {
+    homunculus: {
+      ...homunculusVisualSummary({ homunculusId: actor.homunculus_id, displayName: actor.display_name, faceId: actor.face_id }),
+      parameters: actor.parameters
+    },
+    location_name: ATELIER_LOCATION_NAME,
+    visible_situation: ATELIER_VISIBLE_SITUATION
   };
 }

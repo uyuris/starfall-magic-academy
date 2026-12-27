@@ -20,6 +20,7 @@
 import { EQUIPMENT_KINDS, WEAPON_TYPES, EQUIPMENT_QUALITIES } from './equipment.mjs';
 import { ALCHEMY_ITEM_CATEGORIES } from './alchemyDefinitions.mjs';
 import { isHomunculusFaceId } from './homunculusSurface.mjs';
+import { assertDecidingBlow, assertFighterStrike } from './arena/arenaObservedFacts.mjs';
 
 export const ROUTING_CONTENT_RESULT_STATE_KEY = 'last_routing_content_result';
 export const ROUTING_TRAINING_WEEK_ACCUMULATOR_STATE_KEY = 'routing_training_week_accumulator';
@@ -39,7 +40,9 @@ const DUNGEON_TRIGGER = 'dungeon_run_committed';
 const ERRAND_TRIGGER = 'errand_completed';
 const ALCHEMY_TRIGGER = 'alchemy_recipe_completed';
 const STUDY_CIRCLE_TRIGGER = 'study_circle_completed';
-const WORKSHOP_TRIGGER = 'workshop_craft_completed';
+const WORKSHOP_TRIGGER = 'workshop_piece_completed';
+// What the 主人公 did to one piece in a 工房 stay: made it new, or reforged one they already had.
+const WORKSHOP_ACTIONS = Object.freeze(['crafted', 'reforged']);
 const LIBRARY_TRIGGER = 'library_reading_committed';
 const ARENA_TRIGGER = 'arena_tournament_concluded';
 const AUCTION_TRIGGER = 'auction_concluded';
@@ -53,10 +56,13 @@ const LOUNGE_PARTICIPANT_COUNT = 3;
 // resolved. `won_by_player` is what the player acquired this week; `won_by_other` is an NPC win (a one-of-a-kind
 // that left the world); `passed_in` is 流札 (no bid). The outcome says how the auction closed: `closed` when all
 // three lots resolved, `left_early` when the player left mid-auction (途中退席) with 0..2 lots resolved — only the
-// resolved lots are listed, the unheld ones never appear. The vocabulary is closed so a corrupt persisted detail
-// fails fast rather than reaching the hub renderer.
+// resolved lots are listed, the unheld ones never appear. `consignment` is the player's own listed asset once it
+// resolved (`won_by_other` = an NPC bought it, `passed_in` = 流札, it stayed with the player), or null when nothing of
+// the player's resolved this week. The vocabulary is closed so a corrupt persisted detail fails fast rather than
+// reaching the hub renderer.
 const AUCTION_OUTCOMES = Object.freeze(['closed', 'left_early']);
 const AUCTION_LOT_RESULTS = Object.freeze(['won_by_player', 'won_by_other', 'passed_in']);
+const AUCTION_CONSIGNMENT_RESULTS = Object.freeze(['won_by_other', 'passed_in']);
 const AUCTION_DETAIL_CATEGORIES = Object.freeze(['weapon_amulet', 'treasure', 'being', 'flavor', 'caged_creature']);
 const AUCTION_DETAIL_BANDS = Object.freeze(['C', 'B', 'A', 'S']);
 const AUCTION_WEEKLY_LOT_COUNT = 3;
@@ -65,6 +71,7 @@ const AUCTION_WEEKLY_LOT_COUNT = 3;
 const ARENA_OUTCOMES = Object.freeze(['champion', 'eliminated', 'spectated_champion', 'spectated_eliminated']);
 const ARENA_MODES = Object.freeze(['solo', 'pair', 'spectate']);
 const ARENA_MAX_WINS = 4;
+const ARENA_ROUND_LABELS = Object.freeze(['1回戦', '準々決勝', '準決勝', '決勝']);
 // The 錬成室 content result is one kind with three narrow triggers: the player synthesized a child, talked
 // to one, or farewelled one. Only the farewell trigger carries an epitaph (the nameplate line left on the
 // shelf); the other two carry the child's hub-relevant identity only.
@@ -457,40 +464,65 @@ function validateStudyCircleDetail(detail) {
   }
 }
 
-// A finished-craft summary: the recipe, the item identity (kind/weapon_type/element/
-// tier), the rolled quality, and the LLM-supplied name/flavor. Weapons carry a
-// weapon_type; amulets do not. The vocabulary is the frozen equipment vocabulary, so
-// a corrupt persisted detail fails fast rather than being silently accepted.
+// One piece worked on in a 工房 stay, as it stood when last finished: which instance it is, whether the stay made it new or
+// reforged it, its identity (kind/weapon_type/element/tier/quality/name/flavor) and `lent_to`, the display name of the
+// companion wearing it (null when the 主人公 wears it or nobody does). Weapons carry a weapon_type; amulets do not. The
+// vocabulary is the frozen equipment vocabulary, so a corrupt persisted piece fails fast rather than being silently accepted.
+function copyWorkshopPiece(piece, label) {
+  if (!piece || typeof piece !== 'object' || Array.isArray(piece)) {
+    throw new Error(`${label} must be an object`);
+  }
+  const baseKeys = ['instance_id', 'action', 'kind', 'element', 'tier', 'quality', 'name', 'flavor', 'lent_to'];
+  assertExactKeys(piece, new Set(piece.kind === 'weapon' ? [...baseKeys, 'weapon_type'] : baseKeys), label);
+  if (!WORKSHOP_ACTIONS.includes(piece.action)) {
+    throw new Error(`${label} action must be one of: ${WORKSHOP_ACTIONS.join(', ')}`);
+  }
+  if (!EQUIPMENT_KINDS.includes(piece.kind)) {
+    throw new Error(`${label} kind must be one of: ${EQUIPMENT_KINDS.join(', ')}`);
+  }
+  if (piece.kind === 'weapon' && !WEAPON_TYPES.includes(piece.weapon_type)) {
+    throw new Error(`${label} weapon_type must be one of: ${WEAPON_TYPES.join(', ')}`);
+  }
+  if (!Number.isInteger(piece.tier) || piece.tier < 1 || piece.tier > 4) {
+    throw new Error(`${label} requires an integer tier 1..4`);
+  }
+  if (!EQUIPMENT_QUALITIES.includes(piece.quality)) {
+    throw new Error(`${label} quality must be one of: ${EQUIPMENT_QUALITIES.join(', ')}`);
+  }
+  for (const key of ['instance_id', 'element', 'name', 'flavor']) {
+    if (typeof piece[key] !== 'string' || !piece[key]) throw new Error(`${label} requires a non-empty ${key}`);
+  }
+  if (piece.lent_to !== null && (typeof piece.lent_to !== 'string' || !piece.lent_to)) {
+    throw new Error(`${label} lent_to must be null or a non-empty display name`);
+  }
+  return {
+    instance_id: piece.instance_id,
+    action: piece.action,
+    kind: piece.kind,
+    ...(piece.kind === 'weapon' ? { weapon_type: piece.weapon_type } : {}),
+    element: piece.element,
+    tier: piece.tier,
+    quality: piece.quality,
+    name: piece.name,
+    flavor: piece.flavor,
+    lent_to: piece.lent_to
+  };
+}
+
 function validateWorkshopDetail(detail) {
-  const baseKeys = ['outcome', 'recipe_id', 'kind', 'element', 'tier', 'quality', 'name', 'flavor'];
-  assertExactKeys(detail, new Set(detail.kind === 'weapon' ? [...baseKeys, 'weapon_type'] : baseKeys), 'routing workshop content result detail');
+  assertExactKeys(detail, new Set(['outcome', 'pieces']), 'routing workshop content result detail');
   if (detail.outcome !== 'completed') {
     throw new Error("routing workshop content result outcome must be 'completed'");
   }
-  if (!EQUIPMENT_KINDS.includes(detail.kind)) {
-    throw new Error(`routing workshop content result kind must be one of: ${EQUIPMENT_KINDS.join(', ')}`);
+  if (!Array.isArray(detail.pieces) || detail.pieces.length === 0) {
+    throw new Error('routing workshop content result requires a non-empty pieces array');
   }
-  if (detail.kind === 'weapon' && !WEAPON_TYPES.includes(detail.weapon_type)) {
-    throw new Error(`routing workshop content result weapon_type must be one of: ${WEAPON_TYPES.join(', ')}`);
-  }
-  if (typeof detail.recipe_id !== 'string' || !detail.recipe_id) {
-    throw new Error('routing workshop content result requires a non-empty recipe_id');
-  }
-  if (typeof detail.element !== 'string' || !detail.element) {
-    throw new Error('routing workshop content result requires a non-empty element');
-  }
-  if (!Number.isInteger(detail.tier) || detail.tier < 1 || detail.tier > 4) {
-    throw new Error('routing workshop content result requires an integer tier 1..4');
-  }
-  if (!EQUIPMENT_QUALITIES.includes(detail.quality)) {
-    throw new Error(`routing workshop content result quality must be one of: ${EQUIPMENT_QUALITIES.join(', ')}`);
-  }
-  if (typeof detail.name !== 'string' || !detail.name) {
-    throw new Error('routing workshop content result requires a non-empty name');
-  }
-  if (typeof detail.flavor !== 'string' || !detail.flavor) {
-    throw new Error('routing workshop content result requires a non-empty flavor');
-  }
+  const seen = new Set();
+  detail.pieces.forEach((piece, index) => {
+    const { instance_id: instanceId } = copyWorkshopPiece(piece, `routing workshop content result pieces[${index}]`);
+    if (seen.has(instanceId)) throw new Error(`routing workshop content result pieces must not repeat instance_id: ${instanceId}`);
+    seen.add(instanceId);
+  });
 }
 
 function assertExactKeys(value, expectedKeys, label) {
@@ -593,7 +625,7 @@ function validateHomunculusDetail(detail, trigger) {
 }
 
 // The 闘技会 content result detail: the outcome, the entry mode, the win count (0..4), the paid prize money,
-// and the granted materials (identity + quantity, possibly empty). The vocabulary is closed and the
+// the granted materials (identity + quantity, possibly empty), and how the player unit's last match was fought. The vocabulary is closed and the
 // mode↔outcome↔wins↔reward relationships are enforced so a corrupt persisted detail fails fast rather than
 // reaching the hub renderer.
 function validateArenaMaterials(materials) {
@@ -618,8 +650,44 @@ function validateArenaMaterials(materials) {
   }
 }
 
-function validateArenaDetail(detail) {
-  assertExactKeys(detail, new Set(['outcome', 'mode', 'wins', 'prize_money', 'materials']), 'routing arena content result detail');
+// One fighter of the last match: the attacks they landed over the match, the HP they ended on, and the strike seen of
+// them (arenaObservedFacts). An opponent also carries who they are at the academy.
+function validateArenaFighters(fighters, expectedCount, label, { withStanding }) {
+  if (!Array.isArray(fighters) || fighters.length !== expectedCount) throw new Error(`${label} must have exactly ${expectedCount} fighter(s)`);
+  const keys = new Set(['name', 'hits', 'hp', 'max_hp', 'strike', ...(withStanding ? ['standing'] : [])]);
+  for (const fighter of fighters) {
+    if (!fighter || typeof fighter !== 'object' || Array.isArray(fighter)) throw new Error(`${label} entries must be objects`);
+    assertExactKeys(fighter, keys, `${label} entry`);
+    if (typeof fighter.name !== 'string' || !fighter.name) throw new Error(`${label} entry name must be a non-empty string`);
+    if (withStanding && (typeof fighter.standing !== 'string' || !fighter.standing.trim())) {
+      throw new Error(`${label} entry standing must be a non-empty string`);
+    }
+    if (!Number.isInteger(fighter.hits) || fighter.hits < 0) throw new Error(`${label} entry hits must be a non-negative integer`);
+    if (!Number.isInteger(fighter.max_hp) || fighter.max_hp <= 0) throw new Error(`${label} entry max_hp must be a positive integer`);
+    if (!Number.isInteger(fighter.hp) || fighter.hp < 0 || fighter.hp > fighter.max_hp) throw new Error(`${label} entry hp must be an integer 0..max_hp`);
+    assertFighterStrike(fighter.strike, { hits: fighter.hits, targetCount: expectedCount }, `${label} entry strike`);
+  }
+}
+
+// The last match the player unit fought — the final it won, or the match it lost — so its 番付 follows from the wins.
+function validateArenaLastMatch(lastMatch, { mode, wins }) {
+  const label = 'routing arena content result last_match';
+  if (!lastMatch || typeof lastMatch !== 'object' || Array.isArray(lastMatch)) throw new Error(`${label} must be an object`);
+  assertExactKeys(lastMatch, new Set(['round_label', 'rounds', 'revive_used', 'deciding_blow', 'own', 'opponents']), label);
+  const expectedRound = ARENA_ROUND_LABELS[Math.min(wins, ARENA_MAX_WINS - 1)];
+  if (lastMatch.round_label !== expectedRound) throw new Error(`${label} round_label must be ${expectedRound} for ${wins} wins: ${lastMatch.round_label}`);
+  if (!Number.isInteger(lastMatch.rounds) || lastMatch.rounds <= 0) throw new Error(`${label} rounds must be a positive integer`);
+  if (typeof lastMatch.revive_used !== 'boolean') throw new Error(`${label} revive_used must be a boolean`);
+  const sideSize = mode === 'pair' ? 2 : 1;
+  validateArenaFighters(lastMatch.own, sideSize, `${label} own`, { withStanding: false });
+  validateArenaFighters(lastMatch.opponents, sideSize, `${label} opponents`, { withStanding: true });
+  const [winners, losers] = wins === ARENA_MAX_WINS ? [lastMatch.own, lastMatch.opponents] : [lastMatch.opponents, lastMatch.own];
+  assertDecidingBlow(lastMatch.deciding_blow, { winners, losers }, `${label} deciding_blow`);
+}
+
+// Returns the detail; the arena result line checks the slot's copy with it before reading the last match.
+export function validateArenaDetail(detail) {
+  assertExactKeys(detail, new Set(['outcome', 'mode', 'wins', 'prize_money', 'materials', 'last_match']), 'routing arena content result detail');
   if (!ARENA_OUTCOMES.includes(detail.outcome)) {
     throw new Error(`routing arena content result outcome must be one of: ${ARENA_OUTCOMES.join(', ')}`);
   }
@@ -650,6 +718,8 @@ function validateArenaDetail(detail) {
   if (detail.wins > 0 && detail.prize_money <= 0) {
     throw new Error('routing arena content result with wins must carry a positive prize_money');
   }
+  validateArenaLastMatch(detail.last_match, detail);
+  return detail;
 }
 
 // One resolved lot in the auction content result: the item identity (name / category / band), how it
@@ -694,8 +764,35 @@ function validateAuctionLotResult(lot, index) {
   }
 }
 
+// The player's own resolved consignment: `won_by_other` carries the paid price and the NPC's display name;
+// `passed_in` carries neither. The player never bids on their own lot, so there is no `won_by_player`.
+function validateAuctionConsignmentResult(consignment) {
+  const label = 'routing auction content result consignment';
+  if (!consignment || typeof consignment !== 'object' || Array.isArray(consignment)) {
+    throw new Error(`${label} must be an object or null`);
+  }
+  assertExactKeys(consignment, new Set(['item_name', 'result', 'price', 'winner_display_name']), label);
+  if (typeof consignment.item_name !== 'string' || !consignment.item_name) {
+    throw new Error(`${label} requires a non-empty item_name`);
+  }
+  if (!AUCTION_CONSIGNMENT_RESULTS.includes(consignment.result)) {
+    throw new Error(`${label}.result must be one of: ${AUCTION_CONSIGNMENT_RESULTS.join(', ')}`);
+  }
+  if (consignment.result === 'passed_in') {
+    if (consignment.price !== null) throw new Error(`${label} passed_in must have price null`);
+    if (consignment.winner_display_name !== null) throw new Error(`${label} passed_in must have winner_display_name null`);
+    return;
+  }
+  if (!Number.isInteger(consignment.price) || consignment.price <= 0) {
+    throw new Error(`${label} won_by_other must have a positive integer price`);
+  }
+  if (typeof consignment.winner_display_name !== 'string' || !consignment.winner_display_name) {
+    throw new Error(`${label} won_by_other requires a non-empty winner_display_name`);
+  }
+}
+
 function validateAuctionDetail(detail) {
-  assertExactKeys(detail, new Set(['outcome', 'lots']), 'routing auction content result detail');
+  assertExactKeys(detail, new Set(['outcome', 'lots', 'consignment']), 'routing auction content result detail');
   if (!AUCTION_OUTCOMES.includes(detail.outcome)) {
     throw new Error(`routing auction content result outcome must be one of: ${AUCTION_OUTCOMES.join(', ')}`);
   }
@@ -707,6 +804,7 @@ function validateAuctionDetail(detail) {
     throw new Error(`routing auction content result outcome left_early requires fewer than ${AUCTION_WEEKLY_LOT_COUNT} resolved lots: got ${detail.lots.length}`);
   }
   detail.lots.forEach((lot, index) => validateAuctionLotResult(lot, index));
+  if (detail.consignment !== null) validateAuctionConsignmentResult(detail.consignment);
 }
 
 function validateStudyCircleDomainContentResult(record) {
@@ -1078,13 +1176,29 @@ export function buildStudyCircleRoutingContentResult({
   });
 }
 
-// Builds a workshop content result from a finished craft instance (the object
-// completeCraft returns, named by generateCraftNaming) plus its recipe id. The detail is a
-// faithful summary of the finished item; the validator enforces the shape.
-export function buildWorkshopContentResult({ week, now, recipeId, instance }) {
+// Folds one finished piece into the routing content-result slot. Within the same workshop week the piece joins the existing
+// record's pieces in the order they were first worked on; any other current slot (a different week, or a non-workshop kind)
+// is destructively replaced. A piece worked on again in the stay stays one entry, updated to how it came out last: one the
+// stay made new is still `crafted` after a reforge. `instance` is the finished equipment instance. Pure.
+export function mergeWorkshopContentResult({ existing, week, now, action, instance, lentTo }) {
   if (!instance || typeof instance !== 'object' || Array.isArray(instance)) {
     throw new Error('routing workshop content result requires a finished instance');
   }
+  const sameWeek = existing !== null && existing.kind === 'workshop' && existing.week === week;
+  const pieces = sameWeek ? [...existing.detail.pieces] : [];
+  const index = pieces.findIndex((piece) => piece.instance_id === instance.instance_id);
+  const piece = copyWorkshopPiece({
+    instance_id: instance.instance_id,
+    action: index === -1 ? action : pieces[index].action,
+    kind: instance.kind,
+    ...(instance.kind === 'weapon' ? { weapon_type: instance.weapon_type } : {}),
+    element: instance.element,
+    tier: instance.tier,
+    quality: instance.quality,
+    name: instance.name,
+    flavor: instance.flavor,
+    lent_to: lentTo
+  }, 'routing workshop content result piece');
   return validateRoutingContentResult({
     kind: 'workshop',
     destination_id: 'workshop',
@@ -1093,14 +1207,7 @@ export function buildWorkshopContentResult({ week, now, recipeId, instance }) {
     trigger: WORKSHOP_TRIGGER,
     detail: {
       outcome: 'completed',
-      recipe_id: recipeId,
-      kind: instance.kind,
-      ...(instance.kind === 'weapon' ? { weapon_type: instance.weapon_type } : {}),
-      element: instance.element,
-      tier: instance.tier,
-      quality: instance.quality,
-      name: instance.name,
-      flavor: instance.flavor
+      pieces: index === -1 ? [...pieces, piece] : pieces.with(index, piece)
     }
   });
 }
@@ -1132,10 +1239,10 @@ export const HOMUNCULUS_CONTENT_ACTIONS = Object.freeze({
   farewell: { action: 'farewell', trigger: HOMUNCULUS_FAREWELL_TRIGGER }
 });
 
-// Builds a 闘技会 content result from a concluded tournament: the outcome, entry mode, win count, and the
-// prize (money + materials) that was granted. The validator enforces the mode↔outcome↔wins↔reward shape;
+// Builds a 闘技会 content result from a concluded tournament: the outcome, entry mode, win count, the
+// prize (money + materials) that was granted, and the summary of the player unit's last match. The validator enforces the mode↔outcome↔wins↔reward shape;
 // writing the record onto runtime_state is the arena dispatch's job.
-export function buildArenaContentResult({ week, now, outcome, mode, wins, prizeMoney, materials }) {
+export function buildArenaContentResult({ week, now, outcome, mode, wins, prizeMoney, materials, lastMatch }) {
   return validateRoutingContentResult({
     kind: 'arena',
     destination_id: 'arena',
@@ -1151,7 +1258,8 @@ export function buildArenaContentResult({ week, now, outcome, mode, wins, prizeM
         item_id: item.item_id,
         display_name: item.display_name,
         quantity: item.quantity
-      }))
+      })),
+      last_match: lastMatch
     }
   });
 }
@@ -1177,10 +1285,10 @@ export function buildLoungeContentResult({ week, now, participants }) {
 }
 
 // Builds a 競売場 content result from a closed weekly auction: how it closed (`closed` = all three lots resolved,
-// `left_early` = 途中退席 with 0..2 resolved) and the resolved lots' identities and outcomes. The validator enforces
-// the outcome↔lot-count and per-lot result↔price↔winner shapes; writing the record onto runtime_state is the
-// auction session's job (at closure).
-export function buildAuctionContentResult({ week, now, outcome, lots }) {
+// `left_early` = 途中退席 with 0..2 resolved), the resolved lots' identities and outcomes, and the player's own resolved
+// consignment (null for none). The validator enforces the outcome↔lot-count and the result↔price↔winner shapes;
+// writing the record onto runtime_state is the auction session's job (at closure).
+export function buildAuctionContentResult({ week, now, outcome, lots, consignment }) {
   if (!Array.isArray(lots)) throw new Error('routing auction content result requires a lots array');
   return validateRoutingContentResult({
     kind: 'auction',
@@ -1198,7 +1306,8 @@ export function buildAuctionContentResult({ week, now, outcome, lots }) {
         result: lot.result,
         price: lot.result === 'passed_in' ? null : lot.price,
         winner_display_name: lot.result === 'won_by_other' ? lot.winner_display_name : null
-      }))
+      })),
+      consignment
     }
   });
 }

@@ -12,10 +12,10 @@ export const MODEL_LIST_FAILURE_LINE = 'モデル一覧の取得に失敗しま�
 export const NEW_GAME_FAILURE_LINE = '最初から始められませんでした。もう一度お試しください。';
 export const OPEN_SLOTS_FAILURE_LINE = 'セーブを開けませんでした。もう一度お試しください。';
 export const LOAD_SLOT_FAILURE_LINE = '続きを始められませんでした。もう一度選ぶか、別のセーブを選んでください。';
-export const RESUME_PLAY_FAILURE_LINE = 'プレイに戻れませんでした。もう一度押すか、セーブを選んでください。';
+export const RESUME_PLAY_FAILURE_LINE = 'プレイに戻れませんでした。もう一度クリックするか、セーブを選んでください。';
 export const DELETE_SLOT_FAILURE_LINE = 'セーブを消せませんでした。もう一度お試しください。';
 // The save is gone, but the list still shows it.
-export const DELETED_SLOT_LIST_FAILURE_LINE = 'セーブは消えましたが、一覧を更新できませんでした。門へ戻り、「ロード」を押してください。';
+export const DELETED_SLOT_LIST_FAILURE_LINE = 'セーブは消えましたが、一覧を更新できませんでした。門へ戻り、「ロード」をクリックしてください。';
 export const STAR_JOURNEY_FAILURE_LINE = '『星の歩み』を開けませんでした。もう一度お試しください。';
 
 // The lines of 『星の歩み』.

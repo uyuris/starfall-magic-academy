@@ -8,10 +8,11 @@ import { isRoutingContentResultOfThisWeek } from '../graduationEnding.mjs';
 import { openStartedConversation } from '../routingUnstartedWeek.mjs';
 import { loadWorldSettings } from '../worldSettings.mjs';
 import { assertRecognizedRoutingProvider } from './routingProvider.mjs';
-import { captureSave, runExclusiveConversationOpening, shareGeneration } from './conversationTurnExclusion.mjs';
+import { captureSave, runExclusiveConversationOpening } from './conversationTurnExclusion.mjs';
 import { readStartedConversation } from './startedConversationReplay.mjs';
+import { streamWeeklyOffers } from './weeklyOfferProgress.mjs';
 import { generateErrandOfferText } from '../llm/errandOffer.mjs';
-import { buildOrLoadWeeklyErrandOffers } from '../routingErrandOffers.mjs';
+import { weeklyErrandOfferSteps } from '../routingErrandOffers.mjs';
 import {
   ROUTING_ACTIVE_ERRAND_STATE_KEY,
   buildActiveRoutingErrand,
@@ -66,6 +67,7 @@ function mockErrandOfferText({ type, clientDisplayName }) {
     title: '相談に乗ってほしい',
     situation: `作業台に、${type.id}に使う用具が種類ごとに並べて置かれている。`,
     motivation: `${clientDisplayName}が、会話を通じて相談に乗ってほしいと考えている。`,
+    location_id: 'magic_tool_workshop',
     appeal: `ねえ、少しだけいいかな。${type.id}のことで手を貸してほしいんだ。あなたとなら落ち着いて話せそうだから、声をかけたんだよ。`
   };
 }
@@ -97,6 +99,8 @@ export async function handleErrandApi({
   context,
   sendJson,
   readBody,
+  openSse,
+  sendSseEvent,
   resolveRuntimeProviders,
   resolveLmStudioConfig,
   runConversationOpening,
@@ -123,22 +127,31 @@ export async function handleErrandApi({
         return description;
       }
     });
-    // Requests that arrive while the week's offers are being generated get the offers being generated.
-    const { elapsed_weeks: currentWeek } = await storage.readJson('game_data/runtime_state.json');
-    const { week, offers } = await shareGeneration({ save, name: `errand-offers:${currentWeek}` }, () => buildOrLoadWeeklyErrandOffers({
-      save,
-      catalog,
-      characters,
-      memoriesFor: (clientCharacterId) => storage.listJson(`game_data/characters/${clientCharacterId}/memory`),
-      generateOfferText
-    }));
     const displayNameById = new Map(characters.map((character) => [character.character_id, character.display_name]));
-    const publicOffers = offers.map((offer) => {
-      const displayName = displayNameById.get(offer.client_character_id);
-      if (!displayName) throw new Error(`errand client is not a selectable character: ${offer.client_character_id}`);
-      return toPublicErrandOffer(offer, displayName);
+    const { elapsed_weeks: week } = await storage.readJson('game_data/runtime_state.json');
+    return await streamWeeklyOffers({
+      res,
+      openSse,
+      sendSseEvent,
+      save,
+      room: 'errand',
+      week,
+      source: {
+        ...weeklyErrandOfferSteps({
+          save,
+          week,
+          catalog,
+          characters,
+          memoriesFor: (clientCharacterId) => storage.listJson(`game_data/characters/${clientCharacterId}/memory`),
+          generateOfferText
+        }),
+        present: (offer) => {
+          const displayName = displayNameById.get(offer.client_character_id);
+          if (!displayName) throw new Error(`errand client is not a selectable character: ${offer.client_character_id}`);
+          return toPublicErrandOffer(offer, displayName);
+        }
+      }
     });
-    return sendJson(res, { week, errands: publicOffers });
   }
 
   if (req.method === 'POST' && url.pathname === '/api/errand/start') {

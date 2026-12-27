@@ -1,6 +1,7 @@
 // 談話室 (lounge) group conversation record: the single source of truth for a 3 NPC + 主人公 round conversation.
 // Unlike a 1:1 conversation record (one top-level actor, every assistant message that actor's), a group record
-// carries the three seated participants, an actor-context snapshot per participant, a transcript whose every
+// carries the three seated participants, an actor-context snapshot per participant, the speech samples they sat down
+// with, a transcript whose every
 // assistant message names its own speaker, an authoritative cursor (round number, that round's original NPC speaking
 // order, and the index of the next NPC slot to speak), and a participant lifecycle projection recording each
 // participant's active/exited status and — for an exited participant — the message-count boundary at which they
@@ -16,6 +17,7 @@
 import { faceExpressionSet } from '../faceExpressions.mjs';
 import { LOUNGE_SOURCE_TYPE } from '../routingMetaContext.mjs';
 import { normalizeConversationActorContext } from './conversationActorContext.mjs';
+import { validateSpeechSamples } from './speechSamples.mjs';
 import { LOUNGE_PARTICIPANT_COUNT, loungeRoundSpeakerOrder } from './loungeParticipants.mjs';
 
 export { LOUNGE_SOURCE_TYPE, LOUNGE_PARTICIPANT_COUNT };
@@ -94,6 +96,22 @@ function validateActorContexts(value, participantsById) {
     return { character_id: characterId, conversation_actor_context: context };
   });
   return contexts;
+}
+
+// The speech samples each participant sat down with: one entry per participant who had any.
+function validateRecordSpeechSamples(value, participantsById) {
+  if (!Array.isArray(value) || value.length === 0) throw new Error('lounge record speech_samples must be a non-empty array when present');
+  const seen = new Set();
+  return value.map((entry, index) => {
+    const label = `lounge record speech_samples[${index}]`;
+    const object = requiredObject(entry, label);
+    assertExactKeys(object, ['character_id', 'samples'], label);
+    const characterId = selectableCharacterId(object.character_id, `${label}.character_id`);
+    if (!participantsById.has(characterId)) throw new Error(`${label}.character_id is not a participant: ${characterId}`);
+    if (seen.has(characterId)) throw new Error(`lounge record speech_samples has a duplicate character_id: ${characterId}`);
+    seen.add(characterId);
+    return { character_id: characterId, samples: validateSpeechSamples(object.samples, `${label}.samples`) };
+  });
 }
 
 function validateMessage(entry, index, participantsById) {
@@ -211,9 +229,11 @@ function validateCursor(value, { conversationId, participants, messages }) {
 // so a malformed record can never reach generation or persistence.
 export function validateLoungeGroupRecord(record) {
   const object = requiredObject(record, 'lounge record');
+  // `speech_samples` is there only when a participant had some.
+  const hasSpeechSamples = Object.hasOwn(object, 'speech_samples');
   assertExactKeys(
     object,
-    ['id', 'source_type', 'week', 'location_name', 'visible_situation', 'participants', 'conversation_actor_contexts', 'participant_lifecycle', 'messages', 'cursor'],
+    ['id', 'source_type', 'week', 'location_name', 'visible_situation', 'participants', 'conversation_actor_contexts', ...(hasSpeechSamples ? ['speech_samples'] : []), 'participant_lifecycle', 'messages', 'cursor'],
     'lounge record'
   );
   const id = requiredString(object.id, 'lounge record id');
@@ -238,6 +258,7 @@ export function validateLoungeGroupRecord(record) {
     visible_situation: visibleSituation,
     participants,
     conversation_actor_contexts: conversationActorContexts,
+    ...(hasSpeechSamples ? { speech_samples: validateRecordSpeechSamples(object.speech_samples, participantsById) } : {}),
     participant_lifecycle: participantLifecycle,
     messages,
     cursor
@@ -274,7 +295,7 @@ function fastForwardOverInactive(speakerOrder, startIndex, activeSet) {
 // Builds the initial lounge record: no messages yet, all three participants active, cursor at round 1 with that
 // round's deterministic NPC order and the first NPC to speak (index 0). The result is validated before it is
 // returned, so a bad scene / participant / actor-context input fails here rather than at the first turn.
-export function createLoungeGroupRecord({ id, week, participants, conversationActorContexts, locationName, visibleSituation }) {
+export function createLoungeGroupRecord({ id, week, participants, conversationActorContexts, speechSamples, locationName, visibleSituation }) {
   const normalizedId = requiredString(id, 'lounge record id');
   if (!CONVERSATION_ID_PATTERN.test(normalizedId)) throw new Error(`lounge record id must be a valid conversation id: ${normalizedId}`);
   const validatedParticipants = validateParticipants(participants);
@@ -296,6 +317,7 @@ export function createLoungeGroupRecord({ id, week, participants, conversationAc
     visible_situation: visibleSituation,
     participants: validatedParticipants,
     conversation_actor_contexts: conversationActorContexts,
+    ...(speechSamples.length === 0 ? {} : { speech_samples: speechSamples }),
     participant_lifecycle: participantLifecycle,
     messages: [],
     cursor: { round_number: 1, speaker_order: speakerOrder, next_speaker_index: 0 }
@@ -320,6 +342,12 @@ export function loungeActorContextFor(record, characterId) {
   const entry = validated.conversation_actor_contexts.find((context) => context.character_id === characterId);
   if (!entry) throw new Error(`lounge record has no actor context for participant: ${characterId}`);
   return entry.conversation_actor_context;
+}
+
+// The speech samples one participant sat down with; none when the record holds none for them.
+export function loungeSpeechSamplesFor(record, characterId) {
+  const entry = validateLoungeGroupRecord(record).speech_samples?.find((held) => held.character_id === characterId);
+  return entry === undefined ? [] : entry.samples;
 }
 
 function buildAssistantMessage(participant, { content, emotion, label }) {
@@ -424,14 +452,14 @@ export function appendLoungePlayerMessage(record, content) {
 
 // Discards the transcript at terminal finalization while keeping the three coupled record invariants
 // (messages, participant_lifecycle, cursor) valid under validateLoungeGroupRecord:
-//  - messages becomes []
+//  - messages becomes [], and the speech samples snapshot goes with it
 //  - participant_lifecycle resets every participant to active (exited_after_message_count is only valid in
 //    1..messages.length; departure history remains authoritative in the finalization marker and validator logs)
 //  - cursor resets to round 1 with that round's deterministic speaker order and next_speaker_index at
 //    LOUNGE_PARTICIPANT_COUNT (no remaining NPC turn, consistent with 0 player messages)
 // Malformed input throws via validateLoungeGroupRecord before any transition is built.
 export function discardLoungeGroupRecord(record) {
-  const validated = validateLoungeGroupRecord(record);
+  const { speech_samples: _speechSamples, ...validated } = validateLoungeGroupRecord(record);
   const discardedLifecycle = validated.participants.map((participant) => ({
     character_id: participant.character_id,
     status: 'active'

@@ -648,14 +648,12 @@
   background-repeat: no-repeat;
 }
 
-/* Content-scene detail popup: the 1:1 content stage image (errand/stage.jpg for 依頼, study_circle/stage.jpg
-   for the 研究会 venue, atelier/stage.jpg for the 錬成室). Scoped to the content scene marker (data-scene="errand" /
-   "study-circle" / "atelier", set by openConversationDayStagePopup) so the normal (横長 background_url) academy-map
-   conversation keeps the 16:9 base image byte-equal. The square is capped by both the card width (100% → 幅上限) and
+/* Content-scene detail popup: the 1:1 content stage image (atelier/stage.jpg for the 錬成室). Scoped to the content
+   scene marker (data-scene="atelier", set by openConversationDayStagePopup) so the academy-map, errand and study circle
+   conversations (横長 background_url)
+   keep the 16:9 base image byte-equal. The square is capped by both the card width (100% → 幅上限) and
    the viewport height (60vh → 縦はみ出し防止) so the whole popup card stays on-screen without forcing its internal
    scroll; margin-inline auto centers it when the height cap makes it narrower than the card. Geometry only, no color. */
-.conversation-day-stage-popup[data-scene="errand"] .conversation-day-stage-popup-image,
-.conversation-day-stage-popup[data-scene="study-circle"] .conversation-day-stage-popup-image,
 .conversation-day-stage-popup[data-scene="atelier"] .conversation-day-stage-popup-image {
   aspect-ratio: 1 / 1;
   width: min(100%, 540px);

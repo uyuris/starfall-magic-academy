@@ -1,5 +1,5 @@
 import { GRADUATION_ENDING_WEEK, resolveAcademyWeekNumber, validateRoutingPreEntryVisit } from './graduationEnding.mjs';
-import { normalizeRoutingGraduationGuideContext } from './routingGraduationGuide.mjs';
+import { graduationGuideCandidateNote, normalizeRoutingGraduationGuideContext } from './routingGraduationGuide.mjs';
 import {
   abilityParameterDefinitions,
   magicParameterDefinitions,
@@ -10,6 +10,8 @@ import { routingPersonaDisplayName } from './routingPersona.mjs';
 import {
   GATED_ROUTING_DESTINATION_IDS,
   academyMapPlaceOfLocation,
+  renderHomunculusSynthesisCost,
+  renderStudyCircleReward,
   routingDestinations,
   validateRoutingDestinations
 } from './routingDestinations.mjs';
@@ -18,10 +20,16 @@ import { validateRoutingContentResult } from './routingContentResult.mjs';
 import { AUCTION_WEEKLY_LOT_COUNT } from './routingAuction.mjs';
 import { TRAINING_ACTION_LIMIT, trainingDefinitions } from './training.mjs';
 import { MAX_FLOORS } from './dungeon/dungeonEngine.mjs';
+import { arenaHpLevelLabel } from './arena/arenaTournament.mjs';
+import { renderArenaObservedFacts } from './arena/arenaObservedFacts.mjs';
+import { MILESTONE_FLOORS } from './dungeon/dungeonGeneration.mjs';
+import { tierForFloor } from './dungeon/dungeonMaterials.mjs';
+import { MATERIAL_ELEMENTS } from './dungeonMaterialCatalog.mjs';
+import { WEEKLY_GATHERING_MATERIAL_TIER, WEEKLY_GATHERING_SLOT_COUNT, WEEKLY_SHOP_SLOT_TIERS } from './weeklyMaterialRotation.mjs';
 import { EQUIPMENT_KINDS, WEAPON_TYPES, EQUIPMENT_QUALITIES } from './equipment.mjs';
 
 export const ROUTING_HUB_LOCATION_NAME = '案内人の部屋';
-export const ROUTING_HUB_VISIBLE_SITUATION = '新しい一週間の始まりを告げ、主人公と次の行き先を話して決める場所。';
+export const ROUTING_HUB_VISIBLE_SITUATION = '学園の校舎から切り離された深い夜空のただ中に、石造りの円い床が浮かんでいる。頭上では月の満ち欠けを刻んだ文字盤の環がゆっくりと巡り、大小の天球儀が静かに揺れている。足もとには、星明かりが淡く溜まっている。';
 // The source_type stamped on every routing hub conversation record (迎え / 週次会話). The hub is a
 // metaphysical meta-surface, not a field session, so its records declare this instead of reusing 'field'.
 export const ROUTING_HUB_SOURCE_TYPE = 'routing_hub';
@@ -103,6 +111,9 @@ const RECENT_CONVERSATION_CONTEXT_KINDS = Object.freeze([
   'conversation_memory',
   'conversation_without_memory',
   'lounge_conversation'
+]);
+const RECENT_ONE_TO_ONE_CONTEXT_KEYS = Object.freeze([
+  'kind', 'conversation_id', 'character_id', 'character_name', 'character_facts', 'memory_text'
 ]);
 const LOUNGE_RECENT_CONVERSATION_PARTICIPANT_COUNT = 3;
 const UNCONSUMED_ROUTING_CONVERSATION_SUMMARY_SOURCE_KINDS = Object.freeze(['validator', 'lounge_participant_validator']);
@@ -358,6 +369,18 @@ function normalizeRecentConversationContextParticipant(value, label) {
   };
 }
 
+// One lounge participant of the recent-conversation snapshot: the pointer's identity with the facts line.
+function normalizeRecentConversationContextPartner(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${label} must be an object`);
+  }
+  const { character_facts: characterFacts, ...identity } = value;
+  return {
+    ...normalizeRecentConversationContextParticipant(identity, label),
+    character_facts: normalizeRequiredString(characterFacts, `${label}.character_facts`)
+  };
+}
+
 // One participant's memory entry inside a lounge_conversation recent-conversation snapshot. Participant identity is
 // pinned to the participants[index] entry so a memories[] element cannot silently drift into another participant's
 // slot. memory_text carries the accepted memory verbatim, or explicit null when the participant's validator log
@@ -392,6 +415,8 @@ function normalizeRecentConversationContextMemory(value, participant, label) {
 // - conversation_memory / conversation_without_memory: an eligible 1:1 finalization (field / errand /
 //   study_circle / dungeon / homunculus).
 // - lounge_conversation: an eligible lounge group finalization (three participants).
+// character_facts is what meeting the partner once tells (routingHubContextSnapshot.mjs), one line for every partner:
+// on the context itself for a 1:1 conversation, on each participant for the lounge.
 // Each kind carries only its own fields — a field belonging to another kind is rejected, so the four kinds are
 // disjoint and the reader never confuses one for another.
 function normalizeRecentConversationContext(value) {
@@ -423,7 +448,7 @@ function normalizeRecentConversationContext(value) {
     }
     const seen = new Set();
     const participants = value.participants.map((entry, index) => {
-      const participant = normalizeRecentConversationContextParticipant(
+      const participant = normalizeRecentConversationContextPartner(
         entry,
         `routingHubContext.recent_conversation_context.participants[${index}]`
       );
@@ -445,12 +470,10 @@ function normalizeRecentConversationContext(value) {
     ));
     return { kind, conversation_id: conversationId, participants, memories };
   }
-  for (const key of ['kind', 'conversation_id', 'character_id', 'character_name', 'memory_text']) {
+  for (const key of RECENT_ONE_TO_ONE_CONTEXT_KEYS) {
     if (!hasOwn(value, key)) throw new Error(`routingHubContext.recent_conversation_context.${key} is required`);
   }
-  const extraKeys = Object.keys(value).filter((key) => (
-    key !== 'kind' && key !== 'conversation_id' && key !== 'character_id' && key !== 'character_name' && key !== 'memory_text'
-  ));
+  const extraKeys = Object.keys(value).filter((key) => !RECENT_ONE_TO_ONE_CONTEXT_KEYS.includes(key));
   if (extraKeys.length) {
     throw new Error(`routingHubContext.recent_conversation_context has unexpected key for ${kind}: ${extraKeys[0]}`);
   }
@@ -464,6 +487,7 @@ function normalizeRecentConversationContext(value) {
       conversation_id: conversationId,
       character_id: requireNull(value.character_id, 'routingHubContext.recent_conversation_context.character_id'),
       character_name: requireNull(value.character_name, 'routingHubContext.recent_conversation_context.character_name'),
+      character_facts: requireNull(value.character_facts, 'routingHubContext.recent_conversation_context.character_facts'),
       memory_text: requireNull(value.memory_text, 'routingHubContext.recent_conversation_context.memory_text')
     };
   }
@@ -473,6 +497,7 @@ function normalizeRecentConversationContext(value) {
     conversation_id: conversationId,
     character_id: normalizeRequiredString(value.character_id, 'routingHubContext.recent_conversation_context.character_id'),
     character_name: normalizeRequiredString(value.character_name, 'routingHubContext.recent_conversation_context.character_name'),
+    character_facts: normalizeRequiredString(value.character_facts, 'routingHubContext.recent_conversation_context.character_facts'),
     memory_text: kind === 'conversation_memory'
       ? normalizeRequiredString(value.memory_text, 'routingHubContext.recent_conversation_context.memory_text')
       : requireNull(value.memory_text, 'routingHubContext.recent_conversation_context.memory_text')
@@ -517,7 +542,20 @@ function normalizeContentResultContext(value) {
   if (record.kind !== 'dungeon' && companion !== null) {
     throw new Error('routingHubContext.content_result_context.companion is only valid for dungeon results');
   }
-  return { record, companion };
+  if (record.kind !== 'homunculus') {
+    if (hasOwn(value, 'atelier_child_label')) {
+      throw new Error('routingHubContext.content_result_context.atelier_child_label is only valid for homunculus results');
+    }
+    return { record, companion };
+  }
+  return {
+    record,
+    companion,
+    atelier_child_label: normalizeRequiredString(
+      value.atelier_child_label,
+      'routingHubContext.content_result_context.atelier_child_label'
+    )
+  };
 }
 
 // The visit the player came back from without entering (graduationEnding.mjs routing_pre_entry_visit), handed to
@@ -614,12 +652,16 @@ function normalizeStarCradleCreature(value, label) {
   return normalized;
 }
 
-// One caged (one-off item) creature: fully disclosed — a named-or-null resident and its revealed variety.
+// One caged (one-off item) creature: always an adult, so fully disclosed — a named-or-null resident, its variety and
+// its second form (null when it took none).
 function normalizeStarCradleCaged(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`);
   return {
     name: value.name === null ? null : normalizeRequiredString(value.name, `${label}.name`),
-    variety_name: normalizeRequiredString(value.variety_name, `${label}.variety_name`)
+    variety_name: normalizeRequiredString(value.variety_name, `${label}.variety_name`),
+    mutation_name: value.mutation_name === null
+      ? null
+      : normalizeRequiredString(value.mutation_name, `${label}.mutation_name`)
   };
 }
 
@@ -656,6 +698,87 @@ function normalizeStudyCircleContext(value) {
     theme_count: normalizePositiveInteger(value.theme_count, 'routingHubContext.study_circle_context.theme_count'),
     weekly_offer_count: normalizePositiveInteger(value.weekly_offer_count, 'routingHubContext.study_circle_context.weekly_offer_count')
   };
+}
+
+function requireExactKeys(value, keys, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`);
+  for (const key of keys) {
+    if (!hasOwn(value, key)) throw new Error(`${label}.${key} is required`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!keys.includes(key)) throw new Error(`${label} has unexpected key: ${key}`);
+  }
+}
+
+function requireArrayOf(value, count, label) {
+  if (!Array.isArray(value) || value.length !== count) throw new Error(`${label} must be exactly ${count} entries`);
+  return value;
+}
+
+function normalizeMoneyAmount(value, label) {
+  if (!Number.isInteger(value) || value < 0) throw new Error(`${label} must be a non-negative integer`);
+  return value;
+}
+
+// The magic materials of the week the player is about to spend: what each weekly gathering point supplies, the
+// materials of that tier no point supplies, and the shop's weekly slots. null in the graduation week.
+function normalizeWeeklyMaterialContext(value) {
+  if (value === null) return null;
+  const label = 'routingHubContext.weekly_material_context';
+  requireExactKeys(value, ['gathering', 'absent_gathering_material_names', 'shop'], label);
+  const gathering = requireArrayOf(value.gathering, WEEKLY_GATHERING_SLOT_COUNT, `${label}.gathering`).map((entry, index) => {
+    const keys = ['region_name', 'location_name', 'point_name', 'material_name'];
+    requireExactKeys(entry, keys, `${label}.gathering[${index}]`);
+    return Object.fromEntries(keys.map((key) => [key, normalizeRequiredString(entry[key], `${label}.gathering[${index}].${key}`)]));
+  });
+  const absentNames = requireArrayOf(
+    value.absent_gathering_material_names,
+    MATERIAL_ELEMENTS.length - WEEKLY_GATHERING_SLOT_COUNT,
+    `${label}.absent_gathering_material_names`
+  ).map((name, index) => normalizeRequiredString(name, `${label}.absent_gathering_material_names[${index}]`));
+  if (new Set([...gathering.map((entry) => entry.material_name), ...absentNames]).size !== MATERIAL_ELEMENTS.length) {
+    throw new Error(`${label} must name each material of the gathering tier exactly once`);
+  }
+  const shop = requireArrayOf(value.shop, WEEKLY_SHOP_SLOT_TIERS.length, `${label}.shop`).map((entry, index) => {
+    requireExactKeys(entry, ['material_name', 'tier', 'buy_price'], `${label}.shop[${index}]`);
+    if (entry.tier !== WEEKLY_SHOP_SLOT_TIERS[index]) {
+      throw new Error(`${label}.shop[${index}].tier must be ${WEEKLY_SHOP_SLOT_TIERS[index]}`);
+    }
+    return {
+      material_name: normalizeRequiredString(entry.material_name, `${label}.shop[${index}].material_name`),
+      tier: entry.tier,
+      buy_price: normalizePositiveInteger(entry.buy_price, `${label}.shop[${index}].buy_price`)
+    };
+  });
+  return { gathering, absent_gathering_material_names: absentNames, shop };
+}
+
+const PRICE_CONTEXT_KEYS = Object.freeze([
+  'auction_initial_price',
+  'auction_min_increment',
+  'errand_reward',
+  'errand_early_reward',
+  'study_circle_early_reward',
+  'study_circle_middle_reward',
+  'study_circle_late_reward',
+  'shop_fixed_price',
+  'workshop_cost',
+  'alchemy_cost'
+]);
+
+// The authored price and reward ranges ({ min, max } in G) of the destinations money matters to. null in the
+// graduation week.
+function normalizePriceContext(value) {
+  if (value === null) return null;
+  const label = 'routingHubContext.price_context';
+  requireExactKeys(value, PRICE_CONTEXT_KEYS, label);
+  return Object.fromEntries(PRICE_CONTEXT_KEYS.map((key) => {
+    requireExactKeys(value[key], ['min', 'max'], `${label}.${key}`);
+    const min = normalizeMoneyAmount(value[key].min, `${label}.${key}.min`);
+    const max = normalizeMoneyAmount(value[key].max, `${label}.${key}.max`);
+    if (min > max) throw new Error(`${label}.${key}.min must not exceed max`);
+    return [key, { min, max }];
+  }));
 }
 
 // The gated destinations unlocked for this hub context. Optional and fail-closed: an absent field is the
@@ -705,7 +828,10 @@ export function normalizeRoutingHubContext(routingHubContext) {
   if (hasOwn(routingHubContext, 'pre_entry_visit_context')) {
     normalized.pre_entry_visit_context = normalizePreEntryVisitContext(routingHubContext.pre_entry_visit_context);
   }
-  for (const key of ['recent_conversation_context', 'relationship_context', 'alchemy_context', 'study_circle_context', 'content_result_context']) {
+  for (const key of [
+    'recent_conversation_context', 'relationship_context', 'alchemy_context', 'study_circle_context', 'content_result_context',
+    'player_money', 'weekly_material_context', 'price_context'
+  ]) {
     if (!hasOwn(routingHubContext, key)) throw new Error(`routingHubContext.${key} is required`);
   }
   normalized.recent_conversation_context = normalizeRecentConversationContext(routingHubContext.recent_conversation_context);
@@ -713,6 +839,12 @@ export function normalizeRoutingHubContext(routingHubContext) {
   normalized.alchemy_context = normalizeAlchemyContext(routingHubContext.alchemy_context);
   normalized.study_circle_context = normalizeStudyCircleContext(routingHubContext.study_circle_context);
   normalized.content_result_context = normalizeContentResultContext(routingHubContext.content_result_context);
+  normalized.player_money = normalizeMoneyAmount(routingHubContext.player_money, 'routingHubContext.player_money');
+  normalized.weekly_material_context = normalizeWeeklyMaterialContext(routingHubContext.weekly_material_context);
+  normalized.price_context = normalizePriceContext(routingHubContext.price_context);
+  if ((normalized.weekly_material_context === null) !== (normalized.price_context === null)) {
+    throw new Error('routingHubContext.weekly_material_context and price_context must both be present or both be null');
+  }
   // A returned visit is the latest outing, so the content result before it was already handed over by the hub
   // that sent the player out; both standing as the latest outing is a desync of the snapshot.
   if (normalized.pre_entry_visit_context != null && normalized.content_result_context !== null) {
@@ -721,25 +853,69 @@ export function normalizeRoutingHubContext(routingHubContext) {
   return normalized;
 }
 
-function parameterLabel(group, key) {
-  const definitions = group === 'magic' ? magicParameterDefinitions : abilityParameterDefinitions;
-  const definition = definitions.find((item) => item.key === key);
-  if (!definition?.label) throw new Error(`unknown parameter key in routing context: ${group}.${key}`);
-  return definition.label;
-}
-
-function renderSignedAmount(amount) {
-  return amount > 0 ? `+${amount}` : String(amount);
-}
-
-function renderParameterDeltaMap(map) {
-  const parts = [];
-  for (const group of ['magic', 'abilities']) {
-    for (const [key, amount] of Object.entries(map[group])) {
-      parts.push(`${parameterLabel(group, key)} ${renderSignedAmount(amount)}`);
-    }
+// What a week of practice, a study circle or a dungeon run left in the 主人公, as what they can now do (or do less well)
+// than before: one fact for each parameter that moved, told without its name or its amount.
+const GROWTH_FACTS = {
+  magic: {
+    light: { up: '手のひらに出した光が前より長く続く', down: '手のひらに出した光が前より早く消える' },
+    dark: { up: '伸ばした影の縁が前よりはっきり定まる', down: '伸ばした影の縁が前よりぼやける' },
+    fire: { up: '出した炎が前より揺れずに燃え続ける', down: '出した炎が前より揺れて消えやすい' },
+    water: { up: '集めた水が前より長く形を保つ', down: '集めた水が前より早く形を失う' },
+    earth: { up: '固めた土が前より強い力に耐える', down: '固めた土が前より欠けやすい' },
+    wind: { up: '起こした風が前より狙った向きへ吹く', down: '起こした風が前より狙いから外れる' }
+  },
+  abilities: {
+    strength: { up: '重い物を前より長く支えていられる', down: '重い物を支える腕が前より早く疲れる' },
+    agility: { up: '合図を受けてからの踏み出しが前より速い', down: '合図を受けてからの踏み出しが前より遅い' },
+    academics: { up: '読んだ内容を前より詰まらずに説明できる', down: '読んだ内容の説明に前より時間がかかる' },
+    magical_power: { up: '術を続けて使っても前より息が上がらない', down: '術を続けて使うと前より早く息が上がる' },
+    charisma: { up: '話し始めると前より多くの人が耳を傾ける', down: '話している途中で人の目が前より早く離れる' }
   }
-  return parts.length ? parts.join('、') : '増減なし';
+};
+assertLabelsCover(GROWTH_FACTS.magic, magicParameterDefinitions.map((definition) => definition.key), 'magic growth');
+assertLabelsCover(GROWTH_FACTS.abilities, abilityParameterDefinitions.map((definition) => definition.key), 'ability growth');
+
+function renderGrowthFacts(map) {
+  const facts = ['magic', 'abilities'].flatMap((group) => Object.entries(map[group])
+    .filter(([, amount]) => amount !== 0)
+    .map(([key, amount]) => labelFor(GROWTH_FACTS[group], key, `${group} growth`)[amount > 0 ? 'up' : 'down']));
+  return facts.length ? facts.join('、') : '前と変わったところはない';
+}
+
+// What is done in each practice, by training id. A study circle's theme is one of the same practices.
+const PRACTICE_FACTS = {
+  physical_drills: '演習場での走り込みと基礎体術',
+  library_study: '図書塔での古書と講義ノートの読み込み',
+  mana_control: '星灯石を使って魔力の出力を一定に保つ練習',
+  elemental_sparring: '炎と石つぶてと影を撃ち合う実戦形式の手合わせ',
+  salon_practice: '先輩や同級生を相手にした交渉と発表の練習',
+  healing_practice: '光を傷に当てて塞ぐ術の反復',
+  shadow_control: '影を薄く伸ばして形を保つ訓練',
+  flame_focus: '小さな火球を消さずに保つ練習',
+  water_meditation: '水面に魔力を映して呼吸を整える瞑想',
+  earth_barrier: '土の壁を素早く立てて保つ演習',
+  wind_step: '風を足場にした短い踏み込みの反復',
+  ritual_research: '儀式の術式の組み立てを読み解く研究',
+  artifact_appraisal: '古い魔導具の紋様を読み解く演習',
+  barrier_weaving: '透明な結界の糸を重ねて衝撃を受け止める実習',
+  broom_flight: '箒での低空旋回と急停止の反復',
+  familiar_bonding: '小さな使い魔と合図を交わす練習',
+  potion_brewing: '薬草と魔力水を温度を見ながら煎じる実習',
+  rune_calligraphy: '光るインクで古代ルーンを書き写す鍛錬',
+  spirit_listening: '薄暗い静室で精霊の声を聴き分ける訓練',
+  star_observation: '天文塔で星図と魔力の満ち引きを照合する観測'
+};
+assertLabelsCover(PRACTICE_FACTS, trainingDefinitions.map((definition) => definition.id), 'practice');
+
+// The week's practices in the order they were first done, each with the days it was done on.
+function renderPractices(trainings) {
+  const daysById = new Map();
+  for (const entry of trainings) daysById.set(entry.training_id, [...(daysById.get(entry.training_id) ?? []), entry.day_name]);
+  return [...daysById].map(([id, days]) => `${days.join('・')}に${labelFor(PRACTICE_FACTS, id, 'practice')}`).join('、');
+}
+
+function renderPartnerFacts({ character_name: name, character_facts: facts }) {
+  return `  - ${name}は${facts}`;
 }
 
 export function renderRecentConversationContext(context, personaName) {
@@ -748,84 +924,156 @@ export function renderRecentConversationContext(context, personaName) {
     return [`- 直近の行き先での会話: 新しい会話はなく、${personaName}が覗ける新しい記憶はない。`];
   }
   if (context.kind === 'lounge_conversation') {
-    const roster = context.participants.map((participant) => `${participant.character_name}（${participant.character_id}）`).join('・');
+    const roster = context.participants.map((participant) => participant.character_name).join('・');
     const memoryLines = context.memories.map((memory) => {
       const memoryText = memory.memory_text === null ? LOUNGE_MISSING_MEMORY_TEXT : memory.memory_text;
-      return `  - ${memory.character_name}（${memory.character_id}）と主人公の談話室での会話で${personaName}が覗ける一番新しい記憶: ${memoryText}`;
+      return `  - ${memory.character_name}と主人公の談話室での会話で${personaName}が覗ける一番新しい記憶: ${memoryText}`;
     });
     return [
       `- 直近の行き先での会話: ${roster}と主人公の談話室での複数人談話。`,
+      ...context.participants.map(renderPartnerFacts),
       ...memoryLines
     ];
   }
-  const head = `- 直近の行き先での会話: ${context.character_name}（${context.character_id}）との会話。`;
+  const head = `- 直近の行き先での会話: ${context.character_name}との会話。`;
+  const facts = renderPartnerFacts(context);
   if (context.kind === 'conversation_without_memory') {
-    return [head, '  - その会話で新しい記憶は生まれていない。'];
+    return [head, facts, '  - その会話で新しい記憶は生まれていない。'];
   }
-  return [head, `  - ${personaName}が覗ける一番新しい記憶: ${context.memory_text}`];
+  return [head, facts, `  - ${personaName}が覗ける一番新しい記憶: ${context.memory_text}`];
 }
 
-// Closed-vocabulary display labels for the workshop content result announcement.
-// The keys mirror the frozen equipment vocabulary (imported above); a load-time
-// coverage check pins each map to its canonical key set, so a future vocabulary
-// addition fails fast here instead of rendering a silently mislabeled announcement.
-const WORKSHOP_ELEMENT_LABELS = { light: '光', dark: '闇', fire: '火', water: '水', earth: '土', wind: '風' };
-const WORKSHOP_KIND_LABELS = { weapon: '武器', amulet: '護符' };
-const WORKSHOP_WEAPON_TYPE_LABELS = { sword: '剣', staff: '杖', short_rod: '短杖' };
-const WORKSHOP_QUALITY_LABELS = { common: '並', fine: '良', excellent: '優', masterwork: '傑作' };
+// What a finished craft is like to hold and look at, by the closed equipment vocabulary: the form, what its material does,
+// and how finely it is finished. The material's rarity is told by the dungeon floors it comes from.
+const CRAFT_WEAPON_LABELS = { sword: '剣', staff: '杖', short_rod: '短杖' };
+const CRAFT_FORMS = {
+  weapon: (detail) => labelFor(CRAFT_WEAPON_LABELS, detail.weapon_type, 'craft weapon'),
+  amulet: () => '護符'
+};
+const CRAFT_MATERIAL_FACTS = {
+  light: '暗がりに置くと淡く光る',
+  dark: '明るい所へ出しても表が黒いままに見える',
+  fire: '手をかざすと熱が伝わる',
+  water: '触れると冷たく、表がかすかに湿っている',
+  earth: '見た目よりも重い',
+  wind: '見た目よりも軽く、近くの塵がゆっくり動く'
+};
+const CRAFT_FINISH_FACTS = {
+  common: '継ぎ目と磨きにむらが残っている',
+  fine: '継ぎ目も磨きもむらなく整っている',
+  excellent: '細部まで寸法が揃っている',
+  masterwork: '目を近づけても継ぎ目が見つからない'
+};
+assertLabelsCover(CRAFT_MATERIAL_FACTS, magicParameterDefinitions.map((definition) => definition.key), 'craft material');
+assertLabelsCover(CRAFT_FORMS, EQUIPMENT_KINDS, 'craft kind');
+assertLabelsCover(CRAFT_WEAPON_LABELS, WEAPON_TYPES, 'craft weapon');
+assertLabelsCover(CRAFT_FINISH_FACTS, EQUIPMENT_QUALITIES, 'craft finish');
 
-function assertWorkshopLabelsCover(labels, keys, what) {
+function assertLabelsCover(labels, keys, what) {
   const labelKeys = Object.keys(labels).sort();
   const canonical = [...keys].sort();
   const matches = labelKeys.length === canonical.length && labelKeys.every((key, index) => key === canonical[index]);
-  if (!matches) throw new Error(`workshop content result ${what} labels must cover exactly {${canonical.join(', ')}}: got {${labelKeys.join(', ')}}`);
+  if (!matches) throw new Error(`content result ${what} labels must cover exactly {${canonical.join(', ')}}: got {${labelKeys.join(', ')}}`);
 }
 
-assertWorkshopLabelsCover(WORKSHOP_ELEMENT_LABELS, magicParameterDefinitions.map((definition) => definition.key), 'element');
-assertWorkshopLabelsCover(WORKSHOP_KIND_LABELS, EQUIPMENT_KINDS, 'kind');
-assertWorkshopLabelsCover(WORKSHOP_WEAPON_TYPE_LABELS, WEAPON_TYPES, 'weapon_type');
-assertWorkshopLabelsCover(WORKSHOP_QUALITY_LABELS, EQUIPMENT_QUALITIES, 'quality');
-
-function workshopLabelFor(labels, key, what) {
-  if (!Object.prototype.hasOwnProperty.call(labels, key)) throw new Error(`workshop content result ${what} is not a known value: ${key}`);
+function labelFor(labels, key, what) {
+  if (!Object.prototype.hasOwnProperty.call(labels, key)) throw new Error(`content result ${what} is not a known value: ${key}`);
   return labels[key];
 }
 
-// Closed-vocabulary display labels for the 闘技会 content result announcement (mode + outcome).
-const ARENA_MODE_LABELS = { solo: '一人出場', pair: '二人出場', spectate: 'バディー観戦' };
-const ARENA_OUTCOME_LABELS = {
-  champion: '優勝', eliminated: '敗退', spectated_champion: 'バディーが優勝', spectated_eliminated: 'バディーが敗退'
+// How the 主人公 took part in the 闘技会, and how it ended for the side the record follows.
+const ARENA_ENTRY_FACTS = {
+  solo: '主人公が一人で出場した', pair: '主人公が相棒と二人で出場した', spectate: '主人公は出場せず、相棒の出場を客席から見た'
+};
+const ARENA_OUTCOME_FACTS = {
+  champion: '優勝した', eliminated: '途中で敗退した', spectated_champion: '相棒が優勝した', spectated_eliminated: '相棒は途中で敗退した'
 };
 
-// Summarizes a finished craft's confirmed identity (kind/weapon_type, element, tier,
-// quality) for the hub announcement. The item's own name is announced separately by
-// the caller; flavor is intentionally omitted so the line names only the confirmed
-// item identity, not its descriptive prose.
-function renderWorkshopItemSummary(detail) {
-  const kindLabel = detail.kind === 'weapon'
-    ? `${workshopLabelFor(WORKSHOP_KIND_LABELS, 'weapon', 'kind')}（${workshopLabelFor(WORKSHOP_WEAPON_TYPE_LABELS, detail.weapon_type, 'weapon_type')}）`
-    : workshopLabelFor(WORKSHOP_KIND_LABELS, detail.kind, 'kind');
-  const elementLabel = workshopLabelFor(WORKSHOP_ELEMENT_LABELS, detail.element, 'element');
-  const qualityLabel = workshopLabelFor(WORKSHOP_QUALITY_LABELS, detail.quality, 'quality');
-  return `${kindLabel}・属性${elementLabel}・階級T${detail.tier}・出来栄え${qualityLabel}`;
+// What a lost match did to one opponent: felled, brought down to the HP it ended on, or (about) unhurt.
+function renderArenaOpponentLeft(fighter) {
+  if (fighter.hp === 0) return `${fighter.name}を倒し`;
+  const level = arenaHpLevelLabel(fighter);
+  return level.startsWith('残り') ? `${fighter.name}の体力を${level}まで減らし` : `${fighter.name}の体力は${level}のままで`;
+}
+
+// How the 主人公's side (the バディー in a spectated tournament) fought its last match, as one sentence. A lost match says how
+// far the opponents were driven, a won one how much the own side had left. What was seen in the ring follows it.
+function renderArenaLastMatch({ mode, outcome, last_match: lastMatch }) {
+  const { own, opponents, rounds } = lastMatch;
+  const won = outcome === 'champion' || outcome === 'spectated_champion';
+  const faced = opponents.map((fighter) => `${fighter.name}（${fighter.standing}）`).join('と');
+  const attacks = own.map((fighter) => (
+    fighter.hits > 0 ? `${fighter.name}は攻撃を${fighter.hits}回当て` : `${fighter.name}は攻撃を一度も当てられず`
+  )).join('、');
+  const hitsTaken = opponents.reduce((total, fighter) => total + fighter.hits, 0);
+  const taken = hitsTaken > 0 ? `相手の攻撃を${hitsTaken}回受け` : '相手の攻撃を一度も受けず';
+  // Only the 主人公 can use the revive, and only on the fallen partner.
+  const revive = lastMatch.revive_used ? `、途中で倒れた${own[1].name}が一度復帰し` : '';
+  // The losing side still stands only when the round cap settled the match by the remaining HP.
+  const settled = (won ? opponents : own).some((fighter) => fighter.hp > 0)
+    ? `攻防を${rounds}巡重ねても決着がつかずに残りの体力の差で` : `攻防を${rounds}巡重ねた末に`;
+  const seen = renderArenaObservedFacts({
+    own: own.map((fighter) => ({ ...fighter, label: fighter.name })),
+    opponents: opponents.map((fighter) => ({ ...fighter, label: fighter.name })),
+    won,
+    decidingBlow: lastMatch.deciding_blow
+  });
+  const ring = seen.length ? `試合場で見えたこと: ${seen.join('。')}。` : '';
+  const subject = mode === 'spectate' ? `相棒の${own[0].name}の最後の一戦は` : '最後の一戦は';
+  const head = `${subject}${lastMatch.round_label}で、${faced}を相手に、${attacks}`;
+  if (won) {
+    const left = own.map((fighter) => (fighter.hp > 0 ? `${fighter.name}の体力は${arenaHpLevelLabel(fighter)}` : `${fighter.name}は倒れていた`)).join('、');
+    return `${head}、${taken}${revive}、${settled}勝った（決着のとき、${left}）。${ring}`;
+  }
+  const driven = opponents.map(renderArenaOpponentLeft).join('、');
+  return `${head}、${driven}${driven.endsWith('し') ? 'たが' : ''}、${taken}${revive}、${settled}敗れた。${ring}`;
+}
+
+function craftForm(piece) {
+  return labelFor(CRAFT_FORMS, piece.kind, 'craft kind')(piece);
+}
+
+// One workshop piece by its form and name, and the companion it is lent to.
+function workshopPieceName(piece) {
+  return `${craftForm(piece)}「${piece.name}」${piece.lent_to === null ? '' : `（いまは${piece.lent_to}に貸している）`}`;
+}
+
+// What the 主人公 did to one piece in the workshop.
+const WORKSHOP_ACTION_FACTS = {
+  crafted: (piece) => `${workshopPieceName(piece)}を新しく作った`,
+  reforged: (piece) => `前から持っている${workshopPieceName(piece)}を打ち直した`
+};
+
+// Every piece of one workshop stay in order, then what the last of them is made of and how it came out.
+function renderWorkshopPieces(pieces) {
+  const worked = pieces.map((piece) => labelFor(WORKSHOP_ACTION_FACTS, piece.action, 'workshop action')(piece)).join('。続けて、');
+  const last = pieces.at(-1);
+  return `${worked}。「${last.name}」は、${renderCraftedPiece(last)}`;
+}
+
+// A finished craft by what it is made of and how it came out. Its own name is told by the caller; its flavor is prose, not
+// a fact of the week, so it is left out.
+function renderCraftedPiece(detail) {
+  const form = craftForm(detail);
+  const floors = dungeonMaterialBands().filter((band) => band.tier === detail.tier).map(renderFloorBand).join('と');
+  if (!floors) throw new Error(`content result craft material has no dungeon floor: tier ${detail.tier}`);
+  return `ダンジョンの${floors}で採れるのと同じ素材を使った${form}で、${labelFor(CRAFT_MATERIAL_FACTS, detail.element, 'craft material')}。${labelFor(CRAFT_FINISH_FACTS, detail.quality, 'craft finish')}`;
 }
 
 export function renderContentResultContext(context) {
   if (!context) return [];
   const { record } = context;
   if (record.kind === 'training') {
-    const outcome = record.detail.outcome === 'skipped' ? 'スキップ' : '完了';
-    const trainings = record.detail.trainings.length
-      ? record.detail.trainings.map((entry) => `${entry.day_name}:${entry.training_name}`).join('、')
-      : '実施なし';
+    const { outcome, trainings, parameter_deltas: deltas } = record.detail;
+    if (trainings.length === 0) return ['- 直近コンテンツ結果: 鍛錬の一週間を、何もせずに休んだ。'];
     return [
-      `- 直近コンテンツ結果: 鍛錬（${outcome}）。実施: ${trainings}。週の増減: ${renderParameterDeltaMap(record.detail.parameter_deltas)}。`
+      `- 直近コンテンツ結果: 鍛錬の一週間。${renderPractices(trainings)}に取り組んだ。${outcome === 'skipped' ? '残りの日は休んだ。' : ''}週を終えての手応え: ${renderGrowthFacts(deltas)}。`
     ];
   }
   if (record.kind === 'errand') {
-    const client = `${record.detail.client_display_name}（${record.detail.client_character_id}）`;
+    const client = record.detail.client_display_name;
     return record.detail.achieved
-      ? [`- 直近コンテンツ結果: 依頼（${record.detail.title}）を達成。依頼主: ${client}。報酬: ${record.detail.reward_money}。`]
+      ? [`- 直近コンテンツ結果: 依頼（${record.detail.title}）を達成。依頼主: ${client}。報酬: ${record.detail.reward_money}G。`]
       : [`- 直近コンテンツ結果: 依頼（${record.detail.title}）を達成できずに終了。依頼主: ${client}。報酬なし。`];
   }
   if (record.kind === 'alchemy') {
@@ -834,14 +1082,14 @@ export function renderContentResultContext(context) {
     ];
   }
   if (record.kind === 'study_circle') {
-    const host = `${record.detail.theme_name}・${record.detail.host_display_name}`;
+    const activity = `${record.detail.host_display_name}が開いた研究会で、${labelFor(PRACTICE_FACTS, record.detail.theme_id, 'practice')}に取り組んだ`;
     return record.detail.achieved
-      ? [`- 直近コンテンツ結果: 研究会（${host}）を達成。成果: ${renderParameterDeltaMap(record.detail.parameter_deltas)}。活動助成金: ${record.detail.reward_money}。`]
-      : [`- 直近コンテンツ結果: 研究会（${host}）を達成できずに終了。成果なし。`];
+      ? [`- 直近コンテンツ結果: ${activity}。課題をやり遂げた。手応え: ${renderGrowthFacts(record.detail.parameter_deltas)}。活動助成金: ${record.detail.reward_money}G。`]
+      : [`- 直近コンテンツ結果: ${activity}。課題はやり遂げられずに終わった。`];
   }
   if (record.kind === 'workshop') {
     return [
-      `- 直近コンテンツ結果: 工房（${record.detail.name}）。仕上がり: ${renderWorkshopItemSummary(record.detail)}。`
+      `- 直近コンテンツ結果: 工房で、${renderWorkshopPieces(record.detail.pieces)}。`
     ];
   }
   if (record.kind === 'library') {
@@ -851,23 +1099,23 @@ export function renderContentResultContext(context) {
     ];
   }
   if (record.kind === 'homunculus') {
-    const child = `${record.detail.display_name}（${record.detail.homunculus_id}）`;
+    const child = `${context.atelier_child_label}の${record.detail.display_name}`;
     if (record.detail.action === 'created') {
-      return [`- 直近コンテンツ結果: 錬成室でホムンクルス${child}を錬成した。`];
+      return [`- 直近コンテンツ結果: 錬成室で${child}を錬成した。`];
     }
     if (record.detail.action === 'conversation') {
-      return [`- 直近コンテンツ結果: 錬成室でホムンクルス${child}と言葉を交わした。`];
+      return [`- 直近コンテンツ結果: 錬成室で${child}と言葉を交わした。`];
     }
-    return [`- 直近コンテンツ結果: 錬成室でホムンクルス${child}と別れを告げた。銘: ${record.detail.epitaph}。`];
+    return [`- 直近コンテンツ結果: 錬成室で${child}と別れを告げた。銘: ${record.detail.epitaph}。`];
   }
   if (record.kind === 'arena') {
-    const modeLabel = workshopLabelFor(ARENA_MODE_LABELS, record.detail.mode, 'mode');
-    const outcomeLabel = workshopLabelFor(ARENA_OUTCOME_LABELS, record.detail.outcome, 'outcome');
+    const entry = labelFor(ARENA_ENTRY_FACTS, record.detail.mode, 'arena entry');
+    const outcome = labelFor(ARENA_OUTCOME_FACTS, record.detail.outcome, 'arena outcome');
     const materials = record.detail.materials.length
       ? record.detail.materials.map((material) => `${material.display_name}×${material.quantity}`).join('、')
       : 'なし';
     return [
-      `- 直近コンテンツ結果: 闘技会（${modeLabel}・${outcomeLabel}）。${record.detail.wins}勝。賞金${record.detail.prize_money}G。獲得素材: ${materials}。`
+      `- 直近コンテンツ結果: 闘技会。${entry}。${record.detail.wins}勝して${outcome}。賞金${record.detail.prize_money}G。獲得素材: ${materials}。${renderArenaLastMatch(record.detail)}`
     ];
   }
   if (record.kind === 'auction') {
@@ -880,15 +1128,18 @@ export function renderContentResultContext(context) {
     const wonSummary = won.length
       ? `自分の落札品: ${won.map((lot) => `「${lot.item_name}」`).join('、')}`
       : '自分の落札品: なし';
+    // The house lots come first, then what the player put up, then what the player bought: the two 自分の labels keep
+    // the player's sale and purchase apart.
+    const ownSummary = `${renderAuctionConsignment(record.detail.consignment)}${wonSummary}`;
     if (record.detail.outcome === 'left_early') {
       // 途中退席: only the resolved lots are listed; the unheld lots were never put up, so they are not named.
       const heading = lotLines.length
-        ? `競売場（全${AUCTION_WEEKLY_LOT_COUNT}ロット中${lotLines.length}ロットが決着したところで途中退席）。${lotLines.join('。')}。`
-        : `競売場（全${AUCTION_WEEKLY_LOT_COUNT}ロットのうち一つも決着しないうちに途中退席）。`;
-      return [`- 直近コンテンツ結果: ${heading}${wonSummary}。`];
+        ? `競売場（会場の全${AUCTION_WEEKLY_LOT_COUNT}ロット中${lotLines.length}ロットが決着したところで途中退席）。${lotLines.join('。')}。`
+        : `競売場（会場の全${AUCTION_WEEKLY_LOT_COUNT}ロットのうち一つも決着しないうちに途中退席）。`;
+      return [`- 直近コンテンツ結果: ${heading}${ownSummary}。`];
     }
     return [
-      `- 直近コンテンツ結果: 競売場（全${record.detail.lots.length}ロット）。${lotLines.join('。')}。${wonSummary}。`
+      `- 直近コンテンツ結果: 競売場（会場の全${record.detail.lots.length}ロット）。${lotLines.join('。')}。${ownSummary}。`
     ];
   }
   if (record.kind === 'lounge') {
@@ -911,7 +1162,7 @@ export function renderContentResultContext(context) {
     };
     const companionName = context.companion ? context.companion.display_name : 'なし';
     return [
-      `- 直近コンテンツ結果: ダンジョン（${outcomeLabels[record.detail.outcome] ?? record.detail.outcome}）。到達階: ${record.detail.floor_reached}/${record.detail.max_floors}。確定獲得: ${renderParameterDeltaMap(record.detail.applied_gains)}。同行者: ${companionName}。倒した敵: ${renderDungeonDefeatedEnemies(record.detail.defeated_enemies, context.companion)}。`
+      `- 直近コンテンツ結果: ダンジョン（${outcomeLabels[record.detail.outcome] ?? record.detail.outcome}）。${record.detail.max_floors}階まであるうちの${record.detail.floor_reached}階まで進んだ。持ち帰った手応え: ${renderGrowthFacts(record.detail.applied_gains)}。同行者: ${companionName}。倒した敵: ${renderDungeonDefeatedEnemies(record.detail.defeated_enemies, context.companion)}。`
     ];
   }
   // The record is already validated against the closed content-result vocabulary
@@ -960,12 +1211,22 @@ export function renderPreEntryVisitContext(visit) {
   ];
 }
 
+// The player's own consignment as one sentence (empty when nothing of theirs resolved). An item name that carries its
+// own 「」 (a named creature) is quoted with 『』.
+function renderAuctionConsignment(consignment) {
+  if (consignment === null) return '';
+  const name = /[「」]/.test(consignment.item_name) ? `『${consignment.item_name}』` : `「${consignment.item_name}」`;
+  return consignment.result === 'won_by_other'
+    ? `自分の出品: ${name}が${consignment.winner_display_name}に${consignment.price}Gで落札された。`
+    : `自分の出品: ${name}は買い手がつかず流札し、手元に戻った。`;
+}
+
 const ALCHEMY_CATEGORY_LABELS = Object.freeze({
-  gift: '贈り物',
-  ally_boost: '仲間強化薬',
-  self_boost: '自分用強化薬',
-  dungeon_consumable: 'ダンジョン消耗品',
-  product: '換金品'
+  gift: '人に贈る品',
+  ally_boost: '仲間に飲ませる薬',
+  self_boost: '自分で飲む薬',
+  dungeon_consumable: 'ダンジョンへ持ち込む品',
+  product: '売って金に換える品'
 });
 
 function alchemyCategoryLabel(category) {
@@ -994,20 +1255,81 @@ function renderStarCradleContext(context) {
       growing.push(`${creature.stage}${named}（${creature.seed_item_name}）`);
     }
   }
-  const caged = context.caged.map((instance) => (
-    instance.name ? `「${instance.name}」（${instance.variety_name}）` : `名無し（${instance.variety_name}）`
-  ));
+  const caged = context.caged.map((instance) => {
+    const mutation = instance.mutation_name ? `・${instance.mutation_name}` : '';
+    return `${instance.name ? `「${instance.name}」` : '名無し'}（${instance.variety_name}${mutation}）`;
+  });
   const lines = [];
   if (growing.length) lines.push(`- 星の揺り籠で育っているもの: ${growing.join('、')}。`);
   if (caged.length) lines.push(`- 星の揺り籠の籠入りの生き物: ${caged.join('、')}。`);
   return lines;
 }
 
+function renderMoney(amount) {
+  return `${amount.toLocaleString('en-US')} G`;
+}
+
+function renderMoneyRange({ min, max }) {
+  return `${min.toLocaleString('en-US')}〜${renderMoney(max)}`;
+}
+
+function renderMaterialTier(tier) {
+  return `第${tier}階級`;
+}
+
+// The dungeon's floor bands, each with the tier of magic material its enemies drop, read off the drop rule itself.
+function dungeonMaterialBands() {
+  const bands = [];
+  for (let floor = 1; floor <= MAX_FLOORS; floor += 1) {
+    const tier = tierForFloor(floor);
+    const band = bands.at(-1);
+    if (band?.tier === tier) band.last = floor;
+    else bands.push({ tier, first: floor, last: floor });
+  }
+  return bands;
+}
+
+function renderFloorBand({ first, last }) {
+  return first === last ? `${first}階` : `${first}〜${last}階`;
+}
+
+// The player's money and the week's magic materials, in the current-status lines. A material no gathering point
+// supplies this week is told with whether the shop has it and the dungeon floors that drop its tier.
+function renderWeeklyEconomyContext({ player_money: playerMoney, weekly_material_context: materials }) {
+  const gatheringTier = renderMaterialTier(WEEKLY_GATHERING_MATERIAL_TIER);
+  const gathering = materials.gathering
+    .map((entry) => `${entry.region_name}の${entry.location_name}（${entry.point_name}）で${entry.material_name}`)
+    .join('、');
+  const shopNames = new Set(materials.shop.map((entry) => entry.material_name));
+  const absent = materials.absent_gathering_material_names
+    .map((name) => `${name}（今週の購買に${shopNames.has(name) ? '並ぶ' : 'も無い'}）`)
+    .join('、');
+  const gatheringTierFloors = dungeonMaterialBands()
+    .filter((band) => band.tier === WEEKLY_GATHERING_MATERIAL_TIER)
+    .map(renderFloorBand)
+    .join('、');
+  const shop = materials.shop
+    .map((entry) => `${entry.material_name}（${renderMaterialTier(entry.tier)}・${renderMoney(entry.buy_price)}）`)
+    .join('、');
+  return [
+    `- 主人公の所持金: ${renderMoney(playerMoney)}`,
+    `- 今週採取できる${gatheringTier}の魔力素材: ${gathering}。今週はどの採取の地点にも無い${gatheringTier}の魔力素材: ${absent}。ダンジョンでは${gatheringTierFloors}の敵が落とす。`,
+    `- 今週の購買に並ぶ魔力素材: ${shop}。`
+  ];
+}
+
+function renderDungeonMaterialFacts() {
+  const bandTexts = dungeonMaterialBands().map((band) => (
+    `${renderFloorBand(band)}${band.last === MAX_FLOORS ? 'とボス' : ''}は${renderMaterialTier(band.tier)}`
+  ));
+  return `敵が落とす魔力素材は、${bandTexts.join('、')}。${MILESTONE_FLOORS.join('階と')}階を除く階にまれに出る光る個体は、階層帯の1段上の階級を落とす。`;
+}
+
 function renderRelationshipContext(context) {
   if (!context) return [];
-  const buddy = context.buddy ? `${context.buddy.display_name}（${context.buddy.character_id}）` : 'なし';
+  const buddy = context.buddy ? context.buddy.display_name : 'なし';
   const enemies = context.enemies.length
-    ? context.enemies.map((enemy) => `${enemy.display_name}（${enemy.character_id}）`).join('、')
+    ? context.enemies.map((enemy) => enemy.display_name).join('、')
     : 'なし';
   return [
     `- 現在の相棒: ${buddy}`,
@@ -1027,28 +1349,52 @@ function preEntryVisitTopicText(visit) {
   return lines[0].replace(/^- /, '');
 }
 
-export function buildRoutingOpeningSmalltalkGuidance(routingHubContext) {
+// The displayed graduation week (第50週): the hub meets the player on the day of graduation and sends them to no destination.
+function isGraduationWeek(weekNumber) {
+  return weekNumber >= GRADUATION_ENDING_WEEK;
+}
+
+// The graduation day's greeting. The last week's outing is told only by the current-status lines, so the greeting points
+// at them, and only when there is one. Whom to end the run with is left to the guide turns that follow.
+function buildGraduationDayOpeningGuidance(normalizedRoutingHubContext) {
+  const hasRecentOuting = normalizedRoutingHubContext.recent_conversation_context.kind !== 'no_new_conversation'
+    || normalizedRoutingHubContext.pre_entry_visit_context != null
+    || normalizedRoutingHubContext.content_result_context !== null;
+  const recentOutingText = hasRecentOuting
+    ? '現在状況にある直近の出来事は、最後の週の思い出として自然に受け止めてから、今日の話へつなげてよい。そこに書かれていない出来事は付け足さない。'
+    : '';
+  return [
+    '出迎えの話題:',
+    `- 話題の起点: 今日は第${GRADUATION_ENDING_WEEK}週、主人公が学園で過ごしてきた五十週の締めくくりとなる卒業の日である。この日を迎えた主人公を、自分の言葉で出迎える。${recentOutingText}`,
+    '- 共通方針: 今日が卒業の日であることを、主人公に伝わるようにはっきり言う。次の行き先の話はしない。最後の時を共に過ごす相手の名を並べたり、相手を選ぶよう急かしたりせず、主人公の返事を待つ。'
+  ].join('\n');
+}
+
+export function buildRoutingOpeningGuidance({ state, routingHubContext }) {
   const normalizedRoutingHubContext = normalizeRoutingHubContext(routingHubContext);
   if (normalizedRoutingHubContext === undefined) {
-    throw new Error('routingHubContext is required for routing opening smalltalk guidance');
+    throw new Error('routingHubContext is required for routing opening guidance');
+  }
+  if (isGraduationWeek(resolveAcademyWeekNumber(state, { context: 'pre_action' }))) {
+    return buildGraduationDayOpeningGuidance(normalizedRoutingHubContext);
   }
   const recent = normalizedRoutingHubContext.recent_conversation_context;
   let topicGuidance;
   if (recent.kind === 'conversation_memory') {
     topicGuidance = `直近会話で残った記憶「${recent.memory_text}」を話題の起点として、その話題から自然に世間話を切り出す。`;
   } else if (recent.kind === 'conversation_without_memory') {
-    topicGuidance = `直近に${recent.character_name}（${recent.character_id}）との会話があった事実に軽く触れつつ、様子を伺う世間話から入る。新しい記憶は生まれていないため、記憶を捏造しない。`;
+    topicGuidance = `直近に${recent.character_name}との会話があった事実に軽く触れつつ、様子を伺う世間話から入る。新しい記憶は生まれていないため、記憶を捏造しない。`;
   } else if (recent.kind === 'lounge_conversation') {
-    const roster = recent.participants.map((participant) => `${participant.character_name}（${participant.character_id}）`).join('・');
+    const roster = recent.participants.map((participant) => participant.character_name).join('・');
     const memoryClauses = recent.memories.map((memory) => {
       const memoryText = memory.memory_text === null ? LOUNGE_MISSING_MEMORY_TEXT : memory.memory_text;
-      return `${memory.character_name}（${memory.character_id}）に残った記憶「${memoryText}」`;
+      return `${memory.character_name}に残った記憶「${memoryText}」`;
     }).join('、');
     topicGuidance = `直近に${roster}との談話室での複数人談話があり、参加者それぞれに新しい記憶が残っている（${memoryClauses}）。この3人分の記憶を並列に話題の起点として、その場の様子を伺う世間話から自然に切り出す。特定の一人分の記憶に偏らず、また記憶本文を捏造しない。`;
   } else if (recent.kind === 'no_new_conversation' && normalizedRoutingHubContext.pre_entry_visit_context != null) {
     topicGuidance = `${preEntryVisitTopicText(normalizedRoutingHubContext.pre_entry_visit_context)}を話題の起点として、自然に世間話を切り出す。`;
   } else if (recent.kind === 'no_new_conversation' && normalizedRoutingHubContext.content_result_context !== null) {
-    topicGuidance = `${contentResultTopicText(normalizedRoutingHubContext.content_result_context)}を話題の起点として、自然に世間話を切り出す。`;
+    topicGuidance = `${contentResultTopicText(normalizedRoutingHubContext.content_result_context)}この出来事を話題の起点として、自然に世間話を切り出す。並んだ事実を順に読み上げたり、出来栄えや勝ち負けを採点したりしない。案内人自身の来歴や普段の仕事や気がかりに照らして、どこに目が留まり、何を思い浮かべたかから話す。`;
   } else if (recent.kind === 'no_new_conversation') {
     topicGuidance = '一般的な出迎えとして、体調・気分・近況を伺う世間話から入る。';
   } else {
@@ -1062,9 +1408,10 @@ export function buildRoutingOpeningSmalltalkGuidance(routingHubContext) {
 }
 
 // The graduation guide framing (routing week-50 卒業ガイド). When present it replaces the "行き先を決める"
-// framing with a top-priority "誰と学園生活を締めくくるかを決める" directive: Lumi names the top-N
-// deeply-involved characters, presents herself (案内人自身) as an always-available choice, and draws out the
-// player's choice without forcing it, while explicitly refusing to route to any normal destination. Absent =
+// framing with a top-priority "誰と学園生活を締めくくるかを決める" directive. The opening has already met the player on
+// the day of graduation, so the guide goes on from there: while no partner is chosen she names every candidate and
+// herself (案内人自身, an always-available choice) and asks; a clear choice is received without naming them again. She
+// explicitly refuses to route to any normal destination. Absent =
 // a normal hub turn, so non-guide turns render nothing extra and stay byte-equivalent. personaName is the
 // effective variant's proper name (the guide-self option's shown name); it is required whenever the guide
 // framing renders, so the presented options never disagree with the closed judgment set.
@@ -1074,11 +1421,13 @@ function renderRoutingGraduationGuideContext(normalizedGuideContext, personaName
     throw new Error('routing graduation guide framing requires the persona name');
   }
   return [
-    '- 卒業ガイド【最優先・今週で唯一の目的】: 今は第50週、学園生活を締めくくる卒業の局面。もう次の行き先を決める週ではない。鍛錬・ダンジョン・依頼・調合・研究会・闘技会・錬成室・学園マップといった通常の行き先へは一切案内しない。誰と最後の時を過ごして学園生活を締めくくるかだけを、主人公と決める。',
-    '  - 締めくくりの相手候補（この名前を会話の中で必ず挙げる）:',
-    ...normalizedGuideContext.candidates.map((candidate) => `    - ${candidate.display_name}`),
+    '- 卒業ガイド【最優先・今週で唯一の目的】: 今日は第50週、学園生活を締めくくる卒業の日。もう次の行き先を決める週ではない。鍛錬・ダンジョン・依頼・調合・研究会・闘技会・錬成室・学園マップといった通常の行き先へは一切案内しない。誰と最後の時を過ごして学園生活を締めくくるかだけを、主人公と決める。',
+    '  - 締めくくりの相手候補:',
+    ...normalizedGuideContext.candidates.map((candidate) => `    - ${candidate.display_name}${graduationGuideCandidateNote(candidate)}`),
     `    - ${personaName}（案内人自身。主人公が望めば案内人と締めくくることもできる）`,
-    '  - この局面であることをはっきり伝え、上の候補を名前を挙げて示し、「誰と締めくくりたいか」を主人公に問いかけて選択を促す。主人公がまだ迷っているうちは急かさず会話を続けるが、通常の行き先の話には戻さない。'
+    '  - 主人公のことは、すでに卒業の日として出迎えている。その流れを引き継ぎ、今日が卒業の日であることを初めて明かすように説明し直さない。',
+    '  - 主人公がまだ相手を決めていないときや、候補にない名を挙げたときは、候補の全員の名を示し、誰と締めくくりたいかを尋ねる。迷っているうちは急かさず会話を続けるが、通常の行き先の話には戻さない。',
+    '  - 主人公が候補の誰か、または案内人自身をはっきり選んだときは、ほかの候補を並べ直さず、その選択を受け止める。'
   ];
 }
 
@@ -1108,6 +1457,9 @@ export function buildRoutingMetaContext({ state, routingHubContext, routingGradu
   const alchemyContext = normalizedRoutingHubContext?.alchemy_context;
   const studyCircleContext = normalizedRoutingHubContext?.study_circle_context;
   const arenaContext = normalizedRoutingHubContext?.arena_context;
+  // The week's materials and the price ranges stand on a normal week only: the graduation week's snapshot holds
+  // neither, and a guide turn renders none of their lines.
+  const priceContext = normalizedGuideContext === undefined ? normalizedRoutingHubContext?.price_context ?? null : null;
   // The current-status lines name the persona (the guide who "peeks" the memory), so they follow the
   // active variant's display name. It is only needed when a hub context is present (the lines render).
   const personaName = normalizedRoutingHubContext
@@ -1118,7 +1470,8 @@ export function buildRoutingMetaContext({ state, routingHubContext, routingGradu
     ...renderPreEntryVisitContext(normalizedRoutingHubContext?.pre_entry_visit_context),
     ...renderContentResultContext(normalizedRoutingHubContext?.content_result_context),
     ...renderRelationshipContext(normalizedRoutingHubContext?.relationship_context),
-    ...renderStarCradleContext(normalizedRoutingHubContext?.star_cradle_context)
+    ...renderStarCradleContext(normalizedRoutingHubContext?.star_cradle_context),
+    ...(priceContext ? renderWeeklyEconomyContext(normalizedRoutingHubContext) : [])
   ];
 
   // The standing world-law facts every hub conversation carries — 迎え and every weekly turn alike. They name
@@ -1126,7 +1479,9 @@ export function buildRoutingMetaContext({ state, routingHubContext, routingGradu
   // mid-conversation-abort warning. The persona line follows the active variant's display name (personaName is
   // the resolved name, non-empty whenever a hub context is present), so it never leaves an unresolved token.
   const worldLawLines = personaName ? [
-    '- 今会話しているこの場所は、その週の行き先を決めるための月の文字盤の空間',
+    isGraduationWeek(weekNumber)
+      ? '- 今会話しているこの場所は、主人公が週ごとの行き先を決めてきた月の文字盤の空間。卒業の日の今日は、行き先を決める場所ではなく、主人公を学園生活の締めくくりへ送り出す場所'
+      : '- 今会話しているこの場所は、その週の行き先を決めるための月の文字盤の空間',
     `- ${personaName}は主人公の一番新しい記憶だけを覗ける`,
     '- 「ロード機能」は世界線を変える機能で、「セーブ機能」はない。常に情報は更新され、過去の特定のタイミングに戻ってやり直す手段はない。',
     '- 会話の途中で不正に終了するとデータ破損・起動不能になる可能性がある'
@@ -1141,23 +1496,33 @@ export function buildRoutingMetaContext({ state, routingHubContext, routingGradu
     ...normalizedDestinations.map((destination) => `  - ${destination.label}: ${destination.description}`),
     '- 行き先の仕組み:',
     `  - 鍛錬: ${trainingDefinitions.length}種の鍛錬から選び、週あたり${TRAINING_ACTION_LIMIT}行動で一週間の鍛錬を進める。`,
-    `  - ダンジョン: 最大${MAX_FLOORS}層の探索と戦闘を行い、終了時に確定した獲得分だけを持ち帰る。`,
-    '  - 依頼: 学園内外の小さな依頼を1件引き受け、依頼主との会話を経て、終了時に固定の所持金報酬を受け取る。',
+    `  - ダンジョン: 最大${MAX_FLOORS}層の探索と戦闘を行い、終了時に確定した獲得分だけを持ち帰る。${priceContext ? renderDungeonMaterialFacts() : ''}`,
+    `  - 依頼: 学園内外の小さな依頼を1件引き受け、依頼主との会話を経て、終了時に固定の所持金報酬を受け取る。${priceContext ? `報酬は時期に応じて${renderMoneyRange(priceContext.errand_reward)}、序盤は${renderMoneyRange(priceContext.errand_early_reward)}。` : ''}`,
     ...(alchemyContext ? [
-      `  - 調合: 常設の全${alchemyContext.recipe_count}種のレシピブックから、素材と所持金を支払えるものを滞在中に何度でも調合し、贈り物・仲間強化薬・自分用強化薬・ダンジョン消耗品・換金品のいずれかのアイテムを得る。`
+      `  - 調合: 常設の全${alchemyContext.recipe_count}種のレシピブックから、素材と所持金を支払えるものを滞在中に何度でも調合し、贈り物・仲間強化薬・自分用強化薬・ダンジョン消耗品・換金品のいずれかのアイテムを得る。${priceContext ? `作る品ごとに素材と費用${renderMoneyRange(priceContext.alchemy_cost)}がかかる。` : ''}`
     ] : []),
     ...(studyCircleContext ? [
-      `  - 研究会: 全${studyCircleContext.theme_count}種のテーマから週${studyCircleContext.weekly_offer_count}件のオファーを見て、主催キャラクターとの会話後に対応する鍛錬単位のパラメーター上昇を得る。`
+      `  - 研究会: 全${studyCircleContext.theme_count}種のテーマから週${studyCircleContext.weekly_offer_count}件のオファーを見て1件を選び、主催キャラクターと会話する。${priceContext ? renderStudyCircleReward({
+        early: priceContext.study_circle_early_reward,
+        middle: priceContext.study_circle_middle_reward,
+        late: priceContext.study_circle_late_reward
+      }) : ''}`
     ] : []),
     ...(arenaContext ? [
       `  - 闘技会: 週替わりの${arenaContext.bracket_size}枠シングルエリミネーショントーナメントに、一人・二人（主人公＋バディー）・バディー観戦のいずれかで出場する。実戦の戦闘で勝ち抜いた数に応じて賞金とダンジョン素材を得る。`
     ] : []),
     ...(atelierUnlocked ? [
-      '  - 錬成室: 重い素材と大金を注いで自分だけのホムンクルスを錬成する。同時に持てるのは3体まで。生まれた子は錬成室に住み、会いに行って言葉を交わせる。',
+      `  - 錬成室: ${renderHomunculusSynthesisCost()}同時に持てるのは3体まで。生まれた子は錬成室に住み、会いに行って言葉を交わせる。`,
       '  - ホムンクルスの入手: 錬成室での錬成のほか、競売場で生き物の品を落札して迎えることもできる。落札した生き物も錬成室に住み、錬成した子と合わせて同時に持てるのは3体まで。'
+    ] : []),
+    ...(priceContext ? [
+      `  - 工房: 作成には属性の素材に加えて費用${renderMoneyRange(priceContext.workshop_cost)}がかかる。`,
+      `  - 競売場: 全${AUCTION_WEEKLY_LOT_COUNT}品。開始値は${renderMoneyRange(priceContext.auction_initial_price)}、最低入札額は開始値に増分${renderMoneyRange(priceContext.auction_min_increment)}を足した額。手持ちの装備・持ち物・籠入りの生き物を1品出品できる。入札せずに見送ることも途中で席を立つこともできる。`,
+      `  - 学園マップの購買: 常設品は${renderMoneyRange(priceContext.shop_fixed_price)}、週替わりの魔力素材は${normalizedRoutingHubContext.weekly_material_context.shop.map((entry) => renderMoney(entry.buy_price)).join('と')}。手持ちの品を売れる。`
     ] : []),
     ...renderFacilityActivityLine(normalizedDestinations),
     '  - 学園マップ: この部屋には地図を開く手段が無い。この部屋での会話で行き先が学園マップに決まると地図が開き、週が1つ進む。地図で人と会話を始めずにこの部屋へ戻ると、進んだ週は戻る。',
+    '  - 星の揺り籠: 行き先ではなく、この部屋の左上に漂う天球儀のこと。主人公が天球儀に触れると小さな箱庭が開き、種と球根は鉢に植え、卵は巣に置ける。週が進むうちに育ち、何が咲き何が孵るかは育つまで誰にも分からない。部屋を出ずにいつでも覗けて、週は進まない。',
     // Until the 錬成室 is unlocked its existence and threshold stay hidden (the gate is fail-closed), so the guide
     // carries only the world/knowledge-state fact that no such facility is open and she does not know the details.
     ...(atelierUnlocked ? [] : [

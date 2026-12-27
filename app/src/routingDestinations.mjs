@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createStorageApi } from './storage.mjs';
+import { HOMUNCULUS_SYNTHESIS_REQUIRED_MATERIAL_TOTAL } from './homunculusUnlock.mjs';
 
 // The places the 学園マップ holds, built once per process from the product definitions (locations.json の
 // field 舞台, gathering_points.json の採取の地点, shop_catalog.json の購買の名). The map shows two regions; a
@@ -53,7 +54,8 @@ function buildAcademyMapPlaces(definitionsRoot) {
   };
 }
 
-const academyMapPlaces = buildAcademyMapPlaces(createStorageApi().paths.definitionsRoot);
+const { definitionsRoot } = createStorageApi().paths;
+const academyMapPlaces = buildAcademyMapPlaces(definitionsRoot);
 
 // The map place of a field location id, as its region label and display name. An id the map does not show throws.
 export function academyMapPlaceOfLocation(locationId) {
@@ -88,6 +90,46 @@ function renderAcademyMapDescription(places) {
   ].join('');
 }
 
+export const ACADEMY_MAP_DESTINATION_ID = 'academy-map';
+
+function academyMapRegionPlaces(regionId) {
+  const { label, locations } = academyMapPlaces.regions.find((region) => region.id === regionId);
+  const gathering = locations
+    .filter((place) => place.gathering_point_names.length > 0)
+    .map((place) => `${place.display_name}（${place.gathering_point_names.join('、')}）`);
+  return [
+    `${label}にある場所: ${locations.map((place) => place.display_name).join('、')}。`,
+    ...(gathering.length > 0 ? [`採取の地点: ${gathering.join('、')}。`] : [])
+  ].join('');
+}
+
+// The two sides of the academy map as the destination judgment's table offers them: one answer per region, so the one
+// judgment settles which side the map opens on. An answer is read back as the catalog's academy-map plus the region
+// (parseRoutingDestinationAnswer); it is never a destination id of its own.
+const ACADEMY_MAP_CHOICES = Object.freeze([
+  Object.freeze({
+    answer: 'academy-map',
+    map_region: 'academy',
+    label: '学園マップ（学園）',
+    description: [
+      '学園内の場所を選んで、そこにいる生徒や教師と会って話したり、購買で品を売り買いしたりする。',
+      '学園の特定のキャラクターと話すには、学園マップでその人のいる場所を選ぶ。',
+      academyMapRegionPlaces('academy'),
+      `購買: ${academyMapPlaces.shop_name}。`
+    ].join('')
+  }),
+  Object.freeze({
+    answer: 'sanrin-map',
+    map_region: 'sanrin',
+    label: '学園マップ（山林）',
+    description: `山林の場所を選んで、そこにいる森の生き物と会ったり、採取の地点で素材や卵を採ったりする。${academyMapRegionPlaces('sanrin')}`
+  })
+]);
+
+export function isAcademyMapRegion(region) {
+  return Object.hasOwn(ACADEMY_MAP_REGION_LABELS, region);
+}
+
 // The academy map facility where a destination's activity takes place, by the display name the map shows. The guide's
 // material and the destination judgment both read it. A name the map does not hold fails fast at load.
 function academyMapFacility(displayName) {
@@ -96,9 +138,34 @@ function academyMapFacility(displayName) {
   return displayName;
 }
 
+// What a synthesis takes, told alike by the destination's description and the guide's material.
+export function renderHomunculusSynthesisCost() {
+  return `ダンジョンの魔力素材を種類も階級も問わず合計ちょうど${HOMUNCULUS_SYNTHESIS_REQUIRED_MATERIAL_TOTAL}個注いで、自分だけのホムンクルスを錬成する。お金はかからない。`;
+}
+
+// What a study circle gives, told alike by the destination's description and the guide's material. moneyBands is the
+// { early, middle, late } activity grant bands ({ min, max } in G).
+export function renderStudyCircleReward(moneyBands) {
+  const range = ({ min, max }) => `${min}〜${max} G`;
+  return `会話で研究会の目的を達成すると、対応する鍛錬単位のパラメーター上昇に加えて、時期に応じた活動助成金（序盤${range(moneyBands.early)}、中盤${range(moneyBands.middle)}、終盤${range(moneyBands.late)}）を得る。達成しなければ報酬は無い。`;
+}
+
+// The activity grant bands of study_circle_types.json, read here and not through routingStudyCircle.mjs, which imports
+// this module in turn.
+function readStudyCircleMoneyBands() {
+  const bands = readDefinitionJson(definitionsRoot, 'study_circle_types.json').reward_money_bands;
+  for (const stage of ['early', 'middle', 'late']) {
+    const { min, max } = bands?.[stage] ?? {};
+    if (!Number.isInteger(min) || !Number.isInteger(max) || min <= 0 || min > max) {
+      throw new Error(`study_circle_types.json reward_money_bands.${stage} must hold positive integers min <= max`);
+    }
+  }
+  return bands;
+}
+
 export const routingDestinations = Object.freeze([
   Object.freeze({
-    id: 'academy-map',
+    id: ACADEMY_MAP_DESTINATION_ID,
     label: '学園マップ',
     description: renderAcademyMapDescription(academyMapPlaces)
   }),
@@ -127,7 +194,7 @@ export const routingDestinations = Object.freeze([
   Object.freeze({
     id: 'study_circle',
     label: '研究会',
-    description: '週替わりの研究テーマから1件を選ぶ。主催キャラクターとの会話を経て、対応する鍛錬単位のパラメーター上昇を得る。'
+    description: `週替わりの研究テーマから1件を選び、主催キャラクターと会話する。${renderStudyCircleReward(readStudyCircleMoneyBands())}`
   }),
   Object.freeze({
     id: 'workshop',
@@ -167,7 +234,7 @@ export const routingDestinations = Object.freeze([
   Object.freeze({
     id: 'homunculus',
     label: '錬成室',
-    description: '学園の建前の外にある錬成室にこもって、重い素材と大金を注いで自分だけのホムンクルスを錬成する。生まれた子は錬成室に住んで、会いに行けば言葉を交わせる。'
+    description: `学園の建前の外にある錬成室にこもって、${renderHomunculusSynthesisCost()}生まれた子は錬成室に住んで、会いに行けば言葉を交わせる。`
   }),
   Object.freeze({
     id: 'title',
@@ -211,14 +278,25 @@ export function validateRoutingDestinations(destinations) {
   });
 }
 
-export function parseRoutingDestinationAnswer(answer, destinations = routingDestinations) {
+// The rows of the destination judgment's table for a candidate set of catalog destinations: `id` is the answer the
+// judgment gives, `destination` the catalog destination it stands for, `map_region` the academy map's side (null for
+// every other destination). The academy map takes one row per side; every other destination is its own row.
+export function routingDestinationChoices(destinations) {
+  return validateRoutingDestinations(destinations).flatMap((destination) => (
+    destination.id === ACADEMY_MAP_DESTINATION_ID
+      ? ACADEMY_MAP_CHOICES.map(({ answer, map_region, label, description }) => ({ id: answer, label, description, destination, map_region }))
+      : [{ ...destination, destination, map_region: null }]
+  ));
+}
+
+// Reads the judgment's answer against the rows it was offered: { destination, map_region }, or null for none.
+export function parseRoutingDestinationAnswer(answer, choices) {
   const raw = String(answer ?? '').trim();
   if (!raw) throw new Error('routing destination answer is required');
   if (raw.toLowerCase() === 'none') return null;
-  const destinationMap = new Map(validateRoutingDestinations(destinations).map((destination) => [destination.id, destination]));
-  const destination = destinationMap.get(raw);
-  if (!destination) throw new Error(`unknown routing destination: ${raw}`);
-  return destination;
+  const choice = choices.find(({ id }) => id === raw);
+  if (!choice) throw new Error(`unknown routing destination: ${raw}`);
+  return { destination: choice.destination, map_region: choice.map_region };
 }
 
 export function buildRoutingDestinationNarration(destination) {

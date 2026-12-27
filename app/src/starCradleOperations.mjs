@@ -200,13 +200,16 @@ export async function nameStarCradleCreature({ storage, catalog, slotIndex, name
 }
 
 // Puts an adult resident into a one-off cage item (preserving its seed / feed / name for a lossless round-trip),
-// freeing its garden slot. The garden slot is emptied first; if the locked caged-surface append fails the creature
-// is put back into that one slot.
-export async function cageStarCradleCreature({ storage, catalog, slotIndex, currentWeek }) {
+// freeing its garden slot and granting every byproduct week still pending on it. The garden, the caged surface and
+// the inventory change as one: the garden slot is emptied first, then the caged instance appended, then the rewards
+// granted, and a failure at any step undoes the earlier ones in reverse. With nothing pending the inventory is not
+// written.
+export async function cageStarCradleCreature({ root, storage, catalog, slotIndex, currentWeek }) {
   const surface = await loadStarCradleSurface({ storage });
   const record = findRecord(surface.creatures, slotIndex, 'creature');
   const view = creatureView(catalog, record, currentWeek);
   if (!view.adult) throw statusError('only an adult creature can be caged', 409, 'STAR_CRADLE_NOT_ADULT');
+  const { rewards, claimed_weeks } = creatureByproductRewards(catalog, record, currentWeek);
   const instance = {
     instance_id: `sc_creature_${record.seed}`,
     item_id: record.item_id,
@@ -215,14 +218,30 @@ export async function cageStarCradleCreature({ storage, catalog, slotIndex, curr
     name: record.name,
     caged_week: currentWeek
   };
-  const index = await updateStarCradleSlot({ storage, kind: 'creature', slotIndex, expected: record, next: null });
-  try {
-    await appendStarCradleCagedInstance({ storage, instance });
-  } catch (error) {
-    await updateStarCradleSlot({ storage, kind: 'creature', slotIndex, expected: null, next: record, index });
-    throw error;
-  }
-  return { caged: cagedView(catalog, instance) };
+  const returnToGarden = (index) => updateStarCradleSlot({ storage, kind: 'creature', slotIndex, expected: null, next: record, index });
+
+  const result = await consumeInventoryItems({
+    root,
+    storage,
+    itemCosts: [],
+    moneyCost: 0,
+    rewards,
+    beforeWrite: async () => {
+      const index = await updateStarCradleSlot({ storage, kind: 'creature', slotIndex, expected: record, next: null });
+      try {
+        await appendStarCradleCagedInstance({ storage, instance });
+      } catch (error) {
+        await returnToGarden(index);
+        throw error;
+      }
+      return index;
+    },
+    rollbackBeforeWrite: async ({ beforeWriteResult: index }) => {
+      await withdrawStarCradleCagedInstance({ storage, source: instance });
+      await returnToGarden(index);
+    }
+  });
+  return { caged: cagedView(catalog, instance), claimed_weeks, rewards: result.granted_rewards, inventory: result.inventory };
 }
 
 // Releases a caged creature back into the garden at adulthood (the round-trip reproduces the exact same

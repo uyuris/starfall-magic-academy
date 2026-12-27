@@ -156,7 +156,7 @@
         "row": 1,
         "col": 1
       },
-      "sha256": "2865c25b5f4a693ae833eed0a03f143bf8ce9c674fa845c788f6c05f29be914b"
+      "sha256": "4884de932bd26c9ac0e5c6bdb8eaa7d1de7f57c75360b97b548a50b4191b5233"
     },
     {
       "id": "face_joy",
@@ -166,7 +166,7 @@
         "row": 1,
         "col": 2
       },
-      "sha256": "a2e5d3306d923a940585c74b9a47d906ebbbaab96c3d6979e72cb2cdc61fd7be"
+      "sha256": "a13ccd196aab315e884c0c97943a1a9ac58395c2e9d6e33a02fbd4785704fb73"
     },
     {
       "id": "face_caring",
@@ -176,7 +176,7 @@
         "row": 1,
         "col": 3
       },
-      "sha256": "8943d7b809e86c63f8e127481cede8f38e8a6fa473430821e635fe37c8b86e37"
+      "sha256": "099c34ab79705ff8eb055a7912f504cc6b85ea0fc56efd23dadaffddea4b3675"
     },
     {
       "id": "face_confident",
@@ -186,7 +186,7 @@
         "row": 1,
         "col": 4
       },
-      "sha256": "efb089ba7c1cade530a6dc739be2f08a5a15560ef9c8b6a6d872d24061a6f70f"
+      "sha256": "9e5362e84b1455c0498346b219f0d518d0745b9ab0ed4c00991821eb0ca8079b"
     },
     {
       "id": "face_sadness",
@@ -196,7 +196,7 @@
         "row": 2,
         "col": 1
       },
-      "sha256": "4849fa5bd7df06f35c3b48a9bf39356ee86fdc66914147544877971e32030f9b"
+      "sha256": "22448c6d216c011814f5bb7b5e941bf4be36dd4da58dca1ef7c12cce107de11b"
     },
     {
       "id": "face_anger",
@@ -206,7 +206,7 @@
         "row": 2,
         "col": 2
       },
-      "sha256": "545df393e9073b4783a25d27f3ef71c36bb11b2a5c75c2da100e2a172314c175"
+      "sha256": "deac6207c43a61f7b025e20260aff187ff3de4d7d9d191f4025714afec947f30"
     },
     {
       "id": "face_worried",
@@ -216,7 +216,7 @@
         "row": 2,
         "col": 3
       },
-      "sha256": "6fb5bacbfa4fef9d2a5a211d237d840715dadb302f2e742f13ae658fb2593505"
+      "sha256": "120644dbb5f7610b6bf6293415be1ea34b0260dd5448ee911a59c9c206b344ec"
     },
     {
       "id": "face_surprised",
@@ -226,7 +226,7 @@
         "row": 2,
         "col": 4
       },
-      "sha256": "aeeb4801babda468481dfc86a58f9ee323b1e97de0e2cbd0b67a18843ee01ca1"
+      "sha256": "a3315e1ae7c04e36c1a914aac2e929771eb0fb15c638021ebc8541c847be51a9"
     },
     {
       "id": "face_embarrassed",
@@ -236,7 +236,7 @@
         "row": 3,
         "col": 1
       },
-      "sha256": "0a35933dbfd4dc49001fb06211a632d9026f69f560629ad6534ba75481122b3f"
+      "sha256": "c53f38d6d7a6eb2b5f9f6f6581a253158e5fa7f851f375c7ffee27b3cd2b65e4"
     },
     {
       "id": "face_shy",
@@ -246,7 +246,7 @@
         "row": 3,
         "col": 2
       },
-      "sha256": "d44becae5ea2966ecc87072a8a78ce467093eb2456a77476611659524e105297"
+      "sha256": "20ad0b3e75bbe279cb7fe3a3b11d029e763284a18820d76e713220593aa9aa4c"
     },
     {
       "id": "face_serious",
@@ -256,7 +256,7 @@
         "row": 3,
         "col": 3
       },
-      "sha256": "85303783d032d71efc2bf749f0126f95239657d8bb8a4036f0a19277995ab800"
+      "sha256": "6e8206f30867e9845c677ede4b6d8b595575d662c8586d45762b08821b4aeb89"
     },
     {
       "id": "face_determined",
@@ -266,7 +266,7 @@
         "row": 3,
         "col": 4
       },
-      "sha256": "bb118cfb0c7a23481dcb338132b5848173802ba875b8c93ffde6530286e635d1"
+      "sha256": "c6401d00562d6d6669405a4f087c00543c51ed3e0c0fe68cc906f408b33ae83b"
     },
     {
       "id": "face_smug",
@@ -276,7 +276,7 @@
         "row": 4,
         "col": 1
       },
-      "sha256": "e8014910880e5c40ec0a3e95e43e70d0d179659a4454832fc7e45ee2816ba549"
+      "sha256": "d494e30dee18038b23069e4049ba9130c96c4453b93d7a352c34d21ace62d229"
     },
     {
       "id": "face_tired",
@@ -286,7 +286,7 @@
         "row": 4,
         "col": 2
       },
-      "sha256": "8d584ab617b45d737412886a76db4c3b5bef65684ab379685d91590b172e4704"
+      "sha256": "d783c1dc227df31866d58983f75f1964708ef3162592fcca133e6432aaf8e47b"
     },
     {
       "id": "face_panic",
@@ -296,7 +296,7 @@
         "row": 4,
         "col": 3
       },
-      "sha256": "c0511829940531ebe4d2d1cc5ce91e2c27004363adb4e3f7adaecb9fe7ad15fe"
+      "sha256": "cc09cf4719e221ce4a0c2645dcb627490719a6cd4d152c804994d11a22ab2430"
     },
     {
       "id": "face_sick",
@@ -306,7 +306,7 @@
         "row": 4,
         "col": 4
       },
-      "sha256": "f4b20b8029d99828be7efb20b2791ac20b13f4f5517434633c5998a7456ea9c7"
+      "sha256": "b5de89de80704d8d0bf41c11f3e041bb3601f7462ead0e69dcf66e00f1da83cc"
     }
   ],
   "generation_notes": {

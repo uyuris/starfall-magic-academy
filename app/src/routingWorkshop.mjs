@@ -16,10 +16,12 @@
 //
 // The arrival view also lists every reforgeable (tier 1..3) owned instance as a
 // reforge target — including ones the hero wears or a companion borrows, tagged with
-// who holds them — priced at the target-tier cost with the same S-derived outlook.
+// who holds them — priced at the target-tier cost with the same S-derived outlook and
+// naming the catalog recipe that cost comes from (the recipe a 作りたい印 on the row pins).
 // The reforge roll's outcome (resulting quality / bonus_effects) is withheld the same
 // way; only the recipe-fixed target base_effects are shown. Reforge execution is an
-// LLM-free atomic step that keeps the instance's identity and equip state.
+// LLM-free atomic step that keeps the instance's identity and equip state, and takes the
+// target recipe's pin off in the same save section.
 
 import { createStorageApi } from './storage.mjs';
 import { completeCraft, completeReforge, listCraftRecipes, previewCraft, previewReforgeTargets } from './equipmentCraft.mjs';
@@ -28,7 +30,7 @@ import { isSelectableCharacterId, selectableCharacterChoice } from './characterC
 import { resolveActiveHomunculusActor } from './buddyResolution.mjs';
 import { generateCraftNaming, normalizeCraftInscription } from './llm/craftNaming.mjs';
 import { loadDungeonMaterialDefinitions } from './dungeonMaterialCatalog.mjs';
-import { ROUTING_CONTENT_RESULT_STATE_KEY, buildWorkshopContentResult } from './routingContentResult.mjs';
+import { ROUTING_CONTENT_RESULT_STATE_KEY, mergeWorkshopContentResult, readRoutingContentResult } from './routingContentResult.mjs';
 import { removeCraftPinIfPresent } from './craftPins.mjs';
 
 export const WORKSHOP_DESTINATION_ID = 'workshop';
@@ -116,6 +118,13 @@ async function companionOwnerName({ root, authoringRoot, storage, companionId })
   return (await resolveActiveHomunculusActor({ storage, homunculusId: companionId })).display_name;
 }
 
+// The display name of the companion an instance is lent to, or null when the 主人公 wears it or nobody does.
+async function lentToName({ state, storage, authoringRoot, instanceId }) {
+  const owner = equippedOwnerByInstance(state).get(instanceId);
+  if (owner === undefined || owner === PLAYER_EQUIP_TARGET) return null;
+  return await companionOwnerName({ root: storage.paths.projectRoot, authoringRoot, storage, companionId: owner });
+}
+
 async function buildEquippedByResolver({ api, authoringRoot }) {
   const state = await api.readJson('game_data/runtime_state.json');
   const owners = equippedOwnerByInstance(state);
@@ -146,6 +155,7 @@ function toArrivalReforgeTarget(preview, materialNameById, equippedBy) {
     element: source.element,
     tier: source.tier,
     target_tier: preview.target_tier,
+    target_recipe_id: preview.target_recipe_id,
     quality: source.quality,
     base_effects: { ...source.base_effects },
     target_base_effects: { ...preview.reforged.base_effects },
@@ -182,13 +192,15 @@ export async function buildWorkshopArrivalView({ root, storage, authoringRoot } 
   return { week, recipes: rows, reforge_targets: reforgeTargets };
 }
 
-// Records the workshop content result on the save, destructively replacing any earlier one this visit. The screen is left
-// unchanged: the player stays in the workshop, so several crafts in one visit each replace the result.
-async function recordWorkshopContentResult({ storage, contentResult }) {
+// Records one finished piece in the workshop content result on the save, beside the ones this visit already finished
+// (`existing`, the slot's record read before the piece was paid for). The screen is left unchanged: the player stays in the
+// workshop. Returns { contentResult, state }.
+async function recordWorkshopPiece({ storage, existing, week, now, action, instance, lentTo }) {
+  const contentResult = mergeWorkshopContentResult({ existing, week, now, action, instance, lentTo });
   const state = await storage.readJson('game_data/runtime_state.json');
   const nextState = { ...state, [ROUTING_CONTENT_RESULT_STATE_KEY]: contentResult };
   await storage.writeJson('game_data/runtime_state.json', nextState);
-  return nextState;
+  return { contentResult, state: nextState };
 }
 
 // Executes one craft on `save` (the save the request was accepted on, captureSave): names it, then completes it, takes
@@ -200,36 +212,34 @@ export async function executeWorkshopCraft({ save, recipe_id, inscription, confi
   const { storage } = save;
   const { name, flavor } = await generateCraftNaming({ storage, recipe_id, inscription, config, fetchImpl });
   return await save.commit(async () => {
+    const existing = readRoutingContentResult(await storage.readJson('game_data/runtime_state.json'));
     const crafted = await completeCraft({ storage, recipe_id, name, flavor });
     await removeCraftPinIfPresent({ storage, kind: 'workshop', recipeId: crafted.recipe_id });
-    const contentResult = buildWorkshopContentResult({
-      week: crafted.week,
-      now,
-      recipeId: crafted.recipe_id,
-      instance: crafted.instance
+    const { contentResult, state } = await recordWorkshopPiece({
+      storage, existing, week: crafted.week, now, action: 'crafted', instance: crafted.instance, lentTo: null
     });
-    const state = await recordWorkshopContentResult({ storage, contentResult });
     return { result: { ...crafted, content_result: contentResult }, state };
   });
 }
 
-// Executes one reforge on `save`: validates `now` before anything is spent, then runs the atomic completeReforge and
-// records the content result for the reforged instance (under the target-tier recipe id of the same
-// kind/weapon_type/element) in one save section. Returns { result, state }: completeReforge's result (instance_id,
-// target_recipe_id, week, previous, instance, quality_improved, consumed_costs, inventory) plus content_result, and the
-// state as recorded.
-export async function executeWorkshopReforge({ save, instance_id, now } = {}) {
+// Executes one reforge on `save`: validates `now` and resolves who the instance is lent to (`authoringRoot` resolves a
+// companion's roster name) before anything is spent, then runs the atomic completeReforge, takes the target recipe's pin
+// off and records the reforged instance in the content result in one save section. Returns { result, state }:
+// completeReforge's result (instance_id, target_recipe_id, week, previous, instance, quality_improved, consumed_costs,
+// inventory) plus content_result, and the state as recorded.
+export async function executeWorkshopReforge({ save, authoringRoot, instance_id, now } = {}) {
+  if (typeof authoringRoot !== 'string' || !authoringRoot) throw new Error('workshop reforge requires an authoringRoot');
   if (typeof now !== 'string' || !now) throw new Error('workshop reforge requires a recorded_at timestamp');
   const { storage } = save;
   return await save.commit(async () => {
+    const before = await storage.readJson('game_data/runtime_state.json');
+    const existing = readRoutingContentResult(before);
+    const lentTo = await lentToName({ state: before, storage, authoringRoot, instanceId: instance_id });
     const reforged = await completeReforge({ storage, instance_id });
-    const contentResult = buildWorkshopContentResult({
-      week: reforged.week,
-      now,
-      recipeId: reforged.target_recipe_id,
-      instance: reforged.instance
+    await removeCraftPinIfPresent({ storage, kind: 'workshop', recipeId: reforged.target_recipe_id });
+    const { contentResult, state } = await recordWorkshopPiece({
+      storage, existing, week: reforged.week, now, action: 'reforged', instance: reforged.instance, lentTo
     });
-    const state = await recordWorkshopContentResult({ storage, contentResult });
     return { result: { ...reforged, content_result: contentResult }, state };
   });
 }

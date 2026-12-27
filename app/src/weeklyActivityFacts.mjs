@@ -10,6 +10,11 @@ import { readAuctionSlot } from './routingAuction.mjs';
 // homunculus) or an auction bidder character_id. An actor in neither slot yields no section.
 
 const NAME_SEPARATOR = '・';
+const ARENA_SECTION_TITLE = '闘技会';
+const PROTAGONIST_NAME = '主人公';
+const ARENA_WIN_SUFFIX = 'と対戦して勝った。';
+const ARENA_LOSS_SUFFIX = 'に敗れた。';
+const ARENA_PAIRED_WITH_PROTAGONIST = `の闘技会に${PROTAGONIST_NAME}とペアで出場した。`;
 
 function requiredActorId(actorId) {
   if (typeof actorId !== 'string' || !actorId.trim()) {
@@ -68,7 +73,7 @@ export function composeArenaFactSection(slot, actorId, currentWeek) {
   // roster.
   let participation;
   if (isPlayerUnit && slot.mode === 'pair') {
-    participation = `${prefix}の闘技会に主人公とペアで出場した。`;
+    participation = `${prefix}${ARENA_PAIRED_WITH_PROTAGONIST}`;
   } else if (isPlayerUnit && slot.mode === 'spectate') {
     participation = `${prefix}の闘技会に単独で出場した（主人公は観戦していた）。`;
   } else {
@@ -97,7 +102,7 @@ export function composeArenaFactSection(slot, actorId, currentWeek) {
     const won = match.winner_unit_id === unit.unit_id;
     entries.push({
       title: arenaRoundLabel(match.round, ARENA_ROUND_COUNT),
-      body: won ? `${opponentNames}と対戦して勝った。` : `${opponentNames}に敗れた。`
+      body: `${opponentNames}${won ? ARENA_WIN_SUFFIX : ARENA_LOSS_SUFFIX}`
     });
   }
 
@@ -112,7 +117,31 @@ export function composeArenaFactSection(slot, actorId, currentWeek) {
     }
   }
 
-  return { title: '闘技会', entries };
+  return { title: ARENA_SECTION_TITLE, entries };
+}
+
+// Whether a match body states a match against the protagonist's unit. The protagonist is always the first actor
+// of that unit, so the opposing names are 主人公 alone (solo) or 主人公・〈同行者名〉 (pair).
+function isMatchAgainstProtagonist(body) {
+  const suffix = [ARENA_WIN_SUFFIX, ARENA_LOSS_SUFFIX].find((candidate) => body.endsWith(candidate));
+  if (suffix === undefined) return false;
+  const opponentNames = body.slice(0, -suffix.length);
+  return opponentNames === PROTAGONIST_NAME || opponentNames.startsWith(`${PROTAGONIST_NAME}${NAME_SEPARATOR}`);
+}
+
+// The one-line fact for a partner who entered the arena with the protagonist or fought them there but has never
+// talked with them, or null when the context states neither. It reads only the conversation-actor-context frozen at
+// the conversation's opening, so every turn of the conversation yields the same line. The latest match is used.
+export function arenaFirstConversationFact(conversationActorContext) {
+  const section = conversationActorContext?.sections.find((candidate) => candidate.title === ARENA_SECTION_TITLE);
+  if (!section) return null;
+  const participation = section.entries[0].body;
+  if (participation.endsWith(ARENA_PAIRED_WITH_PROTAGONIST)) return `${participation}言葉を交わすのは初めて。`;
+  const match = section.entries.findLast((entry) => isMatchAgainstProtagonist(entry.body));
+  if (!match) return null;
+  const period = /^(今週|先日)の闘技会/.exec(participation);
+  if (!period) throw new Error(`arena fact section must open with its period: ${participation}`);
+  return `${period[0]}の${match.title}で${match.body}言葉を交わすのは初めて。`;
 }
 
 function auctionWinnerLabel(winnerId, actorId, bidders) {

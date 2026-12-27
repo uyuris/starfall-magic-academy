@@ -424,7 +424,9 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
       item.style.setProperty('--breathe-delay', `${-depthIndex * 1.7}s`);
       item.dataset.x = String(x);
       item.dataset.y = String(y);
-      if (!slot.load) item.classList.add('is-dormant');
+      // 卒業済みの足跡は続きを持たず『星の歩み』を開く。読めないセーブの足跡は押せない。
+      if (slot.journey) item.classList.add('is-graduated');
+      else if (!slot.load) item.classList.add('is-dormant');
       // 押せるのは足もとの光（pool）から支柱（stand）と天球儀（globe）までの一本。
       const light = document.createElement('button');
       light.type = 'button';
@@ -436,9 +438,12 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
       }
       const date = new Date(slot.updatedAt);
       const dateText = Number.isNaN(date.getTime()) ? slot.updatedAt : dateFormat.format(date);
-      light.setAttribute('aria-label', [dateText, slot.summary, slot.note].filter(Boolean).join(' '));
-      light.disabled = !slot.load;
-      light.addEventListener('click', () => chooseFootprint(item, slot));
+      light.setAttribute('aria-label', [dateText, slot.summary, slot.note, slot.journey ? '星の歩みを開く' : ''].filter(Boolean).join(' '));
+      light.disabled = !slot.load && !slot.journey;
+      light.addEventListener('click', () => {
+        if (slot.journey) slot.journey.click();
+        else chooseFootprint(item, slot);
+      });
       const words = document.createElement('div');
       words.className = 'journey-footprint-words';
       const dateLine = document.createElement('p');
@@ -914,7 +919,8 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
     await graduationHold(run, Math.max(ROAD_END_MIN_MS, chars * LAST_LINE_PER_CHAR_MS) + gather);
   }
 
-  // 一続きを下ろす: 製品の画面への手入れを戻し、層の場面の中身を空にする（層は星の道の絵のまま残り、製品がタイトルを出すと門へ戻る）。
+  // 一続きを下ろす: 製品の画面への手入れを戻し、層の場面の中身を空にする（層は星の道の絵のまま残り、製品が
+  // 『星の歩み』を出すと溶けて下り、タイトルを出すと門へ戻る）。
   function clearGraduation(run) {
     document.removeEventListener('click', onGraduationPress, true);
     for (const animation of run.animations) animation.cancel();
@@ -935,7 +941,7 @@ export function startMetaJourney({ refreshSettings, onPlaySe }) {
   function validateRoad(road) {
     if (!road || !Array.isArray(road.people) || road.people.length === 0) throw new Error('graduation road: people are required');
     if (road.people.length > ROAD_SKY.length) throw new Error(`graduation road: ${road.people.length} people exceed the ${ROAD_SKY.length} sky places`);
-    if (!road.partner || !Array.isArray(road.partner.line) || road.partner.line.length === 0) throw new Error('graduation road: the partner line is required');
+    if (!road.partner || !Array.isArray(road.partner.line)) throw new Error('graduation road: the partner line is required');
     if (!road.people.some((person) => person.character_id === road.partner.character_id)) throw new Error('graduation road: the partner must be on the road');
   }
 

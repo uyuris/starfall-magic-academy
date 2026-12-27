@@ -232,7 +232,7 @@
         <section class="world-settings-panel" aria-labelledby="world-debug-materials-title">
           <p class="eyebrow">Debug</p>
           <h3 id="world-debug-materials-title">ダンジョン素材の付与</h3>
-          <p>テストプレイ用に、全ダンジョン素材（6属性 × T1..T4）を各10個ずつ所持品へ追加します。既存の所持分は減らず、押すたびに各+10されます。</p>
+          <p>テストプレイ用に、全ダンジョン素材（6属性 × T1..T4）を各10個ずつ所持品へ追加します。既存の所持分は減らず、クリックするたびに各+10されます。</p>
           <button id="grant-dungeon-materials" type="button">全ダンジョン素材を各10個取得</button>
           <pre id="grant-dungeon-materials-status" class="debug-state-readout" aria-live="polite" hidden></pre>
         </section>
@@ -506,7 +506,7 @@
                 </div>
                 <button id="field-current-location-button" class="interaction-name-button selected-character-name" type="button">現在地</button>
               </div>
-              <p class="panel-help">カードを押すと、その場所へ移動します。移動後、その舞台の詳細が開きます。</p>
+              <p class="panel-help">カードをクリックすると、その場所へ移動します。移動後、その舞台の詳細が開きます。</p>
               <div id="field-route-list" class="field-route-list" aria-label="field route list"></div>
             </section>
             <dialog id="field-location-detail-dialog" class="interaction-detail-dialog field-location-detail-dialog" aria-labelledby="field-location-detail-title">
@@ -1038,13 +1038,13 @@
         <div class="debug-grid">
           <section class="debug-panel" aria-label="stage flags">
             <h3>stage flags</h3>
-            <p class="panel-help">フラグをタイトルで表示します。タイトルを押すと、そのフラグの条件・現在値・報酬情報を確認できます。</p>
+            <p class="panel-help">フラグをタイトルで表示します。タイトルをクリックすると、そのフラグの条件・現在値・報酬情報を確認できます。</p>
             <button id="set-all-flags-on" type="button" class="primary-action">すべてオン</button>
             <div id="flag-title-list" class="debug-title-list" aria-label="flag title list">loading...</div>
           </section>
           <section class="debug-panel" aria-label="event flags">
             <h3>event flags</h3>
-            <p class="panel-help">イベントフラグをタイトルで表示します。タイトルを押すと、条件・完了フラグ・現在値を確認できます。</p>
+            <p class="panel-help">イベントフラグをタイトルで表示します。タイトルをクリックすると、条件・完了フラグ・現在値を確認できます。</p>
             <div class="button-row">
               <button id="set-all-event-flags-on" type="button" class="primary-action">すべてオン</button>
               <button id="set-all-event-flags-off" type="button">すべてオフ</button>
@@ -1079,7 +1079,7 @@
           </section>
           <section class="debug-panel" aria-label="recent llm requests">
             <h3>recent LLM requests</h3>
-            <p class="panel-help">直近30件のLLMリクエストを、種類を問わず表示します。タイトルを押すと input / output を分けて確認できます。</p>
+            <p class="panel-help">直近30件のLLMリクエストを、種類を問わず表示します。タイトルをクリックすると input / output を分けて確認できます。</p>
             <div id="llm-request-list" class="llm-request-list debug-title-list" aria-label="llm request list">loading...</div>
           </section>
         </div>
@@ -1302,6 +1302,7 @@
                   <path d="M1843 1012 C 1848 1052, 1852 1088, 1845 1112 C 1808 1121, 1770 1126, 1733 1130" fill="none" stroke="#fff4d8" stroke-opacity="0.55" stroke-width="2"/>
                   <path d="M1843 1012 L 1733 1130" fill="none" stroke="#6a4a24" stroke-opacity="0.22" stroke-width="3"/>
                 </g>
+                <rect class="academy-library-more-press" x="1732" y="1012" width="134" height="128" fill="none"/>
               </svg>
               <div class="academy-library-sketch academy-library-sketch-left" aria-hidden="true"></div>
               <div class="academy-library-sketch academy-library-sketch-right" aria-hidden="true"></div>
